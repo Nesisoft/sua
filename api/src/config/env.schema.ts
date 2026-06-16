@@ -46,9 +46,10 @@ export const envSchema = z.object({
   STORAGE_FORCE_PATH_STYLE: booleanFromString,
   STORAGE_SIGNED_URL_TTL_SECONDS: z.coerce.number().int().positive().default(300),
 
-  // Consent policy versions
+  // Consent / declaration policy versions
   POLICY_VERSION_TERMS: z.string().min(1),
   POLICY_VERSION_PRIVACY: z.string().min(1),
+  POLICY_VERSION_CHILD_SAFETY: z.string().min(1).default('2026-01-01'),
 
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),

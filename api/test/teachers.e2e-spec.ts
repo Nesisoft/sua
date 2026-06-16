@@ -1,0 +1,273 @@
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { DataSource } from 'typeorm';
+import { LedgerAccount, Subject } from '../src/database/entities';
+import { UsersService } from '../src/identity/users/users.service';
+import { resetAndMigrate } from './utils/reset-db';
+import { createTestApp, RecordingOtpSender } from './utils/test-app';
+
+const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+describe('teacher onboarding & verification (Phase 1)', () => {
+  let app: INestApplication;
+  let otpSender: RecordingOtpSender;
+  let http: ReturnType<typeof request>;
+  let ds: DataSource;
+  let subjectId: string;
+  let adminToken: string;
+  let adminRole: string;
+
+  beforeAll(async () => {
+    await resetAndMigrate();
+    const ctx = await createTestApp();
+    app = ctx.app;
+    otpSender = ctx.otpSender;
+    http = request(app.getHttpServer());
+    ds = app.get(DataSource);
+
+    // Phase 1 has no subject seed (catalog management is Phase 2) — insert one SHS
+    // subject (level 3, pricing band GHS 70–120) for the onboarding flow.
+    const subject = await ds
+      .getRepository(Subject)
+      .save(ds.getRepository(Subject).create({ name: 'Mathematics', levelId: 3 }));
+    subjectId = subject.id;
+
+    // Admins are provisioned out-of-band, never via public OTP.
+    await app.get(UsersService).provisionStaff('+233260000011', 'admin', 'Ops Admin');
+    const login = await loginExisting('+233260000011');
+    adminToken = login.accessToken;
+    adminRole = login.user.role;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  async function registerUser(phone: string, role: 'teacher' | 'parent') {
+    await http.post('/auth/otp/request').send({ phoneE164: phone }).expect(202);
+    const code = otpSender.lastCodeFor(phone);
+    const res = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: phone, code, role, fullName: 'Test User', acceptTerms: true, acceptPrivacy: true })
+      .expect(200);
+    return { token: res.body.accessToken as string, userId: res.body.user.id as string };
+  }
+
+  async function loginExisting(phone: string) {
+    await http.post('/auth/otp/request').send({ phoneE164: phone }).expect(202);
+    const code = otpSender.lastCodeFor(phone);
+    // No role / consent — an existing user simply logs in.
+    const res = await http.post('/auth/otp/verify').send({ phoneE164: phone, code }).expect(200);
+    return res.body;
+  }
+
+  async function completeGates(token: string, card: string, withGes = false) {
+    await http
+      .put('/teachers/me/profile')
+      .set(auth(token))
+      .send({
+        capability: 'in_person',
+        languages: ['English', 'Twi'],
+        bio: 'Experienced SHS mathematics tutor.',
+        yearsExperience: 5,
+        serviceGeohash5: 'gbjk2',
+        serviceRadiusKm: 10,
+      })
+      .expect(200);
+    await http
+      .post('/teachers/me/subjects')
+      .set(auth(token))
+      .send({ subjectId, mode: 'in_person', hourlyRateMinor: 9000 })
+      .expect(200);
+    await http.put('/teachers/me/ghana-card').set(auth(token)).send({ number: card }).expect(200);
+    for (const docType of ['ghana_card_front', 'ghana_card_back', 'academic_certificate']) {
+      await http
+        .post('/teachers/me/documents')
+        .set(auth(token))
+        .send({ docType, fileKey: `uploads/x/${docType}` })
+        .expect(201);
+    }
+    if (withGes) {
+      await http
+        .post('/teachers/me/documents')
+        .set(auth(token))
+        .send({ docType: 'ges_licence', fileKey: 'uploads/x/ges_licence' })
+        .expect(201);
+    }
+    await http
+      .post('/teachers/me/references')
+      .set(auth(token))
+      .send({ refName: 'Mr Head', refPhone: '+233200000010', relationship: 'School head' })
+      .expect(200);
+    await http
+      .post('/teachers/me/references')
+      .set(auth(token))
+      .send({ refName: 'Ama Colleague', refPhone: '0241112222', relationship: 'Senior colleague' })
+      .expect(200);
+    await http
+      .post('/teachers/me/safety-declaration')
+      .set(auth(token))
+      .send({ policyVersion: '2026-01-01' })
+      .expect(200);
+  }
+
+  const adminGet = (path: string) => http.get(path).set(auth(adminToken));
+  const adminPost = (path: string) => http.post(path).set(auth(adminToken));
+
+  it('admin provisioned out-of-band logs in via OTP without a role (auth refinement)', () => {
+    expect(adminRole).toBe('admin');
+  });
+
+  it('runs a teacher through all three gates, an admin approval, and into discovery', async () => {
+    const teacher = await registerUser('+233260000010', 'teacher');
+
+    // Cannot submit while incomplete.
+    await http.post('/teachers/me/submit').set(auth(teacher.token)).expect(400);
+
+    await completeGates(teacher.token, 'GHA-123456789-0', true);
+
+    const submitted = await http.post('/teachers/me/submit').set(auth(teacher.token)).expect(200);
+    expect(submitted.body.verificationStatus).toBe('documents_submitted');
+    expect(submitted.body.checklist.canSubmit).toBe(true);
+
+    // Not discoverable until approved.
+    await http.get(`/teachers/${teacher.userId}`).expect(404);
+
+    // Appears in the admin queue.
+    const queue = await adminGet('/admin/verifications').expect(200);
+    expect(queue.body.some((q: { teacherId: string }) => q.teacherId === teacher.userId)).toBe(true);
+
+    // Claim → under_review.
+    await adminPost(`/admin/verifications/${teacher.userId}/claim`).expect(200);
+
+    // Detail exposes signed download URLs (no network needed to sign).
+    const detail = await adminGet(`/admin/verifications/${teacher.userId}`).expect(200);
+    expect(detail.body.documents.length).toBeGreaterThanOrEqual(4);
+    expect(detail.body.documents[0].downloadUrl).toEqual(expect.any(String));
+    expect(detail.body.hasGhanaCard).toBe(true);
+    // The raw Ghana Card number is never serialised.
+    expect(JSON.stringify(detail.body)).not.toContain('GHA-123456789-0');
+
+    // Approving before documents are accepted is refused.
+    await adminPost(`/admin/verifications/${teacher.userId}/decision`)
+      .send({ decision: 'approved' })
+      .expect(400);
+
+    for (const doc of detail.body.documents) {
+      await adminPost(`/admin/verifications/${teacher.userId}/documents/${doc.id}/review`)
+        .send({ status: 'accepted' })
+        .expect(200);
+    }
+    await adminPost(`/admin/verifications/${teacher.userId}/references/${detail.body.references[0].id}/contact`)
+      .send({ outcome: 'Confirmed — strong recommendation' })
+      .expect(200);
+
+    const approved = await adminPost(`/admin/verifications/${teacher.userId}/decision`)
+      .send({ decision: 'approved', note: 'All checks passed' })
+      .expect(200);
+    expect(approved.body.verificationStatus).toBe('approved');
+    expect(approved.body.approvedAt).toEqual(expect.any(String));
+    expect(approved.body.badges.map((b: { badge: string }) => b.badge).sort()).toEqual([
+      'ges_licensed',
+      'verified',
+    ]);
+
+    // Now discoverable by a search query.
+    const one = await http.get(`/teachers/${teacher.userId}`).expect(200);
+    expect(one.body.id).toBe(teacher.userId);
+    expect(one.body.subjects[0].subjectName).toBe('Mathematics');
+    const list = await http.get('/teachers').query({ subjectId }).expect(200);
+    expect(list.body.some((t: { id: string }) => t.id === teacher.userId)).toBe(true);
+
+    // Zero-balance teacher wallet provisioned (no money moves until Phase 4).
+    const wallet = await ds.getRepository(LedgerAccount).findOne({
+      where: { accountType: 'teacher_wallet', ownerId: teacher.userId, currency: 'GHS' },
+    });
+    expect(wallet).toBeTruthy();
+    expect(wallet?.balanceMinor).toBe(0);
+
+    // Approval-time KPI is recording.
+    const kpi = await adminGet('/admin/verifications/kpi/approval-time').expect(200);
+    expect(kpi.body.sampleSize).toBeGreaterThanOrEqual(1);
+    expect(typeof kpi.body.averageSeconds).toBe('number');
+    expect(kpi.body.averageSeconds).toBeGreaterThanOrEqual(0);
+  });
+
+  it('validates per-subject rates against the level pricing band', async () => {
+    const teacher = await registerUser('+233260000002', 'teacher');
+    // SHS band is GHS 70–120 (7000–12000 pesewas); 500 is below the floor.
+    await http
+      .post('/teachers/me/subjects')
+      .set(auth(teacher.token))
+      .send({ subjectId, mode: 'in_person', hourlyRateMinor: 500 })
+      .expect(400);
+  });
+
+  it('enforces one Ghana Card per teacher (blind-index uniqueness)', async () => {
+    const t1 = await registerUser('+233260000030', 'teacher');
+    const t2 = await registerUser('+233260000031', 'teacher');
+    await http.put('/teachers/me/ghana-card').set(auth(t1.token)).send({ number: 'GHA-987654321-1' }).expect(200);
+    // A different teacher cannot claim the same card.
+    await http.put('/teachers/me/ghana-card').set(auth(t2.token)).send({ number: 'GHA-987654321-1' }).expect(409);
+    // The owner re-saving their own card is fine (idempotent).
+    await http.put('/teachers/me/ghana-card').set(auth(t1.token)).send({ number: 'GHA-987654321-1' }).expect(200);
+  });
+
+  it('enforces role-based access on teacher and admin routes', async () => {
+    const parent = await registerUser('+233260000020', 'parent');
+    const teacher = await registerUser('+233260000021', 'teacher');
+
+    await http.get('/teachers/me').set(auth(parent.token)).expect(403); // teacher-only
+    await http.get('/admin/verifications').set(auth(teacher.token)).expect(403); // admin-only
+    await http.get('/admin/verifications').expect(401); // unauthenticated
+  });
+
+  it('supports the more_info_required → resubmit → approve loop', async () => {
+    const teacher = await registerUser('+233260000040', 'teacher');
+    await completeGates(teacher.token, 'GHA-111111111-1', false);
+    await http.post('/teachers/me/submit').set(auth(teacher.token)).expect(200);
+
+    await adminPost(`/admin/verifications/${teacher.userId}/claim`).expect(200);
+    const detail = await adminGet(`/admin/verifications/${teacher.userId}`).expect(200);
+    const front = detail.body.documents.find(
+      (d: { docType: string }) => d.docType === 'ghana_card_front',
+    );
+    await adminPost(`/admin/verifications/${teacher.userId}/documents/${front.id}/review`)
+      .send({ status: 'rejected', note: 'Photo is too blurry' })
+      .expect(200);
+    await adminPost(`/admin/verifications/${teacher.userId}/decision`)
+      .send({ decision: 'more_info_required', note: 'Please re-upload a clear Ghana Card front' })
+      .expect(200);
+
+    // Teacher sees the status and the reviewer's note.
+    const status = await http.get('/teachers/me/status').set(auth(teacher.token)).expect(200);
+    expect(status.body.verificationStatus).toBe('more_info_required');
+    expect(
+      status.body.documentNotes.some((n: { reviewNote: string }) => n.reviewNote === 'Photo is too blurry'),
+    ).toBe(true);
+    expect(status.body.checklist.canSubmit).toBe(false);
+
+    // Re-upload and resubmit.
+    await http
+      .post('/teachers/me/documents')
+      .set(auth(teacher.token))
+      .send({ docType: 'ghana_card_front', fileKey: 'uploads/x/front-v2' })
+      .expect(201);
+    await http.post('/teachers/me/submit').set(auth(teacher.token)).expect(200);
+
+    // Admin re-reviews and approves.
+    await adminPost(`/admin/verifications/${teacher.userId}/claim`).expect(200);
+    const detail2 = await adminGet(`/admin/verifications/${teacher.userId}`).expect(200);
+    for (const doc of detail2.body.documents) {
+      if (doc.status !== 'accepted') {
+        await adminPost(`/admin/verifications/${teacher.userId}/documents/${doc.id}/review`)
+          .send({ status: 'accepted' })
+          .expect(200);
+      }
+    }
+    const approved = await adminPost(`/admin/verifications/${teacher.userId}/decision`)
+      .send({ decision: 'approved', note: 'Resolved' })
+      .expect(200);
+    expect(approved.body.verificationStatus).toBe('approved');
+  });
+});

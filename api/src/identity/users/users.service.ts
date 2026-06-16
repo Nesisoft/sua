@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import type { PublicRegistrationRole } from '@sua/shared';
@@ -52,16 +52,24 @@ export class UsersService {
   /**
    * Create the user on first verified registration, or mark an existing user as
    * verified / logged-in. A phone maps to exactly one role.
+   *
+   * `role` is required to create a NEW account (public registration is
+   * parent/teacher only). For an EXISTING user it is optional — the stored role
+   * is used — but if a conflicting role is supplied we reject it, so a parent
+   * phone can never silently become a teacher (or vice-versa).
    */
   async registerOrVerify(
     phoneE164: string,
-    role: PublicRegistrationRole,
+    role: PublicRegistrationRole | undefined,
     fullName?: string,
   ): Promise<{ user: User; created: boolean }> {
     const existing = await this.findByPhone(phoneE164);
     const now = new Date();
 
     if (!existing) {
+      if (!role) {
+        throw new BadRequestException('Registration requires a role (parent or teacher)');
+      }
       const user = this.users.create({
         phoneE164,
         role,
@@ -73,7 +81,7 @@ export class UsersService {
       return { user: await this.users.save(user), created: true };
     }
 
-    if (existing.role !== role) {
+    if (role && existing.role !== role) {
       throw new ConflictException('This phone is already registered with a different role');
     }
 
@@ -83,6 +91,34 @@ export class UsersService {
       existing.fullName = fullName;
     }
     return { user: await this.users.save(existing), created: false };
+  }
+
+  /**
+   * Provision a staff account (admin / super_admin) out-of-band — these roles
+   * are never mintable via public OTP registration. Used by the `admin:create`
+   * CLI. Idempotent: re-running promotes/activates an existing phone.
+   */
+  async provisionStaff(
+    phoneE164: string,
+    role: 'admin' | 'super_admin',
+    fullName?: string,
+  ): Promise<{ user: User; created: boolean }> {
+    const existing = await this.findByPhone(phoneE164);
+    if (existing) {
+      existing.role = role;
+      existing.status = 'active';
+      if (fullName) {
+        existing.fullName = fullName;
+      }
+      return { user: await this.users.save(existing), created: false };
+    }
+    const user = this.users.create({
+      phoneE164,
+      role,
+      fullName: fullName ?? null,
+      status: 'active',
+    });
+    return { user: await this.users.save(user), created: true };
   }
 
   async addDevice(userId: string, device?: DeviceInput): Promise<void> {

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { AppConfigService } from '../config/app-config.service';
 import { AuditService } from '../common/audit.service';
 import { ConsentService } from '../compliance/consent.service';
@@ -29,6 +29,20 @@ export class AuthService {
 
   async verifyOtp(dto: VerifyOtpDto, sourceIp?: string | null): Promise<AuthResult> {
     await this.otp.verifyOtp(dto.phoneE164, dto.code);
+
+    // Registering a NEW account requires a role and explicit Act 843 consent.
+    // An existing user (any role) simply logs in — no role/consent re-prompt.
+    const existing = await this.users.findByPhone(dto.phoneE164);
+    if (!existing) {
+      if (!dto.role) {
+        throw new BadRequestException('Registration requires a role (parent or teacher)');
+      }
+      if (dto.acceptTerms !== true || dto.acceptPrivacy !== true) {
+        throw new BadRequestException(
+          'You must accept the Terms of Service and Privacy Policy to register',
+        );
+      }
+    }
 
     const { user, created } = await this.users.registerOrVerify(
       dto.phoneE164,

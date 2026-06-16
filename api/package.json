@@ -13,7 +13,8 @@
     "test": "jest --config jest.config.js",
     "test:e2e": "jest --config test/jest-e2e.config.js --runInBand",
     "db:migrate": "ts-node -r tsconfig-paths/register src/database/migrate.cli.ts",
-    "db:reset": "ts-node -r tsconfig-paths/register src/database/migrate.cli.ts --reset"
+    "db:reset": "ts-node -r tsconfig-paths/register src/database/migrate.cli.ts --reset",
+    "admin:create": "ts-node -r tsconfig-paths/register src/identity/admin.cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.620.0",

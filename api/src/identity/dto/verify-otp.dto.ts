@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  Equals,
+  IsBoolean,
   IsIn,
   IsOptional,
   IsString,
@@ -34,20 +34,26 @@ export class VerifyOtpDto {
   @Matches(/^\d{4,8}$/, { message: 'code must be 4-8 digits' })
   code!: string;
 
+  // Required only when REGISTERING a new account; existing users (any role,
+  // including out-of-band admins) log in via OTP without re-declaring a role.
+  @IsOptional()
   @IsIn(PUBLIC_REGISTRATION_ROLES, { message: 'role must be parent or teacher' })
-  role!: PublicRegistrationRole;
+  role?: PublicRegistrationRole;
 
   @IsOptional()
   @IsString()
   @MaxLength(160)
   fullName?: string;
 
-  // Act 843: explicit, affirmative consent is required to register.
-  @Equals(true, { message: 'You must accept the Terms of Service' })
-  acceptTerms!: boolean;
+  // Act 843: explicit, affirmative consent is required to register. Enforced for
+  // new accounts in the auth service (an existing user logging in need not resend).
+  @IsOptional()
+  @IsBoolean()
+  acceptTerms?: boolean;
 
-  @Equals(true, { message: 'You must accept the Privacy Policy' })
-  acceptPrivacy!: boolean;
+  @IsOptional()
+  @IsBoolean()
+  acceptPrivacy?: boolean;
 
   @IsOptional()
   @ValidateNested()
