@@ -70,3 +70,30 @@ sua/
   Hubtel SMS arrives in Phase 6.
 - Public OTP registration mints **parent/teacher only**; admin/super_admin are provisioned out-of-band.
 - KYC/Ghana Card encryption helper = **AES-256-GCM** + HMAC **blind index** (for uniqueness lookups).
+
+- **Phase 1 (Teacher onboarding & verification): COMPLETE.** Full three-gate flow (API),
+  admin verification console (web), and teacher onboarding wizard (mobile); exit criteria met.
+  Phase-1 decisions:
+  - **Ghana Card uniqueness:** migration `0002` adds `teacher_profiles.ghana_card_blind_index`
+    (+ partial unique index). The number is stored AES-256-GCM-encrypted; the blind index enforces
+    one-card-per-teacher (the random-IV ciphertext can't be). The raw number is never returned by any API.
+  - **Auth refinement:** existing users (any role, incl. admins) log in via OTP **without** re-sending a
+    role/consent; role + Act 843 consent are required only to *register* a new account. New
+    **`pnpm --filter @sua/api admin:create`** CLI provisions admin/super_admin.
+  - **Gate-2 requirements (defaults):** required docs = ghana_card_front, ghana_card_back,
+    academic_certificate; **≥2 referees**; signed Child-Safety declaration (version via
+    **`POLICY_VERSION_CHILD_SAFETY`** env); `kyc_processing` consent (captured when the card is saved).
+    Per-subject rates validated against the level's `pricing_bands`.
+  - **Verification transitions** all write `verification_reviews` (teacher submit uses the System-Sentinel
+    as actor). **Rejected → reapply after 30 days.**
+  - **On approval:** profile enters public discovery (`GET /teachers`, `/teachers/:id` — approved + active
+    only, safe fields), a **zero-balance `teacher_wallet`** ledger account is provisioned (no money moves
+    until Phase 4), badges granted (`verified` always; `ges_licensed` when a GES licence is accepted;
+    `school_verified`/`community_referred` are admin-granted), and an **approval-time KPI** is emitted
+    (computed from `verification_reviews`; `GET /admin/verifications/kpi/approval-time`).
+  - **Discovery** here is minimal (subject/capability/name); full search is Phase 2. The `subjects` catalog
+    is **not seeded** yet (Phase 2 catalog) — tests insert their own.
+  - **Clients share `@sua/shared` DTO types.** Admin (React) and mobile (Expo) use a small typed fetch
+    client; **no new runtime deps** (mobile imports shared types `import type`-only). Mobile KYC upload is
+    behind a `DocumentUploader` interface (placeholder uploader now; expo-document-picker on device later),
+    mirroring the Phase-0 `OtpSender` pattern.
