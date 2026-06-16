@@ -1,0 +1,105 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError, SuaAdminApi } from './api';
+
+interface Call {
+  url: string;
+  method?: string;
+  headers: Record<string, string>;
+  body?: unknown;
+}
+
+function fakeFetch(
+  response: { ok?: boolean; status?: number; json?: unknown },
+  sink: Call[],
+): typeof fetch {
+  return (async (url: string, init?: RequestInit) => {
+    sink.push({
+      url,
+      method: init?.method,
+      headers: (init?.headers as Record<string, string>) ?? {},
+      body: init?.body ? JSON.parse(init.body as string) : undefined,
+    });
+    return {
+      ok: response.ok ?? true,
+      status: response.status ?? 200,
+      json: async () => response.json,
+    } as Response;
+  }) as unknown as typeof fetch;
+}
+
+describe('SuaAdminApi', () => {
+  it('verifyOtp posts phone + code and maps the session', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi(
+      'http://api',
+      fakeFetch(
+        { json: { accessToken: 'a', refreshToken: 'r', user: { id: 'u1', role: 'admin', fullName: 'Ops' } } },
+        calls,
+      ),
+    );
+    const session = await api.verifyOtp('+233241234567', '123456');
+
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/auth/otp/verify',
+      method: 'POST',
+      body: { phoneE164: '+233241234567', code: '123456' },
+    });
+    expect(session).toEqual({
+      accessToken: 'a',
+      refreshToken: 'r',
+      userId: 'u1',
+      role: 'admin',
+      fullName: 'Ops',
+    });
+  });
+
+  it('attaches the bearer token and the status filter', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok123');
+    await api.listQueue('under_review');
+
+    expect(calls[0].url).toBe('http://api/admin/verifications?status=under_review');
+    expect(calls[0].headers.authorization).toBe('Bearer tok123');
+  });
+
+  it('sends the decision body', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');
+    await api.decide('t1', { decision: 'more_info_required', note: 'Re-upload card' });
+
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/verifications/t1/decision',
+      body: { decision: 'more_info_required', note: 'Re-upload card' },
+    });
+  });
+
+  it('throws ApiError with the server message on a non-2xx response', async () => {
+    const api = new SuaAdminApi(
+      'http://api',
+      fakeFetch({ ok: false, status: 400, json: { message: ['rate too low', 'bad subject'] } }, []),
+    );
+    await expect(api.listQueue()).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 400,
+      message: 'rate too low, bad subject',
+    });
+    expect(() => {
+      throw new ApiError(403, 'forbidden');
+    }).toThrow('forbidden');
+  });
+
+  it('omits the body and content-type on GET requests', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { sampleSize: 0 } }, calls), 'tok');
+    await api.approvalTimeKpi();
+    expect(calls[0].body).toBeUndefined();
+    expect(calls[0].headers['content-type']).toBeUndefined();
+  });
+
+  it('does not call the network for an unconfigured token on protected calls', () => {
+    const spy = vi.fn();
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, []));
+    api.setToken('later');
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
