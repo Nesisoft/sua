@@ -58,7 +58,8 @@ sua/
 - Mobile:    `pnpm --filter @sua/mobile start`
 - DB:        base schema `docs/sua_engine_init.sql` is applied as migration `0001` by the runner —
              `pnpm --filter @sua/api db:migrate` (or `db:reset` to drop+remigrate in dev).
-             Additional SQL migrations go in `api/db/migrations/NNNN_*.sql`.
+             `db:migrate` **auto-creates the database** if it doesn't exist (no manual `CREATE DATABASE`).
+             Additional SQL migrations go in `api/db/migrations/NNNN_*.sql`; `0003` seeds the subjects catalog.
 - Local deps: `docker compose up -d` (Postgres 16, Redis 7, MinIO). Copy `.env.example` → `api/.env`.
 
 ## Phase status & Phase-0 decisions (record as we go)
@@ -92,7 +93,7 @@ sua/
     `school_verified`/`community_referred` are admin-granted), and an **approval-time KPI** is emitted
     (computed from `verification_reviews`; `GET /admin/verifications/kpi/approval-time`).
   - **Discovery** here is minimal (subject/capability/name); full search is Phase 2. The `subjects` catalog
-    is **not seeded** yet (Phase 2 catalog) — tests insert their own.
+    is seeded with a baseline GES set by migration **`0003`**; full catalog CRUD management is Phase 2.
   - **Clients share `@sua/shared` DTO types.** Admin (React) and mobile (Expo) use a small typed fetch
     client; **no new runtime deps** (mobile imports shared types `import type`-only). Mobile KYC upload is
     behind a `DocumentUploader` interface (placeholder uploader now; expo-document-picker on device later),
