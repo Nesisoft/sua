@@ -50,8 +50,23 @@ sua/
 - Conventional Commits. Commit at each completed exit criterion. Secrets live in env, never in code.
 - **Keep this file current**: when a decision is made or a command changes, record it here.
 
-## Commands (fill in as each package is scaffolded)
-- API:    `cd api && pnpm install && pnpm start:dev`  · test `pnpm test` · lint `pnpm lint`
-- Admin:  `cd admin && pnpm install && pnpm dev`
-- Mobile: `cd mobile && pnpm install && pnpm start`
-- DB:     base schema is `docs/sua_engine_init.sql`, applied as migration 0001
+## Commands (pnpm workspaces; run from repo root unless noted)
+- Install:   `pnpm install`  (Node 22, `corepack enable`)
+- All:       lint `pnpm lint` · typecheck `pnpm typecheck` · unit tests `pnpm test` · build `pnpm build`
+- API:       `pnpm --filter @sua/api start:dev` · integration tests `pnpm --filter @sua/api test:e2e`
+- Admin:     `pnpm --filter @sua/admin dev`
+- Mobile:    `pnpm --filter @sua/mobile start`
+- DB:        base schema `docs/sua_engine_init.sql` is applied as migration `0001` by the runner —
+             `pnpm --filter @sua/api db:migrate` (or `db:reset` to drop+remigrate in dev).
+             Additional SQL migrations go in `api/db/migrations/NNNN_*.sql`.
+- Local deps: `docker compose up -d` (Postgres 16, Redis 7, MinIO). Copy `.env.example` → `api/.env`.
+
+## Phase status & Phase-0 decisions (record as we go)
+- **Phase 0 (Foundations): COMPLETE.** Auth + DB engine + CI live; exit criteria met.
+- Data access: **TypeORM** (`synchronize:false`); schema owned solely by the SQL file + custom runner.
+- **OTP challenges and refresh-token allowlist live in Redis** — the schema intentionally has no
+  OTP/refresh tables, and we do not invent any. Refresh tokens rotate with reuse detection.
+- OTP delivery in Phase 0 is a **log-only dev sender** behind an `OtpSender` interface; real
+  Hubtel SMS arrives in Phase 6.
+- Public OTP registration mints **parent/teacher only**; admin/super_admin are provisioned out-of-band.
+- KYC/Ghana Card encryption helper = **AES-256-GCM** + HMAC **blind index** (for uniqueness lookups).
