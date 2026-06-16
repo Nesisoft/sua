@@ -90,9 +90,56 @@ export interface RunMigrationsResult {
   alreadyApplied: number[];
 }
 
+/**
+ * Ensure the target database exists, creating it if missing. Lets `db:migrate`
+ * work against a brand-new Postgres (or a pre-existing data volume that never had
+ * it) with no manual `CREATE DATABASE`. When the target is absent we connect to
+ * the `postgres` maintenance database to issue the CREATE.
+ */
+export async function ensureDatabaseExists(databaseUrl: string, logger?: Logger): Promise<void> {
+  const log = logger ?? noopLogger;
+  const dbName = decodeURIComponent(new URL(databaseUrl).pathname.replace(/^\//, ''));
+  if (!dbName) {
+    throw new Error('DATABASE_URL must include a database name');
+  }
+
+  // Fast path: if we can connect to it, it exists.
+  const probe = new Client({ connectionString: databaseUrl });
+  try {
+    await probe.connect();
+    await probe.end();
+    return;
+  } catch (err) {
+    await probe.end().catch(() => undefined);
+    // 3D000 = invalid_catalog_name (database does not exist). Anything else
+    // (auth, host unreachable, …) is a real problem — surface it.
+    if ((err as { code?: string }).code !== '3D000') {
+      throw err;
+    }
+  }
+
+  const adminUrl = new URL(databaseUrl);
+  adminUrl.pathname = '/postgres';
+  const admin = new Client({ connectionString: adminUrl.toString() });
+  await admin.connect();
+  try {
+    const { rowCount } = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [
+      dbName,
+    ]);
+    if (!rowCount) {
+      // Identifier can't be parameterised; quote it safely.
+      await admin.query(`CREATE DATABASE "${dbName.replace(/"/g, '""')}"`);
+      log(`created database "${dbName}"`);
+    }
+  } finally {
+    await admin.end();
+  }
+}
+
 /** Apply all pending migrations. Idempotent: a fully-migrated DB is a no-op. */
 export async function runMigrations(opts: RunMigrationsOptions): Promise<RunMigrationsResult> {
   const log = opts.logger ?? noopLogger;
+  await ensureDatabaseExists(opts.databaseUrl, log);
   const client = new Client({ connectionString: opts.databaseUrl });
   await client.connect();
   try {
@@ -144,6 +191,7 @@ export async function runMigrations(opts: RunMigrationsOptions): Promise<RunMigr
 /** Drop and recreate the public schema (dev/test only — destroys all data). */
 export async function resetDatabase(databaseUrl: string, logger?: Logger): Promise<void> {
   const log = logger ?? noopLogger;
+  await ensureDatabaseExists(databaseUrl, log);
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   try {

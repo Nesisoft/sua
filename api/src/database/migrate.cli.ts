@@ -1,5 +1,5 @@
 import * as dotenv from 'dotenv';
-import { resetDatabase, runMigrations } from './migrator';
+import { ensureDatabaseExists, resetDatabase, runMigrations } from './migrator';
 
 dotenv.config();
 
@@ -13,6 +13,7 @@ async function main(): Promise<void> {
     if (process.env.NODE_ENV === 'production') {
       throw new Error('Refusing to --reset in production');
     }
+    await ensureDatabaseExists(databaseUrl, console.log);
     await resetDatabase(databaseUrl, console.log);
   }
 
