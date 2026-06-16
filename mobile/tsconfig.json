@@ -6,7 +6,11 @@
     "moduleResolution": "Bundler",
     "lib": ["ES2022", "DOM"],
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@sua/shared": ["../packages/shared/src"]
+    }
   },
   "include": ["App.tsx", "src/**/*.ts", "src/**/*.tsx"],
   "exclude": ["node_modules"]
