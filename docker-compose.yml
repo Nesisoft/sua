@@ -1,5 +1,6 @@
-# Local development dependencies for the Sua API (Phase 0).
-# Brings up PostgreSQL 16, Redis 7, and MinIO (S3-compatible storage).
+# Local development dependencies for the Sua API.
+# Brings up PostgreSQL 16 (with a `sua` + `sua_test` DB), Redis 7, and MinIO
+# (S3-compatible storage, with the `sua-kyc` bucket auto-created).
 # Usage: docker compose up -d
 services:
   postgres:
@@ -12,6 +13,8 @@ services:
       - '5432:5432'
     volumes:
       - sua_pgdata:/var/lib/postgresql/data
+      # Runs only on first init (empty data volume): also creates sua_test.
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres']
       interval: 5s
@@ -36,15 +39,22 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
     ports:
-      - '9000:9000'
-      - '9001:9001'
+      - '9000:9000' # S3 API
+      - '9001:9001' # web console (http://localhost:9001)
     volumes:
       - sua_miniodata:/data
-    healthcheck:
-      test: ['CMD', 'mc', 'ready', 'local']
-      interval: 5s
-      timeout: 5s
-      retries: 10
+
+  # One-shot: waits for MinIO, then creates the private KYC bucket.
+  createbuckets:
+    image: minio/mc
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 minioadmin minioadmin; do echo 'waiting for minio...'; sleep 2; done;
+      mc mb --ignore-existing local/sua-kyc;
+      echo 'bucket sua-kyc ready';
+      "
 
 volumes:
   sua_pgdata:
