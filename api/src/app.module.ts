@@ -1,0 +1,41 @@
+import { Module } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { AuditModule } from './common/audit.module';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { AppConfigService } from './config/app-config.service';
+import { ConfigModule } from './config/config.module';
+import { CatalogModule } from './catalog/catalog.module';
+import { ComplianceModule } from './compliance/compliance.module';
+import { DatabaseModule } from './database/database.module';
+import { HealthModule } from './health/health.module';
+import { IdentityModule } from './identity/identity.module';
+import { LoggingModule } from './logging/logging.module';
+import { RedisModule } from './redis/redis.module';
+import { StorageModule } from './storage/storage.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot(),
+    LoggingModule,
+    DatabaseModule,
+    RedisModule,
+    AuditModule,
+    ThrottlerModule.forRootAsync({
+      inject: [AppConfigService],
+      useFactory: (config: AppConfigService) => ({
+        throttlers: [{ ttl: 60_000, limit: config.isTest ? 100_000 : 60 }],
+      }),
+    }),
+    ComplianceModule,
+    IdentityModule,
+    StorageModule,
+    CatalogModule,
+    HealthModule,
+  ],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
+  ],
+})
+export class AppModule {}

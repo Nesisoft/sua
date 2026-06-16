@@ -1,0 +1,70 @@
+import { z } from 'zod';
+
+const booleanFromString = z
+  .string()
+  .default('false')
+  .transform((v) => v.toLowerCase() === 'true');
+
+export const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(3000),
+  LOG_LEVEL: z
+    .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+    .default('info'),
+
+  // Database
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  SUA_ENGINE_SQL_PATH: z.string().optional(),
+
+  // Redis
+  REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
+
+  // JWT
+  JWT_ACCESS_SECRET: z.string().min(16, 'JWT_ACCESS_SECRET must be at least 16 chars'),
+  JWT_REFRESH_SECRET: z.string().min(16, 'JWT_REFRESH_SECRET must be at least 16 chars'),
+  JWT_ACCESS_TTL: z.string().default('15m'),
+  JWT_REFRESH_TTL: z.string().default('30d'),
+
+  // OTP
+  OTP_LENGTH: z.coerce.number().int().min(4).max(8).default(6),
+  OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  OTP_REQUEST_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(60),
+  OTP_MAX_REQUESTS_PER_DAY: z.coerce.number().int().positive().default(10),
+  OTP_SENDER: z.enum(['log', 'hubtel']).default('log'),
+
+  // App-layer encryption (Act 843)
+  FIELD_ENCRYPTION_KEY: z.string().min(16, 'FIELD_ENCRYPTION_KEY must be at least 16 chars'),
+  BLIND_INDEX_KEY: z.string().min(16, 'BLIND_INDEX_KEY must be at least 16 chars'),
+
+  // Object storage (S3-compatible)
+  STORAGE_ENDPOINT: z.string().min(1),
+  STORAGE_REGION: z.string().default('auto'),
+  STORAGE_BUCKET: z.string().min(1),
+  STORAGE_ACCESS_KEY: z.string().min(1),
+  STORAGE_SECRET_KEY: z.string().min(1),
+  STORAGE_FORCE_PATH_STYLE: booleanFromString,
+  STORAGE_SIGNED_URL_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+
+  // Consent policy versions
+  POLICY_VERSION_TERMS: z.string().min(1),
+  POLICY_VERSION_PRIVACY: z.string().min(1),
+
+  // Error tracking (optional)
+  SENTRY_DSN: z.string().optional().default(''),
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Parse + validate raw env. Throws an aggregated, readable error on failure. */
+export function parseEnv(raw: NodeJS.ProcessEnv): Env {
+  const result = envSchema.safeParse(raw);
+  if (!result.success) {
+    const issues = result.error.issues
+      .map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`)
+      .join('\n');
+    throw new Error(`Invalid environment configuration:\n${issues}`);
+  }
+  return result.data;
+}

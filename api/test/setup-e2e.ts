@@ -1,0 +1,44 @@
+/**
+ * Test environment defaults. Only sets a variable if it is not already provided,
+ * so CI (service containers) and local dev can both override via real env vars.
+ */
+function setDefault(key: string, value: string): void {
+  if (!process.env[key]) {
+    process.env[key] = value;
+  }
+}
+
+setDefault('NODE_ENV', 'test');
+setDefault('LOG_LEVEL', 'silent');
+setDefault('DATABASE_URL', 'postgresql://postgres@127.0.0.1:5432/sua_test');
+// Use a dedicated Redis logical DB for tests so we can flush it safely.
+setDefault('REDIS_URL', 'redis://127.0.0.1:6379/1');
+
+setDefault('JWT_ACCESS_SECRET', 'test-access-secret-aaaaaaaaaaaaaaaaaaaaaaaa');
+setDefault('JWT_REFRESH_SECRET', 'test-refresh-secret-bbbbbbbbbbbbbbbbbbbbbbb');
+setDefault('JWT_ACCESS_TTL', '15m');
+setDefault('JWT_REFRESH_TTL', '30d');
+
+setDefault('OTP_LENGTH', '6');
+setDefault('OTP_TTL_SECONDS', '300');
+setDefault('OTP_MAX_ATTEMPTS', '5');
+setDefault('OTP_REQUEST_COOLDOWN_SECONDS', '0');
+setDefault('OTP_MAX_REQUESTS_PER_DAY', '100');
+setDefault('OTP_SENDER', 'log');
+
+// 32-byte keys, base64-encoded (test only).
+setDefault('FIELD_ENCRYPTION_KEY', Buffer.from('a'.repeat(32)).toString('base64'));
+setDefault('BLIND_INDEX_KEY', Buffer.from('b'.repeat(32)).toString('base64'));
+
+setDefault('STORAGE_ENDPOINT', 'http://127.0.0.1:9100');
+setDefault('STORAGE_REGION', 'us-east-1');
+setDefault('STORAGE_BUCKET', 'sua-kyc-test');
+setDefault('STORAGE_ACCESS_KEY', 'S3RVER');
+setDefault('STORAGE_SECRET_KEY', 'S3RVER');
+setDefault('STORAGE_FORCE_PATH_STYLE', 'true');
+setDefault('STORAGE_SIGNED_URL_TTL_SECONDS', '300');
+
+setDefault('POLICY_VERSION_TERMS', '2026-01-01');
+setDefault('POLICY_VERSION_PRIVACY', '2026-01-01');
+
+setDefault('SENTRY_DSN', '');
