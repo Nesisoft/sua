@@ -1,0 +1,196 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
+import {
+  BOOKING_STATUSES,
+  CONTRACT_PARTIES,
+  CONTRACT_STATUSES,
+  DELIVERY_MODES,
+  type BookingStatus,
+  type ContractParty,
+  type ContractStatus,
+  type DeliveryMode,
+} from '@sua/shared';
+import { bigintTransformer, numericTransformer } from './transformers';
+
+@Entity({ name: 'bookings' })
+export class Booking {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'parent_id', type: 'uuid' })
+  parentId!: string;
+
+  @Column({ name: 'teacher_id', type: 'uuid' })
+  teacherId!: string;
+
+  @Column({
+    type: 'enum',
+    enum: BOOKING_STATUSES,
+    enumName: 'booking_status',
+    default: 'draft',
+  })
+  status!: BookingStatus;
+
+  @Column({ type: 'char', length: 3, default: 'GHS' })
+  currency!: string;
+
+  @Column({ name: 'duration_months', type: 'smallint', default: 3 })
+  durationMonths!: number;
+
+  @Column({
+    name: 'estimated_total_minor',
+    type: 'bigint',
+    default: 0,
+    transformer: bigintTransformer,
+  })
+  estimatedTotalMinor!: number;
+
+  @Column({ name: 'booking_fee_minor', type: 'bigint', default: 0, transformer: bigintTransformer })
+  bookingFeeMinor!: number;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+@Entity({ name: 'contracts' })
+export class Contract {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'booking_id', type: 'uuid' })
+  bookingId!: string;
+
+  @Column({ name: 'parent_id', type: 'uuid' })
+  parentId!: string;
+
+  @Column({ name: 'teacher_id', type: 'uuid' })
+  teacherId!: string;
+
+  @Column({
+    type: 'enum',
+    enum: CONTRACT_STATUSES,
+    enumName: 'contract_status',
+    default: 'pending',
+  })
+  status!: ContractStatus;
+
+  @Column({ type: 'char', length: 3, default: 'GHS' })
+  currency!: string;
+
+  @Column({ name: 'commission_bps', type: 'int', default: 1500 })
+  commissionBps!: number;
+
+  @Column({ name: 'start_date', type: 'date', nullable: true })
+  startDate!: string | null;
+
+  @Column({ name: 'trial_ends_on', type: 'date', nullable: true })
+  trialEndsOn!: string | null;
+
+  @Column({ name: 'end_date', type: 'date', nullable: true })
+  endDate!: string | null;
+
+  @Column({ name: 'confirmed_by', type: 'uuid', nullable: true })
+  confirmedBy!: string | null;
+
+  @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true })
+  cancelledAt!: Date | null;
+
+  @Column({
+    name: 'cancelled_by',
+    type: 'enum',
+    enum: CONTRACT_PARTIES,
+    enumName: 'contract_party',
+    nullable: true,
+  })
+  cancelledBy!: ContractParty | null;
+
+  @Column({ name: 'cancel_reason', type: 'text', nullable: true })
+  cancelReason!: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+@Entity({ name: 'contract_wards' })
+export class ContractWard {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'contract_id', type: 'uuid' })
+  contractId!: string;
+
+  @Column({ name: 'ward_id', type: 'uuid' })
+  wardId!: string;
+
+  @Column({ name: 'ward_index', type: 'smallint' })
+  wardIndex!: number;
+
+  @Column({ name: 'discount_bps', type: 'int', default: 0 })
+  discountBps!: number;
+}
+
+@Entity({ name: 'contract_subjects' })
+export class ContractSubject {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'contract_id', type: 'uuid' })
+  contractId!: string;
+
+  @Column({ name: 'ward_id', type: 'uuid' })
+  wardId!: string;
+
+  @Column({ name: 'subject_id', type: 'uuid' })
+  subjectId!: string;
+
+  @Column({ type: 'enum', enum: DELIVERY_MODES, enumName: 'delivery_mode' })
+  mode!: DeliveryMode;
+
+  @Column({ name: 'hourly_rate_minor', type: 'bigint', transformer: bigintTransformer })
+  hourlyRateMinor!: number;
+
+  @Column({
+    name: 'hours_per_session',
+    type: 'numeric',
+    precision: 4,
+    scale: 2,
+    default: 1.0,
+    transformer: numericTransformer,
+  })
+  hoursPerSession!: number;
+
+  @Column({ name: 'sessions_per_week', type: 'smallint' })
+  sessionsPerWeek!: number;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+@Entity({ name: 'contract_schedules' })
+export class ContractSchedule {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'contract_subject_id', type: 'uuid' })
+  contractSubjectId!: string;
+
+  @Column({ type: 'smallint' })
+  weekday!: number;
+
+  @Column({ name: 'start_time', type: 'time' })
+  startTime!: string;
+
+  @Column({ name: 'duration_minutes', type: 'smallint' })
+  durationMinutes!: number;
+}

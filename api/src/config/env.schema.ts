@@ -50,6 +50,12 @@ export const envSchema = z.object({
   POLICY_VERSION_TERMS: z.string().min(1),
   POLICY_VERSION_PRIVACY: z.string().min(1),
   POLICY_VERSION_CHILD_SAFETY: z.string().min(1).default('2026-01-01'),
+  POLICY_VERSION_CHILD_DATA: z.string().min(1).default('2026-01-01'),
+
+  // Payments — Paystack (booking fee). Empty by default so the app boots without
+  // it; the client throws a clear error if used while unset.
+  PAYSTACK_SECRET_KEY: z.string().optional().default(''),
+  PAYSTACK_BASE_URL: z.string().default('https://api.paystack.co'),
 
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),

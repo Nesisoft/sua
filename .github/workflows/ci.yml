@@ -47,6 +47,9 @@ jobs:
       POLICY_VERSION_TERMS: '2026-01-01'
       POLICY_VERSION_PRIVACY: '2026-01-01'
       POLICY_VERSION_CHILD_SAFETY: '2026-01-01'
+      POLICY_VERSION_CHILD_DATA: '2026-01-01'
+      # Paystack HTTP is mocked in tests; this dummy key just satisfies config.
+      PAYSTACK_SECRET_KEY: 'sk_test_dummy'
       OTP_REQUEST_COOLDOWN_SECONDS: '0'
       OTP_MAX_REQUESTS_PER_DAY: '1000'
 

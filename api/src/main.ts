@@ -8,7 +8,8 @@ import { AppConfigService } from './config/app-config.service';
 import { initSentry } from './observability/sentry';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  // rawBody:true exposes req.rawBody for HMAC verification of payment webhooks.
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
 
   app.useLogger(app.get(Logger));
 

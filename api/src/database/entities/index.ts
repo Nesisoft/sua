@@ -1,5 +1,12 @@
 import { AuditLog } from './audit.entities';
 import {
+  Booking,
+  Contract,
+  ContractSchedule,
+  ContractSubject,
+  ContractWard,
+} from './booking.entities';
+import {
   CalendarException,
   Currency,
   CurriculumLevel,
@@ -10,6 +17,8 @@ import {
 import { Consent } from './compliance.entities';
 import { User, UserDevice } from './identity.entities';
 import { LedgerAccount } from './ledger.entities';
+import { ParentProfile, Ward } from './parent.entities';
+import { Payment } from './payment.entities';
 import {
   SafetyDeclaration,
   TeacherBadge,
@@ -21,10 +30,13 @@ import {
 } from './teacher.entities';
 
 export * from './audit.entities';
+export * from './booking.entities';
 export * from './catalog.entities';
 export * from './compliance.entities';
 export * from './identity.entities';
 export * from './ledger.entities';
+export * from './parent.entities';
+export * from './payment.entities';
 export * from './teacher.entities';
 
 /** All entities the application code reads/writes. */
@@ -47,4 +59,12 @@ export const ALL_ENTITIES = [
   VerificationReview,
   SafetyDeclaration,
   TeacherBadge,
+  ParentProfile,
+  Ward,
+  Booking,
+  Contract,
+  ContractWard,
+  ContractSubject,
+  ContractSchedule,
+  Payment,
 ];

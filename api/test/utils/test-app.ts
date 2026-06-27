@@ -22,14 +22,22 @@ export interface TestContext {
   otpSender: RecordingOtpSender;
 }
 
-export async function createTestApp(): Promise<TestContext> {
-  const otpSender = new RecordingOtpSender();
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(OTP_SENDER)
-    .useValue(otpSender)
-    .compile();
+export interface ProviderOverride {
+  provide: unknown;
+  useValue: unknown;
+}
 
-  const app = moduleRef.createNestApplication();
+export async function createTestApp(overrides: ProviderOverride[] = []): Promise<TestContext> {
+  const otpSender = new RecordingOtpSender();
+  let builder = Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(OTP_SENDER)
+    .useValue(otpSender);
+  for (const o of overrides) {
+    builder = builder.overrideProvider(o.provide).useValue(o.useValue);
+  }
+  const moduleRef = await builder.compile();
+
+  const app = moduleRef.createNestApplication({ rawBody: true });
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   );

@@ -41,5 +41,10 @@ setDefault('STORAGE_SIGNED_URL_TTL_SECONDS', '300');
 setDefault('POLICY_VERSION_TERMS', '2026-01-01');
 setDefault('POLICY_VERSION_PRIVACY', '2026-01-01');
 setDefault('POLICY_VERSION_CHILD_SAFETY', '2026-01-01');
+setDefault('POLICY_VERSION_CHILD_DATA', '2026-01-01');
+
+// Paystack test-mode key (HTTP is mocked in tests; this just satisfies config).
+setDefault('PAYSTACK_SECRET_KEY', 'sk_test_dummy');
+setDefault('PAYSTACK_BASE_URL', 'https://api.paystack.co');
 
 setDefault('SENTRY_DSN', '');
