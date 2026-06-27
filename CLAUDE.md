@@ -98,3 +98,28 @@ sua/
     client; **no new runtime deps** (mobile imports shared types `import type`-only). Mobile KYC upload is
     behind a `DocumentUploader` interface (placeholder uploader now; expo-document-picker on device later),
     mirroring the Phase-0 `OtpSender` pattern.
+
+- **Phase 2 (Discovery & booking): API COMPLETE** (parent mobile booking flow + admin match UI are a
+  pending follow-up). Exit criterion met end-to-end (search → paid booking → confirmed pending contract).
+  Phase-2 decisions:
+  - **Parents/wards:** parent profile + ward CRUD; adding a ward **requires Act 843 child-data consent**
+    in the same request (recorded `on_behalf_of_ward`, version via **`POLICY_VERSION_CHILD_DATA`**); only
+    schema ward fields stored. **Address-proof file upload deferred** (no parent-document table) — coarse
+    `address_geohash5` only.
+  - **Discovery:** subject/level/mode/rate-band/min-rating/name + **coarse-geohash distance** (haversine
+    over geohash5 centroids, `api/src/common/geohash.ts`; no PostGIS) with sort. **Availability excluded**
+    (no schema; Phase 3); **reviews deferred** to Phase 5.
+  - **Booking math:** `estimated_total = Σ rate×hours×sessions/wk×weeks`, `weeks = round(months×52/12)`;
+    `booking_fee = clamp(applyBps(total, pct_bps), min, max)` → default `pct_bps=0` ⇒ fee = min (GHS 80).
+    Teacher rate **snapshotted** per line (integer pesewas).
+  - **Contract scaffolded at booking:** the schema has no booking-line store, so the parent's
+    per-(ward,subject,schedule) selections are persisted as a **`pending` contract** (+ contract_wards/
+    subjects/schedules) at booking time; admin match sets `commission_bps`/`confirmed_by`/dates and flips
+    the booking to `contract_created` (contract stays `pending` until the trial starts in Phase 3).
+  - **Multi-ward discount:** `contract_wards.discount_bps` (10%/15% by ward index) + indicative preview;
+    booking fee on **gross**; money effect (absorbed by commission, arch §3) is Phase 4.
+  - **Payments:** **real Paystack** (hosted checkout) behind a `PaymentProvider` interface; public webhook
+    verifies `x-paystack-signature` (HMAC-SHA512 over the raw body) and settles **idempotently** on
+    `provider_ref`; `rawBody:true` enabled at bootstrap. **HTTP mocked in tests**, test-mode keys via
+    `PAYSTACK_SECRET_KEY`. **All double-entry ledger postings deferred to Phase 4** — Phase 2 writes
+    `payments` rows only; a no-match reject is **status-only** (`refunded`/`reversed`).
