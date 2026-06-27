@@ -42,7 +42,13 @@ sua/
 
 ## How we work — IMPORTANT
 - Build **strictly phase by phase** per the development plan. Do NOT start a later phase until the current one meets its exit criteria.
-- For each phase: enter **plan mode**, propose a plan for THAT PHASE ONLY, wait for my approval, implement, write tests, then verify against that phase's exit criteria. Then stop.
+- **Delivery sequencing (adopted 2026-06): API-first across all phases; client UIs last.** Build the **API for
+  every phase** (phase by phase, each API-complete + tested) before implementing **any** client UI. Each
+  phase's exit criteria are evaluated against the **API** (with e2e tests + the smoke script); that phase's
+  mobile/admin work is **deferred and batched into a final UI phase** after the API phases are done. (Phase 1
+  shipped its admin + mobile UIs before this decision — that stands; **Phase 2 onward defers all UI**.)
+- For each phase: enter **plan mode**, propose a plan for THAT PHASE ONLY (**API + shared types**; UI deferred),
+  wait for my approval, implement, write tests, then verify against that phase's exit criteria. Then stop.
 - The SQL schema is the source of truth for data. If code needs a table/column not in it, **STOP and ask** — do not invent schema.
 - Where the docs are silent or ambiguous on **money, auth, payments, disputes, or child-safety/safeguarding**, **STOP and ask**. Do not guess on these.
 - **Child-safety and Ghana Data Protection Act (Act 843) rules are non-negotiable**: capture consent, encrypt sensitive fields, never store a minor's PII beyond what the schema defines.

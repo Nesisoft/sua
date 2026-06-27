@@ -6,6 +6,8 @@
 
 **Guiding rule:** ship the *trust spine* before the *money spine*. A parent will not pay until they believe the teacher is vetted; a teacher will not invest until they believe they will be paid for verified work. Phases are ordered so each one is independently demoable.
 
+> **Delivery sequencing (adopted 2026-06):** build the **API for every phase first** — each phase API-complete and tested (e2e + smoke) — and implement **all client UIs (mobile + admin) last**, in a dedicated UI phase after the API phases are done. Within each phase below, treat the **API + shared types** as the deliverable for that phase; the listed mobile/admin work is **deferred** to the final UI phase. (Phase 1's UIs were built before this decision and remain; Phase 2 onward defers UI.) Phase exit criteria are verified against the API.
+
 ---
 
 ## Phase 0 — Foundations
