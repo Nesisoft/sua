@@ -1,0 +1,191 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import type { ParentProfileDto, WardDto } from '@sua/shared';
+import { AuditService } from '../common/audit.service';
+import { AppConfigService } from '../config/app-config.service';
+import { ConsentService } from '../compliance/consent.service';
+import {
+  ContractSubject,
+  ContractWard,
+  CurriculumLevel,
+  ParentProfile,
+  User,
+  Ward,
+} from '../database/entities';
+import { CreateWardDto } from './dto/create-ward.dto';
+import { UpdateParentProfileDto } from './dto/update-parent-profile.dto';
+import { UpdateWardDto } from './dto/update-ward.dto';
+
+@Injectable()
+export class ParentsService {
+  constructor(
+    @InjectRepository(ParentProfile) private readonly profiles: Repository<ParentProfile>,
+    @InjectRepository(Ward) private readonly wards: Repository<Ward>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(CurriculumLevel) private readonly levels: Repository<CurriculumLevel>,
+    @InjectRepository(ContractWard) private readonly contractWards: Repository<ContractWard>,
+    @InjectRepository(ContractSubject)
+    private readonly contractSubjects: Repository<ContractSubject>,
+    private readonly consents: ConsentService,
+    private readonly audit: AuditService,
+    private readonly config: AppConfigService,
+  ) {}
+
+  async ensureProfile(userId: string): Promise<ParentProfile> {
+    const existing = await this.profiles.findOne({ where: { userId } });
+    if (existing) {
+      return existing;
+    }
+    return this.profiles.save(this.profiles.create({ userId }));
+  }
+
+  async getProfileDto(userId: string): Promise<ParentProfileDto> {
+    const profile = await this.ensureProfile(userId);
+    const user = await this.users.findOne({ where: { id: userId } });
+    return {
+      userId: profile.userId,
+      fullName: user?.fullName ?? null,
+      phoneE164: user?.phoneE164 ?? null,
+      addressLine: profile.addressLine,
+      city: profile.city,
+      region: profile.region,
+      addressGeohash5: profile.addressGeohash5,
+      addressVerifiedAt: profile.addressVerifiedAt ? profile.addressVerifiedAt.toISOString() : null,
+    };
+  }
+
+  async updateProfile(userId: string, dto: UpdateParentProfileDto): Promise<ParentProfileDto> {
+    const profile = await this.ensureProfile(userId);
+    if (dto.addressLine !== undefined) profile.addressLine = dto.addressLine;
+    if (dto.city !== undefined) profile.city = dto.city;
+    if (dto.region !== undefined) profile.region = dto.region;
+    if (dto.addressGeohash5 !== undefined) profile.addressGeohash5 = dto.addressGeohash5;
+    await this.profiles.save(profile);
+
+    if (dto.fullName !== undefined) {
+      await this.users.update({ id: userId }, { fullName: dto.fullName });
+    }
+    await this.audit.record({
+      actorId: userId,
+      action: 'parent.profile_updated',
+      entityType: 'parent_profiles',
+      entityId: userId,
+    });
+    return this.getProfileDto(userId);
+  }
+
+  // --- wards ---
+
+  async listWards(userId: string): Promise<WardDto[]> {
+    const wards = await this.wards.find({
+      where: { parentId: userId },
+      order: { createdAt: 'ASC' },
+    });
+    const levelCodes = await this.levelCodeMap(wards.map((w) => w.levelId));
+    return wards.map((w) => this.toWardDto(w, levelCodes));
+  }
+
+  async createWard(userId: string, dto: CreateWardDto, sourceIp?: string | null): Promise<WardDto> {
+    // Act 843: a minor's data may not be captured without the parent's consent.
+    if (dto.acceptChildDataConsent !== true) {
+      throw new BadRequestException('Child-data consent (Act 843) is required to add a ward');
+    }
+    await this.ensureProfile(userId);
+
+    const ward = await this.wards.save(
+      this.wards.create({
+        parentId: userId,
+        fullName: dto.fullName,
+        age: dto.age ?? null,
+        levelId: dto.levelId ?? null,
+        classLabel: dto.classLabel ?? null,
+        schoolName: dto.schoolName ?? null,
+      }),
+    );
+    await this.consents.record({
+      userId,
+      consentType: 'child_data',
+      policyVersion: this.config.env.POLICY_VERSION_CHILD_DATA,
+      onBehalfOfWard: ward.id,
+      sourceIp,
+    });
+    await this.audit.record({
+      actorId: userId,
+      action: 'parent.ward_added',
+      entityType: 'wards',
+      entityId: ward.id,
+    });
+
+    const levelCodes = await this.levelCodeMap([ward.levelId]);
+    return this.toWardDto(ward, levelCodes);
+  }
+
+  async updateWard(userId: string, wardId: string, dto: UpdateWardDto): Promise<WardDto> {
+    const ward = await this.wards.findOne({ where: { id: wardId, parentId: userId } });
+    if (!ward) {
+      throw new NotFoundException('Ward not found');
+    }
+    if (dto.fullName !== undefined) ward.fullName = dto.fullName;
+    if (dto.age !== undefined) ward.age = dto.age;
+    if (dto.levelId !== undefined) ward.levelId = dto.levelId;
+    if (dto.classLabel !== undefined) ward.classLabel = dto.classLabel;
+    if (dto.schoolName !== undefined) ward.schoolName = dto.schoolName;
+    await this.wards.save(ward);
+
+    const levelCodes = await this.levelCodeMap([ward.levelId]);
+    return this.toWardDto(ward, levelCodes);
+  }
+
+  async removeWard(userId: string, wardId: string): Promise<void> {
+    const ward = await this.wards.findOne({ where: { id: wardId, parentId: userId } });
+    if (!ward) {
+      throw new NotFoundException('Ward not found');
+    }
+    const referenced =
+      (await this.contractWards.count({ where: { wardId } })) > 0 ||
+      (await this.contractSubjects.count({ where: { wardId } })) > 0;
+    if (referenced) {
+      throw new ConflictException('Ward is referenced by a booking or contract and cannot be removed');
+    }
+    await this.wards.delete({ id: wardId, parentId: userId });
+    await this.audit.record({
+      actorId: userId,
+      action: 'parent.ward_removed',
+      entityType: 'wards',
+      entityId: wardId,
+    });
+  }
+
+  /** Get a parent's ward, scoped to ownership (used by the booking module). */
+  async getOwnedWard(userId: string, wardId: string): Promise<Ward | null> {
+    return this.wards.findOne({ where: { id: wardId, parentId: userId } });
+  }
+
+  private async levelCodeMap(levelIds: (number | null)[]): Promise<Map<number, string>> {
+    const ids = [...new Set(levelIds.filter((id): id is number => id !== null))];
+    if (ids.length === 0) {
+      return new Map();
+    }
+    const levels = await this.levels.find({ where: { id: In(ids) } });
+    return new Map(levels.map((l) => [l.id, l.code]));
+  }
+
+  private toWardDto(ward: Ward, levelCodes: Map<number, string>): WardDto {
+    return {
+      id: ward.id,
+      fullName: ward.fullName,
+      age: ward.age,
+      levelId: ward.levelId,
+      levelCode: ward.levelId !== null ? (levelCodes.get(ward.levelId) ?? null) : null,
+      classLabel: ward.classLabel,
+      schoolName: ward.schoolName,
+      createdAt: ward.createdAt.toISOString(),
+    };
+  }
+}
