@@ -3,3 +3,7 @@ export * from './enums';
 export * from './currency';
 export * from './money';
 export * from './teachers';
+export * from './parents';
+export * from './discovery';
+export * from './booking';
+export * from './payments';

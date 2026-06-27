@@ -137,6 +137,8 @@ export interface PublicTeacherDto {
   completedSessions: number;
   subjects: TeacherSubjectDto[];
   badges: TeacherBadgeDto[];
+  /** Approximate distance from the search location, when `near` was supplied (Phase 2 discovery). */
+  distanceKm?: number;
 }
 
 // --- Admin verification views ----------------------------------------------
