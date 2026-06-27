@@ -15,9 +15,11 @@ import {
   type PublicTeacherDto,
   type TeacherDocumentDto,
   type TeacherProfileDto,
+  type TeacherSort,
   type TeacherVerificationStatusDto,
   type VerificationDetailDto,
 } from '@sua/shared';
+import { geohashDistanceKm } from '../common/geohash';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
 import { ConsentService } from '../compliance/consent.service';
@@ -456,36 +458,48 @@ export class TeachersService {
   // --- public discovery -----------------------------------------------------
 
   async listPublic(query: ListTeachersQueryDto): Promise<PublicTeacherDto[]> {
-    let teacherIds: string[] | undefined;
+    // Phase 2 discovery: load approved teachers and filter in-app over the
+    // enriched view (subjects/badges). Fine at pilot scale; a dedicated search
+    // index (pg_trgm/PostGIS) is a later optimisation.
+    const profiles = await this.profiles.find({
+      where: { verificationStatus: 'approved' },
+      take: 500,
+    });
+    let result = await this.enrichPublic(profiles);
+
     if (query.subjectId) {
-      const rows = await this.subjects.find({ where: { subjectId: query.subjectId } });
-      teacherIds = [...new Set(rows.map((r) => r.teacherId))];
-      if (teacherIds.length === 0) {
-        return [];
+      result = result.filter((t) => t.subjects.some((s) => s.subjectId === query.subjectId));
+    }
+    if (query.levelId != null) {
+      result = result.filter((t) => t.subjects.some((s) => s.levelId === query.levelId));
+    }
+    if (query.minRateMinor != null) {
+      result = result.filter((t) => t.subjects.some((s) => s.hourlyRateMinor >= query.minRateMinor!));
+    }
+    if (query.maxRateMinor != null) {
+      result = result.filter((t) => t.subjects.some((s) => s.hourlyRateMinor <= query.maxRateMinor!));
+    }
+    if (query.capability) {
+      result = result.filter((t) => t.capability === query.capability || t.capability === 'both');
+    }
+    if (query.minRating != null) {
+      result = result.filter((t) => t.ratingAvg >= query.minRating!);
+    }
+    if (query.near) {
+      const near = query.near;
+      result = result.map((t) => {
+        const d = t.serviceGeohash5 ? geohashDistanceKm(near, t.serviceGeohash5) : null;
+        return d === null ? t : { ...t, distanceKm: Math.round(d * 10) / 10 };
+      });
+      if (query.radiusKm != null) {
+        result = result.filter((t) => t.distanceKm != null && t.distanceKm <= query.radiusKm!);
       }
     }
-
-    const profiles = await this.profiles.find({
-      where: teacherIds
-        ? { verificationStatus: 'approved', userId: In(teacherIds) }
-        : { verificationStatus: 'approved' },
-      order: { ratingAvg: 'DESC' },
-      take: 100,
-    });
-
-    let filtered = profiles;
-    if (query.capability) {
-      filtered = filtered.filter(
-        (p) => p.capability === query.capability || p.capability === 'both',
-      );
-    }
-
-    let result = await this.enrichPublic(filtered);
     if (query.q) {
       const needle = query.q.toLowerCase();
       result = result.filter((t) => (t.fullName ?? '').toLowerCase().includes(needle));
     }
-    return result;
+    return sortDiscovery(result, query.sort);
   }
 
   async getPublic(id: string): Promise<PublicTeacherDto> {
@@ -622,4 +636,29 @@ function groupBy<T, K>(items: T[], key: (item: T) => K): Map<K, T[]> {
     }
   }
   return map;
+}
+
+function minSubjectRate(t: PublicTeacherDto): number {
+  return t.subjects.length
+    ? Math.min(...t.subjects.map((s) => s.hourlyRateMinor))
+    : Number.MAX_SAFE_INTEGER;
+}
+
+function sortDiscovery(list: PublicTeacherDto[], sort?: TeacherSort): PublicTeacherDto[] {
+  const out = [...list];
+  switch (sort) {
+    case 'distance':
+      out.sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+      break;
+    case 'rate_asc':
+      out.sort((a, b) => minSubjectRate(a) - minSubjectRate(b));
+      break;
+    case 'rate_desc':
+      out.sort((a, b) => minSubjectRate(b) - minSubjectRate(a));
+      break;
+    case 'rating':
+    default:
+      out.sort((a, b) => b.ratingAvg - a.ratingAvg);
+  }
+  return out;
 }
