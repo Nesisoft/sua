@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module';
+import { BookingModule } from './booking/booking.module';
 import { AuditModule } from './common/audit.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AppConfigService } from './config/app-config.service';
@@ -12,6 +13,8 @@ import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { IdentityModule } from './identity/identity.module';
 import { LoggingModule } from './logging/logging.module';
+import { ParentsModule } from './parents/parents.module';
+import { PaymentsModule } from './payments/payments.module';
 import { RedisModule } from './redis/redis.module';
 import { StorageModule } from './storage/storage.module';
 import { TeachersModule } from './teachers/teachers.module';
@@ -34,6 +37,9 @@ import { TeachersModule } from './teachers/teachers.module';
     StorageModule,
     CatalogModule,
     TeachersModule,
+    ParentsModule,
+    BookingModule,
+    PaymentsModule,
     AdminModule,
     HealthModule,
   ],

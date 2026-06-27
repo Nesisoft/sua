@@ -1,0 +1,158 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import type {
+  AdminBookingQueueItemDto,
+  BookingDetailDto,
+  BookingStatus,
+} from '@sua/shared';
+import { AuditService } from '../common/audit.service';
+import { BookingService } from '../booking/booking.service';
+import { Booking, Contract, FeeRule, Payment, User } from '../database/entities';
+import { ConfirmMatchDto } from './dto/confirm-match.dto';
+
+const MATCH_QUEUE_STATUSES: BookingStatus[] = ['matching', 'matched'];
+
+@Injectable()
+export class BookingMatchService {
+  constructor(
+    @InjectRepository(Booking) private readonly bookings: Repository<Booking>,
+    @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
+    @InjectRepository(Payment) private readonly payments: Repository<Payment>,
+    @InjectRepository(FeeRule) private readonly feeRules: Repository<FeeRule>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly bookingService: BookingService,
+    private readonly audit: AuditService,
+  ) {}
+
+  async listQueue(status?: BookingStatus): Promise<AdminBookingQueueItemDto[]> {
+    const statuses = status ? [status] : MATCH_QUEUE_STATUSES;
+    const bookings = await this.bookings.find({
+      where: { status: In(statuses) },
+      order: { createdAt: 'ASC' },
+    });
+    if (bookings.length === 0) {
+      return [];
+    }
+    const userIds = [...new Set(bookings.flatMap((b) => [b.parentId, b.teacherId]))];
+    const users = new Map(
+      (await this.users.find({ where: { id: In(userIds) } })).map((u) => [u.id, u]),
+    );
+    return bookings.map((b) => ({
+      bookingId: b.id,
+      parentName: users.get(b.parentId)?.fullName ?? null,
+      teacherName: users.get(b.teacherId)?.fullName ?? null,
+      status: b.status,
+      estimatedTotalMinor: b.estimatedTotalMinor,
+      bookingFeeMinor: b.bookingFeeMinor,
+      currency: b.currency,
+      createdAt: b.createdAt.toISOString(),
+    }));
+  }
+
+  getDetail(bookingId: string): Promise<BookingDetailDto> {
+    return this.bookingService.getDetailForAdmin(bookingId);
+  }
+
+  /** Confirm the match: set commission + dates on the scaffolded contract; booking → contract_created. */
+  async confirm(adminId: string, bookingId: string, dto: ConfirmMatchDto): Promise<BookingDetailDto> {
+    const booking = await this.bookings.findOne({ where: { id: bookingId } });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.status !== 'matching' && booking.status !== 'matched') {
+      throw new BadRequestException(`Booking is not awaiting a match (status '${booking.status}')`);
+    }
+    const contract = await this.contracts.findOne({ where: { bookingId } });
+    if (!contract) {
+      throw new NotFoundException('Contract scaffold not found for booking');
+    }
+    const feeRule = await this.currentFeeRule(booking.currency);
+
+    const startDate = dto.startDate ?? today();
+    contract.commissionBps = dto.commissionBps ?? feeRule.commissionBps;
+    contract.confirmedBy = adminId;
+    contract.startDate = startDate;
+    contract.trialEndsOn = addDays(startDate, feeRule.trialDays);
+    contract.endDate = addMonths(startDate, booking.durationMonths);
+    // Contract remains 'pending' (a confirmed-but-not-yet-started match); the
+    // trial begins when sessions start in Phase 3.
+    await this.contracts.save(contract);
+
+    booking.status = 'contract_created';
+    await this.bookings.save(booking);
+
+    await this.audit.record({
+      actorId: adminId,
+      action: 'admin.match_confirmed',
+      entityType: 'contracts',
+      entityId: contract.id,
+      changes: { bookingId, commissionBps: contract.commissionBps },
+    });
+    return this.bookingService.getDetailForAdmin(bookingId);
+  }
+
+  /** No suitable match — refund the booking fee (status only; money reversal is Phase 4). */
+  async reject(adminId: string, bookingId: string, reason?: string): Promise<BookingDetailDto> {
+    const booking = await this.bookings.findOne({ where: { id: bookingId } });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.status !== 'matching' && booking.status !== 'matched') {
+      throw new BadRequestException(`Booking cannot be rejected from status '${booking.status}'`);
+    }
+    booking.status = 'refunded';
+    await this.bookings.save(booking);
+
+    const contract = await this.contracts.findOne({ where: { bookingId } });
+    if (contract) {
+      contract.status = 'cancelled';
+      contract.cancelledAt = new Date();
+      contract.cancelledBy = 'admin';
+      contract.cancelReason = reason ?? 'No suitable teacher match';
+      await this.contracts.save(contract);
+    }
+    const payment = await this.payments.findOne({
+      where: { bookingId, paymentType: 'booking_fee', status: 'success' },
+    });
+    if (payment) {
+      payment.status = 'reversed';
+      await this.payments.save(payment);
+    }
+    await this.audit.record({
+      actorId: adminId,
+      action: 'admin.match_rejected',
+      entityType: 'bookings',
+      entityId: bookingId,
+    });
+    return this.bookingService.getDetailForAdmin(bookingId);
+  }
+
+  private async currentFeeRule(currency: string): Promise<FeeRule> {
+    const todayStr = today();
+    const rules = await this.feeRules.find({ where: { currency } });
+    const active = rules
+      .filter((r) => !r.effectiveTo || r.effectiveTo >= todayStr)
+      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
+    if (!active) {
+      throw new BadRequestException(`No fee rules configured for ${currency}`);
+    }
+    return active;
+  }
+}
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function addDays(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function addMonths(isoDate: string, months: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  return d.toISOString().slice(0, 10);
+}

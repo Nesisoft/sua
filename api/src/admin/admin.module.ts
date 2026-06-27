@@ -1,7 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { BookingModule } from '../booking/booking.module';
 import {
+  Booking,
+  Contract,
+  FeeRule,
   LedgerAccount,
+  Payment,
   TeacherBadge,
   TeacherDocument,
   TeacherProfile,
@@ -13,6 +18,8 @@ import {
 import { TeachersModule } from '../teachers/teachers.module';
 import { AdminVerificationController } from './admin-verification.controller';
 import { AdminVerificationService } from './admin-verification.service';
+import { BookingMatchController } from './booking-match.controller';
+import { BookingMatchService } from './booking-match.service';
 
 @Module({
   imports: [
@@ -25,10 +32,15 @@ import { AdminVerificationService } from './admin-verification.service';
       VerificationReview,
       LedgerAccount,
       User,
+      Booking,
+      Contract,
+      Payment,
+      FeeRule,
     ]),
     TeachersModule,
+    BookingModule,
   ],
-  controllers: [AdminVerificationController],
-  providers: [AdminVerificationService],
+  controllers: [AdminVerificationController, BookingMatchController],
+  providers: [AdminVerificationService, BookingMatchService],
 })
 export class AdminModule {}
