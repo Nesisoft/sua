@@ -3,6 +3,7 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module';
 import { BookingModule } from './booking/booking.module';
+import { CommsModule } from './comms/comms.module';
 import { AuditModule } from './common/audit.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AppConfigService } from './config/app-config.service';
@@ -16,6 +17,8 @@ import { LoggingModule } from './logging/logging.module';
 import { ParentsModule } from './parents/parents.module';
 import { PaymentsModule } from './payments/payments.module';
 import { RedisModule } from './redis/redis.module';
+import { SchedulerModule } from './scheduler/scheduler.module';
+import { SessionsModule } from './sessions/sessions.module';
 import { StorageModule } from './storage/storage.module';
 import { TeachersModule } from './teachers/teachers.module';
 
@@ -40,6 +43,9 @@ import { TeachersModule } from './teachers/teachers.module';
     ParentsModule,
     BookingModule,
     PaymentsModule,
+    CommsModule,
+    SessionsModule,
+    SchedulerModule.register(),
     AdminModule,
     HealthModule,
   ],
