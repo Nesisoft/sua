@@ -47,4 +47,9 @@ setDefault('POLICY_VERSION_CHILD_DATA', '2026-01-01');
 setDefault('PAYSTACK_SECRET_KEY', 'sk_test_dummy');
 setDefault('PAYSTACK_BASE_URL', 'https://api.paystack.co');
 
+setDefault('CHECKIN_TOKEN_SECRET', 'test-checkin-secret-cccccccccccccccccccc');
+setDefault('SESSION_NO_SHOW_MINUTES', '20');
+// Keep BullMQ repeatable jobs off in tests; services are invoked directly.
+setDefault('SCHEDULER_ENABLED', 'false');
+
 setDefault('SENTRY_DSN', '');

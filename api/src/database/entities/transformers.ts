@@ -6,8 +6,9 @@ import { ValueTransformer } from 'typeorm';
  * so convert to `number` on read and back to string on write.
  */
 export const bigintTransformer: ValueTransformer = {
-  to: (value?: number | null): string | null =>
-    value === null || value === undefined ? null : String(value),
+  // Pass undefined through (so an unset column uses its DB DEFAULT); stringify numbers.
+  to: (value?: number | null): string | null | undefined =>
+    value === null || value === undefined ? value : String(value),
   from: (value?: string | null): number | null =>
     value === null || value === undefined ? null : Number(value),
 };

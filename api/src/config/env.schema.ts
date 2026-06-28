@@ -57,6 +57,20 @@ export const envSchema = z.object({
   PAYSTACK_SECRET_KEY: z.string().optional().default(''),
   PAYSTACK_BASE_URL: z.string().default('https://api.paystack.co'),
 
+  // Sessions (Phase 3): check-in tokens + lifecycle timing thresholds.
+  CHECKIN_TOKEN_SECRET: z.string().min(16, 'CHECKIN_TOKEN_SECRET must be at least 16 chars'),
+  CHECKIN_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+  SESSION_REMINDER_LEAD_HOURS: z.coerce.number().int().positive().default(24),
+  SESSION_LATE_MINUTES: z.coerce.number().int().positive().default(10),
+  SESSION_NO_SHOW_MINUTES: z.coerce.number().int().positive().default(20),
+  VIRTUAL_JOIN_WINDOW_MINUTES: z.coerce.number().int().positive().default(10),
+  SESSION_LOG_WINDOW_HOURS: z.coerce.number().int().positive().default(2),
+  // Scheduler (BullMQ) repeatable jobs — disabled in tests for determinism.
+  SCHEDULER_ENABLED: z
+    .string()
+    .default('true')
+    .transform((v) => v.toLowerCase() === 'true'),
+
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),

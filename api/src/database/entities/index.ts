@@ -17,8 +17,15 @@ import {
 import { Consent } from './compliance.entities';
 import { User, UserDevice } from './identity.entities';
 import { LedgerAccount } from './ledger.entities';
+import { Notification } from './notification.entities';
 import { ParentProfile, Ward } from './parent.entities';
 import { Payment } from './payment.entities';
+import {
+  CheckinToken,
+  Session,
+  SessionEvent,
+  SessionLog,
+} from './session.entities';
 import {
   SafetyDeclaration,
   TeacherBadge,
@@ -28,6 +35,7 @@ import {
   TeacherSubject,
   VerificationReview,
 } from './teacher.entities';
+import { WardDevice } from './ward-device.entities';
 
 export * from './audit.entities';
 export * from './booking.entities';
@@ -35,9 +43,12 @@ export * from './catalog.entities';
 export * from './compliance.entities';
 export * from './identity.entities';
 export * from './ledger.entities';
+export * from './notification.entities';
 export * from './parent.entities';
 export * from './payment.entities';
+export * from './session.entities';
 export * from './teacher.entities';
+export * from './ward-device.entities';
 
 /** All entities the application code reads/writes. */
 export const ALL_ENTITIES = [
@@ -67,4 +78,10 @@ export const ALL_ENTITIES = [
   ContractSubject,
   ContractSchedule,
   Payment,
+  Session,
+  SessionEvent,
+  CheckinToken,
+  SessionLog,
+  WardDevice,
+  Notification,
 ];

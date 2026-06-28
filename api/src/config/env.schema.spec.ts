@@ -13,6 +13,7 @@ const base = {
   STORAGE_SECRET_KEY: 'secret',
   POLICY_VERSION_TERMS: '2026-01-01',
   POLICY_VERSION_PRIVACY: '2026-01-01',
+  CHECKIN_TOKEN_SECRET: 'e'.repeat(16),
 };
 
 describe('env validation', () => {
