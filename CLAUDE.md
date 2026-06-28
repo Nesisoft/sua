@@ -129,3 +129,29 @@ sua/
     `provider_ref`; `rawBody:true` enabled at bootstrap. **HTTP mocked in tests**, test-mode keys via
     `PAYSTACK_SECRET_KEY`. **All double-entry ledger postings deferred to Phase 4** — Phase 2 writes
     `payments` rows only; a no-match reject is **status-only** (`refunded`/`reversed`).
+
+- **Phase 3 (Session lifecycle): API COMPLETE.** Exit criterion met (scheduled → mutual-scan open →
+  closed → logged, all edge cases + notifications). Phase-3 decisions:
+  - **Scheduling engine = real BullMQ** (`bullmq` + `@nestjs/bullmq` added) driving repeatable
+    generate/reminders/timeouts jobs; **all logic lives in directly-tested services**, the queue just
+    triggers them. Gated by **`SCHEDULER_ENABLED`** (off in tests). Admin trigger endpoints
+    (`POST /admin/scheduler/{generate,reminders,timeouts}`) run the same logic on demand.
+  - **Session generation** materialises `sessions` from `contract_schedules` for confirmed contracts over
+    a rolling 28-day window, **skipping `calendar_exceptions`**, idempotent; `amount_minor` set to gross
+    `rate×hours` (commission/net + settlement are Phase 4 — **no money moves here**).
+  - **State machine:** a guarded `session_status` helper writes a `session_events` row on **every**
+    transition (`SessionEventsService`).
+  - **Mutual-scan check-in to spec (§6):** teacher arrive → single-use HMAC `checkin_tokens`
+    (`token_hash = HMAC(CHECKIN_TOKEN_SECRET, nonce|session|kind)`, 5-min expiry) → parent/ward scans the
+    nonce → `open` with GPS + device in the event; close reverses roles. Required tests cover HMAC,
+    single-use, expiry, replay. **Virtual** = dual "join" taps within `VIRTUAL_JOIN_WINDOW_MINUTES`
+    (tracked in Redis) → `open`. Edge cases: `no_access`, and a `teacher_no_show` sweep at
+    `SESSION_NO_SHOW_MINUTES`.
+  - **Ward-as-scanner:** parent issues a one-time pairing code → device redeems it for a standing secret
+    (hashed via the blind index); **scan-only**, parent notified on every ward action. No minor account.
+  - **Notifications recorded only** (`notifications` rows, status `queued`) for reminders/late/no-show/
+    log-submitted; FCM/SMS delivery is Phase 6. External video links live in `session_events.payload`
+    (no schema column); `progress_summaries` is Phase 6.
+  - **Transformer fix:** `bigintTransformer` now passes `undefined` through so columns with a DB DEFAULT
+    (e.g. `sessions.commission_minor`) aren't forced to NULL on insert (same class as the Phase-1
+    `rating_avg` fix).
