@@ -2,6 +2,9 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
+import { PayoutService } from '../wallet/payout.service';
+import { ReconciliationService } from '../wallet/reconciliation.service';
+import { SettlementService } from '../wallet/settlement.service';
 
 const GENERATION_HORIZON_DAYS = 28;
 
@@ -10,7 +13,12 @@ const GENERATION_HORIZON_DAYS = 28;
 export class SessionQueueProcessor extends WorkerHost {
   private readonly logger = new Logger('SessionQueue');
 
-  constructor(private readonly scheduling: SessionSchedulingService) {
+  constructor(
+    private readonly scheduling: SessionSchedulingService,
+    private readonly settlement: SettlementService,
+    private readonly payouts: PayoutService,
+    private readonly reconciliation: ReconciliationService,
+  ) {
     super();
   }
 
@@ -29,6 +37,19 @@ export class SessionQueueProcessor extends WorkerHost {
       case 'timeouts':
         await this.scheduling.sweepTimeouts(now);
         break;
+      case 'settle':
+        await this.settlement.verifyDueSessions(now);
+        await this.settlement.settleDueSessions(now);
+        break;
+      case 'autopayouts':
+        await this.payouts.autoWithdrawDue();
+        await this.payouts.retryDue();
+        break;
+      case 'reconcile': {
+        const report = await this.reconciliation.check();
+        if (!report.ok) this.logger.error('ledger reconciliation drift detected');
+        break;
+      }
       default:
         this.logger.warn(`unknown job ${job.name}`);
     }

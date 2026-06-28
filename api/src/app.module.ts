@@ -21,6 +21,7 @@ import { SchedulerModule } from './scheduler/scheduler.module';
 import { SessionsModule } from './sessions/sessions.module';
 import { StorageModule } from './storage/storage.module';
 import { TeachersModule } from './teachers/teachers.module';
+import { WalletModule } from './wallet/wallet.module';
 
 @Module({
   imports: [
@@ -45,6 +46,7 @@ import { TeachersModule } from './teachers/teachers.module';
     PaymentsModule,
     CommsModule,
     SessionsModule,
+    WalletModule,
     SchedulerModule.register(),
     AdminModule,
     HealthModule,
