@@ -1,11 +1,21 @@
-import { Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
-import type { PayBookingResponse } from '@sua/shared';
+import type { FundEscrowResponse, PayBookingResponse } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
-import { Booking, Payment, User } from '../database/entities';
+import { Booking, Contract, Payment, User } from '../database/entities';
+import { EscrowService } from '../wallet/escrow.service';
+import { LedgerService } from '../wallet/ledger.service';
 import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider';
 import { mapPaystackChannel, verifyPaystackSignature } from './paystack-signature';
 
@@ -17,9 +27,68 @@ export class PaymentsService {
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     @InjectRepository(Payment) private readonly payments: Repository<Payment>,
     @InjectRepository(Booking) private readonly bookings: Repository<Booking>,
+    @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly escrow: EscrowService,
+    private readonly ledger: LedgerService,
     private readonly config: AppConfigService,
     private readonly audit: AuditService,
   ) {}
+
+  private emailFor(parent: User): string {
+    return parent.email ?? `${(parent.phoneE164 ?? 'unknown').replace(/[^0-9]/g, '')}@momo.sua`;
+  }
+
+  /** Initialize the monthly escrow prepayment for a contract (parent-initiated). */
+  async initializeEscrowFunding(
+    contractId: string,
+    parentId: string,
+    period?: string,
+  ): Promise<FundEscrowResponse> {
+    const contract = await this.contracts.findOne({ where: { id: contractId } });
+    if (!contract) throw new NotFoundException('Contract not found');
+    if (contract.parentId !== parentId) throw new ForbiddenException('Not your contract');
+    const parent = await this.users.findOneOrFail({ where: { id: parentId } });
+
+    const p = period ?? new Date().toISOString().slice(0, 7); // YYYY-MM
+    const bounds = this.escrow.monthBounds(p);
+    const amountMinor = await this.escrow.computeMonthAmount(contractId, bounds);
+    if (amountMinor <= 0) {
+      throw new BadRequestException('No sessions scheduled for that month to fund');
+    }
+    const reference = `sua_${randomUUID()}`;
+    const payment = await this.payments.save(
+      this.payments.create({
+        parentId: parent.id,
+        contractId,
+        paymentType: 'escrow_funding',
+        channel: 'card',
+        amountMinor,
+        currency: contract.currency,
+        status: 'initiated',
+        provider: this.provider.name,
+        providerRef: reference,
+        rawResponse: { escrow: { periodStart: bounds.startStr, periodEnd: bounds.endStr } },
+      }),
+    );
+    const init = await this.provider.initialize({
+      reference,
+      amountMinor,
+      currency: contract.currency,
+      email: this.emailFor(parent),
+      metadata: { contractId, paymentId: payment.id, kind: 'escrow_funding' },
+    });
+    payment.status = 'pending';
+    await this.payments.save(payment);
+    return {
+      paymentId: payment.id,
+      reference: init.reference,
+      authorizationUrl: init.authorizationUrl,
+      amountMinor,
+      periodStart: bounds.startStr,
+      periodEnd: bounds.endStr,
+    };
+  }
 
   /** Initialize a booking-fee charge: create the payment row + a gateway transaction. */
   async initializeBookingFee(booking: Booking, parent: User): Promise<PayBookingResponse> {
@@ -88,16 +157,28 @@ export class PaymentsService {
 
     payment.status = 'success';
     payment.channel = (mapPaystackChannel(event.data.channel) as Payment['channel']) ?? payment.channel;
-    payment.rawResponse = event.data as Record<string, unknown>;
+    // Merge so the escrow period captured at init survives.
+    payment.rawResponse = { ...(payment.rawResponse ?? {}), charge: event.data };
     await this.payments.save(payment);
 
-    if (payment.bookingId) {
+    if (payment.paymentType === 'booking_fee' && payment.bookingId) {
+      // Booking fee is platform revenue (refunded into refund_clearing on a no-match).
+      await this.ledger.post(
+        `booking:fee:${payment.id}`,
+        [
+          { account: { type: 'momo_clearing' }, amountMinor: -payment.amountMinor },
+          { account: { type: 'platform_revenue' }, amountMinor: payment.amountMinor },
+        ],
+        { description: 'Booking fee', currency: payment.currency },
+      );
       const booking = await this.bookings.findOne({ where: { id: payment.bookingId } });
       // booking fee paid → enters matching (awaiting admin match confirmation)
       if (booking && ['draft', 'payment_pending', 'paid'].includes(booking.status)) {
         booking.status = 'matching';
         await this.bookings.save(booking);
       }
+    } else if (payment.paymentType === 'escrow_funding') {
+      await this.escrow.recordFunded(payment); // posts momo → escrow + creates the hold
     }
     await this.audit.record({
       actorId: payment.parentId,

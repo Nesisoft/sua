@@ -9,6 +9,7 @@ import type {
 import { AuditService } from '../common/audit.service';
 import { BookingService } from '../booking/booking.service';
 import { Booking, Contract, FeeRule, Payment, User } from '../database/entities';
+import { LedgerService } from '../wallet/ledger.service';
 import { ConfirmMatchDto } from './dto/confirm-match.dto';
 
 const MATCH_QUEUE_STATUSES: BookingStatus[] = ['matching', 'matched'];
@@ -22,6 +23,7 @@ export class BookingMatchService {
     @InjectRepository(FeeRule) private readonly feeRules: Repository<FeeRule>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly bookingService: BookingService,
+    private readonly ledger: LedgerService,
     private readonly audit: AuditService,
   ) {}
 
@@ -116,6 +118,15 @@ export class BookingMatchService {
       where: { bookingId, paymentType: 'booking_fee', status: 'success' },
     });
     if (payment) {
+      // Reverse the booking-fee revenue into refund_clearing (MoMo reversal is an ops step).
+      await this.ledger.post(
+        `booking:refund:${payment.id}`,
+        [
+          { account: { type: 'platform_revenue' }, amountMinor: -payment.amountMinor },
+          { account: { type: 'refund_clearing' }, amountMinor: payment.amountMinor },
+        ],
+        { description: 'Booking fee refund (no match)', currency: payment.currency },
+      );
       payment.status = 'reversed';
       await this.payments.save(payment);
     }

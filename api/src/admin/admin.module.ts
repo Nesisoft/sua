@@ -16,6 +16,7 @@ import {
   VerificationReview,
 } from '../database/entities';
 import { TeachersModule } from '../teachers/teachers.module';
+import { WalletModule } from '../wallet/wallet.module';
 import { AdminVerificationController } from './admin-verification.controller';
 import { AdminVerificationService } from './admin-verification.service';
 import { BookingMatchController } from './booking-match.controller';
@@ -39,6 +40,7 @@ import { BookingMatchService } from './booking-match.service';
     ]),
     TeachersModule,
     BookingModule,
+    WalletModule,
   ],
   controllers: [AdminVerificationController, BookingMatchController],
   providers: [AdminVerificationService, BookingMatchService],
