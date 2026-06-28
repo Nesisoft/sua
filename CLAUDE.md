@@ -155,3 +155,30 @@ sua/
   - **Transformer fix:** `bigintTransformer` now passes `undefined` through so columns with a DB DEFAULT
     (e.g. `sessions.commission_minor`) aren't forced to NULL on insert (same class as the Phase-1
     `rating_avg` fix).
+
+- **Phase 4 (Money engine): API COMPLETE.** Exit criterion met (verified session pays the teacher;
+  withdraw to MoMo; ledger reconciles to zero; forced MoMo failure → fallback queue). Phase-4 decisions:
+  - **Double-entry ledger (`wallet` module):** `LedgerService.post` writes **one balanced transaction**
+    (entries sum to zero) and updates `ledger_accounts.balance_minor` atomically (same DB transaction).
+    `ReconciliationService` verifies every `balance_minor` == Σ its entries (`GET /admin/reconciliation`).
+  - **Escrow funding (monthly):** parent-initiated **Paystack** charge (`payment_type=escrow_funding`,
+    `POST /contracts/:id/escrow/fund`); amount = Σ that month's sessions' gross; the signed webhook posts
+    `momo_clearing −X / escrow_holding +X` + one `escrow_holds` row per contract per month (period carried
+    via `payment.raw_response.escrow`).
+  - **Settlement (scheduler two-window):** `logged→verified` after `fee_rules.dispute_window_hours`, then
+    `verified→settled` after `escrow_autorelease_hours`, posting `escrow_holding −gross /
+    teacher_wallet +net / platform_revenue +commission` (`splitCommission`, `contracts.commission_bps`).
+    `no_access` releases `no_access_fee_bps` (40%) escrow→wallet, **no commission**. Driven by
+    `POST /admin/scheduler/settle` + the repeatable BullMQ `settle` job.
+  - **Payouts:** **Paystack Transfers** behind a `PayoutProvider` interface (mocked in CI). On-demand
+    (`POST /wallet/me/payouts`) + auto-withdraw (`payout_preferences.threshold_minor`); success posts
+    `teacher_wallet −X / momo_clearing +X`; failures retry up to **`PAYOUT_MAX_ATTEMPTS`** then
+    `status=failed` → **manual fallback queue** (`GET /admin/payouts/failed`, `POST
+    /admin/payouts/:id/retry`).
+  - **Refunds:** the Phase-2 booking-fee **ledger posting is now done here** (`momo_clearing →
+    platform_revenue` on success); a no-match reject reverses it into `refund_clearing`; escrow
+    cancellation refunds (`escrow_holding → refund_clearing`) via `POST /admin/contracts/:id/escrow-refund`.
+    **MoMo reversal to the parent is an explicit ops step; dispute-triggered refunds are Phase 5** (no
+    parent-wallet account type exists).
+  - **No new deps** (Paystack Transfers uses `fetch`; BullMQ from Phase 3). `PaymentsModule` →
+    `WalletModule` (one direction, no cycle).
