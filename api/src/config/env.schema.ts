@@ -71,6 +71,9 @@ export const envSchema = z.object({
     .default('true')
     .transform((v) => v.toLowerCase() === 'true'),
 
+  // Payouts (Phase 4): attempts before a payout drops to the manual fallback queue.
+  PAYOUT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(4),
+
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),

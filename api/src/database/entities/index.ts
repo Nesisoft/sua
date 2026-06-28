@@ -16,7 +16,7 @@ import {
 } from './catalog.entities';
 import { Consent } from './compliance.entities';
 import { User, UserDevice } from './identity.entities';
-import { LedgerAccount } from './ledger.entities';
+import { LedgerAccount, LedgerEntry, LedgerTransaction } from './ledger.entities';
 import { Notification } from './notification.entities';
 import { ParentProfile, Ward } from './parent.entities';
 import { Payment } from './payment.entities';
@@ -35,6 +35,7 @@ import {
   TeacherSubject,
   VerificationReview,
 } from './teacher.entities';
+import { EscrowHold, Payout, PayoutPreference } from './wallet.entities';
 import { WardDevice } from './ward-device.entities';
 
 export * from './audit.entities';
@@ -48,6 +49,7 @@ export * from './parent.entities';
 export * from './payment.entities';
 export * from './session.entities';
 export * from './teacher.entities';
+export * from './wallet.entities';
 export * from './ward-device.entities';
 
 /** All entities the application code reads/writes. */
@@ -84,4 +86,9 @@ export const ALL_ENTITIES = [
   SessionLog,
   WardDevice,
   Notification,
+  LedgerTransaction,
+  LedgerEntry,
+  EscrowHold,
+  Payout,
+  PayoutPreference,
 ];
