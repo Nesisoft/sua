@@ -7,3 +7,4 @@ export * from './parents';
 export * from './discovery';
 export * from './booking';
 export * from './payments';
+export * from './sessions';
