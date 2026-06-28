@@ -1,0 +1,196 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { And, In, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
+import { estimateLineMinor } from '@sua/shared';
+import { AppConfigService } from '../config/app-config.service';
+import {
+  CalendarException,
+  Contract,
+  ContractSchedule,
+  ContractSubject,
+  Session,
+} from '../database/entities';
+import { NotificationsService } from '../comms/notifications.service';
+import { SessionEventsService } from './session-events.service';
+
+export interface SweepResult {
+  late: number;
+  noShow: number;
+}
+
+@Injectable()
+export class SessionSchedulingService {
+  constructor(
+    @InjectRepository(Session) private readonly sessions: Repository<Session>,
+    @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
+    @InjectRepository(ContractSubject)
+    private readonly contractSubjects: Repository<ContractSubject>,
+    @InjectRepository(ContractSchedule)
+    private readonly contractSchedules: Repository<ContractSchedule>,
+    @InjectRepository(CalendarException)
+    private readonly calendarExceptions: Repository<CalendarException>,
+    private readonly events: SessionEventsService,
+    private readonly notifications: NotificationsService,
+    private readonly config: AppConfigService,
+  ) {}
+
+  /** Materialise concrete sessions from a contract's schedules within [from, to]. */
+  async generate(contractId: string, from: Date, to: Date): Promise<number> {
+    const contract = await this.contracts.findOne({ where: { id: contractId } });
+    if (!contract || !contract.confirmedBy || !contract.startDate) {
+      return 0; // not a confirmed, started contract
+    }
+    const windowFrom = maxDay(from, new Date(`${contract.startDate}T00:00:00Z`));
+    const windowTo = contract.endDate
+      ? minDay(to, new Date(`${contract.endDate}T23:59:59Z`))
+      : to;
+    if (windowFrom > windowTo) {
+      return 0;
+    }
+
+    const subjects = await this.contractSubjects.find({ where: { contractId } });
+    if (subjects.length === 0) {
+      return 0;
+    }
+    const schedules = await this.contractSchedules.find({
+      where: { contractSubjectId: In(subjects.map((s) => s.id)) },
+    });
+    const schedulesByCs = new Map<string, ContractSchedule[]>();
+    for (const sch of schedules) {
+      const list = schedulesByCs.get(sch.contractSubjectId) ?? [];
+      list.push(sch);
+      schedulesByCs.set(sch.contractSubjectId, list);
+    }
+
+    const exceptions = new Set(
+      (await this.calendarExceptions.find()).map((e) => e.exceptionDate),
+    );
+    const existing = await this.sessions.find({ where: { contractId } });
+    const existingKeys = new Set(
+      existing.map((s) => `${s.contractSubjectId}|${s.scheduledStart.toISOString()}`),
+    );
+
+    const toCreate: Session[] = [];
+    for (const cs of subjects) {
+      for (const sch of schedulesByCs.get(cs.id) ?? []) {
+        for (const day of eachDay(windowFrom, windowTo)) {
+          if (day.getUTCDay() !== sch.weekday) continue;
+          const dayStr = day.toISOString().slice(0, 10);
+          if (exceptions.has(dayStr)) continue;
+          const start = new Date(`${dayStr}T${normalizeTime(sch.startTime)}Z`);
+          if (start < windowFrom || start > windowTo) continue;
+          const key = `${cs.id}|${start.toISOString()}`;
+          if (existingKeys.has(key)) continue;
+          existingKeys.add(key);
+          toCreate.push(
+            this.sessions.create({
+              contractId,
+              contractSubjectId: cs.id,
+              teacherId: contract.teacherId,
+              wardId: cs.wardId,
+              mode: cs.mode,
+              status: 'scheduled',
+              scheduledStart: start,
+              scheduledEnd: new Date(start.getTime() + sch.durationMinutes * 60_000),
+              amountMinor: estimateLineMinor(cs.hourlyRateMinor, cs.hoursPerSession, 1, 1),
+              currency: contract.currency,
+            }),
+          );
+        }
+      }
+    }
+    if (toCreate.length) {
+      await this.sessions.save(toCreate);
+    }
+    return toCreate.length;
+  }
+
+  /** Generate sessions for every confirmed, live contract over a rolling window. */
+  async generateForActiveContracts(from: Date, to: Date): Promise<number> {
+    const contracts = await this.contracts.find({
+      where: { status: In(['pending', 'trial', 'active']) },
+    });
+    let total = 0;
+    for (const c of contracts) {
+      if (c.confirmedBy) {
+        total += await this.generate(c.id, from, to);
+      }
+    }
+    return total;
+  }
+
+  /** T-lead reminder: scheduled sessions within the lead window → reminded + notify. */
+  async runDueReminders(now: Date = new Date()): Promise<number> {
+    const windowEnd = new Date(now.getTime() + this.config.env.SESSION_REMINDER_LEAD_HOURS * 3_600_000);
+    const due = await this.sessions.find({
+      where: { status: 'scheduled', scheduledStart: And(MoreThan(now), LessThanOrEqual(windowEnd)) },
+    });
+    for (const s of due) {
+      await this.events.transition(s, 'reminded', { eventType: 'reminder_sent' });
+      await this.notifyBoth(s, 'session_reminder');
+    }
+    return due.length;
+  }
+
+  /** T+late → teacher_late event (once); T+no-show → teacher_no_show + notify. */
+  async sweepTimeouts(now: Date = new Date()): Promise<SweepResult> {
+    const noShowBefore = new Date(now.getTime() - this.config.env.SESSION_NO_SHOW_MINUTES * 60_000);
+    const lateBefore = new Date(now.getTime() - this.config.env.SESSION_LATE_MINUTES * 60_000);
+
+    const noShow = await this.sessions.find({
+      where: { status: In(['scheduled', 'reminded']), scheduledStart: LessThanOrEqual(noShowBefore) },
+    });
+    for (const s of noShow) {
+      await this.events.transition(s, 'teacher_no_show', { eventType: 'teacher_no_show' });
+      await this.notifyBoth(s, 'teacher_no_show');
+    }
+
+    const lateCandidates = await this.sessions.find({
+      where: {
+        status: In(['scheduled', 'reminded']),
+        scheduledStart: And(MoreThan(noShowBefore), LessThanOrEqual(lateBefore)),
+      },
+    });
+    let late = 0;
+    for (const s of lateCandidates) {
+      if (await this.events.hasEvent(s.id, 'teacher_late')) continue;
+      await this.events.recordEvent(s.id, 'teacher_late', null);
+      await this.notifyBoth(s, 'teacher_late');
+      late++;
+    }
+    return { late, noShow: noShow.length };
+  }
+
+  private async notifyBoth(session: Session, template: string): Promise<void> {
+    const contract = await this.contracts.findOne({ where: { id: session.contractId } });
+    const payload = { sessionId: session.id, scheduledStart: session.scheduledStart.toISOString() };
+    const recipients = [session.teacherId, contract?.parentId].filter(
+      (id): id is string => !!id,
+    );
+    await this.notifications.recordMany(
+      recipients.map((userId) => ({ userId, template, payload })),
+    );
+  }
+}
+
+function* eachDay(from: Date, to: Date): Generator<Date> {
+  const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
+  const end = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate()));
+  while (d <= end) {
+    yield new Date(d);
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+}
+
+function normalizeTime(t: string): string {
+  // 'HH:MM' or 'HH:MM:SS' → 'HH:MM:SS'
+  return t.length === 5 ? `${t}:00` : t;
+}
+
+function maxDay(a: Date, b: Date): Date {
+  return a > b ? a : b;
+}
+
+function minDay(a: Date, b: Date): Date {
+  return a < b ? a : b;
+}

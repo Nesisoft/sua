@@ -1,0 +1,112 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import type {
+  SessionDto,
+  SessionEventDto,
+  SessionEventType,
+  SessionLogDto,
+  SessionStatus,
+} from '@sua/shared';
+import { Session, SessionEvent, SessionLog } from '../database/entities';
+
+/** Allowed session_status transitions (architecture §5.1). Phase 3 covers up to `logged`. */
+const ALLOWED: Record<SessionStatus, SessionStatus[]> = {
+  scheduled: ['reminded', 'teacher_arrived', 'open', 'no_access', 'teacher_no_show', 'cancelled', 'expired'],
+  reminded: ['teacher_arrived', 'open', 'no_access', 'teacher_no_show', 'cancelled', 'expired'],
+  teacher_arrived: ['open', 'no_access', 'teacher_no_show', 'cancelled'],
+  open: ['closed', 'cancelled'],
+  closed: ['logged'],
+  logged: ['verified', 'disputed'],
+  verified: ['settled', 'disputed'],
+  settled: [],
+  no_access: [],
+  teacher_no_show: [],
+  cancelled: [],
+  expired: [],
+  disputed: ['verified', 'cancelled'],
+};
+
+export interface TransitionOptions {
+  eventType: SessionEventType;
+  actorId?: string | null;
+  payload?: Record<string, unknown>;
+}
+
+@Injectable()
+export class SessionEventsService {
+  constructor(
+    @InjectRepository(Session) private readonly sessions: Repository<Session>,
+    @InjectRepository(SessionEvent) private readonly events: Repository<SessionEvent>,
+  ) {}
+
+  /** Persist a session (with any field mutations) under a validated status change + event. */
+  async transition(session: Session, to: SessionStatus, opts: TransitionOptions): Promise<Session> {
+    if (session.status !== to && !ALLOWED[session.status].includes(to)) {
+      throw new BadRequestException(`Cannot move session from '${session.status}' to '${to}'`);
+    }
+    session.status = to;
+    const saved = await this.sessions.save(session);
+    await this.recordEvent(saved.id, opts.eventType, opts.actorId ?? null, opts.payload);
+    return saved;
+  }
+
+  recordEvent(
+    sessionId: string,
+    eventType: SessionEventType,
+    actorId: string | null,
+    payload?: Record<string, unknown>,
+  ): Promise<SessionEvent> {
+    return this.events.save(
+      this.events.create({ sessionId, eventType, actorId, payload: payload ?? {} }),
+    );
+  }
+
+  hasEvent(sessionId: string, eventType: SessionEventType): Promise<boolean> {
+    return this.events.existsBy({ sessionId, eventType });
+  }
+
+  // --- mappers ---
+
+  toSessionDto(s: Session, subjectId: string): SessionDto {
+    return {
+      id: s.id,
+      contractId: s.contractId,
+      contractSubjectId: s.contractSubjectId,
+      teacherId: s.teacherId,
+      wardId: s.wardId,
+      subjectId,
+      mode: s.mode,
+      status: s.status,
+      scheduledStart: s.scheduledStart.toISOString(),
+      scheduledEnd: s.scheduledEnd.toISOString(),
+      openedAt: s.openedAt ? s.openedAt.toISOString() : null,
+      closedAt: s.closedAt ? s.closedAt.toISOString() : null,
+      durationMinutes: s.durationMinutes,
+      amountMinor: s.amountMinor,
+      currency: s.currency,
+      createdAt: s.createdAt.toISOString(),
+    };
+  }
+
+  toEventDto(e: SessionEvent): SessionEventDto {
+    return {
+      id: e.id,
+      eventType: e.eventType,
+      actorId: e.actorId,
+      payload: e.payload ?? {},
+      createdAt: e.createdAt.toISOString(),
+    };
+  }
+
+  toLogDto(l: SessionLog): SessionLogDto {
+    return {
+      sessionId: l.sessionId,
+      topicsCovered: l.topicsCovered,
+      engagement: l.engagement,
+      homework: l.homework,
+      parentNotes: l.parentNotes,
+      submittedAt: l.submittedAt.toISOString(),
+    };
+  }
+}

@@ -1,0 +1,378 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, IsNull, Repository } from 'typeorm';
+import type {
+  CheckinTokenResponse,
+  SessionDetailDto,
+  SessionDto,
+  SessionLogDto,
+  VirtualJoinResponse,
+} from '@sua/shared';
+import { NotificationsService } from '../comms/notifications.service';
+import { AppConfigService } from '../config/app-config.service';
+import {
+  CheckinToken,
+  Contract,
+  ContractSubject,
+  Session,
+  SessionEvent,
+  SessionLog,
+} from '../database/entities';
+import { WardDeviceService } from '../parents/ward-device.service';
+import { RedisService } from '../redis/redis.service';
+import { checkinTokenHash, generateNonce, verifyCheckinToken } from './checkin-token';
+import { SessionEventsService } from './session-events.service';
+import { NoAccessDto } from './dto/no-access.dto';
+import { ScanDto } from './dto/scan.dto';
+import { SubmitSessionLogDto } from './dto/submit-session-log.dto';
+import { VirtualOpenDto } from './dto/virtual-open.dto';
+import { WardScanDto } from './dto/ward-scan.dto';
+
+@Injectable()
+export class SessionLifecycleService {
+  constructor(
+    @InjectRepository(Session) private readonly sessions: Repository<Session>,
+    @InjectRepository(CheckinToken) private readonly tokens: Repository<CheckinToken>,
+    @InjectRepository(SessionLog) private readonly logs: Repository<SessionLog>,
+    @InjectRepository(SessionEvent) private readonly sessionEvents: Repository<SessionEvent>,
+    @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
+    @InjectRepository(ContractSubject)
+    private readonly contractSubjects: Repository<ContractSubject>,
+    private readonly events: SessionEventsService,
+    private readonly notifications: NotificationsService,
+    private readonly wardDevices: WardDeviceService,
+    private readonly redis: RedisService,
+    private readonly config: AppConfigService,
+  ) {}
+
+  private get secret(): string {
+    return this.config.env.CHECKIN_TOKEN_SECRET;
+  }
+
+  // --- in-person check-in (§6) ---
+
+  async arrive(teacherId: string, sessionId: string): Promise<CheckinTokenResponse> {
+    const session = await this.mustSession(sessionId);
+    if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
+    if (session.mode !== 'in_person') {
+      throw new BadRequestException('Virtual sessions open by dual-tap, not a scan');
+    }
+    if (!['scheduled', 'reminded', 'teacher_arrived'].includes(session.status)) {
+      throw new BadRequestException(`Cannot arrive from status '${session.status}'`);
+    }
+    const token = await this.mintToken(sessionId, 'open', teacherId);
+    if (session.status !== 'teacher_arrived') {
+      await this.events.transition(session, 'teacher_arrived', {
+        eventType: 'teacher_arrived',
+        actorId: teacherId,
+      });
+    }
+    await this.events.recordEvent(sessionId, 'qr_generated', teacherId, { kind: 'open' });
+    return token;
+  }
+
+  async scanOpenByParent(parentId: string, sessionId: string, dto: ScanDto): Promise<SessionDto> {
+    const session = await this.mustSession(sessionId);
+    await this.assertContractParent(session, parentId);
+    return this.openWithToken(session, dto, { type: 'parent', userId: parentId });
+  }
+
+  async scanOpenByWardDevice(sessionId: string, dto: WardScanDto): Promise<SessionDto> {
+    const session = await this.mustSession(sessionId);
+    const device = await this.wardDevices.validateScanCredential(dto.wardDeviceId, dto.deviceSecret);
+    if (!device || device.wardId !== session.wardId) {
+      throw new UnauthorizedException('Invalid ward device credential');
+    }
+    return this.openWithToken(session, dto, { type: 'ward', wardDeviceId: device.id });
+  }
+
+  async closeCode(parentId: string, sessionId: string): Promise<CheckinTokenResponse> {
+    const session = await this.mustSession(sessionId);
+    await this.assertContractParent(session, parentId);
+    if (session.status !== 'open') {
+      throw new BadRequestException('Session is not open');
+    }
+    const token = await this.mintToken(sessionId, 'close', parentId);
+    await this.events.recordEvent(sessionId, 'close_code_generated', parentId, { kind: 'close' });
+    return token;
+  }
+
+  async scanClose(teacherId: string, sessionId: string, dto: ScanDto): Promise<SessionDto> {
+    const session = await this.mustSession(sessionId);
+    if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
+    if (session.status !== 'open') throw new BadRequestException('Session is not open');
+    await this.consumeToken(session, 'close', dto.nonce, teacherId);
+    session.closedAt = new Date();
+    session.durationMinutes = session.openedAt
+      ? Math.max(0, Math.round((session.closedAt.getTime() - session.openedAt.getTime()) / 60_000))
+      : null;
+    await this.events.transition(session, 'closed', {
+      eventType: 'session_closed',
+      actorId: teacherId,
+    });
+    return this.buildDto(session);
+  }
+
+  // --- virtual (dual-tap within the join window) ---
+
+  async virtualJoin(
+    userId: string,
+    role: 'teacher' | 'parent',
+    sessionId: string,
+    dto: VirtualOpenDto,
+  ): Promise<VirtualJoinResponse> {
+    const session = await this.mustSession(sessionId);
+    if (session.mode !== 'virtual') throw new BadRequestException('Not a virtual session');
+    if (role === 'teacher') {
+      if (session.teacherId !== userId) throw new ForbiddenException('Not your session');
+    } else {
+      await this.assertContractParent(session, userId);
+    }
+    if (!['scheduled', 'reminded', 'open'].includes(session.status)) {
+      throw new BadRequestException(`Cannot join from status '${session.status}'`);
+    }
+
+    const windowSec = this.config.env.VIRTUAL_JOIN_WINDOW_MINUTES * 60;
+    await this.redis.client.set(`vjoin:${sessionId}:${role}`, '1', 'EX', windowSec);
+    const other = role === 'teacher' ? 'parent' : 'teacher';
+    const bothJoined = (await this.redis.client.exists(`vjoin:${sessionId}:${other}`)) === 1;
+
+    if (bothJoined && session.status !== 'open') {
+      session.openedAt = new Date();
+      await this.events.transition(session, 'open', {
+        eventType: 'session_opened',
+        actorId: userId,
+        payload: { mode: 'virtual', externalLink: dto.externalLink },
+      });
+    }
+    return { status: session.status, bothJoined };
+  }
+
+  async virtualClose(teacherId: string, sessionId: string): Promise<SessionDto> {
+    const session = await this.mustSession(sessionId);
+    if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
+    if (session.mode !== 'virtual') throw new BadRequestException('Not a virtual session');
+    if (session.status !== 'open') throw new BadRequestException('Session is not open');
+    session.closedAt = new Date();
+    session.durationMinutes = session.openedAt
+      ? Math.max(0, Math.round((session.closedAt.getTime() - session.openedAt.getTime()) / 60_000))
+      : null;
+    await this.events.transition(session, 'closed', {
+      eventType: 'session_closed',
+      actorId: teacherId,
+    });
+    return this.buildDto(session);
+  }
+
+  // --- edge cases + log ---
+
+  async noAccess(teacherId: string, sessionId: string, dto: NoAccessDto): Promise<SessionDto> {
+    const session = await this.mustSession(sessionId);
+    if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
+    if (!['scheduled', 'reminded', 'teacher_arrived'].includes(session.status)) {
+      throw new BadRequestException(`Cannot report no-access from status '${session.status}'`);
+    }
+    await this.events.transition(session, 'no_access', {
+      eventType: 'parent_not_available',
+      actorId: teacherId,
+      payload: { note: dto.note },
+    });
+    const contract = await this.contracts.findOne({ where: { id: session.contractId } });
+    if (contract) {
+      await this.notifications.record({
+        userId: contract.parentId,
+        template: 'session_no_access',
+        payload: { sessionId },
+      });
+    }
+    return this.buildDto(session);
+  }
+
+  async submitLog(
+    teacherId: string,
+    sessionId: string,
+    dto: SubmitSessionLogDto,
+  ): Promise<SessionLogDto> {
+    const session = await this.mustSession(sessionId);
+    if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
+    if (session.status !== 'closed') {
+      throw new BadRequestException('A session log can only be submitted after the session closes');
+    }
+    const log = await this.logs.save(
+      this.logs.create({
+        sessionId,
+        topicsCovered: dto.topicsCovered,
+        engagement: dto.engagement,
+        homework: dto.homework ?? null,
+        parentNotes: dto.parentNotes ?? null,
+      }),
+    );
+    await this.events.transition(session, 'logged', {
+      eventType: 'log_submitted',
+      actorId: teacherId,
+    });
+    const contract = await this.contracts.findOne({ where: { id: session.contractId } });
+    if (contract) {
+      await this.notifications.record({
+        userId: contract.parentId,
+        template: 'session_log_submitted',
+        payload: { sessionId },
+      });
+    }
+    return this.events.toLogDto(log);
+  }
+
+  // --- reads ---
+
+  async getMine(userId: string, role: string): Promise<SessionDto[]> {
+    let rows: Session[];
+    if (role === 'teacher') {
+      rows = await this.sessions.find({ where: { teacherId: userId }, order: { scheduledStart: 'ASC' } });
+    } else if (role === 'parent') {
+      const contracts = await this.contracts.find({ where: { parentId: userId } });
+      if (contracts.length === 0) return [];
+      rows = await this.sessions.find({
+        where: { contractId: In(contracts.map((c) => c.id)) },
+        order: { scheduledStart: 'ASC' },
+      });
+    } else {
+      return [];
+    }
+    const subjectIds = await this.subjectIdMap(rows.map((r) => r.contractSubjectId));
+    return rows.map((r) => this.events.toSessionDto(r, subjectIds.get(r.contractSubjectId) ?? ''));
+  }
+
+  async getById(userId: string, role: string, sessionId: string): Promise<SessionDetailDto> {
+    const session = await this.mustSession(sessionId);
+    await this.assertParticipant(session, userId, role);
+    const [events, log, subjectIds] = await Promise.all([
+      this.sessionEvents.find({ where: { sessionId }, order: { createdAt: 'ASC' } }),
+      this.logs.findOne({ where: { sessionId } }),
+      this.subjectIdMap([session.contractSubjectId]),
+    ]);
+    return {
+      ...this.events.toSessionDto(session, subjectIds.get(session.contractSubjectId) ?? ''),
+      events: events.map((e) => this.events.toEventDto(e)),
+      log: log ? this.events.toLogDto(log) : null,
+    };
+  }
+
+  // --- internals ---
+
+  private async openWithToken(
+    session: Session,
+    dto: ScanDto,
+    scanner: { type: 'parent' | 'ward'; userId?: string; wardDeviceId?: string },
+  ): Promise<SessionDto> {
+    if (session.mode !== 'in_person') throw new BadRequestException('Not an in-person session');
+    if (session.status !== 'teacher_arrived') {
+      throw new BadRequestException('Session is not awaiting a check-in scan');
+    }
+    await this.consumeToken(session, 'open', dto.nonce, scanner.userId ?? null);
+    await this.events.recordEvent(session.id, 'qr_scanned', scanner.userId ?? null, {
+      scanner: scanner.type,
+      wardDeviceId: scanner.wardDeviceId,
+    });
+    session.openedAt = new Date();
+    session.openLat = dto.lat ?? null;
+    session.openLng = dto.lng ?? null;
+    await this.events.transition(session, 'open', {
+      eventType: 'session_opened',
+      actorId: scanner.userId ?? null,
+      payload: { scanner: scanner.type, deviceId: dto.deviceId, lat: dto.lat, lng: dto.lng },
+    });
+    if (scanner.type === 'ward') {
+      const contract = await this.contracts.findOne({ where: { id: session.contractId } });
+      if (contract) {
+        await this.notifications.record({
+          userId: contract.parentId,
+          template: 'ward_opened_session',
+          payload: { sessionId: session.id, wardDeviceId: scanner.wardDeviceId },
+        });
+      }
+    }
+    return this.buildDto(session);
+  }
+
+  private async mintToken(
+    sessionId: string,
+    kind: 'open' | 'close',
+    generatedBy: string,
+  ): Promise<CheckinTokenResponse> {
+    const nonce = generateNonce();
+    const expiresAt = new Date(Date.now() + this.config.env.CHECKIN_TOKEN_TTL_SECONDS * 1000);
+    await this.tokens.save(
+      this.tokens.create({
+        sessionId,
+        kind,
+        generatedBy,
+        tokenHash: checkinTokenHash(this.secret, sessionId, kind, nonce),
+        expiresAt,
+      }),
+    );
+    return { sessionId, kind, nonce, expiresAt: expiresAt.toISOString() };
+  }
+
+  private async consumeToken(
+    session: Session,
+    kind: 'open' | 'close',
+    nonce: string,
+    consumedBy: string | null,
+  ): Promise<void> {
+    const token = await this.tokens.findOne({
+      where: { sessionId: session.id, kind, consumedAt: IsNull() },
+      order: { createdAt: 'DESC' },
+    });
+    if (!token) throw new BadRequestException('No active check-in code for this session');
+    if (token.expiresAt.getTime() < Date.now()) {
+      throw new BadRequestException('Check-in code has expired');
+    }
+    if (!verifyCheckinToken(this.secret, session.id, kind, nonce, token.tokenHash)) {
+      throw new UnauthorizedException('Invalid check-in code');
+    }
+    token.consumedAt = new Date();
+    token.consumedBy = consumedBy;
+    await this.tokens.save(token);
+  }
+
+  private async mustSession(id: string): Promise<Session> {
+    const session = await this.sessions.findOne({ where: { id } });
+    if (!session) throw new NotFoundException('Session not found');
+    return session;
+  }
+
+  private async assertContractParent(session: Session, parentId: string): Promise<void> {
+    const contract = await this.contracts.findOne({ where: { id: session.contractId } });
+    if (!contract || contract.parentId !== parentId) {
+      throw new ForbiddenException('Not your ward’s session');
+    }
+  }
+
+  private async assertParticipant(session: Session, userId: string, role: string): Promise<void> {
+    if (role === 'teacher' && session.teacherId === userId) return;
+    if (role === 'admin' || role === 'super_admin') return;
+    if (role === 'parent') {
+      await this.assertContractParent(session, userId);
+      return;
+    }
+    throw new ForbiddenException('Not a participant in this session');
+  }
+
+  private async buildDto(session: Session): Promise<SessionDto> {
+    const subjectIds = await this.subjectIdMap([session.contractSubjectId]);
+    return this.events.toSessionDto(session, subjectIds.get(session.contractSubjectId) ?? '');
+  }
+
+  private async subjectIdMap(contractSubjectIds: string[]): Promise<Map<string, string>> {
+    const ids = [...new Set(contractSubjectIds)];
+    if (ids.length === 0) return new Map();
+    const rows = await this.contractSubjects.find({ where: { id: In(ids) } });
+    return new Map(rows.map((cs) => [cs.id, cs.subjectId]));
+  }
+}
