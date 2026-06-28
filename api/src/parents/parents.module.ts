@@ -8,9 +8,12 @@ import {
   ParentProfile,
   User,
   Ward,
+  WardDevice,
 } from '../database/entities';
 import { ParentsController } from './parents.controller';
 import { ParentsService } from './parents.service';
+import { ParentWardDeviceController, WardDevicePairController } from './ward-device.controller';
+import { WardDeviceService } from './ward-device.service';
 
 @Module({
   imports: [
@@ -21,11 +24,12 @@ import { ParentsService } from './parents.service';
       CurriculumLevel,
       ContractWard,
       ContractSubject,
+      WardDevice,
     ]),
     ComplianceModule,
   ],
-  controllers: [ParentsController],
-  providers: [ParentsService],
-  exports: [ParentsService],
+  controllers: [ParentsController, ParentWardDeviceController, WardDevicePairController],
+  providers: [ParentsService, WardDeviceService],
+  exports: [ParentsService, WardDeviceService],
 })
 export class ParentsModule {}
