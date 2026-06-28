@@ -8,3 +8,4 @@ export * from './discovery';
 export * from './booking';
 export * from './payments';
 export * from './sessions';
+export * from './wallet';
