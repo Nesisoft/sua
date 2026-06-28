@@ -20,7 +20,7 @@ const ALLOWED: Record<SessionStatus, SessionStatus[]> = {
   logged: ['verified', 'disputed'],
   verified: ['settled', 'disputed'],
   settled: [],
-  no_access: [],
+  no_access: ['settled'], // no-access compensation settles in Phase 4
   teacher_no_show: [],
   cancelled: [],
   expired: [],

@@ -1,0 +1,94 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  UseGuards,
+} from '@nestjs/common';
+import type { AuthUser } from '../common/auth-user';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { Roles } from '../common/decorators/roles.decorator';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { RequestPayoutDto } from './dto/request-payout.dto';
+import { UpdatePayoutPreferenceDto } from './dto/update-payout-preference.dto';
+import { EscrowService } from './escrow.service';
+import { LedgerService } from './ledger.service';
+import { PayoutService } from './payout.service';
+import { ReconciliationService } from './reconciliation.service';
+
+/** Teacher wallet: balance/statement, payout preferences, withdrawals. */
+@Controller('wallet/me')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('teacher')
+export class WalletController {
+  constructor(
+    private readonly ledger: LedgerService,
+    private readonly payouts: PayoutService,
+  ) {}
+
+  @Get()
+  wallet(@CurrentUser() user: AuthUser) {
+    return this.ledger.getWalletView(user.userId);
+  }
+
+  @Get('payout-preferences')
+  getPreferences(@CurrentUser() user: AuthUser) {
+    return this.payouts.getPreference(user.userId);
+  }
+
+  @Put('payout-preferences')
+  updatePreferences(@CurrentUser() user: AuthUser, @Body() dto: UpdatePayoutPreferenceDto) {
+    return this.payouts.updatePreference(user.userId, dto);
+  }
+
+  @Get('payouts')
+  listPayouts(@CurrentUser() user: AuthUser) {
+    return this.payouts.listForTeacher(user.userId);
+  }
+
+  @Post('payouts')
+  @HttpCode(HttpStatus.OK)
+  withdraw(@CurrentUser() user: AuthUser, @Body() dto: RequestPayoutDto) {
+    return this.payouts.request(user.userId, dto);
+  }
+}
+
+/** Admin money ops: reconciliation + payout fallback queue. */
+@Controller('admin')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'super_admin')
+export class AdminMoneyController {
+  constructor(
+    private readonly reconciliation: ReconciliationService,
+    private readonly payouts: PayoutService,
+    private readonly escrow: EscrowService,
+  ) {}
+
+  @Get('reconciliation')
+  reconcile() {
+    return this.reconciliation.check();
+  }
+
+  @Get('payouts/failed')
+  failedPayouts() {
+    return this.payouts.listFailed();
+  }
+
+  @Post('payouts/:id/retry')
+  @HttpCode(HttpStatus.OK)
+  retry(@Param('id', ParseUUIDPipe) id: string) {
+    return this.payouts.adminRetry(id);
+  }
+
+  @Post('contracts/:id/escrow-refund')
+  @HttpCode(HttpStatus.OK)
+  async escrowRefund(@Param('id', ParseUUIDPipe) id: string) {
+    return { refundedMinor: await this.escrow.refundRemaining(id) };
+  }
+}

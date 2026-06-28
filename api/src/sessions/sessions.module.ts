@@ -34,6 +34,6 @@ import { SessionsController, WardSessionController } from './sessions.controller
   ],
   controllers: [SessionsController, WardSessionController],
   providers: [SessionEventsService, SessionSchedulingService, SessionLifecycleService],
-  exports: [SessionSchedulingService],
+  exports: [SessionSchedulingService, SessionEventsService],
 })
 export class SessionsModule {}
