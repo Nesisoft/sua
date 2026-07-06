@@ -85,6 +85,9 @@ export const NOTIFICATION_TEMPLATES = [
   'safeguarding_welfare_escalation',
   'message_received',
   'progress_summary_ready',
+  'amendment_proposed',
+  'amendment_responded',
+  'ward_joined_session',
 ] as const;
 export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
 
