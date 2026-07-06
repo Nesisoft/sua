@@ -1,8 +1,8 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { applyBps, splitCommission } from '@sua/shared';
-import { Contract, FeeRule, Session, SessionLog } from '../database/entities';
+import { applyBps, splitCommission, type DisputeResolution } from '@sua/shared';
+import { Contract, FeeRule, Session, SessionLog, TeacherProfile } from '../database/entities';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { EscrowService } from './escrow.service';
 import { LedgerService } from './ledger.service';
@@ -16,6 +16,7 @@ export class SettlementService {
     @InjectRepository(SessionLog) private readonly logs: Repository<SessionLog>,
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     @InjectRepository(FeeRule) private readonly feeRules: Repository<FeeRule>,
+    @InjectRepository(TeacherProfile) private readonly teacherProfiles: Repository<TeacherProfile>,
     private readonly ledger: LedgerService,
     private readonly escrow: EscrowService,
     private readonly events: SessionEventsService,
@@ -87,11 +88,93 @@ export class SettlementService {
       { sessionId: session.id, description: 'Session settlement', currency: session.currency },
     );
     await this.escrow.markReleased(hold.id, gross);
+    await this.teacherProfiles.increment({ userId: session.teacherId }, 'completedSessions', 1);
 
     session.commissionMinor = commissionMinor;
     session.netToTeacherMinor = netMinor;
     session.settledAt = new Date();
     await this.events.transition(session, 'settled', { eventType: 'settled' });
+  }
+
+  /**
+   * Resolve a disputed session's money per an admin ruling. The session must be
+   * in `disputed`; funds are still held in escrow (raising a dispute freezes
+   * auto-settlement). Every ruling posts one balanced ledger transaction.
+   *  - full_refund:        escrow → refund_clearing (gross); session → cancelled.
+   *  - partial_refund(R):  escrow −G / refund_clearing +R / teacher_wallet +net(G−R) /
+   *                        platform_revenue +commission(G−R); session → settled.
+   *  - teacher_favour|none: normal settlement (escrow → wallet + revenue); session → settled.
+   */
+  async settleDispute(
+    session: Session,
+    resolution: DisputeResolution,
+    disputeId: string,
+    refundMinor = 0,
+  ): Promise<void> {
+    if (session.status !== 'disputed') {
+      throw new BadRequestException(`Session ${session.id} is not disputed`);
+    }
+    const hold = await this.escrow.findHoldForSession(session);
+    if (!hold) {
+      throw new BadRequestException('No funded escrow covers this session');
+    }
+    const gross = session.amountMinor;
+    const contract = await this.contracts.findOneByOrFail({ id: session.contractId });
+
+    if (resolution === 'full_refund') {
+      await this.ledger.post(
+        `dispute:refund:${disputeId}`,
+        [
+          { account: { type: 'escrow_holding' }, amountMinor: -gross },
+          { account: { type: 'refund_clearing' }, amountMinor: gross },
+        ],
+        { sessionId: session.id, description: 'Dispute full refund', currency: session.currency },
+      );
+      await this.escrow.markRefunded(hold.id, gross);
+      session.commissionMinor = 0;
+      session.netToTeacherMinor = 0;
+      session.settledAt = new Date();
+      await this.events.transition(session, 'cancelled', { eventType: 'cancelled' });
+      return;
+    }
+
+    if (resolution === 'partial_refund') {
+      if (!(refundMinor > 0 && refundMinor < gross)) {
+        throw new BadRequestException('Partial refund must be between 0 and the session amount');
+      }
+      const remainder = gross - refundMinor;
+      const { commissionMinor, netMinor } = splitCommission(remainder, contract.commissionBps);
+      await this.ledger.post(
+        `dispute:refund:${disputeId}`,
+        [
+          { account: { type: 'escrow_holding' }, amountMinor: -gross },
+          { account: { type: 'refund_clearing' }, amountMinor: refundMinor },
+          { account: { type: 'teacher_wallet', ownerId: session.teacherId }, amountMinor: netMinor },
+          { account: { type: 'platform_revenue' }, amountMinor: commissionMinor },
+        ],
+        {
+          sessionId: session.id,
+          description: 'Dispute partial refund',
+          currency: session.currency,
+        },
+      );
+      await this.escrow.markRefunded(hold.id, refundMinor);
+      await this.escrow.markReleased(hold.id, remainder);
+      await this.teacherProfiles.increment({ userId: session.teacherId }, 'completedSessions', 1);
+      session.commissionMinor = commissionMinor;
+      session.netToTeacherMinor = netMinor;
+      session.verifiedAt = session.verifiedAt ?? new Date();
+      session.settledAt = new Date();
+      // ALLOWED has no disputed→settled, so pass through verified.
+      await this.events.transition(session, 'verified', { eventType: 'verified' });
+      await this.events.transition(session, 'settled', { eventType: 'settled' });
+      return;
+    }
+
+    // teacher_favour | none → full settlement to the teacher (reuses settleSession).
+    session.verifiedAt = session.verifiedAt ?? new Date();
+    await this.events.transition(session, 'verified', { eventType: 'verified' });
+    await this.settleSession(session);
   }
 
   /** No-access compensation: release the configured % of the session rate to the teacher. */

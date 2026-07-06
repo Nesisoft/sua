@@ -11,6 +11,7 @@ import {
   PayoutPreference,
   Session,
   SessionLog,
+  TeacherProfile,
 } from '../database/entities';
 import { SessionsModule } from '../sessions/sessions.module';
 import { AdminMoneyController, WalletController } from './wallet.controller';
@@ -35,6 +36,7 @@ import { SettlementService } from './settlement.service';
       SessionLog,
       Contract,
       FeeRule,
+      TeacherProfile,
     ]),
     SessionsModule, // SessionEventsService for settlement transitions
   ],

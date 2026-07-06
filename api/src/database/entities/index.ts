@@ -35,6 +35,13 @@ import {
   TeacherSubject,
   VerificationReview,
 } from './teacher.entities';
+import {
+  ConductComplaint,
+  Dispute,
+  DisputeEvidence,
+  Review,
+  SafeguardingCase,
+} from './trust.entities';
 import { EscrowHold, Payout, PayoutPreference } from './wallet.entities';
 import { WardDevice } from './ward-device.entities';
 
@@ -49,6 +56,7 @@ export * from './parent.entities';
 export * from './payment.entities';
 export * from './session.entities';
 export * from './teacher.entities';
+export * from './trust.entities';
 export * from './wallet.entities';
 export * from './ward-device.entities';
 
@@ -91,4 +99,9 @@ export const ALL_ENTITIES = [
   EscrowHold,
   Payout,
   PayoutPreference,
+  Review,
+  Dispute,
+  DisputeEvidence,
+  ConductComplaint,
+  SafeguardingCase,
 ];

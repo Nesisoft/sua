@@ -74,6 +74,10 @@ export const envSchema = z.object({
   // Payouts (Phase 4): attempts before a payout drops to the manual fallback queue.
   PAYOUT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(4),
 
+  // Safeguarding (Phase 5): auto-pause when a teacher hits N conduct complaints in a window.
+  SAFEGUARDING_COMPLAINT_THRESHOLD: z.coerce.number().int().positive().default(3),
+  SAFEGUARDING_COMPLAINT_WINDOW_DAYS: z.coerce.number().int().positive().default(30),
+
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
