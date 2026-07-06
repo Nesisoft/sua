@@ -17,3 +17,4 @@ export * from './admin';
 export * from './comms';
 export * from './amendments';
 export * from './device-strategy';
+export * from './compliance';

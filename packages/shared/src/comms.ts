@@ -88,6 +88,7 @@ export const NOTIFICATION_TEMPLATES = [
   'amendment_proposed',
   'amendment_responded',
   'ward_joined_session',
+  'ops_stuck_session',
 ] as const;
 export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
 
@@ -107,6 +108,7 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'account_safeguarding_action',
   'safeguarding_complaint_threshold',
   'safeguarding_welfare_escalation',
+  'ops_stuck_session',
 ];
 
 export function isCriticalTemplate(template: string): boolean {
