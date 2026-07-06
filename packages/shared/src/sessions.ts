@@ -75,6 +75,21 @@ export interface VirtualOpenRequest {
   externalLink?: string;
 }
 
+// --- account-free student join (Phase 7) ---
+
+/** Parent issues a one-time code for a virtual session; the student redeems it. */
+export interface StudentJoinCodeResponse {
+  sessionId: string;
+  code: string;
+  /** Deep link the parent can share (carries the code). */
+  link: string;
+  expiresAt: string;
+}
+
+export interface RedeemStudentJoinRequest {
+  code: string;
+}
+
 // --- session log ---
 
 export interface SubmitSessionLogRequest {

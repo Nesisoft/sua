@@ -3,6 +3,7 @@
  * Wards are minors — only the schema-defined fields are ever captured, and the
  * parent must grant Act 843 child-data consent to create one.
  */
+import type { WardDeviceStrategy } from './device-strategy';
 
 export interface ParentProfileDto {
   userId: string;
@@ -24,6 +25,8 @@ export interface WardDto {
   levelCode: string | null;
   classLabel: string | null;
   schoolName: string | null;
+  /** Age-based virtual-session device default, derived from the level (Phase 7). */
+  deviceStrategy: WardDeviceStrategy;
   createdAt: string;
 }
 

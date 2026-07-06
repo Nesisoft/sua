@@ -26,6 +26,9 @@ const TEMPLATES: Record<string, RenderedNotification> = {
   safeguarding_welfare_escalation: { title: 'Welfare escalation', body: 'A welfare/safety report needs senior review.' },
   message_received: { title: 'New message', body: 'You have a new message on Sua.' },
   progress_summary_ready: { title: 'Progress summary', body: 'This month’s progress summary is ready.' },
+  amendment_proposed: { title: 'Contract change proposed', body: 'The other party proposed a change to your contract.' },
+  amendment_responded: { title: 'Contract change update', body: 'Your proposed contract change was reviewed.' },
+  ward_joined_session: { title: 'Student joined', body: 'Your ward joined the virtual session.' },
 };
 
 const FALLBACK: RenderedNotification = { title: 'Sua', body: 'You have a new notification.' };

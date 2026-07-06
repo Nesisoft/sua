@@ -6,15 +6,18 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomBytes } from 'crypto';
 import { In, IsNull, Repository } from 'typeorm';
 import type {
   CheckinTokenResponse,
   SessionDetailDto,
   SessionDto,
   SessionLogDto,
+  StudentJoinCodeResponse,
   VirtualJoinResponse,
 } from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
+import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
 import {
   CheckinToken,
@@ -49,6 +52,7 @@ export class SessionLifecycleService {
     private readonly wardDevices: WardDeviceService,
     private readonly redis: RedisService,
     private readonly config: AppConfigService,
+    private readonly audit: AuditService,
   ) {}
 
   private get secret(): string {
@@ -136,21 +140,99 @@ export class SessionLifecycleService {
       await this.assertContractParent(session, userId);
     }
     await this.assertContractNotSuspended(session);
+    return this.applyVirtualJoin(session, role, { actorId: userId, externalLink: dto.externalLink });
+  }
+
+  /**
+   * Account-free student join (Phase 7): the parent issues a one-time code for a
+   * virtual session and shares it with the student. Redis-backed, single-use, TTL.
+   */
+  async issueStudentJoinCode(
+    parentId: string,
+    sessionId: string,
+  ): Promise<StudentJoinCodeResponse> {
+    const session = await this.mustSession(sessionId);
+    await this.assertContractParent(session, parentId);
+    if (session.mode !== 'virtual') {
+      throw new BadRequestException('Student join links are only for virtual sessions');
+    }
+    if (!['scheduled', 'reminded', 'open'].includes(session.status)) {
+      throw new BadRequestException(`Cannot issue a join code from status '${session.status}'`);
+    }
+    await this.assertContractNotSuspended(session);
+
+    const code = randomBytes(4).toString('hex'); // 8 hex chars, human-shareable
+    const ttl = this.config.env.STUDENT_JOIN_CODE_TTL_SECONDS;
+    await this.redis.client.set(
+      `sjoin:${code}`,
+      JSON.stringify({ sessionId, parentId, wardId: session.wardId }),
+      'EX',
+      ttl,
+    );
+    await this.audit.record({
+      actorId: parentId,
+      action: 'session.student_join_code_issued',
+      entityType: 'sessions',
+      entityId: sessionId,
+    });
+    return {
+      sessionId,
+      code,
+      link: `${this.config.env.STUDENT_JOIN_LINK_BASE}/${code}`,
+      expiresAt: new Date(Date.now() + ttl * 1000).toISOString(),
+    };
+  }
+
+  /**
+   * The student redeems the one-time code (no login) — performs the parent-side
+   * "join" tap; the session opens if the teacher has already joined. The
+   * attendance stays tied to the parent's account (actor = parent).
+   */
+  async redeemStudentJoin(code: string): Promise<VirtualJoinResponse> {
+    const key = `sjoin:${code}`;
+    const raw = await this.redis.client.get(key);
+    if (!raw) {
+      throw new BadRequestException('Invalid or expired join code');
+    }
+    await this.redis.client.del(key); // single-use
+    const { sessionId, parentId } = JSON.parse(raw) as { sessionId: string; parentId: string };
+    const session = await this.mustSession(sessionId);
+    if (session.mode !== 'virtual') throw new BadRequestException('Not a virtual session');
+    await this.assertContractNotSuspended(session);
+    const result = await this.applyVirtualJoin(session, 'parent', {
+      actorId: parentId,
+      viaStudent: true,
+    });
+    await this.notifications.record({
+      userId: parentId,
+      template: 'ward_joined_session',
+      payload: { sessionId, viaStudent: true },
+    });
+    return result;
+  }
+
+  /** Shared dual-tap join: mark this side joined; open when both sides are in. */
+  private async applyVirtualJoin(
+    session: Session,
+    role: 'teacher' | 'parent',
+    opts: { actorId: string; externalLink?: string; viaStudent?: boolean },
+  ): Promise<VirtualJoinResponse> {
     if (!['scheduled', 'reminded', 'open'].includes(session.status)) {
       throw new BadRequestException(`Cannot join from status '${session.status}'`);
     }
-
     const windowSec = this.config.env.VIRTUAL_JOIN_WINDOW_MINUTES * 60;
-    await this.redis.client.set(`vjoin:${sessionId}:${role}`, '1', 'EX', windowSec);
+    await this.redis.client.set(`vjoin:${session.id}:${role}`, '1', 'EX', windowSec);
     const other = role === 'teacher' ? 'parent' : 'teacher';
-    const bothJoined = (await this.redis.client.exists(`vjoin:${sessionId}:${other}`)) === 1;
+    const bothJoined = (await this.redis.client.exists(`vjoin:${session.id}:${other}`)) === 1;
 
     if (bothJoined && session.status !== 'open') {
       session.openedAt = new Date();
+      const payload: Record<string, unknown> = { mode: 'virtual', externalLink: opts.externalLink };
+      if (opts.viaStudent) payload.viaStudent = true;
       await this.events.transition(session, 'open', {
         eventType: 'session_opened',
-        actorId: userId,
-        payload: { mode: 'virtual', externalLink: dto.externalLink },
+        actorId: opts.actorId,
+        payload,
       });
     }
     return { status: session.status, bothJoined };

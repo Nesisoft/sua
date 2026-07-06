@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import type { ParentProfileDto, WardDto } from '@sua/shared';
+import { deviceStrategyForLevel, type ParentProfileDto, type WardDto } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
 import { ConsentService } from '../compliance/consent.service';
@@ -185,6 +185,7 @@ export class ParentsService {
       levelCode: ward.levelId !== null ? (levelCodes.get(ward.levelId) ?? null) : null,
       classLabel: ward.classLabel,
       schoolName: ward.schoolName,
+      deviceStrategy: deviceStrategyForLevel(ward.levelId),
       createdAt: ward.createdAt.toISOString(),
     };
   }

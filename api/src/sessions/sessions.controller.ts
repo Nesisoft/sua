@@ -15,6 +15,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { NoAccessDto } from './dto/no-access.dto';
+import { RedeemStudentJoinDto } from './dto/redeem-student-join.dto';
 import { ScanDto } from './dto/scan.dto';
 import { SubmitSessionLogDto } from './dto/submit-session-log.dto';
 import { VirtualOpenDto } from './dto/virtual-open.dto';
@@ -105,6 +106,14 @@ export class SessionsController {
     return this.lifecycle.closeCode(user.userId, id);
   }
 
+  /** Parent issues a one-time code so an account-free student can join a virtual session. */
+  @Post(':id/student-join-code')
+  @HttpCode(HttpStatus.CREATED)
+  @Roles('parent')
+  studentJoinCode(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.lifecycle.issueStudentJoinCode(user.userId, id);
+  }
+
   // --- virtual dual-tap (either party) ---
   @Post(':id/join')
   @HttpCode(HttpStatus.OK)
@@ -128,5 +137,12 @@ export class WardSessionController {
   @HttpCode(HttpStatus.OK)
   wardScanOpen(@Param('id', ParseUUIDPipe) id: string, @Body() dto: WardScanDto) {
     return this.lifecycle.scanOpenByWardDevice(id, dto);
+  }
+
+  /** Public: an account-free student redeems a one-time code to join a virtual session. */
+  @Post('student-join')
+  @HttpCode(HttpStatus.OK)
+  studentJoin(@Body() dto: RedeemStudentJoinDto) {
+    return this.lifecycle.redeemStudentJoin(dto.code);
   }
 }

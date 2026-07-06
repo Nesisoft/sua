@@ -10,6 +10,7 @@ import { AppConfigService } from './config/app-config.service';
 import { ConfigModule } from './config/config.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { ComplianceModule } from './compliance/compliance.module';
+import { ContractsModule } from './contracts/contracts.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { IdentityModule } from './identity/identity.module';
@@ -49,6 +50,7 @@ import { WalletModule } from './wallet/wallet.module';
     SessionsModule,
     WalletModule,
     TrustModule,
+    ContractsModule,
     SchedulerModule.register(),
     AdminModule,
     HealthModule,

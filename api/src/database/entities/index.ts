@@ -1,3 +1,4 @@
+import { ContractAmendment } from './amendment.entities';
 import { AuditLog } from './audit.entities';
 import {
   Booking,
@@ -47,6 +48,7 @@ import {
 import { EscrowHold, Payout, PayoutPreference } from './wallet.entities';
 import { WardDevice } from './ward-device.entities';
 
+export * from './amendment.entities';
 export * from './audit.entities';
 export * from './booking.entities';
 export * from './catalog.entities';
@@ -66,6 +68,7 @@ export * from './ward-device.entities';
 
 /** All entities the application code reads/writes. */
 export const ALL_ENTITIES = [
+  ContractAmendment,
   User,
   UserDevice,
   Consent,
