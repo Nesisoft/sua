@@ -134,4 +134,22 @@ export class UsersService {
     });
     await this.devices.save(row);
   }
+
+  /**
+   * Register or refresh the caller's device push token (Phase 6). FCM tokens
+   * rotate on the client; upsert by token so refreshing does not accumulate rows.
+   */
+  async upsertDevice(userId: string, device: DeviceInput): Promise<void> {
+    const existing = device.pushToken
+      ? await this.devices.findOne({ where: { userId, pushToken: device.pushToken } })
+      : null;
+    if (existing) {
+      existing.platform = device.platform;
+      existing.deviceLabel = device.label ?? existing.deviceLabel;
+      existing.lastSeenAt = new Date();
+      await this.devices.save(existing);
+      return;
+    }
+    await this.addDevice(userId, device);
+  }
 }

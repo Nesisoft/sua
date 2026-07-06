@@ -1,5 +1,6 @@
 import { BullModule } from '@nestjs/bullmq';
 import { DynamicModule, Module } from '@nestjs/common';
+import { CommsModule } from '../comms/comms.module';
 import { AppConfigService } from '../config/app-config.service';
 import { SessionsModule } from '../sessions/sessions.module';
 import { WalletModule } from '../wallet/wallet.module';
@@ -33,6 +34,7 @@ export class SchedulerModule {
       imports: [
         SessionsModule,
         WalletModule,
+        CommsModule,
         ...(enabled
           ? [
               BullModule.forRootAsync({

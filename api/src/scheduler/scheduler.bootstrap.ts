@@ -17,6 +17,8 @@ export class SchedulerBootstrap implements OnModuleInit {
     await this.queue.add('settle', {}, { repeat: { every: 3_600_000 }, jobId: 'settle', ...opts });
     await this.queue.add('autopayouts', {}, { repeat: { every: 3_600_000 }, jobId: 'autopayouts', ...opts });
     await this.queue.add('reconcile', {}, { repeat: { every: 21_600_000 }, jobId: 'reconcile', ...opts });
-    this.logger.log('repeatable money + session jobs registered');
+    await this.queue.add('notifications', {}, { repeat: { every: 60_000 }, jobId: 'notifications', ...opts });
+    await this.queue.add('progress', {}, { repeat: { every: 86_400_000 }, jobId: 'progress', ...opts });
+    this.logger.log('repeatable money + session + comms jobs registered');
   }
 }

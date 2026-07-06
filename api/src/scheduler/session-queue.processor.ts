@@ -1,6 +1,8 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
+import { NotificationsService } from '../comms/notifications.service';
+import { ProgressSummaryService } from '../comms/progress-summary.service';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
 import { PayoutService } from '../wallet/payout.service';
 import { ReconciliationService } from '../wallet/reconciliation.service';
@@ -18,6 +20,8 @@ export class SessionQueueProcessor extends WorkerHost {
     private readonly settlement: SettlementService,
     private readonly payouts: PayoutService,
     private readonly reconciliation: ReconciliationService,
+    private readonly notifications: NotificationsService,
+    private readonly progress: ProgressSummaryService,
   ) {
     super();
   }
@@ -50,6 +54,12 @@ export class SessionQueueProcessor extends WorkerHost {
         if (!report.ok) this.logger.error('ledger reconciliation drift detected');
         break;
       }
+      case 'notifications':
+        await this.notifications.dispatchQueued();
+        break;
+      case 'progress':
+        await this.progress.generateDue(now);
+        break;
       default:
         this.logger.warn(`unknown job ${job.name}`);
     }

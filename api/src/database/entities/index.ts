@@ -15,10 +15,12 @@ import {
   Subject,
 } from './catalog.entities';
 import { Consent } from './compliance.entities';
+import { Conversation, Message } from './comms.entities';
 import { User, UserDevice } from './identity.entities';
 import { LedgerAccount, LedgerEntry, LedgerTransaction } from './ledger.entities';
 import { Notification } from './notification.entities';
 import { ParentProfile, Ward } from './parent.entities';
+import { ProgressSummary } from './progress.entities';
 import { Payment } from './payment.entities';
 import {
   CheckinToken,
@@ -49,11 +51,13 @@ export * from './audit.entities';
 export * from './booking.entities';
 export * from './catalog.entities';
 export * from './compliance.entities';
+export * from './comms.entities';
 export * from './identity.entities';
 export * from './ledger.entities';
 export * from './notification.entities';
 export * from './parent.entities';
 export * from './payment.entities';
+export * from './progress.entities';
 export * from './session.entities';
 export * from './teacher.entities';
 export * from './trust.entities';
@@ -94,6 +98,9 @@ export const ALL_ENTITIES = [
   SessionLog,
   WardDevice,
   Notification,
+  Conversation,
+  Message,
+  ProgressSummary,
   LedgerTransaction,
   LedgerEntry,
   EscrowHold,

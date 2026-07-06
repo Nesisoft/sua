@@ -1,5 +1,6 @@
 import { Injectable, Logger, Provider } from '@nestjs/common';
 import { AppConfigService } from '../../config/app-config.service';
+import { SMS_SENDER, type SmsSender } from '../../comms/sms/sms-sender';
 
 export interface OtpSender {
   send(phoneE164: string, code: string): Promise<void>;
@@ -24,17 +25,21 @@ export class LogOtpSender implements OtpSender {
   }
 }
 
+/** Delivers the OTP over the shared SMS gateway (Hubtel in production). */
+class SmsOtpSender implements OtpSender {
+  constructor(private readonly sms: SmsSender) {}
+
+  async send(phoneE164: string, code: string): Promise<void> {
+    await this.sms.send(phoneE164, `Your Sua verification code is ${code}. It expires shortly.`);
+  }
+}
+
 export const otpSenderProvider: Provider = {
   provide: OTP_SENDER,
-  inject: [AppConfigService, LogOtpSender],
-  useFactory: (config: AppConfigService, logSender: LogOtpSender): OtpSender => {
-    switch (config.env.OTP_SENDER) {
-      case 'log':
-        return logSender;
-      case 'hubtel':
-        throw new Error('OTP_SENDER=hubtel is not available until Phase 6 (comms).');
-      default:
-        return logSender;
-    }
-  },
+  inject: [AppConfigService, LogOtpSender, SMS_SENDER],
+  useFactory: (
+    config: AppConfigService,
+    logSender: LogOtpSender,
+    smsSender: SmsSender,
+  ): OtpSender => (config.env.OTP_SENDER === 'hubtel' ? new SmsOtpSender(smsSender) : logSender),
 };

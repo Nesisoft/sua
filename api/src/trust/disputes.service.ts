@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import type { ContractParty, DisputeDetailDto, DisputeDto, DisputeStatus } from '@sua/shared';
+import { MessagingService } from '../comms/messaging.service';
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
 import {
@@ -39,6 +40,7 @@ export class DisputesService {
     private readonly events: SessionEventsService,
     private readonly settlement: SettlementService,
     private readonly notifications: NotificationsService,
+    private readonly messaging: MessagingService,
     private readonly audit: AuditService,
   ) {}
 
@@ -350,6 +352,19 @@ export class DisputesService {
         },
       }),
     );
+
+    // Snapshot the (already PII-masked) conversation thread, if any (Phase 6).
+    const messages = await this.messaging.snapshotForContract(session.contractId);
+    if (messages.length > 0) {
+      rows.push(
+        this.evidence.create({
+          disputeId,
+          evidenceType: 'message',
+          refId: session.contractId,
+          snapshot: { messages },
+        }),
+      );
+    }
 
     rows.push(
       this.evidence.create({

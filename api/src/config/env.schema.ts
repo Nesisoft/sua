@@ -78,6 +78,23 @@ export const envSchema = z.object({
   SAFEGUARDING_COMPLAINT_THRESHOLD: z.coerce.number().int().positive().default(3),
   SAFEGUARDING_COMPLAINT_WINDOW_DAYS: z.coerce.number().int().positive().default(30),
 
+  // Comms (Phase 6): notification fan-out + SMS/push providers (log-only by default).
+  NOTIFICATION_DISPATCH_BATCH_SIZE: z.coerce.number().int().positive().default(100),
+  // SMS (Hubtel). log = dev sender (no send); hubtel = live delivery.
+  SMS_SENDER: z.enum(['log', 'hubtel']).default('log'),
+  HUBTEL_SMS_URL: z.string().default('https://sms.hubtel.com/v1/messages/send'),
+  HUBTEL_CLIENT_ID: z.string().optional().default(''),
+  HUBTEL_CLIENT_SECRET: z.string().optional().default(''),
+  HUBTEL_SENDER_ID: z.string().default('Sua'),
+  // Push (FCM HTTP v1). log = dev sender (no send); fcm = live delivery.
+  PUSH_SENDER: z.enum(['log', 'fcm']).default('log'),
+  FCM_PROJECT_ID: z.string().optional().default(''),
+  FCM_SERVICE_ACCOUNT_JSON: z.string().optional().default(''),
+  FCM_BASE_URL: z.string().default('https://fcm.googleapis.com'),
+  // USSD (tier-3). Optional shared-secret header + advertised service code.
+  USSD_SHARED_SECRET: z.string().optional().default(''),
+  USSD_SERVICE_CODE: z.string().optional().default('*713#'),
+
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),

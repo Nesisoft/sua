@@ -1,8 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import type { NotificationChannel } from '@sua/shared';
-import { Notification } from '../database/entities';
+import { IsNull, Not, Repository } from 'typeorm';
+import { isCriticalTemplate, type NotificationChannel, type NotificationDto } from '@sua/shared';
+import { AppConfigService } from '../config/app-config.service';
+import { Notification, User, UserDevice } from '../database/entities';
+import { toNotificationDto } from './comms-view';
+import { renderNotification } from './notification-content';
+import { PUSH_SENDER, type PushSender } from './push/push-sender';
+import { SMS_SENDER, type SmsSender } from './sms/sms-sender';
 
 export interface RecordNotificationInput {
   userId: string;
@@ -11,14 +16,32 @@ export interface RecordNotificationInput {
   channel?: NotificationChannel;
 }
 
+export interface DispatchReport {
+  processed: number;
+  pushed: number;
+  smsFallback: number;
+  delivered: number;
+  failed: number;
+}
+
 /**
- * Records notification intents as `notifications` rows (status 'queued'). Phase 6
- * adds the FCM/SMS/USSD fan-out behind this same surface.
+ * Records notification intents (`notifications` rows, status 'queued') and, in
+ * Phase 6, dispatches them: FCM push primary, Hubtel SMS fallback for critical
+ * templates. In-app-only notifications are delivered by simply being readable in
+ * the user's inbox. The `record`/`recordMany` surface is unchanged so Phase 3–5
+ * callers are untouched.
  */
 @Injectable()
 export class NotificationsService {
+  private readonly logger = new Logger('Notifications');
+
   constructor(
     @InjectRepository(Notification) private readonly repo: Repository<Notification>,
+    @InjectRepository(UserDevice) private readonly devices: Repository<UserDevice>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    @Inject(PUSH_SENDER) private readonly push: PushSender,
+    @Inject(SMS_SENDER) private readonly sms: SmsSender,
+    private readonly config: AppConfigService,
   ) {}
 
   record(input: RecordNotificationInput): Promise<Notification> {
@@ -37,5 +60,97 @@ export class NotificationsService {
     for (const input of inputs) {
       await this.record(input);
     }
+  }
+
+  // --- reads ---
+
+  async listForUser(userId: string): Promise<NotificationDto[]> {
+    const rows = await this.repo.find({ where: { userId }, order: { createdAt: 'DESC' } });
+    return rows.map(toNotificationDto);
+  }
+
+  async markRead(userId: string, id: string): Promise<void> {
+    await this.repo.update({ id, userId }, { status: 'read' });
+  }
+
+  // --- fan-out ---
+
+  /**
+   * Dispatch a batch of queued notifications. Each row: attempt push if the
+   * recipient has a device token; on no-token/failure fall back to SMS for
+   * critical templates; non-critical rows are marked delivered (available
+   * in-app). One bad row never fails the batch.
+   */
+  async dispatchQueued(limit = this.config.env.NOTIFICATION_DISPATCH_BATCH_SIZE): Promise<DispatchReport> {
+    const queued = await this.repo.find({
+      where: { status: 'queued' },
+      order: { createdAt: 'ASC' },
+      take: limit,
+    });
+    const report: DispatchReport = { processed: 0, pushed: 0, smsFallback: 0, delivered: 0, failed: 0 };
+    for (const n of queued) {
+      report.processed += 1;
+      try {
+        const outcome = await this.dispatchOne(n);
+        report[outcome] += 1;
+      } catch (err) {
+        this.logger.error(`notification ${n.id} dispatch error: ${(err as Error).message}`);
+        await this.mark(n, n.channel, 'failed', null);
+        report.failed += 1;
+      }
+    }
+    return report;
+  }
+
+  private async dispatchOne(n: Notification): Promise<keyof Omit<DispatchReport, 'processed'>> {
+    const content = renderNotification(n.template, n.payload);
+
+    // 1. Try push if the recipient has a registered device token.
+    const device = await this.devices.findOne({
+      where: { userId: n.userId, pushToken: Not(IsNull()) },
+      order: { createdAt: 'DESC' },
+    });
+    if (device?.pushToken) {
+      try {
+        const { providerRef } = await this.push.send(device.pushToken, {
+          title: content.title,
+          body: content.body,
+          data: { template: n.template },
+        });
+        await this.mark(n, 'push', 'sent', providerRef ?? null);
+        return 'pushed';
+      } catch (err) {
+        this.logger.warn(`push failed for ${n.id}: ${(err as Error).message}`);
+      }
+    }
+
+    // 2. Fall back to SMS for critical templates.
+    if (isCriticalTemplate(n.template)) {
+      const user = await this.users.findOne({ where: { id: n.userId } });
+      if (user?.phoneE164) {
+        const { providerRef } = await this.sms.send(user.phoneE164, `${content.title}: ${content.body}`);
+        await this.mark(n, 'sms', 'sent', providerRef ?? null);
+        return 'smsFallback';
+      }
+      await this.mark(n, n.channel, 'failed', null);
+      return 'failed';
+    }
+
+    // 3. Non-critical: delivered in-app (readable in the inbox).
+    await this.mark(n, 'in_app', 'delivered', null);
+    return 'delivered';
+  }
+
+  private async mark(
+    n: Notification,
+    channel: NotificationChannel,
+    status: Notification['status'],
+    providerRef: string | null,
+  ): Promise<void> {
+    n.channel = channel;
+    n.status = status;
+    n.providerRef = providerRef;
+    n.sentAt = status === 'sent' || status === 'delivered' ? new Date() : null;
+    await this.repo.save(n);
   }
 }

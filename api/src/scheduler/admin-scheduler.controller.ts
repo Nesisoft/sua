@@ -1,4 +1,7 @@
 import { Controller, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import type { DispatchReport } from '../comms/notifications.service';
+import { NotificationsService } from '../comms/notifications.service';
+import { ProgressSummaryService } from '../comms/progress-summary.service';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -17,6 +20,8 @@ export class AdminSchedulerController {
     private readonly scheduling: SessionSchedulingService,
     private readonly settlement: SettlementService,
     private readonly payouts: PayoutService,
+    private readonly notifications: NotificationsService,
+    private readonly progress: ProgressSummaryService,
   ) {}
 
   @Post('generate')
@@ -54,5 +59,17 @@ export class AdminSchedulerController {
     const auto = await this.payouts.autoWithdrawDue();
     const retried = await this.payouts.retryDue();
     return { auto, retried };
+  }
+
+  @Post('dispatch-notifications')
+  @HttpCode(HttpStatus.OK)
+  dispatchNotifications(): Promise<DispatchReport> {
+    return this.notifications.dispatchQueued();
+  }
+
+  @Post('progress')
+  @HttpCode(HttpStatus.OK)
+  async progressSummaries(): Promise<{ generated: number }> {
+    return { generated: await this.progress.generateDue(new Date()) };
   }
 }
