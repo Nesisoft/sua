@@ -41,7 +41,7 @@ This is the Meko escrow pattern and reuses your installment-engine settlement ma
 ### 2.3 (High) In-app messaging — ADOPTED
 §3 flagged "no messaging system" as a gap; §5–9 never returns to it. Yet the entire reliability premise ("communicate schedule changes without sharing personal phone numbers") depends on it.
 
-**Decision (adopted):** a per-contract conversation thread (`conversations` / `messages` in the schema), PII-masked, in-app only, with SMS fallback for offline parties. No raw phone-number exchange. *Built in Phase 6.*
+**Decision (adopted):** a per-contract conversation thread (`conversations` / `messages` in the schema), PII-masked, in-app only, with SMS fallback for offline parties. No raw phone-number exchange. *Built in Phase 6: bodies are redacted server-side via `maskPii` (redact-and-deliver); admins get audited read-only access for dispute/safeguarding review; notification fan-out is FCM push primary + Hubtel SMS fallback for critical templates; a USSD layer returns session status to feature phones; monthly progress summaries roll up from session logs.*
 
 ### 2.4 (Medium) GPS vs address-privacy contradiction — ADOPTED
 §6.2 markets the QR scan as avoiding home-address storage, but the same section logs **GPS at check-in**, and §4.6 requires an **address-proof document**. These three statements are in tension.
@@ -101,7 +101,7 @@ The recommendation is shaped deliberately by reuse against your existing portfol
 |---|---|---|
 | **Backend** | **NestJS (TypeScript) + PostgreSQL 16 + Redis 7 — locked** | Near-identical to the installment engine. Reuse the wallet ledger, MoMo retry flow, and settlement math directly. (Go via Chi/sqlc/pgx/asynq was the only alternative considered; not chosen. The schema is stack-agnostic regardless.) |
 | **Async / jobs** | **BullMQ on Redis** | Reminders, session generation, escrow auto-release, payout retries, notification fan-out. |
-| **Mobile app** | **React Native (Expo)** | One codebase, role-aware (parent/teacher), native camera for QR scan, push, lightweight on 3G. Matches your React depth. |
+| **Mobile apps** | **React Native (Expo) — two apps: Sua Parent + Sua Teacher over a shared core** (decision 2026-07; supersedes the single role-aware app) | Separate store presences and role-focused UX; native camera for QR scan, push, lightweight on 3G. Shared core package holds the API client, auth, and design system. UI/UX prototype: `docs/Sua Prototype.html`. |
 | **Admin panel** | **React (web)** | Consistent with RN; the live-ops dashboard can use WebSockets for real-time session monitoring. |
 | **Payments** | **Paystack + Hubtel** | MoMo (MTN, Telecel, AirtelTigo) + card. Hubtel also covers SMS and USSD. |
 | **Messaging fallback** | **Hubtel SMS / USSD**, Arkesel or Termii as alternates | SMS fallback for all critical alerts; USSD for feature-phone session-status checks. |

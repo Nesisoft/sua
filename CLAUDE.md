@@ -2,10 +2,15 @@
 
 Sua is a verified home-tutoring marketplace for Ghana (built by Nesisoft).
 It has three delivery tiers:
-1. **Mobile app** (parents + teachers) — React Native (Expo), one role-aware app.
+1. **Mobile apps** — React Native (Expo). **Two separate apps** (decision 2026-07):
+   **Sua Parent** and **Sua Teacher**, over a shared core package. (Supersedes the
+   original single role-aware app; the Phase-1 mobile code is the seed to split.)
 2. **Web admin** (operations) — React (web).
 3. **Low-tech tier** (USSD + SMS fallback) — implemented INSIDE the API via Hubtel.
    This is NOT a separate app; do not scaffold one.
+
+The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
+`docs/Sua Prototype.html` (bundled artifact — design reference, not a code spec).
 
 ## Canonical sources — read before coding; these override any assumption
 - `docs/SUA-DEVELOPMENT-PLAN.md` — phase order (0–9) and per-phase exit criteria. **Build in this order.**
@@ -16,7 +21,7 @@ It has three delivery tiers:
 
 ## Locked technical decisions — do not change without explicit approval
 - Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: **BullMQ**.
-- Mobile: **React Native (Expo)**, single role-aware app (parent + teacher).
+- Mobile: **React Native (Expo)** — **two apps** (**Sua Parent** + **Sua Teacher**) over a shared core (decision 2026-07). Build in the deferred UI phase.
 - Admin: **React (web)**.
 - Payments: **Paystack + Hubtel** — MoMo (MTN, Telecel, AirtelTigo), card, bank. SMS + USSD via Hubtel.
 - Push: **Firebase Cloud Messaging**.
@@ -35,7 +40,8 @@ sua/
                     #   identity, teachers, parents, catalog, discovery, booking,
                     #   contracts, sessions, payments, wallet, trust, comms,
                     #   compliance, admin, shared. USSD + SMS live here.
-  mobile/           # Expo React Native (parent + teacher)
+  mobile/           # Expo React Native. To split into two apps in the UI phase:
+                    #   apps/parent, apps/teacher over a shared mobile-core package.
   admin/            # React web (operations)
   packages/shared/  # shared TS types, money utils, currency, enums
 ```
@@ -227,3 +233,47 @@ sua/
     reference` has no unique constraint, so a crash-then-retry / concurrent run could double-post. Happy
     path is correct + reconciles to zero; fix = unique-reference idempotency + transaction wrapping +
     `SELECT … FOR UPDATE` on holds. This is a pre-existing Phase-4 pattern; Phase 5 follows it consistently.
+
+- **Phase 6 (Communication & notifications): API COMPLETE.** Exit criteria met (masked parent↔teacher
+  messaging with no number leak; a critical alert falls back to SMS when push is unavailable; a USSD code
+  returns a session status; the monthly progress summary generates). **No schema/migration** — the four
+  tables (`conversations`, `messages`, `notifications`, `progress_summaries`) already exist in `0001`;
+  entities in `database/entities/comms.entities.ts` + `progress.entities.ts`. Expanded **`comms` module**.
+  Phase-6 decisions:
+  - **In-app messaging:** one per-contract thread (`MessagingService`), parent↔teacher only. Bodies are
+    **PII-masked server-side before storage** via `maskPii` (`packages/shared/src/pii.ts` — redacts
+    Ghana/E.164 phones + emails to `••••`; **redact-and-deliver**, the message still goes through). Endpoints
+    `GET /me/conversations`, `GET|POST /contracts/:id/messages`, `POST /contracts/:id/messages/read`.
+    **Admins get audited read-only** access (`GET /admin/conversations/:id/messages` → writes an
+    `audit_log` `conversation.read`) for dispute/safeguarding review.
+  - **Notification fan-out:** `NotificationsService.dispatchQueued` drains `queued` rows — **FCM push
+    primary** (recipient's latest `user_devices.push_token`), **Hubtel SMS fallback for critical templates**
+    (`CRITICAL_NOTIFICATION_TEMPLATES` in `@sua/shared`) when no token / push fails; non-critical rows are
+    marked `delivered` (readable in-app). `record`/`recordMany` surface unchanged — Phases 3–5 callers
+    untouched. Inbox: `GET /me/notifications`, `POST /me/notifications/:id/read`. Device token refresh:
+    `PUT /me/devices` (`UsersService.upsertDevice`).
+  - **Providers behind interfaces** (mirrors `OtpSender`/`PayoutProvider`, env-gated, **log-only default**,
+    HTTP mocked in tests, **no new deps**): `SmsSender` (`SMS_SENDER=log|hubtel`, Hubtel via `fetch`) +
+    `PushSender` (`PUSH_SENDER=log|fcm`, **FCM HTTP v1** with a node-`crypto`-signed service-account JWT,
+    access token cached in Redis). **`OTP_SENDER=hubtel` now delivers via the shared `SmsSender`** (was a
+    stub that threw); IdentityModule imports CommsModule (one-directional, no cycle).
+  - **USSD (tier-3, inside the API):** public `POST /ussd` (Hubtel callback shape; optional
+    `USSD_SHARED_SECRET` header), stateless with transient menu state in Redis keyed by USSD session id.
+    Identifies the caller by MSISDN → next/last session status. **Attendance confirmation is an
+    `audit_log` acknowledgement only — it does NOT drive the session state machine** (the mutual-scan
+    check-in stays the sole co-presence mechanism); promoting USSD to a real check-in transition is
+    deferred (would change the session state machine).
+  - **Monthly progress summaries** (`ProgressSummaryService`): rolls each ward's **verified** sessions +
+    their logs for the just-ended calendar month into a `progress_summaries` row (`sessions_completed`,
+    `avg_engagement`, `summary` JSONB = `{topics, homework, narrative}`), **idempotent** on
+    `(contract, ward, period_start)`, notifies the parent (`progress_summary_ready`). Reads:
+    `GET /me/progress-summaries`, `GET /contracts/:id/progress-summaries`.
+  - **Scheduler:** two new repeatable BullMQ jobs — `notifications` (~60s → `dispatchQueued`) and
+    `progress` (~24h → `generateDue`) — plus admin triggers `POST /admin/scheduler/{dispatch-notifications,
+    progress}` (same direct-service pattern as `settle`). `SchedulerModule` imports `CommsModule`.
+  - **Phase-5 hook fulfilled:** dispute-open evidence now snapshots the (masked) conversation thread into
+    `dispute_evidence` (`evidenceType='message'`) via `MessagingService.snapshotForContract`.
+  - **Tests:** `pii.test.ts` (shared) + `notifications.dispatch.spec.ts` (fake senders: push→sent,
+    no-token+critical→SMS, non-critical→delivered, no-phone→failed) + `comms.e2e-spec.ts` (masking, 403
+    non-party, admin audited read, push success, SMS fallback, USSD status, progress generation +
+    idempotency).
