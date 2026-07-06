@@ -30,3 +30,9 @@ mobile/web-build/
 
 # local service data (dev Postgres/Redis)
 .devdata/
+
+# machine-local compose overrides (e.g. remapped ports)
+docker-compose.override.yml
+
+# expo app-local
+mobile/apps/*/.expo/

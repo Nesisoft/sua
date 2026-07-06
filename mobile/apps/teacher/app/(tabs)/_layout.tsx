@@ -1,10 +1,11 @@
-import { Text } from 'react-native';
+import { Text, type ColorValue } from 'react-native';
 import { Redirect, Tabs } from 'expo-router';
 import { colors, useAuth } from '@sua/mobile-core';
 
-const icon = (glyph: string) => ({ color }: { color: string }) => (
-  <Text style={{ fontSize: 18, color }}>{glyph}</Text>
-);
+const icon = (glyph: string) =>
+  function TabIcon({ color }: { color: ColorValue }) {
+    return <Text style={{ fontSize: 18, color }}>{glyph}</Text>;
+  };
 
 export default function TabsLayout() {
   const session = useAuth((s) => s.session);

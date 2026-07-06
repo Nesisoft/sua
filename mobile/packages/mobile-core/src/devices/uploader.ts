@@ -28,7 +28,7 @@ export const placeholderUploader: DocumentUploader = {
 export const imagePickerUploader: DocumentUploader = {
   async upload(api, _docType) {
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: 'images',
       quality: 0.7,
     });
     if (result.canceled || result.assets.length === 0) {
