@@ -40,8 +40,10 @@ sua/
                     #   identity, teachers, parents, catalog, discovery, booking,
                     #   contracts, sessions, payments, wallet, trust, comms,
                     #   compliance, admin, shared. USSD + SMS live here.
-  mobile/           # Expo React Native. To split into two apps in the UI phase:
-                    #   apps/parent, apps/teacher over a shared mobile-core package.
+  mobile/           # Expo React Native monorepo (UI phase):
+    packages/mobile-core/  # @sua/mobile-core — API client, auth store, query hooks, theme, UI kit, device adapters
+    apps/teacher/          # @sua/teacher — Expo + expo-router (built end-to-end)
+    apps/parent/           # @sua/parent — Expo + expo-router (scaffold; full screens = next UI slice)
   admin/            # React web (operations)
   packages/shared/  # shared TS types, money utils, currency, enums
 ```
@@ -67,7 +69,9 @@ sua/
 - All:       lint `pnpm lint` · typecheck `pnpm typecheck` · unit tests `pnpm test` · build `pnpm build`
 - API:       `pnpm --filter @sua/api start:dev` · integration tests `pnpm --filter @sua/api test:e2e`
 - Admin:     `pnpm --filter @sua/admin dev`
-- Mobile:    `pnpm --filter @sua/mobile start`
+- Mobile:    `pnpm --filter @sua/teacher start` (Sua Teacher) · `pnpm --filter @sua/parent start` (Sua Parent).
+             Shared core: `@sua/mobile-core` (`pnpm --filter @sua/mobile-core test`). Point apps at the API
+             with `EXPO_PUBLIC_API_URL`. Metro is configured for the pnpm monorepo (watchFolders).
 - DB:        base schema `docs/sua_engine_init.sql` is applied as migration `0001` by the runner —
              `pnpm --filter @sua/api db:migrate` (or `db:reset` to drop+remigrate in dev).
              `db:migrate` **auto-creates the database** if it doesn't exist (no manual `CREATE DATABASE`).
@@ -347,3 +351,23 @@ sua/
   - **Tests:** `wallet.e2e` (ledger idempotency + re-settle no-op + webhook replay) + `phase8.e2e-spec.ts`
     (DSAR export, consent coverage + withdrawal, erase-preserves-ledger, stuck-session alert, `/admin/metrics`,
     KYC 403, student-join 429).
+
+- **UI Phase — Part 1 (shared mobile-core + Sua Teacher app): DONE.** With the API complete (0–8), the
+  client tier began. `mobile/` is now a **pnpm/Expo monorepo** — `packages/mobile-core` + `apps/{teacher,
+  parent}` (workspace globs `mobile/apps/*`, `mobile/packages/*`). Decisions: **Teacher app first**;
+  stack = **expo-router + TanStack Query**; brand aligned to `#0F6B4F`.
+  - **`@sua/mobile-core`** — the expanded typed `SuaApi` client (all teacher endpoints + refresh-token
+    rotation with a single 401-retry), a zustand auth store over `expo-secure-store` (with a
+    `memoryTokenStorage` fallback), a `QueryClient` + read hooks, theme + UI kit, and **device adapters
+    behind interfaces** (mirroring the Phase-1 `DocumentUploader`): `imagePickerUploader`,
+    `QrView`/`CheckinScanner` (expo-camera + qrcode-svg), `registerForPush` (expo-notifications →
+    `PUT /me/devices`). RN-free logic (client, onboarding steps, query keys, format) is **unit-tested**
+    (ts-jest, node) — 11 tests.
+  - **`@sua/teacher`** (expo-router) — full journey against the live API: (auth) OTP login/register,
+    (onboarding) the migrated 3-gate wizard, and a tab app (Home, Sessions, Wallet, Messages, Profile)
+    plus `session/[id]` (mutual-scan QR check-in + virtual dual-tap + log) and `chat/[contractId]`.
+  - **`@sua/parent`** — scaffold (login + placeholder home) proving the shared core drives two apps.
+  - **Verification:** `pnpm -r typecheck` + `pnpm -r lint` green across all 6 packages; `mobile-core`
+    unit tests pass. Running the apps on a device/simulator against the API is a manual step
+    (`EXPO_PUBLIC_API_URL`). **Next UI slices:** the full Parent journey, then admin ops/dispute/compliance
+    build-out.

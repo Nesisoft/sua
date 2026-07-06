@@ -1,0 +1,18 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"],
+    "noEmit": true,
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@sua/shared": ["../../../packages/shared/src"],
+      "@sua/mobile-core": ["../../packages/mobile-core/src"]
+    }
+  },
+  "include": ["app/**/*.ts", "app/**/*.tsx", "*.ts", "*.tsx"],
+  "exclude": ["node_modules"]
+}

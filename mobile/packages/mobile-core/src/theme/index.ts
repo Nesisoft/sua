@@ -1,0 +1,92 @@
+import { StyleSheet } from 'react-native';
+
+/** Sua brand palette — green #0F6B4F per the UI/UX prototype. */
+export const colors = {
+  bg: '#f6f7f9',
+  card: '#ffffff',
+  border: '#e2e5ea',
+  ink: '#1c2430',
+  muted: '#6b7480',
+  brand: '#0F6B4F',
+  brandSoft: '#9FD9C2',
+  brandInk: '#ffffff',
+  danger: '#b42318',
+  warn: '#b25e09',
+  ok: '#0f7a4f',
+};
+
+export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 };
+export const radius = { sm: 8, md: 12, pill: 999 };
+
+export const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg },
+  scroll: { padding: spacing.lg, gap: spacing.md },
+  header: {
+    backgroundColor: colors.brand,
+    paddingTop: 56,
+    paddingBottom: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  headerTitle: { color: colors.brandInk, fontSize: 18, fontWeight: '700' },
+  card: {
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  h1: { fontSize: 22, fontWeight: '800', color: colors.ink },
+  h2: { fontSize: 18, fontWeight: '700', color: colors.ink },
+  h3: { fontSize: 15, fontWeight: '700', color: colors.ink },
+  label: { fontSize: 13, color: colors.muted, marginBottom: spacing.xs },
+  body: { fontSize: 15, color: colors.ink },
+  muted: { color: colors.muted, fontSize: 13 },
+  error: { color: colors.danger, fontSize: 13 },
+  input: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    fontSize: 15,
+    backgroundColor: '#fff',
+    color: colors.ink,
+  },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  btn: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingVertical: 12,
+    paddingHorizontal: spacing.lg,
+    backgroundColor: '#fff',
+  },
+  btnPrimary: { backgroundColor: colors.brand, borderColor: colors.brand },
+  btnText: { color: colors.ink, fontWeight: '600', textAlign: 'center' },
+  btnTextPrimary: { color: colors.brandInk, fontWeight: '600', textAlign: 'center' },
+  btnDisabled: { opacity: 0.5 },
+  chip: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.pill,
+    paddingVertical: 6,
+    paddingHorizontal: spacing.md,
+    backgroundColor: '#fff',
+  },
+  chipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
+  chipText: { color: colors.ink, fontSize: 13 },
+  chipTextActive: { color: colors.brandInk, fontSize: 13 },
+  checkItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  badge: {
+    alignSelf: 'flex-start',
+    borderRadius: radius.pill,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+  },
+  badgeText: { fontSize: 12, fontWeight: '700' },
+});
