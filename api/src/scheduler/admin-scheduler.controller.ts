@@ -2,6 +2,8 @@ import { Controller, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/commo
 import type { DispatchReport } from '../comms/notifications.service';
 import { NotificationsService } from '../comms/notifications.service';
 import { ProgressSummaryService } from '../comms/progress-summary.service';
+import { RetentionService } from '../compliance/retention.service';
+import { MonitoringService } from '../observability/monitoring.service';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -22,6 +24,8 @@ export class AdminSchedulerController {
     private readonly payouts: PayoutService,
     private readonly notifications: NotificationsService,
     private readonly progress: ProgressSummaryService,
+    private readonly monitoring: MonitoringService,
+    private readonly retention: RetentionService,
   ) {}
 
   @Post('generate')
@@ -71,5 +75,17 @@ export class AdminSchedulerController {
   @HttpCode(HttpStatus.OK)
   async progressSummaries(): Promise<{ generated: number }> {
     return { generated: await this.progress.generateDue(new Date()) };
+  }
+
+  @Post('monitor')
+  @HttpCode(HttpStatus.OK)
+  monitor(): Promise<{ stuckSessions: number; failedPayouts: number }> {
+    return this.monitoring.runAll(new Date());
+  }
+
+  @Post('retention')
+  @HttpCode(HttpStatus.OK)
+  async retentionPurge(): Promise<{ purged: number }> {
+    return { purged: await this.retention.purgeDue(new Date()) };
   }
 }

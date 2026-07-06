@@ -1,7 +1,9 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
+import type { OpsMetricsDto } from '@sua/shared';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { MonitoringService } from '../observability/monitoring.service';
 import { AdminKpiService } from './admin-kpi.service';
 
 /** Live-ops dashboard + operational KPI views (architecture §9). */
@@ -9,11 +11,37 @@ import { AdminKpiService } from './admin-kpi.service';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('admin', 'super_admin')
 export class AdminDashboardsController {
-  constructor(private readonly kpi: AdminKpiService) {}
+  constructor(
+    private readonly kpi: AdminKpiService,
+    private readonly monitoring: MonitoringService,
+  ) {}
 
   @Get('dashboards/live-ops')
   liveOps() {
     return this.kpi.liveOps();
+  }
+
+  /** Single observability snapshot: KPIs + live-ops + alert counters (Phase 8). */
+  @Get('metrics')
+  async metrics(): Promise<OpsMetricsDto> {
+    const [completion, dispute, payout, retention, liveOps, stuckSessions] = await Promise.all([
+      this.kpi.completionRate(),
+      this.kpi.disputeResolutionTime(),
+      this.kpi.payoutSuccessRate(),
+      this.kpi.teacherRetention(),
+      this.kpi.liveOps(),
+      this.monitoring.countStuck(),
+    ]);
+    return {
+      generatedAt: new Date().toISOString(),
+      completionRate: completion.value,
+      disputeResolutionHours: dispute.averageHours,
+      payoutSuccessRate: payout.value,
+      teacherRetention: retention.value,
+      failedPayouts: payout.failed,
+      stuckSessions,
+      liveOps,
+    };
   }
 
   @Get('kpi/completion-rate')

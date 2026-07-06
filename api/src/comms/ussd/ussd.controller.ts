@@ -1,4 +1,5 @@
 import { Body, Controller, ForbiddenException, Headers, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { UssdRequest, UssdResponse } from '@sua/shared';
 import { AppConfigService } from '../../config/app-config.service';
 import { UssdService } from './ussd.service';
@@ -15,6 +16,8 @@ export class UssdController {
     private readonly config: AppConfigService,
   ) {}
 
+  // Public + unauthenticated: cap requests per caller IP to blunt abuse.
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post()
   @HttpCode(HttpStatus.OK)
   handle(

@@ -29,6 +29,7 @@ const TEMPLATES: Record<string, RenderedNotification> = {
   amendment_proposed: { title: 'Contract change proposed', body: 'The other party proposed a change to your contract.' },
   amendment_responded: { title: 'Contract change update', body: 'Your proposed contract change was reviewed.' },
   ward_joined_session: { title: 'Student joined', body: 'Your ward joined the virtual session.' },
+  ops_stuck_session: { title: 'Stuck session', body: 'A session has been open well past its end time.' },
 };
 
 const FALLBACK: RenderedNotification = { title: 'Sua', body: 'You have a new notification.' };

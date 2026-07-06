@@ -9,6 +9,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -140,6 +141,7 @@ export class WardSessionController {
   }
 
   /** Public: an account-free student redeems a one-time code to join a virtual session. */
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('student-join')
   @HttpCode(HttpStatus.OK)
   studentJoin(@Body() dto: RedeemStudentJoinDto) {
