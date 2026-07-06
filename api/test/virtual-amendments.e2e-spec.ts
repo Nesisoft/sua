@@ -1,0 +1,324 @@
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { DataSource } from 'typeorm';
+import {
+  Booking,
+  Contract,
+  ContractSchedule,
+  ContractSubject,
+  Notification,
+  Session,
+  Subject,
+  TeacherProfile,
+  User,
+  Ward,
+} from '../src/database/entities';
+import { TokenService } from '../src/identity/token/token.service';
+import { resetAndMigrate } from './utils/reset-db';
+import { createTestApp } from './utils/test-app';
+
+const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+
+describe('virtual sessions & amendments (Phase 7)', () => {
+  let app: INestApplication;
+  let http: ReturnType<typeof request>;
+  let ds: DataSource;
+
+  let parentToken: string;
+  let teacherToken: string;
+  let parentId: string;
+  let teacherId: string;
+  let contractId: string;
+  let csId: string;
+  let wardId: string;
+
+  const futureStart = () => new Date(Date.now() + 3 * 86_400_000);
+
+  beforeAll(async () => {
+    await resetAndMigrate();
+    const ctx = await createTestApp();
+    app = ctx.app;
+    http = request(app.getHttpServer());
+    ds = app.get(DataSource);
+    const tokens = app.get(TokenService);
+
+    const subject = await ds.getRepository(Subject).findOneOrFail({ where: { levelId: 3 } });
+
+    const teacher = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role: 'teacher',
+        phoneE164: '+233270000001',
+        fullName: 'Tutor',
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+    teacherId = teacher.id;
+    await ds.getRepository(TeacherProfile).save(
+      ds.getRepository(TeacherProfile).create({
+        userId: teacherId,
+        capability: 'both',
+        verificationStatus: 'approved',
+        approvedAt: new Date(),
+        ratingAvg: 0,
+        completedSessions: 0,
+        serviceRadiusKm: 10,
+        languages: ['English'],
+      }),
+    );
+    const parent = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role: 'parent',
+        phoneE164: '+233270000002',
+        fullName: 'Parent',
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+    parentId = parent.id;
+    const ward = await ds
+      .getRepository(Ward)
+      .save(ds.getRepository(Ward).create({ parentId: parent.id, fullName: 'Ama', levelId: 3 }));
+    wardId = ward.id;
+
+    const booking = await ds.getRepository(Booking).save(
+      ds.getRepository(Booking).create({
+        parentId: parent.id,
+        teacherId,
+        status: 'contract_created',
+        currency: 'GHS',
+        durationMonths: 3,
+        estimatedTotalMinor: 0,
+        bookingFeeMinor: 8000,
+      }),
+    );
+    const contract = await ds.getRepository(Contract).save(
+      ds.getRepository(Contract).create({
+        bookingId: booking.id,
+        parentId: parent.id,
+        teacherId,
+        status: 'active',
+        currency: 'GHS',
+        commissionBps: 1500,
+        startDate: new Date().toISOString().slice(0, 10),
+        confirmedBy: parent.id,
+      }),
+    );
+    contractId = contract.id;
+    const cs = await ds.getRepository(ContractSubject).save(
+      ds.getRepository(ContractSubject).create({
+        contractId,
+        wardId: ward.id,
+        subjectId: subject.id,
+        mode: 'in_person',
+        hourlyRateMinor: 10000,
+        hoursPerSession: 1,
+        sessionsPerWeek: 1,
+      }),
+    );
+    csId = cs.id;
+    await ds.getRepository(ContractSchedule).save(
+      ds.getRepository(ContractSchedule).create({
+        contractSubjectId: csId,
+        weekday: 3,
+        startTime: '16:00',
+        durationMinutes: 60,
+      }),
+    );
+
+    teacherToken = (await tokens.issuePair({ id: teacherId, role: 'teacher' })).accessToken;
+    parentToken = (await tokens.issuePair({ id: parent.id, role: 'parent' })).accessToken;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  // A helper to (re)create a future in-person scheduled session for the subject.
+  const makeFutureSession = async (mode: 'in_person' | 'virtual' = 'in_person') => {
+    const start = futureStart();
+    return ds.getRepository(Session).save(
+      ds.getRepository(Session).create({
+        contractId,
+        contractSubjectId: csId,
+        teacherId,
+        wardId,
+        mode,
+        status: 'scheduled',
+        scheduledStart: start,
+        scheduledEnd: new Date(start.getTime() + 3_600_000),
+        amountMinor: 10000,
+        currency: 'GHS',
+      }),
+    );
+  };
+
+  describe('mutual amendment flow', () => {
+    it('applies a mode change only after the counter-party approves', async () => {
+      const session = await makeFutureSession('in_person');
+      const propose = await http
+        .post(`/contracts/${contractId}/amendments`)
+        .set(auth(teacherToken))
+        .send({ amendmentType: 'mode_change', changePayload: { contractSubjectId: csId, mode: 'virtual' } })
+        .expect(201);
+      const amendmentId = propose.body.id;
+      expect(propose.body.status).toBe('proposed');
+
+      // Not yet applied — the contract subject is still in_person.
+      let cs = await ds.getRepository(ContractSubject).findOneByOrFail({ id: csId });
+      expect(cs.mode).toBe('in_person');
+
+      // The proposer cannot approve their own amendment.
+      await http
+        .post(`/amendments/${amendmentId}/respond`)
+        .set(auth(teacherToken))
+        .send({ decision: 'approve' })
+        .expect(403);
+
+      // The counter-party (parent) approves → applied.
+      const respond = await http
+        .post(`/amendments/${amendmentId}/respond`)
+        .set(auth(parentToken))
+        .send({ decision: 'approve' })
+        .expect(200);
+      expect(respond.body.status).toBe('applied');
+
+      cs = await ds.getRepository(ContractSubject).findOneByOrFail({ id: csId });
+      expect(cs.mode).toBe('virtual');
+      const flipped = await ds.getRepository(Session).findOneByOrFail({ id: session.id });
+      expect(flipped.mode).toBe('virtual');
+
+      // reset the subject back to in_person for later tests
+      await ds.getRepository(ContractSubject).update({ id: csId }, { mode: 'in_person' });
+    });
+
+    it('rejects an amendment without applying it', async () => {
+      const propose = await http
+        .post(`/contracts/${contractId}/amendments`)
+        .set(auth(parentToken))
+        .send({ amendmentType: 'mode_change', changePayload: { contractSubjectId: csId, mode: 'virtual' } })
+        .expect(201);
+      const respond = await http
+        .post(`/amendments/${propose.body.id}/respond`)
+        .set(auth(teacherToken))
+        .send({ decision: 'reject' })
+        .expect(200);
+      expect(respond.body.status).toBe('rejected');
+      const cs = await ds.getRepository(ContractSubject).findOneByOrFail({ id: csId });
+      expect(cs.mode).toBe('in_person');
+    });
+
+    it('lets the proposer withdraw a pending amendment', async () => {
+      const propose = await http
+        .post(`/contracts/${contractId}/amendments`)
+        .set(auth(teacherToken))
+        .send({ amendmentType: 'mode_change', changePayload: { contractSubjectId: csId, mode: 'virtual' } })
+        .expect(201);
+      const withdraw = await http
+        .post(`/amendments/${propose.body.id}/withdraw`)
+        .set(auth(teacherToken))
+        .expect(200);
+      expect(withdraw.body.status).toBe('cancelled');
+    });
+
+    it('applies a rate change to future rate only, leaving existing sessions', async () => {
+      const session = await makeFutureSession('in_person');
+      const propose = await http
+        .post(`/contracts/${contractId}/amendments`)
+        .set(auth(teacherToken))
+        .send({ amendmentType: 'rate_change', changePayload: { contractSubjectId: csId, hourlyRateMinor: 11000 } })
+        .expect(201);
+      await http
+        .post(`/amendments/${propose.body.id}/respond`)
+        .set(auth(parentToken))
+        .send({ decision: 'approve' })
+        .expect(200);
+
+      const cs = await ds.getRepository(ContractSubject).findOneByOrFail({ id: csId });
+      expect(Number(cs.hourlyRateMinor)).toBe(11000);
+      // The already-generated session keeps its amount (future-only rule).
+      const unchanged = await ds.getRepository(Session).findOneByOrFail({ id: session.id });
+      expect(Number(unchanged.amountMinor)).toBe(10000);
+    });
+
+    it('rejects a rate outside the pricing band', async () => {
+      await http
+        .post(`/contracts/${contractId}/amendments`)
+        .set(auth(teacherToken))
+        .send({ amendmentType: 'rate_change', changePayload: { contractSubjectId: csId, hourlyRateMinor: 20000 } })
+        .expect(400);
+    });
+
+    it('rejects ward_add (deferred) at validation', async () => {
+      await http
+        .post(`/contracts/${contractId}/amendments`)
+        .set(auth(teacherToken))
+        .send({ amendmentType: 'ward_add', changePayload: { contractSubjectId: csId } })
+        .expect(400);
+    });
+  });
+
+  describe('account-free student join', () => {
+    let virtualSessionId: string;
+
+    beforeAll(async () => {
+      const s = await makeFutureSession('virtual');
+      virtualSessionId = s.id;
+    });
+
+    it('opens a virtual session when the teacher joins and the student redeems a code', async () => {
+      const codeRes = await http
+        .post(`/sessions/${virtualSessionId}/student-join-code`)
+        .set(auth(parentToken))
+        .expect(201);
+      const code = codeRes.body.code as string;
+      expect(code).toBeTruthy();
+
+      // Teacher joins first (dual-tap).
+      await http.post(`/sessions/${virtualSessionId}/join`).set(auth(teacherToken)).send({}).expect(200);
+
+      // Student redeems the code (no auth) → both joined, session opens.
+      const redeem = await http.post('/sessions/student-join').send({ code }).expect(200);
+      expect(redeem.body.bothJoined).toBe(true);
+      expect(redeem.body.status).toBe('open');
+
+      const opened = await ds.getRepository(Session).findOneByOrFail({ id: virtualSessionId });
+      expect(opened.status).toBe('open');
+
+      const notes = await ds
+        .getRepository(Notification)
+        .find({ where: { userId: parentId, template: 'ward_joined_session' } });
+      expect(notes.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('is single-use — a second redeem fails', async () => {
+      const codeRes = await http
+        .post(`/sessions/${virtualSessionId}/student-join-code`)
+        .set(auth(parentToken))
+        .expect(201);
+      const code = codeRes.body.code as string;
+      await http.post('/sessions/student-join').send({ code }).expect(200);
+      await http.post('/sessions/student-join').send({ code }).expect(400);
+    });
+
+    it('rejects an invalid code', async () => {
+      await http.post('/sessions/student-join').send({ code: 'deadbeef' }).expect(400);
+    });
+  });
+
+  describe('age-based device strategy', () => {
+    it('surfaces the ward device strategy from the level', async () => {
+      const res = await http.get('/parents/me/wards').set(auth(parentToken)).expect(200);
+      const shsWard = res.body.find((w: { id: string }) => w.id === wardId);
+      expect(shsWard.deviceStrategy).toBe('own_device'); // SHS
+
+      // Add a Primary ward and confirm the parent-device default.
+      const created = await http
+        .post('/parents/me/wards')
+        .set(auth(parentToken))
+        .send({ fullName: 'Kofi', levelId: 1, acceptChildDataConsent: true })
+        .expect(201);
+      expect(created.body.deviceStrategy).toBe('parent_device');
+    });
+  });
+});
