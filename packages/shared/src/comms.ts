@@ -1,0 +1,149 @@
+/**
+ * Communication & notifications (Phase 6) contracts.
+ *
+ * - In-app messaging: a per-contract, PII-masked parent↔teacher thread.
+ * - Notification fan-out: the `notifications` rows Phases 3–5 queue are dispatched
+ *   over FCM push (primary) with a Hubtel SMS fallback for critical templates.
+ * - Monthly progress summaries rolled from session logs for the parent.
+ *
+ * These mirror the `conversations`, `messages`, `notifications`, and
+ * `progress_summaries` tables in docs/sua_engine_init.sql.
+ */
+import type { NotificationChannel, NotificationStatus } from './enums';
+
+// --- Messaging ---
+
+export interface MessageDto {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  /** Already PII-masked server-side; safe to render as-is. */
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface ConversationDto {
+  id: string;
+  contractId: string;
+  createdAt: string;
+}
+
+export interface ConversationListItem extends ConversationDto {
+  lastMessage: MessageDto | null;
+  unreadCount: number;
+}
+
+export interface SendMessageRequest {
+  body: string;
+}
+
+export interface MessagesResponse {
+  conversation: ConversationDto;
+  messages: MessageDto[];
+}
+
+// --- Notifications ---
+
+export interface NotificationDto {
+  id: string;
+  channel: NotificationChannel;
+  template: string;
+  payload: Record<string, unknown>;
+  status: NotificationStatus;
+  createdAt: string;
+  sentAt: string | null;
+}
+
+/** Refresh the current device's FCM push token (rotates on the client). */
+export interface RegisterDeviceRequest {
+  platform: 'ios' | 'android' | 'web';
+  pushToken?: string;
+  label?: string;
+}
+
+/**
+ * Every notification template the platform emits. Free TEXT in the schema; this
+ * is the controlled vocabulary the application uses. Keep in lock-step with the
+ * `template:` values recorded across the services.
+ */
+export const NOTIFICATION_TEMPLATES = [
+  'session_reminder',
+  'teacher_late',
+  'teacher_no_show',
+  'session_no_access',
+  'session_log_submitted',
+  'ward_opened_session',
+  'review_received',
+  'dispute_opened',
+  'dispute_withdrawn',
+  'dispute_resolved',
+  'account_suspended',
+  'account_reinstated',
+  'account_safeguarding_action',
+  'safeguarding_complaint_threshold',
+  'safeguarding_welfare_escalation',
+  'message_received',
+  'progress_summary_ready',
+] as const;
+export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
+
+/**
+ * Templates important enough to fall back to SMS (Hubtel) when a push token is
+ * missing or the push send fails — time-critical, money, or safety alerts. The
+ * rest are push/in-app only (e.g. chat, reviews, informational updates).
+ */
+export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = [
+  'session_reminder',
+  'teacher_late',
+  'teacher_no_show',
+  'session_no_access',
+  'dispute_opened',
+  'dispute_resolved',
+  'account_suspended',
+  'account_safeguarding_action',
+  'safeguarding_complaint_threshold',
+  'safeguarding_welfare_escalation',
+];
+
+export function isCriticalTemplate(template: string): boolean {
+  return (CRITICAL_NOTIFICATION_TEMPLATES as readonly string[]).includes(template);
+}
+
+// --- Progress summaries ---
+
+export interface ProgressSummaryContent {
+  topics: string[];
+  homework: string[];
+  narrative: string;
+}
+
+export interface ProgressSummaryDto {
+  id: string;
+  contractId: string;
+  wardId: string;
+  periodStart: string;
+  periodEnd: string;
+  sessionsCompleted: number;
+  avgEngagement: number | null;
+  summary: ProgressSummaryContent;
+  generatedAt: string;
+}
+
+// --- USSD (tier-3 low-tech, feature phones) ---
+
+/** Hubtel USSD callback shape (subset we rely on). */
+export interface UssdRequest {
+  sessionId: string;
+  msisdn: string;
+  /** 'Initiation' for the first dial, 'Response' for subsequent menu input. */
+  type?: string;
+  message?: string;
+  serviceCode?: string;
+}
+
+export interface UssdResponse {
+  /** 'Response' keeps the session open for more input; 'Release' ends it. */
+  type: 'Response' | 'Release';
+  message: string;
+}
