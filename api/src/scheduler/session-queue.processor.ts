@@ -3,6 +3,8 @@ import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { NotificationsService } from '../comms/notifications.service';
 import { ProgressSummaryService } from '../comms/progress-summary.service';
+import { RetentionService } from '../compliance/retention.service';
+import { MonitoringService } from '../observability/monitoring.service';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
 import { PayoutService } from '../wallet/payout.service';
 import { ReconciliationService } from '../wallet/reconciliation.service';
@@ -22,6 +24,8 @@ export class SessionQueueProcessor extends WorkerHost {
     private readonly reconciliation: ReconciliationService,
     private readonly notifications: NotificationsService,
     private readonly progress: ProgressSummaryService,
+    private readonly monitoring: MonitoringService,
+    private readonly retention: RetentionService,
   ) {
     super();
   }
@@ -59,6 +63,12 @@ export class SessionQueueProcessor extends WorkerHost {
         break;
       case 'progress':
         await this.progress.generateDue(now);
+        break;
+      case 'monitor':
+        await this.monitoring.runAll(now);
+        break;
+      case 'retention':
+        await this.retention.purgeDue(now);
         break;
       default:
         this.logger.warn(`unknown job ${job.name}`);

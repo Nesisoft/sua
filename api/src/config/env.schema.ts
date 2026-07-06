@@ -99,6 +99,10 @@ export const envSchema = z.object({
   STUDENT_JOIN_CODE_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
   STUDENT_JOIN_LINK_BASE: z.string().default('https://sua.gh/join'),
 
+  // Phase 8 — retention (Act 843) + observability thresholds.
+  RETENTION_SESSION_GEO_DAYS: z.coerce.number().int().positive().default(90),
+  STUCK_SESSION_HOURS: z.coerce.number().int().positive().default(6),
+
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),

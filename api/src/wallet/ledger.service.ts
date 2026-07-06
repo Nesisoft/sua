@@ -17,6 +17,8 @@ export interface PostOptions {
   description?: string;
   sessionId?: string | null;
   currency?: string;
+  /** Run inside an existing transaction (Phase 8: atomic settlement). */
+  manager?: EntityManager;
 }
 
 /**
@@ -34,6 +36,14 @@ export class LedgerService {
     @InjectRepository(LedgerEntry) private readonly entries: Repository<LedgerEntry>,
   ) {}
 
+  /**
+   * Post one balanced transaction (entries sum to zero) and update balances
+   * atomically. **Idempotent on `reference`** — if a transaction with that
+   * reference already exists it is returned without re-posting, so a crash+retry
+   * or a concurrent settlement never double-moves money (migration 0004 backs
+   * this with a unique index). Pass `opts.manager` to enlist in an outer
+   * transaction (e.g. atomic settlement).
+   */
   async post(reference: string, legs: LedgerLeg[], opts: PostOptions = {}): Promise<LedgerTransaction> {
     if (legs.length < 2) {
       throw new Error('A ledger transaction needs at least two entries');
@@ -42,7 +52,11 @@ export class LedgerService {
       throw new Error('Ledger transaction does not balance (entries must sum to zero)');
     }
     const currency = opts.currency ?? 'GHS';
-    return this.dataSource.transaction(async (m) => {
+    const run = async (m: EntityManager): Promise<LedgerTransaction> => {
+      const existing = await m.findOne(LedgerTransaction, { where: { reference } });
+      if (existing) {
+        return existing; // already posted — idempotent no-op
+      }
       const txn = await m.save(
         m.create(LedgerTransaction, {
           reference,
@@ -68,7 +82,8 @@ export class LedgerService {
         await m.increment(LedgerAccount, { id: account.id }, 'balanceMinor', leg.amountMinor);
       }
       return txn;
-    });
+    };
+    return opts.manager ? run(opts.manager) : this.dataSource.transaction(run);
   }
 
   async ensureAccount(

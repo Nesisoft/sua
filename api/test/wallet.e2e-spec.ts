@@ -8,6 +8,7 @@ import {
   ContractSubject,
   EscrowHold,
   LedgerAccount,
+  LedgerTransaction,
   Session,
   Subject,
   TeacherProfile,
@@ -18,6 +19,7 @@ import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
 import { PAYOUT_PROVIDER, type TransferParams } from '../src/wallet/payout-provider';
+import { LedgerService } from '../src/wallet/ledger.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp } from './utils/test-app';
 
@@ -204,6 +206,16 @@ describe('money engine (Phase 4)', () => {
     expect(hold.amountMinor).toBe(30000);
     expect(await balanceOf('escrow_holding', null)).toBe(30000);
     expect(await balanceOf('momo_clearing', null)).toBe(-30000);
+
+    // Replaying the identical signed webhook must not double-fund (idempotent).
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(body))
+      .send(body)
+      .expect(200);
+    expect(await ds.getRepository(EscrowHold).count({ where: { contractId } })).toBe(1);
+    expect(await balanceOf('escrow_holding', null)).toBe(30000);
   });
 
   it('settles verified sessions and no-access escrow → wallet − commission', async () => {
@@ -254,5 +266,34 @@ describe('money engine (Phase 4)', () => {
     await http.get('/wallet/me').expect(401);
     await http.get('/wallet/me').set(auth(parentToken)).expect(403); // teacher-only
     await http.get('/admin/reconciliation').set(auth(teacherToken)).expect(403); // admin-only
+  });
+
+  // --- Phase 8 hardening ---
+
+  it('is idempotent on the ledger reference (a retry never double-posts)', async () => {
+    const ledger = app.get(LedgerService);
+    const before = await balanceOf('refund_clearing', null);
+    const ref = `test:idem:${Date.now()}`;
+    const legs = [
+      { account: { type: 'escrow_holding' as const }, amountMinor: -100 },
+      { account: { type: 'refund_clearing' as const }, amountMinor: 100 },
+    ];
+    const t1 = await ledger.post(ref, legs, { description: 'idempotency test' });
+    const t2 = await ledger.post(ref, legs, { description: 'idempotency test' }); // retry
+    expect(t2.id).toBe(t1.id); // same transaction returned, not re-posted
+
+    const count = await ds.getRepository(LedgerTransaction).count({ where: { reference: ref } });
+    expect(count).toBe(1);
+    expect(await balanceOf('refund_clearing', null)).toBe(before + 100); // money moved once
+  });
+
+  it('re-running the settle sweep settles nothing new and keeps the ledger balanced', async () => {
+    const again = await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
+    expect(again.body.verified).toBe(0);
+    expect(again.body.settled).toBe(0);
+    // Balances unchanged from the earlier settlement.
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(16000);
+    const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+    expect(rec.body.ok).toBe(true);
   });
 });

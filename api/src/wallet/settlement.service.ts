@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { applyBps, splitCommission, type DisputeResolution } from '@sua/shared';
+import { DataSource, EntityManager, Repository } from 'typeorm';
+import { applyBps, splitCommission, type DisputeResolution, type SessionStatus } from '@sua/shared';
 import { Contract, FeeRule, Session, SessionLog, TeacherProfile } from '../database/entities';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { EscrowService } from './escrow.service';
@@ -16,11 +16,29 @@ export class SettlementService {
     @InjectRepository(SessionLog) private readonly logs: Repository<SessionLog>,
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     @InjectRepository(FeeRule) private readonly feeRules: Repository<FeeRule>,
-    @InjectRepository(TeacherProfile) private readonly teacherProfiles: Repository<TeacherProfile>,
     private readonly ledger: LedgerService,
     private readonly escrow: EscrowService,
     private readonly events: SessionEventsService,
+    private readonly dataSource: DataSource,
   ) {}
+
+  /**
+   * Lock the session row FOR UPDATE and re-read its status inside the current
+   * transaction. Returns false if the session has already left `expected`
+   * (a concurrent settlement won) — the caller then no-ops. This makes every
+   * money-moving settlement atomic + idempotent under retry/concurrency.
+   */
+  private async lockIfStatus(
+    m: EntityManager,
+    sessionId: string,
+    expected: SessionStatus,
+  ): Promise<boolean> {
+    const locked = await m.findOne(Session, {
+      where: { id: sessionId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    return !!locked && locked.status === expected;
+  }
 
   /** logged → verified once the dispute window has elapsed (from the log time). */
   async verifyDueSessions(now: Date = new Date()): Promise<number> {
@@ -69,31 +87,36 @@ export class SettlementService {
     if (session.status !== 'verified') {
       throw new BadRequestException(`Session ${session.id} is not verified`);
     }
-    const hold = await this.escrow.findHoldForSession(session);
-    if (!hold) {
-      this.logger.warn(`no funded escrow for session ${session.id}; skipping settlement`);
-      throw new BadRequestException('No funded escrow covers this session');
-    }
     const gross = session.amountMinor;
     const contract = await this.contracts.findOneByOrFail({ id: session.contractId });
     const { commissionMinor, netMinor } = splitCommission(gross, contract.commissionBps);
 
-    await this.ledger.post(
-      `session:settle:${session.id}`,
-      [
-        { account: { type: 'escrow_holding' }, amountMinor: -gross },
-        { account: { type: 'teacher_wallet', ownerId: session.teacherId }, amountMinor: netMinor },
-        { account: { type: 'platform_revenue' }, amountMinor: commissionMinor },
-      ],
-      { sessionId: session.id, description: 'Session settlement', currency: session.currency },
-    );
-    await this.escrow.markReleased(hold.id, gross);
-    await this.teacherProfiles.increment({ userId: session.teacherId }, 'completedSessions', 1);
+    await this.dataSource.transaction(async (m) => {
+      if (!(await this.lockIfStatus(m, session.id, 'verified'))) {
+        return; // settled by a concurrent run — idempotent no-op
+      }
+      const hold = await this.escrow.findHoldForSession(session, m);
+      if (!hold) {
+        this.logger.warn(`no funded escrow for session ${session.id}; skipping settlement`);
+        throw new BadRequestException('No funded escrow covers this session');
+      }
+      await this.ledger.post(
+        `session:settle:${session.id}`,
+        [
+          { account: { type: 'escrow_holding' }, amountMinor: -gross },
+          { account: { type: 'teacher_wallet', ownerId: session.teacherId }, amountMinor: netMinor },
+          { account: { type: 'platform_revenue' }, amountMinor: commissionMinor },
+        ],
+        { sessionId: session.id, description: 'Session settlement', currency: session.currency, manager: m },
+      );
+      await this.escrow.markReleased(hold.id, gross, m);
+      await m.increment(TeacherProfile, { userId: session.teacherId }, 'completedSessions', 1);
 
-    session.commissionMinor = commissionMinor;
-    session.netToTeacherMinor = netMinor;
-    session.settledAt = new Date();
-    await this.events.transition(session, 'settled', { eventType: 'settled' });
+      session.commissionMinor = commissionMinor;
+      session.netToTeacherMinor = netMinor;
+      session.settledAt = new Date();
+      await this.events.transition(session, 'settled', { eventType: 'settled', manager: m });
+    });
   }
 
   /**
@@ -114,27 +137,27 @@ export class SettlementService {
     if (session.status !== 'disputed') {
       throw new BadRequestException(`Session ${session.id} is not disputed`);
     }
-    const hold = await this.escrow.findHoldForSession(session);
-    if (!hold) {
-      throw new BadRequestException('No funded escrow covers this session');
-    }
     const gross = session.amountMinor;
     const contract = await this.contracts.findOneByOrFail({ id: session.contractId });
 
     if (resolution === 'full_refund') {
-      await this.ledger.post(
-        `dispute:refund:${disputeId}`,
-        [
-          { account: { type: 'escrow_holding' }, amountMinor: -gross },
-          { account: { type: 'refund_clearing' }, amountMinor: gross },
-        ],
-        { sessionId: session.id, description: 'Dispute full refund', currency: session.currency },
-      );
-      await this.escrow.markRefunded(hold.id, gross);
-      session.commissionMinor = 0;
-      session.netToTeacherMinor = 0;
-      session.settledAt = new Date();
-      await this.events.transition(session, 'cancelled', { eventType: 'cancelled' });
+      await this.dataSource.transaction(async (m) => {
+        if (!(await this.lockIfStatus(m, session.id, 'disputed'))) return;
+        const hold = await this.mustHold(session, m);
+        await this.ledger.post(
+          `dispute:refund:${disputeId}`,
+          [
+            { account: { type: 'escrow_holding' }, amountMinor: -gross },
+            { account: { type: 'refund_clearing' }, amountMinor: gross },
+          ],
+          { sessionId: session.id, description: 'Dispute full refund', currency: session.currency, manager: m },
+        );
+        await this.escrow.markRefunded(hold.id, gross, m);
+        session.commissionMinor = 0;
+        session.netToTeacherMinor = 0;
+        session.settledAt = new Date();
+        await this.events.transition(session, 'cancelled', { eventType: 'cancelled', manager: m });
+      });
       return;
     }
 
@@ -144,30 +167,30 @@ export class SettlementService {
       }
       const remainder = gross - refundMinor;
       const { commissionMinor, netMinor } = splitCommission(remainder, contract.commissionBps);
-      await this.ledger.post(
-        `dispute:refund:${disputeId}`,
-        [
-          { account: { type: 'escrow_holding' }, amountMinor: -gross },
-          { account: { type: 'refund_clearing' }, amountMinor: refundMinor },
-          { account: { type: 'teacher_wallet', ownerId: session.teacherId }, amountMinor: netMinor },
-          { account: { type: 'platform_revenue' }, amountMinor: commissionMinor },
-        ],
-        {
-          sessionId: session.id,
-          description: 'Dispute partial refund',
-          currency: session.currency,
-        },
-      );
-      await this.escrow.markRefunded(hold.id, refundMinor);
-      await this.escrow.markReleased(hold.id, remainder);
-      await this.teacherProfiles.increment({ userId: session.teacherId }, 'completedSessions', 1);
-      session.commissionMinor = commissionMinor;
-      session.netToTeacherMinor = netMinor;
-      session.verifiedAt = session.verifiedAt ?? new Date();
-      session.settledAt = new Date();
-      // ALLOWED has no disputed→settled, so pass through verified.
-      await this.events.transition(session, 'verified', { eventType: 'verified' });
-      await this.events.transition(session, 'settled', { eventType: 'settled' });
+      await this.dataSource.transaction(async (m) => {
+        if (!(await this.lockIfStatus(m, session.id, 'disputed'))) return;
+        const hold = await this.mustHold(session, m);
+        await this.ledger.post(
+          `dispute:refund:${disputeId}`,
+          [
+            { account: { type: 'escrow_holding' }, amountMinor: -gross },
+            { account: { type: 'refund_clearing' }, amountMinor: refundMinor },
+            { account: { type: 'teacher_wallet', ownerId: session.teacherId }, amountMinor: netMinor },
+            { account: { type: 'platform_revenue' }, amountMinor: commissionMinor },
+          ],
+          { sessionId: session.id, description: 'Dispute partial refund', currency: session.currency, manager: m },
+        );
+        await this.escrow.markRefunded(hold.id, refundMinor, m);
+        await this.escrow.markReleased(hold.id, remainder, m);
+        await m.increment(TeacherProfile, { userId: session.teacherId }, 'completedSessions', 1);
+        session.commissionMinor = commissionMinor;
+        session.netToTeacherMinor = netMinor;
+        session.verifiedAt = session.verifiedAt ?? new Date();
+        session.settledAt = new Date();
+        // ALLOWED has no disputed→settled, so pass through verified.
+        await this.events.transition(session, 'verified', { eventType: 'verified', manager: m });
+        await this.events.transition(session, 'settled', { eventType: 'settled', manager: m });
+      });
       return;
     }
 
@@ -177,31 +200,45 @@ export class SettlementService {
     await this.settleSession(session);
   }
 
+  private async mustHold(session: Session, m: EntityManager) {
+    const hold = await this.escrow.findHoldForSession(session, m);
+    if (!hold) {
+      throw new BadRequestException('No funded escrow covers this session');
+    }
+    return hold;
+  }
+
   /** No-access compensation: release the configured % of the session rate to the teacher. */
   async settleNoAccess(session: Session): Promise<void> {
     if (session.status !== 'no_access') {
       throw new BadRequestException(`Session ${session.id} is not in no_access`);
     }
-    const hold = await this.escrow.findHoldForSession(session);
-    if (!hold) {
-      throw new BadRequestException('No funded escrow covers this session');
-    }
     const fee = await this.currentFeeRule(session.currency);
     const comp = applyBps(session.amountMinor, fee.noAccessFeeBps);
-    if (comp > 0) {
-      await this.ledger.post(
-        `session:noaccess:${session.id}`,
-        [
-          { account: { type: 'escrow_holding' }, amountMinor: -comp },
-          { account: { type: 'teacher_wallet', ownerId: session.teacherId }, amountMinor: comp },
-        ],
-        { sessionId: session.id, description: 'No-access compensation', currency: session.currency },
-      );
-      await this.escrow.markReleased(hold.id, comp);
-    }
-    session.netToTeacherMinor = comp;
-    session.settledAt = new Date();
-    await this.events.transition(session, 'settled', { eventType: 'settled' });
+
+    await this.dataSource.transaction(async (m) => {
+      if (!(await this.lockIfStatus(m, session.id, 'no_access'))) {
+        return; // settled by a concurrent run — idempotent no-op
+      }
+      const hold = await this.escrow.findHoldForSession(session, m);
+      if (!hold) {
+        throw new BadRequestException('No funded escrow covers this session');
+      }
+      if (comp > 0) {
+        await this.ledger.post(
+          `session:noaccess:${session.id}`,
+          [
+            { account: { type: 'escrow_holding' }, amountMinor: -comp },
+            { account: { type: 'teacher_wallet', ownerId: session.teacherId }, amountMinor: comp },
+          ],
+          { sessionId: session.id, description: 'No-access compensation', currency: session.currency, manager: m },
+        );
+        await this.escrow.markReleased(hold.id, comp, m);
+      }
+      session.netToTeacherMinor = comp;
+      session.settledAt = new Date();
+      await this.events.transition(session, 'settled', { eventType: 'settled', manager: m });
+    });
   }
 
   private async currentFeeRule(currency: string): Promise<FeeRule> {

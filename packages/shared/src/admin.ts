@@ -43,3 +43,15 @@ export interface LiveOpsDto {
   openSafeguardingCases: number;
   generatedAt: string;
 }
+
+/** Single observability snapshot (Phase 8): KPI values + live-ops + alert counters. */
+export interface OpsMetricsDto {
+  generatedAt: string;
+  completionRate: number;
+  disputeResolutionHours: number | null;
+  payoutSuccessRate: number;
+  teacherRetention: number;
+  failedPayouts: number;
+  stuckSessions: number;
+  liveOps: LiveOpsDto;
+}

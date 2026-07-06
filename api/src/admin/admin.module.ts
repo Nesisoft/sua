@@ -20,6 +20,7 @@ import {
   User,
   VerificationReview,
 } from '../database/entities';
+import { ObservabilityModule } from '../observability/observability.module';
 import { TeachersModule } from '../teachers/teachers.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminDashboardsController } from './admin-dashboards.controller';
@@ -53,6 +54,7 @@ import { BookingMatchService } from './booking-match.service';
     TeachersModule,
     BookingModule,
     WalletModule,
+    ObservabilityModule,
   ],
   controllers: [AdminVerificationController, BookingMatchController, AdminDashboardsController],
   providers: [AdminVerificationService, BookingMatchService, AdminKpiService],

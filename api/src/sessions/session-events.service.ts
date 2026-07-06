@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import type {
   SessionDto,
   SessionEventDto,
@@ -31,6 +31,8 @@ export interface TransitionOptions {
   eventType: SessionEventType;
   actorId?: string | null;
   payload?: Record<string, unknown>;
+  /** Enlist the status change + event in an outer transaction (Phase 8). */
+  manager?: EntityManager;
 }
 
 @Injectable()
@@ -46,8 +48,9 @@ export class SessionEventsService {
       throw new BadRequestException(`Cannot move session from '${session.status}' to '${to}'`);
     }
     session.status = to;
-    const saved = await this.sessions.save(session);
-    await this.recordEvent(saved.id, opts.eventType, opts.actorId ?? null, opts.payload);
+    const sessions = opts.manager ? opts.manager.getRepository(Session) : this.sessions;
+    const saved = await sessions.save(session);
+    await this.recordEvent(saved.id, opts.eventType, opts.actorId ?? null, opts.payload, opts.manager);
     return saved;
   }
 
@@ -56,10 +59,10 @@ export class SessionEventsService {
     eventType: SessionEventType,
     actorId: string | null,
     payload?: Record<string, unknown>,
+    manager?: EntityManager,
   ): Promise<SessionEvent> {
-    return this.events.save(
-      this.events.create({ sessionId, eventType, actorId, payload: payload ?? {} }),
-    );
+    const repo = manager ? manager.getRepository(SessionEvent) : this.events;
+    return repo.save(repo.create({ sessionId, eventType, actorId, payload: payload ?? {} }));
   }
 
   hasEvent(sessionId: string, eventType: SessionEventType): Promise<boolean> {

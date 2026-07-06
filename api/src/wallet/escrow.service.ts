@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { And, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
+import { And, EntityManager, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { sumMinor } from '@sua/shared';
 import { EscrowHold, Payment, Session } from '../database/entities';
 import { LedgerService } from './ledger.service';
@@ -66,10 +66,22 @@ export class EscrowService {
     return hold;
   }
 
-  /** The funded hold covering a session's month with remaining balance, or null. */
-  async findHoldForSession(session: Session): Promise<EscrowHold | null> {
+  /**
+   * The funded hold covering a session's month with remaining balance, or null.
+   * Pass a `manager` to run inside a transaction; `lock` takes a `FOR UPDATE` row
+   * lock so concurrent settlements of the same hold serialise (Phase 8).
+   */
+  async findHoldForSession(
+    session: Session,
+    manager?: EntityManager,
+    lock = false,
+  ): Promise<EscrowHold | null> {
     const day = session.scheduledStart.toISOString().slice(0, 10);
-    const holds = await this.holds.find({ where: { contractId: session.contractId } });
+    const repo = this.repo(manager);
+    const holds = await repo.find({
+      where: { contractId: session.contractId },
+      ...(manager && lock ? { lock: { mode: 'pessimistic_write' as const } } : {}),
+    });
     return (
       holds.find(
         (h) =>
@@ -80,12 +92,16 @@ export class EscrowService {
     );
   }
 
-  async markReleased(holdId: string, amountMinor: number): Promise<void> {
-    await this.holds.increment({ id: holdId }, 'releasedMinor', amountMinor);
+  async markReleased(holdId: string, amountMinor: number, manager?: EntityManager): Promise<void> {
+    await this.repo(manager).increment({ id: holdId }, 'releasedMinor', amountMinor);
   }
 
-  async markRefunded(holdId: string, amountMinor: number): Promise<void> {
-    await this.holds.increment({ id: holdId }, 'refundedMinor', amountMinor);
+  async markRefunded(holdId: string, amountMinor: number, manager?: EntityManager): Promise<void> {
+    await this.repo(manager).increment({ id: holdId }, 'refundedMinor', amountMinor);
+  }
+
+  private repo(manager?: EntityManager): Repository<EscrowHold> {
+    return manager ? manager.getRepository(EscrowHold) : this.holds;
   }
 
   /** Refund all unreleased escrow for a contract into refund_clearing (e.g. cancellation). */

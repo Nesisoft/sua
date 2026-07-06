@@ -1,7 +1,9 @@
 import { BullModule } from '@nestjs/bullmq';
 import { DynamicModule, Module } from '@nestjs/common';
 import { CommsModule } from '../comms/comms.module';
+import { ComplianceModule } from '../compliance/compliance.module';
 import { AppConfigService } from '../config/app-config.service';
+import { ObservabilityModule } from '../observability/observability.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminSchedulerController } from './admin-scheduler.controller';
@@ -35,6 +37,8 @@ export class SchedulerModule {
         SessionsModule,
         WalletModule,
         CommsModule,
+        ComplianceModule,
+        ObservabilityModule,
         ...(enabled
           ? [
               BullModule.forRootAsync({
