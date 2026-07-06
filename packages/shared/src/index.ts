@@ -9,3 +9,7 @@ export * from './booking';
 export * from './payments';
 export * from './sessions';
 export * from './wallet';
+export * from './reviews';
+export * from './disputes';
+export * from './safeguarding';
+export * from './admin';

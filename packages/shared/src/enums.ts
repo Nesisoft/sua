@@ -171,6 +171,34 @@ export const DISPUTE_RESOLUTIONS = [
 ] as const;
 export type DisputeResolution = (typeof DISPUTE_RESOLUTIONS)[number];
 
+/**
+ * Trust & safeguarding vocabularies (Phase 5). `conduct_complaints.category`,
+ * `safeguarding_cases.trigger/severity/status/outcome` are free TEXT in the
+ * schema; these are the controlled vocabularies the application uses.
+ */
+export const CONDUCT_COMPLAINT_CATEGORIES = [
+  'conduct',
+  'welfare',
+  'safety',
+  'inappropriate',
+] as const;
+export type ConductComplaintCategory = (typeof CONDUCT_COMPLAINT_CATEGORIES)[number];
+
+/** Categories that count as a child-welfare/safety report (same-day senior escalation). */
+export const WELFARE_COMPLAINT_CATEGORIES = ['welfare', 'safety'] as const;
+
+export const SAFEGUARDING_TRIGGERS = ['3_complaints_30d', 'welfare_report'] as const;
+export type SafeguardingTrigger = (typeof SAFEGUARDING_TRIGGERS)[number];
+
+export const SAFEGUARDING_SEVERITIES = ['standard', 'senior_escalation'] as const;
+export type SafeguardingSeverity = (typeof SAFEGUARDING_SEVERITIES)[number];
+
+export const SAFEGUARDING_STATUSES = ['open', 'investigating', 'resolved'] as const;
+export type SafeguardingStatus = (typeof SAFEGUARDING_STATUSES)[number];
+
+export const SAFEGUARDING_OUTCOMES = ['reinstated', 'suspended', 'legally_referred'] as const;
+export type SafeguardingOutcome = (typeof SAFEGUARDING_OUTCOMES)[number];
+
 export const NOTIFICATION_CHANNELS = ['push', 'sms', 'in_app', 'email', 'ussd'] as const;
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 
