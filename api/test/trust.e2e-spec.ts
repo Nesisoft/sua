@@ -1,0 +1,540 @@
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { DataSource } from 'typeorm';
+import {
+  Booking,
+  Contract,
+  ContractSubject,
+  EscrowHold,
+  LedgerAccount,
+  SafeguardingCase,
+  Session,
+  Subject,
+  TeacherProfile,
+  User,
+  Ward,
+} from '../src/database/entities';
+import { TokenService } from '../src/identity/token/token.service';
+import { UsersService } from '../src/identity/users/users.service';
+import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
+import { PAYOUT_PROVIDER, type TransferParams } from '../src/wallet/payout-provider';
+import { LedgerService } from '../src/wallet/ledger.service';
+import { resetAndMigrate } from './utils/reset-db';
+import { createTestApp } from './utils/test-app';
+
+const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+
+class FakePaystack {
+  readonly name = 'paystack';
+  async initialize(p: InitializeParams) {
+    return { reference: p.reference, authorizationUrl: `https://paystack.test/${p.reference}` };
+  }
+  async verify(reference: string) {
+    return { status: 'success', amountMinor: 0, channel: 'card', raw: { reference } };
+  }
+}
+
+class FakePayout {
+  readonly name = 'paystack';
+  async transfer(p: TransferParams) {
+    return { status: 'success' as const, providerRef: `tr_${p.reference}`, raw: {} };
+  }
+}
+
+describe('trust & operations (Phase 5)', () => {
+  let app: INestApplication;
+  let http: ReturnType<typeof request>;
+  let ds: DataSource;
+
+  let parentToken: string;
+  let parent2Token: string;
+  let teacherAToken: string;
+  let adminToken: string;
+
+  let parentId: string;
+  let teacherAId: string;
+  let teacherBId: string;
+  let teacherCId: string;
+  let teacherCToken: string;
+  let subjectId: string;
+  let wardId: string;
+
+  let contractAId: string;
+  let contractBId: string; // no verified session (review-eligibility 400)
+  let sFull: string;
+  let sPartial: string;
+  let sFavour: string;
+  let sWithdraw: string;
+  let sessionCId: string; // teacher C, scheduled — for welfare check-in block
+
+  const balanceOf = async (type: string, ownerId: string | null): Promise<number> => {
+    const acct = await ds
+      .getRepository(LedgerAccount)
+      .createQueryBuilder('a')
+      .where('a.account_type = :type', { type })
+      .andWhere(ownerId ? 'a.owner_id = :ownerId' : 'a.owner_id IS NULL', { ownerId })
+      .getOne();
+    return acct?.balanceMinor ?? 0;
+  };
+
+  const balances = async () => ({
+    escrow: await balanceOf('escrow_holding', null),
+    refund: await balanceOf('refund_clearing', null),
+    wallet: await balanceOf('teacher_wallet', teacherAId),
+    platform: await balanceOf('platform_revenue', null),
+  });
+
+  const makeUser = async (
+    role: 'teacher' | 'parent',
+    phone: string,
+    name: string,
+  ): Promise<string> => {
+    const u = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role,
+        phoneE164: phone,
+        fullName: name,
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+    return u.id;
+  };
+
+  const approveTeacher = async (userId: string) => {
+    await ds.getRepository(TeacherProfile).save(
+      ds.getRepository(TeacherProfile).create({
+        userId,
+        capability: 'in_person',
+        verificationStatus: 'approved',
+        approvedAt: new Date(),
+        ratingAvg: 0,
+        completedSessions: 0,
+        serviceRadiusKm: 10,
+        languages: ['English'],
+      }),
+    );
+  };
+
+  const makeContract = async (
+    teacherId: string,
+    status: 'active' | 'pending',
+  ): Promise<{ contractId: string; csId: string }> => {
+    const booking = await ds.getRepository(Booking).save(
+      ds.getRepository(Booking).create({
+        parentId,
+        teacherId,
+        status: 'contract_created',
+        currency: 'GHS',
+        durationMonths: 3,
+        estimatedTotalMinor: 0,
+        bookingFeeMinor: 8000,
+      }),
+    );
+    const contract = await ds.getRepository(Contract).save(
+      ds.getRepository(Contract).create({
+        bookingId: booking.id,
+        parentId,
+        teacherId,
+        status,
+        currency: 'GHS',
+        commissionBps: 1500,
+        startDate: new Date().toISOString().slice(0, 10),
+        confirmedBy: null,
+      }),
+    );
+    const cs = await ds.getRepository(ContractSubject).save(
+      ds.getRepository(ContractSubject).create({
+        contractId: contract.id,
+        wardId,
+        subjectId,
+        mode: 'in_person',
+        hourlyRateMinor: 10000,
+        hoursPerSession: 1,
+        sessionsPerWeek: 2,
+      }),
+    );
+    return { contractId: contract.id, csId: cs.id };
+  };
+
+  const makeSession = async (
+    contractId: string,
+    csId: string,
+    teacherId: string,
+    status: string,
+    extra: Partial<Session> = {},
+  ): Promise<string> => {
+    const s = await ds.getRepository(Session).save(
+      ds.getRepository(Session).create({
+        contractId,
+        contractSubjectId: csId,
+        teacherId,
+        wardId,
+        mode: 'in_person',
+        status: status as Session['status'],
+        scheduledStart: new Date(),
+        scheduledEnd: new Date(Date.now() + 3_600_000),
+        amountMinor: 10000,
+        currency: 'GHS',
+        ...extra,
+      }),
+    );
+    return s.id;
+  };
+
+  const openDispute = async (token: string, sessionId: string, reason = 'Concern') => {
+    const res = await http
+      .post(`/sessions/${sessionId}/dispute`)
+      .set(auth(token))
+      .send({ reason })
+      .expect(201);
+    return res.body;
+  };
+
+  const statusOf = async (sessionId: string): Promise<string> =>
+    (await ds.getRepository(Session).findOneByOrFail({ id: sessionId })).status;
+
+  beforeAll(async () => {
+    await resetAndMigrate();
+    const ctx = await createTestApp([
+      { provide: PAYMENT_PROVIDER, useValue: new FakePaystack() },
+      { provide: PAYOUT_PROVIDER, useValue: new FakePayout() },
+    ]);
+    app = ctx.app;
+    http = request(app.getHttpServer());
+    ds = app.get(DataSource);
+    const tokens = app.get(TokenService);
+    const ledger = app.get(LedgerService);
+
+    subjectId = (await ds.getRepository(Subject).findOneOrFail({ where: { levelId: 3 } })).id;
+
+    teacherAId = await makeUser('teacher', '+233280000001', 'Tutor A');
+    teacherBId = await makeUser('teacher', '+233280000002', 'Tutor B');
+    teacherCId = await makeUser('teacher', '+233280000003', 'Tutor C');
+    await Promise.all([approveTeacher(teacherAId), approveTeacher(teacherBId), approveTeacher(teacherCId)]);
+
+    parentId = await makeUser('parent', '+233280000010', 'Parent');
+    const parent2Id = await makeUser('parent', '+233280000011', 'Parent Two');
+    wardId = (
+      await ds.getRepository(Ward).save(
+        ds.getRepository(Ward).create({ parentId, fullName: 'Ward', levelId: 3 }),
+      )
+    ).id;
+    const admin = await app.get(UsersService).provisionStaff('+233280000099', 'admin', 'Admin');
+
+    parentToken = (await tokens.issuePair({ id: parentId, role: 'parent' })).accessToken;
+    parent2Token = (await tokens.issuePair({ id: parent2Id, role: 'parent' })).accessToken;
+    teacherAToken = (await tokens.issuePair({ id: teacherAId, role: 'teacher' })).accessToken;
+    teacherCToken = (await tokens.issuePair({ id: teacherCId, role: 'teacher' })).accessToken;
+    adminToken = (await tokens.issuePair({ id: admin.user.id, role: 'admin' })).accessToken;
+
+    // Contract A: 4 logged dispute sessions + 1 already-verified session (review-eligible).
+    const a = await makeContract(teacherAId, 'active');
+    contractAId = a.contractId;
+    sFull = await makeSession(contractAId, a.csId, teacherAId, 'logged');
+    sPartial = await makeSession(contractAId, a.csId, teacherAId, 'logged');
+    sFavour = await makeSession(contractAId, a.csId, teacherAId, 'logged');
+    sWithdraw = await makeSession(contractAId, a.csId, teacherAId, 'logged');
+    await makeSession(contractAId, a.csId, teacherAId, 'logged', { verifiedAt: new Date() });
+
+    // Fund escrow for Contract A (balanced ledger posting keeps reconciliation at zero).
+    await ds.getRepository(EscrowHold).save(
+      ds.getRepository(EscrowHold).create({
+        contractId: contractAId,
+        amountMinor: 50000,
+        currency: 'GHS',
+        periodStart: null,
+        periodEnd: null,
+      }),
+    );
+    await ledger.post(
+      'test:escrow:fund:A',
+      [
+        { account: { type: 'momo_clearing' }, amountMinor: -50000 },
+        { account: { type: 'escrow_holding' }, amountMinor: 50000 },
+      ],
+      { description: 'test escrow', currency: 'GHS' },
+    );
+
+    // Contract B: no verified session (used for the review-eligibility rejection).
+    const b = await makeContract(teacherAId, 'active');
+    contractBId = b.contractId;
+    await makeSession(contractBId, b.csId, teacherAId, 'logged');
+
+    // Contract C: teacher C, one scheduled session (welfare check-in block).
+    const c = await makeContract(teacherCId, 'active');
+    sessionCId = await makeSession(c.contractId, c.csId, teacherCId, 'scheduled');
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  // --- reviews --------------------------------------------------------------
+
+  describe('reviews', () => {
+    it('lets a parent review a contract with a verified session, updating rating_avg', async () => {
+      const res = await http
+        .post(`/contracts/${contractAId}/review`)
+        .set(auth(parentToken))
+        .send({ rating: 5, comment: 'Excellent tutor' })
+        .expect(201);
+      expect(res.body.rating).toBe(5);
+      expect(res.body.teacherId).toBe(teacherAId);
+
+      const list = await http.get(`/teachers/${teacherAId}/reviews`).expect(200);
+      expect(list.body.count).toBe(1);
+      expect(list.body.ratingAvg).toBe(5);
+      expect(list.body.reviews[0].comment).toBe('Excellent tutor');
+    });
+
+    it('rejects a second review for the same contract', async () => {
+      await http
+        .post(`/contracts/${contractAId}/review`)
+        .set(auth(parentToken))
+        .send({ rating: 3 })
+        .expect(400);
+    });
+
+    it('rejects a review before any session is verified', async () => {
+      await http
+        .post(`/contracts/${contractBId}/review`)
+        .set(auth(parentToken))
+        .send({ rating: 4 })
+        .expect(400);
+    });
+
+    it('forbids a non-parent from reviewing', async () => {
+      await http
+        .post(`/contracts/${contractAId}/review`)
+        .set(auth(teacherAToken))
+        .send({ rating: 1 })
+        .expect(403);
+    });
+  });
+
+  // --- disputes -------------------------------------------------------------
+
+  describe('disputes', () => {
+    it('opens a dispute: snapshots evidence, freezes the session, skips auto-settle', async () => {
+      const dispute = await openDispute(parentToken, sFull, 'Session never happened');
+      expect(dispute.status).toBe('open');
+      expect(dispute.sessionId).toBe(sFull);
+      expect(dispute.evidence.length).toBeGreaterThan(0);
+      expect(await statusOf(sFull)).toBe('disputed');
+
+      // The settlement sweep must not touch a disputed session.
+      await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
+      expect(await statusOf(sFull)).toBe('disputed');
+    });
+
+    it('forbids a non-party from opening a dispute', async () => {
+      await http
+        .post(`/sessions/${sPartial}/dispute`)
+        .set(auth(parent2Token))
+        .send({ reason: 'not my contract' })
+        .expect(403);
+    });
+
+    it('resolves a full refund: escrow → refund_clearing, session cancelled', async () => {
+      const before = await balances();
+      // sFull already has an open dispute (from the earlier test); fetch it.
+      const list = await http
+        .get('/admin/disputes')
+        .query({ status: 'open' })
+        .set(auth(adminToken))
+        .expect(200);
+      const open = list.body.find((d: { sessionId: string }) => d.sessionId === sFull);
+      expect(open).toBeDefined();
+      const res = await http
+        .post(`/admin/disputes/${open.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ resolution: 'full_refund', rulingNote: 'Parent refunded in full' })
+        .expect(200);
+      expect(res.body.status).toBe('resolved');
+      expect(res.body.refundMinor).toBe(10000);
+      expect(await statusOf(sFull)).toBe('cancelled');
+
+      const after = await balances();
+      expect(after.escrow - before.escrow).toBe(-10000);
+      expect(after.refund - before.refund).toBe(10000);
+      expect(after.wallet - before.wallet).toBe(0);
+    });
+
+    it('resolves a partial refund: split refund / teacher net / commission', async () => {
+      const dispute = await openDispute(parentToken, sPartial);
+      const before = await balances();
+      const res = await http
+        .post(`/admin/disputes/${dispute.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ resolution: 'partial_refund', refundMinor: 4000 })
+        .expect(200);
+      expect(res.body.status).toBe('resolved');
+      expect(await statusOf(sPartial)).toBe('settled');
+
+      const after = await balances();
+      expect(after.escrow - before.escrow).toBe(-10000);
+      expect(after.refund - before.refund).toBe(4000);
+      expect(after.wallet - before.wallet).toBe(5100); // net of 6000 remainder @ 15%
+      expect(after.platform - before.platform).toBe(900);
+    });
+
+    it('rejects a partial refund with no amount', async () => {
+      const dispute = await openDispute(parentToken, sFavour);
+      await http
+        .post(`/admin/disputes/${dispute.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ resolution: 'partial_refund' })
+        .expect(400);
+      // resolve it properly in teacher's favour so the session settles fully
+      const before = await balances();
+      await http
+        .post(`/admin/disputes/${dispute.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ resolution: 'teacher_favour' })
+        .expect(200);
+      expect(await statusOf(sFavour)).toBe('settled');
+      const after = await balances();
+      expect(after.wallet - before.wallet).toBe(8500);
+      expect(after.platform - before.platform).toBe(1500);
+      expect(after.escrow - before.escrow).toBe(-10000);
+    });
+
+    it('lets the raiser withdraw, returning the session to verified', async () => {
+      const dispute = await openDispute(parentToken, sWithdraw);
+      expect(await statusOf(sWithdraw)).toBe('disputed');
+      const res = await http
+        .post(`/disputes/${dispute.id}/withdraw`)
+        .set(auth(parentToken))
+        .expect(200);
+      expect(res.body.status).toBe('withdrawn');
+      expect(await statusOf(sWithdraw)).toBe('verified');
+    });
+
+    it('forbids a non-admin from resolving', async () => {
+      const list = await http.get('/disputes/mine').set(auth(parentToken)).expect(200);
+      const anyDispute = list.body[0];
+      await http
+        .post(`/admin/disputes/${anyDispute.id}/resolve`)
+        .set(auth(parentToken))
+        .send({ resolution: 'teacher_favour' })
+        .expect(403);
+    });
+  });
+
+  // --- safeguarding ---------------------------------------------------------
+
+  describe('safeguarding', () => {
+    it('auto-pauses on 3 conduct complaints in 30 days (drops from discovery, blocks bookings)', async () => {
+      await http.get(`/teachers/${teacherBId}`).expect(200); // discoverable before
+
+      for (let i = 0; i < 3; i++) {
+        await http
+          .post('/conduct/complaints')
+          .set(auth(parentToken))
+          .send({ teacherId: teacherBId, category: 'conduct', detail: `complaint ${i + 1}` })
+          .expect(201);
+      }
+
+      // suspended → dropped from discovery
+      await http.get(`/teachers/${teacherBId}`).expect(404);
+      const user = await ds.getRepository(User).findOneByOrFail({ id: teacherBId });
+      expect(user.status).toBe('suspended');
+
+      // a case was opened
+      const cases = await http
+        .get('/admin/safeguarding-cases')
+        .set(auth(adminToken))
+        .expect(200);
+      const bCase = cases.body.find((c: { teacherId: string }) => c.teacherId === teacherBId);
+      expect(bCase).toBeDefined();
+      expect(bCase.severity).toBe('standard');
+
+      // new bookings blocked
+      await http
+        .post('/bookings')
+        .set(auth(parentToken))
+        .send({
+          teacherId: teacherBId,
+          durationMonths: 3,
+          lines: [{ wardId, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 2 }],
+        })
+        .expect(400);
+
+      // admin reinstates → back in discovery
+      await http
+        .post(`/admin/safeguarding-cases/${bCase.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ outcome: 'reinstated' })
+        .expect(200);
+      await http.get(`/teachers/${teacherBId}`).expect(200);
+    });
+
+    it('welfare complaint escalates + freezes contracts (check-in blocked)', async () => {
+      await http.post(`/sessions/${sessionCId}/arrive`).set(auth(teacherCToken)).expect(200);
+      // reset that session back to scheduled for the block test (arrive moved it to teacher_arrived)
+      await ds.getRepository(Session).update({ id: sessionCId }, { status: 'scheduled' });
+
+      await http
+        .post('/conduct/complaints')
+        .set(auth(parentToken))
+        .send({ teacherId: teacherCId, category: 'welfare', detail: 'welfare concern' })
+        .expect(201);
+
+      const cCase = await ds
+        .getRepository(SafeguardingCase)
+        .findOneByOrFail({ teacherId: teacherCId });
+      expect(cCase.severity).toBe('senior_escalation');
+
+      const contract = await ds.getRepository(Contract).findOneByOrFail({ teacherId: teacherCId });
+      expect(contract.status).toBe('suspended');
+
+      // A suspended teacher cannot even authenticate → check-in blocked at the auth layer.
+      await http.post(`/sessions/${sessionCId}/arrive`).set(auth(teacherCToken)).expect(401);
+
+      // Reactivate the user but leave the contract frozen → the contract-level guard blocks (403).
+      await ds.getRepository(User).update({ id: teacherCId }, { status: 'active' });
+      await http.post(`/sessions/${sessionCId}/arrive`).set(auth(teacherCToken)).expect(403);
+    });
+  });
+
+  // --- KPIs + reconciliation ------------------------------------------------
+
+  describe('KPIs & reconciliation', () => {
+    it('exposes operational KPI views', async () => {
+      const completion = await http
+        .get('/admin/kpi/completion-rate')
+        .set(auth(adminToken))
+        .expect(200);
+      expect(completion.body.metric).toBe('session_completion_rate');
+      expect(completion.body.scheduled).toBeGreaterThan(0);
+
+      const disputes = await http
+        .get('/admin/kpi/dispute-resolution-time')
+        .set(auth(adminToken))
+        .expect(200);
+      expect(disputes.body.resolvedCount).toBeGreaterThanOrEqual(2);
+
+      await http.get('/admin/kpi/payout-success-rate').set(auth(adminToken)).expect(200);
+      await http.get('/admin/kpi/teacher-retention').set(auth(adminToken)).expect(200);
+
+      const live = await http
+        .get('/admin/dashboards/live-ops')
+        .set(auth(adminToken))
+        .expect(200);
+      expect(typeof live.body.openDisputes).toBe('number');
+      expect(typeof live.body.openSafeguardingCases).toBe('number');
+    });
+
+    it('keeps the ledger reconciled to zero imbalance across all dispute paths', async () => {
+      const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+      expect(rec.body.ok).toBe(true);
+      expect(rec.body.accounts.every((a: { driftMinor: number }) => a.driftMinor === 0)).toBe(true);
+    });
+
+    it('enforces auth on trust routes', async () => {
+      await http.post('/conduct/complaints').expect(401);
+      await http.get('/admin/disputes').set(auth(parentToken)).expect(403);
+    });
+  });
+});
