@@ -1,0 +1,49 @@
+import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { CONSENT_TYPES, type ConsentType } from '@sua/shared';
+import type { AuthUser } from '../common/auth-user';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { Roles } from '../common/decorators/roles.decorator';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { BadRequestException } from '@nestjs/common';
+import { DataRightsService } from './data-rights.service';
+
+/** Self-service Act 843 rights: export my data + withdraw a consent. */
+@Controller('me')
+@UseGuards(JwtAuthGuard)
+export class DataRightsController {
+  constructor(private readonly dataRights: DataRightsService) {}
+
+  @Get('data-export')
+  export(@CurrentUser() user: AuthUser) {
+    return this.dataRights.exportForUser(user.userId);
+  }
+
+  @Post('consents/:type/withdraw')
+  @HttpCode(HttpStatus.OK)
+  withdraw(@CurrentUser() user: AuthUser, @Param('type') type: string) {
+    if (!(CONSENT_TYPES as readonly string[]).includes(type)) {
+      throw new BadRequestException('Unknown consent type');
+    }
+    return this.dataRights.withdrawConsent(user.userId, type as ConsentType);
+  }
+}
+
+/** Admin Act 843 operations: erase a data subject + consent-coverage report. */
+@Controller('admin/compliance')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'super_admin')
+export class AdminComplianceController {
+  constructor(private readonly dataRights: DataRightsService) {}
+
+  @Get('consent-coverage')
+  coverage() {
+    return this.dataRights.consentCoverage();
+  }
+
+  @Post('users/:id/erase')
+  @HttpCode(HttpStatus.OK)
+  erase(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.dataRights.eraseUser(id, user.userId);
+  }
+}

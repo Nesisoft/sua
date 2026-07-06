@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   ListBucketsCommand,
   PutObjectCommand,
@@ -62,6 +63,11 @@ export class StorageService {
     const command = new GetObjectCommand({ Bucket: this.bucket, Key: key });
     const url = await getSignedUrl(this.s3, command, { expiresIn: this.ttl });
     return { url, key, expiresIn: this.ttl };
+  }
+
+  /** Permanently delete an object (Act 843 erasure of KYC documents). Best-effort. */
+  async deleteObject(key: string): Promise<void> {
+    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
 
   /** Connectivity probe for readiness — a service-level HTTP response counts as up. */
