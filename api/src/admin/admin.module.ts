@@ -4,9 +4,14 @@ import { BookingModule } from '../booking/booking.module';
 import {
   Booking,
   Contract,
+  Dispute,
   FeeRule,
   LedgerAccount,
   Payment,
+  Payout,
+  SafeguardingCase,
+  Session,
+  SessionEvent,
   TeacherBadge,
   TeacherDocument,
   TeacherProfile,
@@ -17,6 +22,8 @@ import {
 } from '../database/entities';
 import { TeachersModule } from '../teachers/teachers.module';
 import { WalletModule } from '../wallet/wallet.module';
+import { AdminDashboardsController } from './admin-dashboards.controller';
+import { AdminKpiService } from './admin-kpi.service';
 import { AdminVerificationController } from './admin-verification.controller';
 import { AdminVerificationService } from './admin-verification.service';
 import { BookingMatchController } from './booking-match.controller';
@@ -37,12 +44,17 @@ import { BookingMatchService } from './booking-match.service';
       Contract,
       Payment,
       FeeRule,
+      Session,
+      SessionEvent,
+      Dispute,
+      Payout,
+      SafeguardingCase,
     ]),
     TeachersModule,
     BookingModule,
     WalletModule,
   ],
-  controllers: [AdminVerificationController, BookingMatchController],
-  providers: [AdminVerificationService, BookingMatchService],
+  controllers: [AdminVerificationController, BookingMatchController, AdminDashboardsController],
+  providers: [AdminVerificationService, BookingMatchService, AdminKpiService],
 })
 export class AdminModule {}

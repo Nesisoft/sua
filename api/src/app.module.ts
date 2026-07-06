@@ -21,6 +21,7 @@ import { SchedulerModule } from './scheduler/scheduler.module';
 import { SessionsModule } from './sessions/sessions.module';
 import { StorageModule } from './storage/storage.module';
 import { TeachersModule } from './teachers/teachers.module';
+import { TrustModule } from './trust/trust.module';
 import { WalletModule } from './wallet/wallet.module';
 
 @Module({
@@ -47,6 +48,7 @@ import { WalletModule } from './wallet/wallet.module';
     CommsModule,
     SessionsModule,
     WalletModule,
+    TrustModule,
     SchedulerModule.register(),
     AdminModule,
     HealthModule,

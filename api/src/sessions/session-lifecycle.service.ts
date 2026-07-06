@@ -60,6 +60,7 @@ export class SessionLifecycleService {
   async arrive(teacherId: string, sessionId: string): Promise<CheckinTokenResponse> {
     const session = await this.mustSession(sessionId);
     if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
+    await this.assertContractNotSuspended(session);
     if (session.mode !== 'in_person') {
       throw new BadRequestException('Virtual sessions open by dual-tap, not a scan');
     }
@@ -134,6 +135,7 @@ export class SessionLifecycleService {
     } else {
       await this.assertContractParent(session, userId);
     }
+    await this.assertContractNotSuspended(session);
     if (!['scheduled', 'reminded', 'open'].includes(session.status)) {
       throw new BadRequestException(`Cannot join from status '${session.status}'`);
     }
@@ -351,6 +353,14 @@ export class SessionLifecycleService {
     const contract = await this.contracts.findOne({ where: { id: session.contractId } });
     if (!contract || contract.parentId !== parentId) {
       throw new ForbiddenException('Not your ward’s session');
+    }
+  }
+
+  /** Block opening sessions while the contract is frozen (safeguarding suspension). */
+  private async assertContractNotSuspended(session: Session): Promise<void> {
+    const contract = await this.contracts.findOne({ where: { id: session.contractId } });
+    if (contract?.status === 'suspended') {
+      throw new ForbiddenException('This contract is suspended pending a safeguarding review');
     }
   }
 

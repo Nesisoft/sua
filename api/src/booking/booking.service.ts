@@ -56,6 +56,11 @@ export class BookingService {
     if (!teacher || teacher.verificationStatus !== 'approved') {
       throw new BadRequestException('Teacher is not available for booking');
     }
+    // A suspended teacher (safeguarding pause) cannot be freshly booked.
+    const teacherUser = await this.users.findOne({ where: { id: dto.teacherId } });
+    if (!teacherUser || teacherUser.status !== 'active') {
+      throw new BadRequestException('Teacher is not available for booking');
+    }
     const currency = (dto.currency ?? 'GHS').toUpperCase();
     const feeRule = await this.currentFeeRule(currency);
     if (dto.durationMonths < feeRule.minContractMonths) {
