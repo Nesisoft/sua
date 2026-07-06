@@ -71,7 +71,8 @@ sua/
 - DB:        base schema `docs/sua_engine_init.sql` is applied as migration `0001` by the runner —
              `pnpm --filter @sua/api db:migrate` (or `db:reset` to drop+remigrate in dev).
              `db:migrate` **auto-creates the database** if it doesn't exist (no manual `CREATE DATABASE`).
-             Additional SQL migrations go in `api/db/migrations/NNNN_*.sql`; `0003` seeds the subjects catalog.
+             Additional SQL migrations go in `api/db/migrations/NNNN_*.sql`; `0003` seeds the subjects
+             catalog; `0004` adds the unique `ledger_transactions.reference` index (money idempotency).
 - Local deps: `docker compose up -d` (Postgres 16, Redis 7, MinIO). Copy `.env.example` → `api/.env`.
 
 ## Phase status & Phase-0 decisions (record as we go)
@@ -228,11 +229,10 @@ sua/
     `logger.log('kpi.*')` → DTO): `GET /admin/kpi/{completion-rate,dispute-resolution-time,
     payout-success-rate,teacher-retention}` + `GET /admin/dashboards/live-ops`.
   - **No new deps.** `TrustModule` imports `WalletModule` + `SessionsModule` + `CommsModule` (leaf, no cycle).
-  - **Known hardening (deferred to Phase 8, tracked):** money-engine operations (`ledger.post` +
-    escrow-mark + status transition) are not wrapped in a single DB transaction and `ledger_transactions.
-    reference` has no unique constraint, so a crash-then-retry / concurrent run could double-post. Happy
-    path is correct + reconciles to zero; fix = unique-reference idempotency + transaction wrapping +
-    `SELECT … FOR UPDATE` on holds. This is a pre-existing Phase-4 pattern; Phase 5 follows it consistently.
+  - **Known hardening (RESOLVED in Phase 8):** the money-engine double-post risk (non-atomic
+    `ledger.post` + escrow-mark + status transition, no unique `ledger_transactions.reference`) is now
+    fixed — unique-reference idempotency (migration `0004`), single-transaction settlement, and a
+    `FOR UPDATE` session-row lock with a status re-check. See the Phase-8 block.
 
 - **Phase 6 (Communication & notifications): API COMPLETE.** Exit criteria met (masked parent↔teacher
   messaging with no number leak; a critical alert falls back to SMS when push is unavailable; a USSD code
@@ -313,3 +313,37 @@ sua/
   - **Tests:** `device-strategy.test.ts` (shared) + `virtual-amendments.e2e-spec.ts` (mode change
     approve/reject/withdraw, proposer-can't-approve 403, future-only rate + band rejection, ward_add
     rejected, student-join open + single-use + invalid, device-strategy surfacing).
+
+- **Phase 8 (Hardening, Act 843 compliance & observability): API COMPLETE.** The production-readiness
+  gate before the pilot. Exit criteria met on the API side (money integrity under retry/concurrency;
+  Act 843 data-subject rights + retention; security review; KPI/alerting). The **operational pilot run**
+  (real users, a full billing cycle) needs the deferred UI phase + real users — out of API scope. One
+  migration (`0004`); otherwise no schema change. Phase-8 decisions:
+  - **Money-engine hardening (clears the tracked Phase-4/5 debt):** migration **`0004`** adds a UNIQUE
+    index on `ledger_transactions.reference`; `LedgerService.post` is now **idempotent on reference**
+    (returns the existing txn, never double-posts) and accepts an optional `EntityManager`. Each settle
+    path (`settleSession`/`settleNoAccess`/`settleDispute` money branches) runs in **one DB transaction**
+    with a **`FOR UPDATE` session-row lock + status re-check** (`lockIfStatus`) — atomic + idempotent under
+    crash-retry and concurrent sweeps. `EscrowService` marks + `SessionEventsService.transition` thread the
+    manager. Ledger still reconciles to zero.
+  - **Act 843 data-subject rights** (`compliance` module: `DataRightsService`): **DSAR export**
+    (`GET /me/data-export`, never returns Ghana Card ciphertext), **right-to-erasure = anonymize +
+    preserve ledger** (`POST /admin/compliance/users/:id/erase` — scrubs PII on users/teacher & parent
+    profiles/wards/referees, deletes KYC doc rows + storage objects, withdraws consents, sets
+    `status='deactivated'`, keeps ledger/session/payment rows so books still reconcile), **consent coverage**
+    (`GET /admin/compliance/consent-coverage`) and **withdrawal** (`POST /me/consents/:type/withdraw`).
+  - **Retention** (`RetentionService`, `RETENTION_SESSION_GEO_DAYS`=90): scheduled `retention` job scrubs
+    transient check-in GPS (`sessions.open_lat/lng`) from settled sessions past the window.
+  - **Security hardening:** per-route `@Throttle` on the public unauthenticated endpoints (`POST /ussd`
+    20/min, `POST /sessions/student-join` 10/min); confirmed **KYC signed-download URLs are admin-only**
+    (minted solely in `TeachersService.getVerificationDetail`; self/public views get metadata only);
+    webhook replay is idempotent (provider_ref + the new ledger-reference guard).
+  - **Observability & alerting** (`observability` module: `MonitoringService`): `monitor` job detects
+    **stuck `open` sessions** (`STUCK_SESSION_HOURS`=6 → admin `ops_stuck_session` alert, Redis-deduped)
+    and **failed payouts**; `GET /admin/metrics` returns a single KPI + live-ops + alert-counter snapshot.
+    Scheduler gains `monitor`/`retention` repeatable jobs + `POST /admin/scheduler/{monitor,retention}`.
+  - **No new deps.** New modules: `observability`; `compliance` expanded. `StorageService.deleteObject`
+    added. New env: `RETENTION_SESSION_GEO_DAYS`, `STUCK_SESSION_HOURS`.
+  - **Tests:** `wallet.e2e` (ledger idempotency + re-settle no-op + webhook replay) + `phase8.e2e-spec.ts`
+    (DSAR export, consent coverage + withdrawal, erase-preserves-ledger, stuck-session alert, `/admin/metrics`,
+    KYC 403, student-join 429).
