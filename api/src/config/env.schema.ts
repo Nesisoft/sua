@@ -95,6 +95,10 @@ export const envSchema = z.object({
   USSD_SHARED_SECRET: z.string().optional().default(''),
   USSD_SERVICE_CODE: z.string().optional().default('*713#'),
 
+  // Virtual sessions (Phase 7): account-free student join codes.
+  STUDENT_JOIN_CODE_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
+  STUDENT_JOIN_LINK_BASE: z.string().default('https://sua.gh/join'),
+
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
