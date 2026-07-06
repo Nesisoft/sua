@@ -13,17 +13,22 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@expo-google-fonts/bricolage-grotesque": "^0.4.1",
+    "@expo-google-fonts/hanken-grotesk": "^0.4.3",
+    "@expo/metro-runtime": "~57.0.3",
     "@sua/mobile-core": "workspace:*",
     "@sua/shared": "workspace:*",
     "@tanstack/react-query": "^5.51.0",
     "expo": "^57.0.0",
     "expo-camera": "~57.0.0",
     "expo-constants": "~57.0.3",
+    "expo-font": "~57.0.0",
     "expo-image-picker": "~57.0.2",
     "expo-linking": "~57.0.1",
     "expo-notifications": "~57.0.3",
     "expo-router": "~57.0.3",
     "expo-secure-store": "~57.0.0",
+    "expo-splash-screen": "~57.0.2",
     "expo-status-bar": "~57.0.0",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -32,6 +37,7 @@
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "4.25.2",
     "react-native-svg": "15.15.4",
+    "react-native-web": "~0.21.0",
     "zustand": "^5.0.0"
   },
   "devDependencies": {

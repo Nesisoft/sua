@@ -1,32 +1,48 @@
 import { useEffect } from 'react';
-import { ActivityIndicator, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { SuaProvider, colors, useAuth } from '@sua/mobile-core';
+import * as SplashScreen from 'expo-splash-screen';
+import { useFonts } from 'expo-font';
+import {
+  BricolageGrotesque_600SemiBold,
+  BricolageGrotesque_700Bold,
+} from '@expo-google-fonts/bricolage-grotesque';
+import {
+  HankenGrotesk_400Regular,
+  HankenGrotesk_500Medium,
+  HankenGrotesk_600SemiBold,
+  HankenGrotesk_700Bold,
+} from '@expo-google-fonts/hanken-grotesk';
+import { SuaProvider, useAuth } from '@sua/mobile-core';
 import { runtime } from '../src/runtime';
 
-function Gate() {
-  const hydrated = useAuth((s) => s.hydrated);
+void SplashScreen.preventAutoHideAsync();
+
+function RootNav() {
   const hydrate = useAuth((s) => s.hydrate);
+  const [fontsLoaded] = useFonts({
+    'Bricolage-Bold': BricolageGrotesque_700Bold,
+    'Bricolage-Semibold': BricolageGrotesque_600SemiBold,
+    'Hanken-Regular': HankenGrotesk_400Regular,
+    'Hanken-Medium': HankenGrotesk_500Medium,
+    'Hanken-Semibold': HankenGrotesk_600SemiBold,
+    'Hanken-Bold': HankenGrotesk_700Bold,
+  });
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+  useEffect(() => {
+    if (fontsLoaded) void SplashScreen.hideAsync();
+  }, [fontsLoaded]);
 
-  if (!hydrated) {
-    return (
-      <View style={{ flex: 1, justifyContent: 'center', backgroundColor: colors.bg }}>
-        <ActivityIndicator color={colors.brand} />
-      </View>
-    );
-  }
   return <Stack screenOptions={{ headerShown: false }} />;
 }
 
 export default function RootLayout() {
   return (
     <SuaProvider runtime={runtime}>
-      <Gate />
+      <RootNav />
       <StatusBar style="dark" />
     </SuaProvider>
   );

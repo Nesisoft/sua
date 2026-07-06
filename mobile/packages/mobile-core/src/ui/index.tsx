@@ -39,26 +39,34 @@ export function Button({
   title,
   onPress,
   primary,
+  accent,
   disabled,
   loading,
 }: {
   title: string;
   onPress: () => void;
   primary?: boolean;
+  accent?: boolean;
   disabled?: boolean;
   loading?: boolean;
 }) {
   const isDisabled = disabled || loading;
+  const filled = primary || accent;
   return (
     <Pressable
       onPress={onPress}
       disabled={isDisabled}
-      style={[styles.btn, primary && styles.btnPrimary, isDisabled && styles.btnDisabled]}
+      style={[
+        styles.btn,
+        primary && styles.btnPrimary,
+        accent && styles.btnAccent,
+        isDisabled && styles.btnDisabled,
+      ]}
     >
       {loading ? (
-        <ActivityIndicator color={primary ? colors.brandInk : colors.brand} />
+        <ActivityIndicator color={filled ? colors.brandInk : colors.brand} />
       ) : (
-        <Text style={primary ? styles.btnTextPrimary : styles.btnText}>{title}</Text>
+        <Text style={filled ? styles.btnTextPrimary : styles.btnText}>{title}</Text>
       )}
     </Pressable>
   );
