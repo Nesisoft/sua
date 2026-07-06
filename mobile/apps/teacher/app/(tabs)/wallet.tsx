@@ -7,10 +7,10 @@ import {
   EmptyState,
   ErrorText,
   Field,
-  H1,
-  H2,
+  Hero,
   Muted,
   Screen,
+  SectionTitle,
   StatusBadge,
   money,
   qk,
@@ -47,15 +47,21 @@ export default function Wallet() {
 
   return (
     <Screen>
-      <Card>
-        <Muted>Available balance</Muted>
-        <H1>{wallet.data ? money(wallet.data.balanceMinor, wallet.data.currency) : '—'}</H1>
-      </Card>
+      <Hero
+        label="Available balance"
+        value={wallet.data ? money(wallet.data.balanceMinor, wallet.data.currency) : '—'}
+        caption="Withdraw any time to MoMo"
+      />
 
+      <SectionTitle>Withdraw to MoMo</SectionTitle>
       <Card>
-        <H2>Withdraw to MoMo</H2>
         <Field label="Amount (GH₵)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-        <Field label="MoMo number (optional if saved)" value={momo} onChangeText={setMomo} keyboardType="phone-pad" />
+        <Field
+          label="MoMo number (optional if saved)"
+          value={momo}
+          onChangeText={setMomo}
+          keyboardType="phone-pad"
+        />
         <Button
           title="Request payout"
           primary
@@ -66,26 +72,28 @@ export default function Wallet() {
         <ErrorText>{error}</ErrorText>
       </Card>
 
-      <H2>Recent activity</H2>
       {payouts.data && payouts.data.length > 0 && (
-        <Card>
-          <Muted>Payouts</Muted>
-          {payouts.data.map((p) => (
-            <View key={p.id} style={styles.rowBetween}>
-              <Text style={styles.body}>{money(p.amountMinor, p.currency)}</Text>
-              <StatusBadge status={p.status} />
-            </View>
-          ))}
-        </Card>
+        <>
+          <SectionTitle>Payouts</SectionTitle>
+          <Card>
+            {payouts.data.map((p) => (
+              <View key={p.id} style={styles.rowBetween}>
+                <Text style={styles.body}>{money(p.amountMinor, p.currency)}</Text>
+                <StatusBadge status={p.status} />
+              </View>
+            ))}
+          </Card>
+        </>
       )}
+
+      <SectionTitle>Recent ledger</SectionTitle>
       {wallet.data && wallet.data.transactions.length > 0 ? (
         <Card>
-          <Muted>Ledger</Muted>
           {wallet.data.transactions.slice(0, 15).map((t) => {
             const mine = t.entries.find((e) => e.accountType === 'teacher_wallet');
             return (
               <View key={t.id} style={styles.rowBetween}>
-                <Text style={styles.muted}>{t.description ?? t.reference}</Text>
+                <Muted>{t.description ?? t.reference}</Muted>
                 <Text style={styles.body}>{mine ? money(mine.amountMinor, mine.currency) : ''}</Text>
               </View>
             );

@@ -173,12 +173,23 @@ Each slice is independently demoable, mirroring the API's phase discipline.
   admin web deploy; pilot instrumentation feeds the existing KPIs. This is what
   unblocks the Phase‑8 **operational pilot** (real users, a full billing cycle).
 
-## 7. Open decisions (resolve before UI‑4 / UI‑7)
+## 7. Decisions
 
-1. **Paystack on mobile** — hosted checkout in a WebView (fast, PCI-light,
-   recommended) vs. a native SDK integration.
-2. **Student-join landing** — a web page (works on any device, no install) vs. an
-   app deep link only.
+**Resolved (2026-07):**
+1. **Paystack on mobile → hosted checkout in a WebView.** The app opens the
+   `authorizationUrl` the API already returns (via `expo-web-browser`
+   `openAuthSessionAsync`); Paystack's page covers MoMo (MTN/Telecel/AirtelTigo) +
+   card + bank, card data never touches the app, and the existing signed webhook
+   settles. Reuses the backend as-is; no native payment SDK. Applies to the
+   booking fee (UI‑4) and monthly escrow funding (UI‑5).
+2. **Account-free student join → a universal web page (no install).** The shared
+   one-time link opens a lightweight web page (an Expo Router **web** route reusing
+   `mobile-core`) that redeems the code via the public `POST /sessions/student-join`
+   and shows the join / external-video link. Works on any device with a browser,
+   no app and no account — the whole point of account-free join (UI‑7). No app
+   deep-link / universal-link setup needed.
+
+**Still open (resolve before UI‑3 / UI‑9):**
 3. **Twi localization depth** — full app coverage vs. key flows first.
 4. **Distance UX** — coarse-geohash "~X km" text vs. a fuzzy map (no precise
    coordinates are ever stored).

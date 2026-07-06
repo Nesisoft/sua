@@ -8,7 +8,7 @@ import {
   type TextInputProps,
   View,
 } from 'react-native';
-import { colors, styles } from '../theme';
+import { colors, fonts, styles } from '../theme';
 
 export function Screen({ children }: { children: ReactNode }) {
   return (
@@ -18,8 +18,63 @@ export function Screen({ children }: { children: ReactNode }) {
   );
 }
 
-export function Card({ children }: { children: ReactNode }) {
+export function Card({ children, onPress }: { children: ReactNode; onPress?: () => void }) {
+  if (onPress) {
+    return (
+      <Pressable style={styles.card} onPress={onPress}>
+        {children}
+      </Pressable>
+    );
+  }
   return <View style={styles.card}>{children}</View>;
+}
+
+/** A prominent brand-coloured stat card (e.g. the wallet balance). */
+export function Hero({
+  label,
+  value,
+  caption,
+  tone = 'brand',
+}: {
+  label: string;
+  value: string;
+  caption?: string;
+  tone?: 'brand' | 'accent';
+}) {
+  const bg = tone === 'accent' ? colors.accent : colors.brand;
+  return (
+    <View style={[styles.card, { backgroundColor: bg, borderColor: bg }]}>
+      <Text style={{ color: colors.brandInk, opacity: 0.85, fontFamily: fonts.medium, fontSize: 13 }}>
+        {label}
+      </Text>
+      <Text style={{ color: colors.brandInk, fontFamily: fonts.display, fontSize: 32, letterSpacing: -0.5 }}>
+        {value}
+      </Text>
+      {caption ? (
+        <Text style={{ color: colors.brandInk, opacity: 0.85, fontFamily: fonts.body, fontSize: 13 }}>
+          {caption}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** A small section header above a group of cards. */
+export function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <Text
+      style={{
+        color: colors.faint,
+        fontFamily: fonts.semibold,
+        fontSize: 12,
+        letterSpacing: 0.6,
+        textTransform: 'uppercase',
+        marginTop: 4,
+      }}
+    >
+      {children}
+    </Text>
+  );
 }
 
 export function H1({ children }: { children: ReactNode }) {
