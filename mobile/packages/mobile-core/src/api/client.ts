@@ -1,0 +1,258 @@
+import type {
+  AddTeacherReferenceRequest,
+  AddTeacherSubjectRequest,
+  ContractAmendmentDto,
+  ConversationListItem,
+  DataExportDto,
+  MessageDto,
+  MessagesResponse,
+  NotificationDto,
+  PayoutDto,
+  PayoutPreferenceDto,
+  ProposeAmendmentRequest,
+  RegisterDeviceRequest,
+  RequestPayoutRequest,
+  SessionDetailDto,
+  SessionDto,
+  SubmitSessionLogRequest,
+  TeacherProfileDto,
+  TeacherVerificationStatusDto,
+  UpdatePayoutPreferenceRequest,
+  UpdateTeacherProfileRequest,
+  WalletDto,
+} from '@sua/shared';
+import { ApiError, extractError } from './errors';
+
+export interface AuthSession {
+  accessToken: string;
+  refreshToken: string;
+  userId: string;
+  role: string;
+}
+
+export interface Registration {
+  fullName?: string;
+  acceptTerms: boolean;
+  acceptPrivacy: boolean;
+  role?: 'teacher' | 'parent';
+}
+
+export interface CatalogSubject {
+  id: string;
+  name: string;
+  levelId: number;
+  isActive: boolean;
+}
+
+export interface SignedUpload {
+  url: string;
+  key: string;
+  expiresIn: number;
+}
+
+interface AuthResponse {
+  accessToken: string;
+  refreshToken: string;
+  user: { id: string; role: string };
+}
+
+/**
+ * Fully-typed Sua API client shared by both mobile apps. Transport only — token
+ * storage + refresh orchestration live in the auth store, which sets the token
+ * here and supplies an `onUnauthorized` hook for a single silent retry.
+ */
+export class SuaApi {
+  private token?: string;
+  private onUnauthorized?: () => Promise<string | null>;
+
+  constructor(
+    private readonly baseUrl: string,
+    private readonly fetchImpl: typeof fetch = fetch.bind(globalThis),
+  ) {}
+
+  setToken(token?: string): void {
+    this.token = token;
+  }
+
+  /** Register a callback that refreshes the access token on a 401 (returns the new token or null). */
+  setUnauthorizedHandler(handler?: () => Promise<string | null>): void {
+    this.onUnauthorized = handler;
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, retry = true): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (this.token) headers.authorization = `Bearer ${this.token}`;
+
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+    if (res.status === 401 && retry && this.onUnauthorized) {
+      const refreshed = await this.onUnauthorized();
+      if (refreshed) {
+        this.token = refreshed;
+        return this.request<T>(method, path, body, false);
+      }
+    }
+    if (!res.ok) throw new ApiError(res.status, await extractError(res));
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  }
+
+  // --- auth ---
+  requestOtp(phoneE164: string): Promise<unknown> {
+    return this.request('POST', '/auth/otp/request', { phoneE164 });
+  }
+
+  async verifyOtp(phoneE164: string, code: string, registration?: Registration): Promise<AuthSession> {
+    const res = await this.request<AuthResponse>('POST', '/auth/otp/verify', {
+      phoneE164,
+      code,
+      ...registration,
+    });
+    const session: AuthSession = {
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken,
+      userId: res.user.id,
+      role: res.user.role,
+    };
+    this.setToken(session.accessToken);
+    return session;
+  }
+
+  refresh(refreshToken: string): Promise<{ accessToken: string; refreshToken: string }> {
+    return this.request('POST', '/auth/refresh', { refreshToken });
+  }
+
+  logout(refreshToken: string): Promise<void> {
+    return this.request('POST', '/auth/logout', { refreshToken });
+  }
+
+  // --- catalog ---
+  listSubjects(): Promise<CatalogSubject[]> {
+    return this.request('GET', '/catalog/subjects');
+  }
+
+  // --- teacher onboarding ---
+  getProfile(): Promise<TeacherProfileDto> {
+    return this.request('GET', '/teachers/me');
+  }
+  getStatus(): Promise<TeacherVerificationStatusDto> {
+    return this.request('GET', '/teachers/me/status');
+  }
+  updateProfile(body: UpdateTeacherProfileRequest): Promise<TeacherProfileDto> {
+    return this.request('PUT', '/teachers/me/profile', body);
+  }
+  addSubject(body: AddTeacherSubjectRequest): Promise<TeacherProfileDto> {
+    return this.request('POST', '/teachers/me/subjects', body);
+  }
+  setGhanaCard(cardNumber: string): Promise<{ hasGhanaCard: true }> {
+    return this.request('PUT', '/teachers/me/ghana-card', { number: cardNumber });
+  }
+  createUpload(contentType: string): Promise<SignedUpload> {
+    return this.request('POST', '/storage/uploads', { contentType });
+  }
+  addDocument(docType: string, fileKey: string): Promise<unknown> {
+    return this.request('POST', '/teachers/me/documents', { docType, fileKey });
+  }
+  addReference(body: AddTeacherReferenceRequest): Promise<TeacherProfileDto> {
+    return this.request('POST', '/teachers/me/references', body);
+  }
+  signSafetyDeclaration(policyVersion: string): Promise<{ signed: true; policyVersion: string }> {
+    return this.request('POST', '/teachers/me/safety-declaration', { policyVersion });
+  }
+  submitVerification(): Promise<TeacherVerificationStatusDto> {
+    return this.request('POST', '/teachers/me/submit');
+  }
+
+  // --- sessions ---
+  listSessions(): Promise<SessionDto[]> {
+    return this.request('GET', '/sessions/me');
+  }
+  getSession(id: string): Promise<SessionDetailDto> {
+    return this.request('GET', `/sessions/${id}`);
+  }
+  arrive(sessionId: string): Promise<{ sessionId: string; kind: string; nonce: string; expiresAt: string }> {
+    return this.request('POST', `/sessions/${sessionId}/arrive`);
+  }
+  scanClose(sessionId: string, nonce: string): Promise<SessionDto> {
+    return this.request('POST', `/sessions/${sessionId}/scan-close`, { nonce });
+  }
+  virtualJoin(sessionId: string, externalLink?: string): Promise<{ status: string; bothJoined: boolean }> {
+    return this.request('POST', `/sessions/${sessionId}/join`, { externalLink });
+  }
+  virtualClose(sessionId: string): Promise<SessionDto> {
+    return this.request('POST', `/sessions/${sessionId}/virtual-close`);
+  }
+  reportNoAccess(sessionId: string, note?: string): Promise<SessionDto> {
+    return this.request('POST', `/sessions/${sessionId}/no-access`, { note });
+  }
+  submitLog(sessionId: string, body: SubmitSessionLogRequest): Promise<unknown> {
+    return this.request('POST', `/sessions/${sessionId}/log`, body);
+  }
+
+  // --- wallet ---
+  getWallet(): Promise<WalletDto> {
+    return this.request('GET', '/wallet/me');
+  }
+  listPayouts(): Promise<PayoutDto[]> {
+    return this.request('GET', '/wallet/me/payouts');
+  }
+  requestPayout(body: RequestPayoutRequest): Promise<PayoutDto> {
+    return this.request('POST', '/wallet/me/payouts', body);
+  }
+  getPayoutPreference(): Promise<PayoutPreferenceDto> {
+    return this.request('GET', '/wallet/me/payout-preferences');
+  }
+  updatePayoutPreference(body: UpdatePayoutPreferenceRequest): Promise<PayoutPreferenceDto> {
+    return this.request('PUT', '/wallet/me/payout-preferences', body);
+  }
+
+  // --- comms ---
+  listConversations(): Promise<ConversationListItem[]> {
+    return this.request('GET', '/me/conversations');
+  }
+  listMessages(contractId: string): Promise<MessagesResponse> {
+    return this.request('GET', `/contracts/${contractId}/messages`);
+  }
+  sendMessage(contractId: string, body: string): Promise<MessageDto> {
+    return this.request('POST', `/contracts/${contractId}/messages`, { body });
+  }
+  markMessagesRead(contractId: string): Promise<void> {
+    return this.request('POST', `/contracts/${contractId}/messages/read`);
+  }
+  listNotifications(): Promise<NotificationDto[]> {
+    return this.request('GET', '/me/notifications');
+  }
+  markNotificationRead(id: string): Promise<void> {
+    return this.request('POST', `/me/notifications/${id}/read`);
+  }
+  registerDevice(body: RegisterDeviceRequest): Promise<void> {
+    return this.request('PUT', '/me/devices', body);
+  }
+
+  // --- contract amendments ---
+  listAmendments(contractId: string): Promise<ContractAmendmentDto[]> {
+    return this.request('GET', `/contracts/${contractId}/amendments`);
+  }
+  proposeAmendment(contractId: string, body: ProposeAmendmentRequest): Promise<ContractAmendmentDto> {
+    return this.request('POST', `/contracts/${contractId}/amendments`, body);
+  }
+  respondAmendment(id: string, decision: 'approve' | 'reject'): Promise<ContractAmendmentDto> {
+    return this.request('POST', `/amendments/${id}/respond`, { decision });
+  }
+  withdrawAmendment(id: string): Promise<ContractAmendmentDto> {
+    return this.request('POST', `/amendments/${id}/withdraw`);
+  }
+
+  // --- Act 843 self-service ---
+  exportMyData(): Promise<DataExportDto> {
+    return this.request('GET', '/me/data-export');
+  }
+  withdrawConsent(type: string): Promise<{ withdrawn: number }> {
+    return this.request('POST', `/me/consents/${type}/withdraw`);
+  }
+}

@@ -1,7 +1,9 @@
 import type { TeacherVerificationStatusDto, TeachingCapability } from '@sua/shared';
 
-/** Mirrors @sua/shared constants/enums as runtime values (kept local so the
- *  mobile bundle has no runtime dependency on the shared package). */
+/**
+ * Onboarding domain logic (RN-free, unit-tested). Mirrors the @sua/shared enums
+ * as local runtime values so screens don't pull the shared package at runtime.
+ */
 export const MIN_TEACHER_REFERENCES = 2;
 export const TEACHING_CAPABILITIES: TeachingCapability[] = ['in_person', 'virtual', 'both'];
 export const GHANA_CARD_PIN = /^GHA-\d{9}-\d$/i;
@@ -63,7 +65,5 @@ export function humanize(value: string): string {
 
 /** Required document types still outstanding, as human-readable labels. */
 export function missingRequiredDocuments(checklist: Checklist): string[] {
-  return checklist.requiredDocuments
-    .filter((d) => !d.uploaded)
-    .map((d) => humanize(d.docType));
+  return checklist.requiredDocuments.filter((d) => !d.uploaded).map((d) => humanize(d.docType));
 }
