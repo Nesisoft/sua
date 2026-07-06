@@ -182,3 +182,48 @@ sua/
     parent-wallet account type exists).
   - **No new deps** (Paystack Transfers uses `fetch`; BullMQ from Phase 3). `PaymentsModule` →
     `WalletModule` (one direction, no cycle).
+
+- **Phase 5 (Trust & operations): API COMPLETE.** Exit criteria met (parent reviews after a contract;
+  dispute auto-pulls evidence and resolves with a ledger effect; 3 complaints auto-pause a teacher;
+  every KPI populates). **No schema/migration** — the five tables (`reviews`, `disputes`,
+  `dispute_evidence`, `conduct_complaints`, `safeguarding_cases`) already exist in `0001`; entities in
+  `database/entities/trust.entities.ts`. **No session state-machine change** — the ALLOWED table already
+  supports `logged/verified→disputed` and `disputed→verified/cancelled`; a `disputed` session is
+  auto-skipped by the settlement sweeps (they query `logged`/`verified`). New **`trust` module**
+  (reviews, disputes, complaints, safeguarding); admin KPIs live in the **`admin` module**. Phase-5 decisions:
+  - **Reviews:** parent-only, `POST /contracts/:id/review`, allowed once the contract has **≥1 session
+    with `verified_at` set** (excludes `no_access`); one review per contract (schema unique). Publishing a
+    review recomputes the teacher's denormalised `rating_avg` (AVG of published). `completed_sessions` now
+    increments on every **delivered** settlement (`settleSession` + partial/`teacher_favour` dispute settle;
+    **not** `no_access` or `full_refund`). Public `GET /teachers/:id/reviews`.
+  - **Disputes:** either party (`raised_role` parent/teacher) opens on a **`logged`/`verified`** session
+    (`POST /sessions/:id/dispute`); this transitions the session to `disputed` (freezing auto-settlement)
+    and **auto-snapshots evidence** into `dispute_evidence` (session_log + session_events check-ins +
+    raiser statement; messages arrive Phase 6). Party statements via `POST /disputes/:id/evidence`;
+    raiser `POST /disputes/:id/withdraw` returns the session to `verified`. Admin rules via
+    `POST /admin/disputes/:id/resolve`.
+  - **Dispute money (`SettlementService.settleDispute`, posts through the Phase-4 ledger):**
+    `full_refund` → `escrow_holding −gross / refund_clearing +gross`, session `cancelled`;
+    `partial_refund(R)` → `escrow −gross / refund_clearing +R / teacher_wallet +net(gross−R) /
+    platform_revenue +commission(gross−R)` (0<R<gross), session `settled`;
+    `teacher_favour|none` → normal settlement (reuses `settleSession`), session `settled`. Refunds land in
+    `refund_clearing`; **MoMo reversal to the parent stays a manual ops step** (no parent-wallet account).
+  - **Safeguarding auto-pause = two-tier** (`SAFEGUARDING_COMPLAINT_THRESHOLD`=3 /
+    `SAFEGUARDING_COMPLAINT_WINDOW_DAYS`=30): a **welfare/safety** complaint opens a `senior_escalation`
+    case + sets `users.status='suspended'` **and** freezes the teacher's `trial`/`active` contracts
+    (`contract.status='suspended'`); **3 conduct complaints in 30 days** opens a `standard` case + suspends
+    the user only (dropped from discovery, new bookings blocked; existing scheduled sessions run until an
+    admin rules). Suspension is enforced at the **auth layer** (JWT strategy 401s any non-active user);
+    the frozen-contract check-in guard (`SessionLifecycleService.assertContractNotSuspended` → 403) is
+    defence-in-depth. `booking.service` also rejects a suspended teacher for new bookings. Reinstatement
+    restores frozen contracts to **`trial` if still within the trial window, else `active`**; welfare
+    escalation of an existing case **preserves the original trigger** and writes an audit row.
+  - **Admin KPIs + live-ops** (`AdminKpiService`, mirrors the approval-time KPI: query → compute →
+    `logger.log('kpi.*')` → DTO): `GET /admin/kpi/{completion-rate,dispute-resolution-time,
+    payout-success-rate,teacher-retention}` + `GET /admin/dashboards/live-ops`.
+  - **No new deps.** `TrustModule` imports `WalletModule` + `SessionsModule` + `CommsModule` (leaf, no cycle).
+  - **Known hardening (deferred to Phase 8, tracked):** money-engine operations (`ledger.post` +
+    escrow-mark + status transition) are not wrapped in a single DB transaction and `ledger_transactions.
+    reference` has no unique constraint, so a crash-then-retry / concurrent run could double-post. Happy
+    path is correct + reconciles to zero; fix = unique-reference idempotency + transaction wrapping +
+    `SELECT … FOR UPDATE` on holds. This is a pre-existing Phase-4 pattern; Phase 5 follows it consistently.
