@@ -277,3 +277,39 @@ sua/
     no-token+critical→SMS, non-critical→delivered, no-phone→failed) + `comms.e2e-spec.ts` (masking, 403
     non-party, admin audited read, push success, SMS fallback, USSD status, progress generation +
     idempotency).
+
+- **Phase 7 (Virtual sessions & student-device strategy): API COMPLETE.** Exit criteria met (virtual
+  session opens via dual-tap; a student joins by link with no login; the attendance record is preserved;
+  a proposed mode change applies only after the counter-party approves). **No schema/migration** —
+  `contract_amendments` already exists in `0001` (entity in `database/entities/amendment.entities.ts`);
+  student-join is Redis-backed; device strategy is derived from `wards.level_id`. New **`contracts`
+  module** (§8). Phase-7 decisions:
+  - **Mutual contract amendments** (`AmendmentsService`, new `contracts` module): either party proposes on
+    a **`trial`/`active`** contract; the **counter-party (not the proposer)** approves → applied, else
+    rejected; the proposer may withdraw a `proposed` one. `contract_amendments.status`/`amendment_type`
+    match the schema comment (no enum invented). Endpoints `POST /contracts/:id/amendments`,
+    `GET /contracts/:id/amendments`, `GET /amendments/:id`, `POST /amendments/:id/{respond,withdraw}`.
+    **Scope (decision):** `mode_change` + `schedule_change` + `rate_change`; **`ward_add` deferred**
+    (rejected at validation — multi-ward discount/escrow recomputation is money-heavy).
+  - **Amendment apply:** `mode_change` → `contract_subjects.mode` + flips FUTURE `scheduled` sessions of
+    that subject; `schedule_change` → replace `contract_schedules`, delete FUTURE `scheduled` sessions,
+    regenerate via `SessionSchedulingService.generate`; `rate_change` → **future-only** (updates
+    `contract_subjects.hourly_rate_minor`; the already-funded month's generated sessions keep their
+    amount — no retroactive top-up/refund; the new rate is picked up at next-cycle generation). Rate
+    validated against the active `pricing_bands` row for the subject's level (same lookup as Phase-1
+    `validateRate`).
+  - **Account-free student join** (Phase-3 virtual dual-tap extended): parent issues a **one-time,
+    single-use, TTL'd code** (`POST /sessions/:id/student-join-code`, Redis `sjoin:<code>` →
+    `{sessionId, parentId, wardId}`, `STUDENT_JOIN_CODE_TTL_SECONDS`); the student redeems it with **no
+    login** (public `POST /sessions/student-join`) → performs the **parent-side** virtual join and opens
+    the session if the teacher has joined. Attendance stays tied to the parent's account (event
+    `session_opened`, actor = parent, payload `viaStudent:true`); parent notified (`ward_joined_session`).
+    `virtualJoin` refactored to share `applyVirtualJoin` with the redeem path.
+  - **Age-based device strategy** (`deviceStrategyForLevel` in `@sua/shared`, unit-tested): Primary→
+    `parent_device`, JHS→`own_device_with_parent_notify`, SHS/Tertiary→`own_device`; surfaced as a
+    computed `deviceStrategy` on the ward read DTO (`GET /parents/me/wards`).
+  - **No new deps.** `ContractsModule` imports `SessionsModule` + `CommsModule` (no cycle). New env:
+    `STUDENT_JOIN_CODE_TTL_SECONDS`, `STUDENT_JOIN_LINK_BASE`.
+  - **Tests:** `device-strategy.test.ts` (shared) + `virtual-amendments.e2e-spec.ts` (mode change
+    approve/reject/withdraw, proposer-can't-approve 403, future-only rate + band rejection, ward_add
+    rejected, student-join open + single-use + invalid, device-strategy surfacing).
