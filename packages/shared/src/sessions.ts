@@ -1,0 +1,127 @@
+/**
+ * Session lifecycle contracts (Phase 3): scheduling, the mutual-scan check-in,
+ * session logs, and ward-device pairing. No money moves in this phase — the
+ * statuses + events set here are what Phase 4 settles.
+ */
+import type { SessionEventType, SessionMode, SessionStatus } from './enums';
+
+export interface SessionDto {
+  id: string;
+  contractId: string;
+  contractSubjectId: string;
+  teacherId: string;
+  wardId: string;
+  subjectId: string;
+  mode: SessionMode;
+  status: SessionStatus;
+  scheduledStart: string;
+  scheduledEnd: string;
+  openedAt: string | null;
+  closedAt: string | null;
+  durationMinutes: number | null;
+  amountMinor: number;
+  currency: string;
+  createdAt: string;
+}
+
+export interface SessionEventDto {
+  id: string;
+  eventType: SessionEventType;
+  actorId: string | null;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface SessionDetailDto extends SessionDto {
+  events: SessionEventDto[];
+  log: SessionLogDto | null;
+}
+
+// --- check-in (mutual scan, §6) ---
+
+/** Server returns the nonce; the QR encodes nonce + sessionId. The hash never leaves the server. */
+export interface CheckinTokenResponse {
+  sessionId: string;
+  kind: 'open' | 'close';
+  nonce: string;
+  expiresAt: string;
+}
+
+export interface ScanRequest {
+  nonce: string;
+  lat?: number;
+  lng?: number;
+  deviceId?: string;
+}
+
+/** A paired ward device scanning on the parent's behalf authenticates with its secret. */
+export interface WardScanRequest extends ScanRequest {
+  wardDeviceId: string;
+  deviceSecret: string;
+}
+
+export interface NoAccessRequest {
+  note?: string;
+}
+
+// --- virtual ---
+
+export interface VirtualJoinResponse {
+  status: SessionStatus;
+  bothJoined: boolean;
+}
+
+export interface VirtualOpenRequest {
+  externalLink?: string;
+}
+
+// --- session log ---
+
+export interface SubmitSessionLogRequest {
+  topicsCovered: string;
+  engagement: 1 | 2 | 3;
+  homework?: string;
+  parentNotes?: string;
+}
+
+export interface SessionLogDto {
+  sessionId: string;
+  topicsCovered: string;
+  engagement: number | null;
+  homework: string | null;
+  parentNotes: string | null;
+  submittedAt: string;
+}
+
+// --- ward-device pairing (parent-issued, scan-only) ---
+
+export interface WardDeviceDto {
+  id: string;
+  wardId: string;
+  deviceLabel: string | null;
+  isActive: boolean;
+  authorisedAt: string;
+  revokedAt: string | null;
+}
+
+export interface CreateWardDeviceRequest {
+  deviceLabel?: string;
+}
+
+/** Returned once at creation — the parent shares this code with the ward's device. */
+export interface CreateWardDeviceResponse extends WardDeviceDto {
+  pairingCode: string;
+}
+
+export interface PairWardDeviceRequest {
+  pairingCode: string;
+  deviceLabel?: string;
+  pushToken?: string;
+}
+
+/** Standing secret the ward device presents on each scan (store it on the device). */
+export interface PairWardDeviceResponse {
+  wardDeviceId: string;
+  wardId: string;
+  deviceSecret: string;
+}

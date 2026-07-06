@@ -1,0 +1,115 @@
+import { z } from 'zod';
+
+const booleanFromString = z
+  .string()
+  .default('false')
+  .transform((v) => v.toLowerCase() === 'true');
+
+export const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(3000),
+  LOG_LEVEL: z
+    .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+    .default('info'),
+
+  // Database
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  SUA_ENGINE_SQL_PATH: z.string().optional(),
+
+  // Redis
+  REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
+
+  // JWT
+  JWT_ACCESS_SECRET: z.string().min(16, 'JWT_ACCESS_SECRET must be at least 16 chars'),
+  JWT_REFRESH_SECRET: z.string().min(16, 'JWT_REFRESH_SECRET must be at least 16 chars'),
+  JWT_ACCESS_TTL: z.string().default('15m'),
+  JWT_REFRESH_TTL: z.string().default('30d'),
+
+  // OTP
+  OTP_LENGTH: z.coerce.number().int().min(4).max(8).default(6),
+  OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  OTP_REQUEST_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(60),
+  OTP_MAX_REQUESTS_PER_DAY: z.coerce.number().int().positive().default(10),
+  OTP_SENDER: z.enum(['log', 'hubtel']).default('log'),
+
+  // App-layer encryption (Act 843)
+  FIELD_ENCRYPTION_KEY: z.string().min(16, 'FIELD_ENCRYPTION_KEY must be at least 16 chars'),
+  BLIND_INDEX_KEY: z.string().min(16, 'BLIND_INDEX_KEY must be at least 16 chars'),
+
+  // Object storage (S3-compatible)
+  STORAGE_ENDPOINT: z.string().min(1),
+  STORAGE_REGION: z.string().default('auto'),
+  STORAGE_BUCKET: z.string().min(1),
+  STORAGE_ACCESS_KEY: z.string().min(1),
+  STORAGE_SECRET_KEY: z.string().min(1),
+  STORAGE_FORCE_PATH_STYLE: booleanFromString,
+  STORAGE_SIGNED_URL_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+
+  // Consent / declaration policy versions
+  POLICY_VERSION_TERMS: z.string().min(1),
+  POLICY_VERSION_PRIVACY: z.string().min(1),
+  POLICY_VERSION_CHILD_SAFETY: z.string().min(1).default('2026-01-01'),
+  POLICY_VERSION_CHILD_DATA: z.string().min(1).default('2026-01-01'),
+
+  // Payments — Paystack (booking fee). Empty by default so the app boots without
+  // it; the client throws a clear error if used while unset.
+  PAYSTACK_SECRET_KEY: z.string().optional().default(''),
+  PAYSTACK_BASE_URL: z.string().default('https://api.paystack.co'),
+
+  // Sessions (Phase 3): check-in tokens + lifecycle timing thresholds.
+  CHECKIN_TOKEN_SECRET: z.string().min(16, 'CHECKIN_TOKEN_SECRET must be at least 16 chars'),
+  CHECKIN_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+  SESSION_REMINDER_LEAD_HOURS: z.coerce.number().int().positive().default(24),
+  SESSION_LATE_MINUTES: z.coerce.number().int().positive().default(10),
+  SESSION_NO_SHOW_MINUTES: z.coerce.number().int().positive().default(20),
+  VIRTUAL_JOIN_WINDOW_MINUTES: z.coerce.number().int().positive().default(10),
+  SESSION_LOG_WINDOW_HOURS: z.coerce.number().int().positive().default(2),
+  // Scheduler (BullMQ) repeatable jobs — disabled in tests for determinism.
+  SCHEDULER_ENABLED: z
+    .string()
+    .default('true')
+    .transform((v) => v.toLowerCase() === 'true'),
+
+  // Payouts (Phase 4): attempts before a payout drops to the manual fallback queue.
+  PAYOUT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(4),
+
+  // Safeguarding (Phase 5): auto-pause when a teacher hits N conduct complaints in a window.
+  SAFEGUARDING_COMPLAINT_THRESHOLD: z.coerce.number().int().positive().default(3),
+  SAFEGUARDING_COMPLAINT_WINDOW_DAYS: z.coerce.number().int().positive().default(30),
+
+  // Comms (Phase 6): notification fan-out + SMS/push providers (log-only by default).
+  NOTIFICATION_DISPATCH_BATCH_SIZE: z.coerce.number().int().positive().default(100),
+  // SMS (Hubtel). log = dev sender (no send); hubtel = live delivery.
+  SMS_SENDER: z.enum(['log', 'hubtel']).default('log'),
+  HUBTEL_SMS_URL: z.string().default('https://sms.hubtel.com/v1/messages/send'),
+  HUBTEL_CLIENT_ID: z.string().optional().default(''),
+  HUBTEL_CLIENT_SECRET: z.string().optional().default(''),
+  HUBTEL_SENDER_ID: z.string().default('Sua'),
+  // Push (FCM HTTP v1). log = dev sender (no send); fcm = live delivery.
+  PUSH_SENDER: z.enum(['log', 'fcm']).default('log'),
+  FCM_PROJECT_ID: z.string().optional().default(''),
+  FCM_SERVICE_ACCOUNT_JSON: z.string().optional().default(''),
+  FCM_BASE_URL: z.string().default('https://fcm.googleapis.com'),
+  // USSD (tier-3). Optional shared-secret header + advertised service code.
+  USSD_SHARED_SECRET: z.string().optional().default(''),
+  USSD_SERVICE_CODE: z.string().optional().default('*713#'),
+
+  // Error tracking (optional)
+  SENTRY_DSN: z.string().optional().default(''),
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Parse + validate raw env. Throws an aggregated, readable error on failure. */
+export function parseEnv(raw: NodeJS.ProcessEnv): Env {
+  const result = envSchema.safeParse(raw);
+  if (!result.success) {
+    const issues = result.error.issues
+      .map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`)
+      .join('\n');
+    throw new Error(`Invalid environment configuration:\n${issues}`);
+  }
+  return result.data;
+}

@@ -1,0 +1,2 @@
+# Additional SQL migrations (0002+) live here, named NNNN_description.sql.
+# Migration 0001 is the canonical docs/sua_engine_init.sql, applied by the runner.

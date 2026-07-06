@@ -1,0 +1,258 @@
+import { INestApplication } from '@nestjs/common';
+import { createHmac } from 'crypto';
+import request from 'supertest';
+import { DataSource } from 'typeorm';
+import {
+  Booking,
+  Contract,
+  ContractSubject,
+  EscrowHold,
+  LedgerAccount,
+  Session,
+  Subject,
+  TeacherProfile,
+  User,
+  Ward,
+} from '../src/database/entities';
+import { TokenService } from '../src/identity/token/token.service';
+import { UsersService } from '../src/identity/users/users.service';
+import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
+import { PAYOUT_PROVIDER, type TransferParams } from '../src/wallet/payout-provider';
+import { resetAndMigrate } from './utils/reset-db';
+import { createTestApp } from './utils/test-app';
+
+const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+const signWebhook = (body: string) => createHmac('sha512', 'sk_test_dummy').update(body).digest('hex');
+
+class FakePaystack {
+  readonly name = 'paystack';
+  async initialize(p: InitializeParams) {
+    return { reference: p.reference, authorizationUrl: `https://paystack.test/${p.reference}` };
+  }
+  async verify(reference: string) {
+    return { status: 'success', amountMinor: 0, channel: 'card', raw: { reference } };
+  }
+}
+
+class FakePayout {
+  readonly name = 'paystack';
+  async transfer(p: TransferParams) {
+    if (p.momoNumber === 'FAIL') throw new Error('forced transfer failure');
+    return { status: 'success' as const, providerRef: `tr_${p.reference}`, raw: {} };
+  }
+}
+
+describe('money engine (Phase 4)', () => {
+  let app: INestApplication;
+  let http: ReturnType<typeof request>;
+  let ds: DataSource;
+  let teacherToken: string;
+  let parentToken: string;
+  let adminToken: string;
+  let teacherId: string;
+  let contractId: string;
+  let csId: string;
+
+  const balanceOf = async (type: string, ownerId: string | null): Promise<number> => {
+    const acct = await ds
+      .getRepository(LedgerAccount)
+      .createQueryBuilder('a')
+      .where('a.account_type = :type', { type })
+      .andWhere(ownerId ? 'a.owner_id = :ownerId' : 'a.owner_id IS NULL', { ownerId })
+      .getOne();
+    return acct?.balanceMinor ?? 0;
+  };
+
+  beforeAll(async () => {
+    await resetAndMigrate();
+    const ctx = await createTestApp([
+      { provide: PAYMENT_PROVIDER, useValue: new FakePaystack() },
+      { provide: PAYOUT_PROVIDER, useValue: new FakePayout() },
+    ]);
+    app = ctx.app;
+    http = request(app.getHttpServer());
+    ds = app.get(DataSource);
+    const tokens = app.get(TokenService);
+
+    // settle immediately in the test (no real waiting)
+    await ds.query("UPDATE fee_rules SET dispute_window_hours = 0, escrow_autorelease_hours = 0");
+
+    const subject = await ds.getRepository(Subject).findOneOrFail({ where: { levelId: 3 } });
+    const teacher = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role: 'teacher',
+        phoneE164: '+233290000001',
+        fullName: 'Tutor',
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+    teacherId = teacher.id;
+    await ds.getRepository(TeacherProfile).save(
+      ds.getRepository(TeacherProfile).create({
+        userId: teacherId,
+        capability: 'in_person',
+        verificationStatus: 'approved',
+        approvedAt: new Date(),
+        ratingAvg: 0,
+        completedSessions: 0,
+        serviceRadiusKm: 10,
+        languages: ['English'],
+      }),
+    );
+    const parent = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role: 'parent',
+        phoneE164: '+233290000002',
+        fullName: 'Parent',
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+    const ward = await ds
+      .getRepository(Ward)
+      .save(ds.getRepository(Ward).create({ parentId: parent.id, fullName: 'Ward', levelId: 3 }));
+    const admin = await app.get(UsersService).provisionStaff('+233290000099', 'admin', 'Admin');
+
+    teacherToken = (await tokens.issuePair({ id: teacherId, role: 'teacher' })).accessToken;
+    parentToken = (await tokens.issuePair({ id: parent.id, role: 'parent' })).accessToken;
+    adminToken = (await tokens.issuePair({ id: admin.user.id, role: 'admin' })).accessToken;
+
+    const booking = await ds.getRepository(Booking).save(
+      ds.getRepository(Booking).create({
+        parentId: parent.id,
+        teacherId,
+        status: 'contract_created',
+        currency: 'GHS',
+        durationMonths: 3,
+        estimatedTotalMinor: 0,
+        bookingFeeMinor: 8000,
+      }),
+    );
+    const contract = await ds.getRepository(Contract).save(
+      ds.getRepository(Contract).create({
+        bookingId: booking.id,
+        parentId: parent.id,
+        teacherId,
+        status: 'pending',
+        currency: 'GHS',
+        commissionBps: 1500,
+        startDate: new Date().toISOString().slice(0, 10),
+        confirmedBy: admin.user.id,
+      }),
+    );
+    contractId = contract.id;
+    csId = (
+      await ds.getRepository(ContractSubject).save(
+        ds.getRepository(ContractSubject).create({
+          contractId,
+          wardId: ward.id,
+          subjectId: subject.id,
+          mode: 'in_person',
+          hourlyRateMinor: 10000,
+          hoursPerSession: 1,
+          sessionsPerWeek: 2,
+        }),
+      )
+    ).id;
+
+    // 2 logged + 1 no_access session this month, GH₵100 gross each
+    const sRepo = ds.getRepository(Session);
+    const base = {
+      contractId,
+      contractSubjectId: csId,
+      teacherId,
+      wardId: ward.id,
+      mode: 'in_person' as const,
+      scheduledStart: new Date(),
+      scheduledEnd: new Date(Date.now() + 3_600_000),
+      amountMinor: 10000,
+      currency: 'GHS',
+    };
+    await sRepo.save([
+      sRepo.create({ ...base, status: 'logged' }),
+      sRepo.create({ ...base, status: 'logged' }),
+      sRepo.create({ ...base, status: 'no_access' }),
+    ]);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('funds monthly escrow via Paystack, posting momo → escrow', async () => {
+    const period = new Date().toISOString().slice(0, 7);
+    const fund = await http
+      .post(`/contracts/${contractId}/escrow/fund`)
+      .set(auth(parentToken))
+      .send({ period })
+      .expect(200);
+    expect(fund.body.amountMinor).toBe(30000); // 3 sessions × GH₵100
+
+    const body = JSON.stringify({
+      event: 'charge.success',
+      data: { reference: fund.body.reference, amount: 30000 },
+    });
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(body))
+      .send(body)
+      .expect(200);
+
+    const hold = await ds.getRepository(EscrowHold).findOneByOrFail({ contractId });
+    expect(hold.amountMinor).toBe(30000);
+    expect(await balanceOf('escrow_holding', null)).toBe(30000);
+    expect(await balanceOf('momo_clearing', null)).toBe(-30000);
+  });
+
+  it('settles verified sessions and no-access escrow → wallet − commission', async () => {
+    const settled = await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
+    expect(settled.body.verified).toBe(2);
+    expect(settled.body.settled).toBe(3); // 2 verified + 1 no_access
+
+    // 2 × (net 8500) + no_access 40% of 10000 = 4000  →  21000
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(21000);
+    expect(await balanceOf('platform_revenue', null)).toBe(3000); // 2 × 1500 commission
+    // escrow: 30000 funded − (10000 + 10000 + 4000 released) = 6000 left
+    expect(await balanceOf('escrow_holding', null)).toBe(6000);
+
+    const wallet = await http.get('/wallet/me').set(auth(teacherToken)).expect(200);
+    expect(wallet.body.balanceMinor).toBe(21000);
+  });
+
+  it('pays out to MoMo, and a forced failure lands in the manual fallback queue', async () => {
+    const ok = await http
+      .post('/wallet/me/payouts')
+      .set(auth(teacherToken))
+      .send({ amountMinor: 5000, momoNumber: '0241112222' })
+      .expect(200);
+    expect(ok.body.status).toBe('paid');
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(16000);
+
+    // forced failure → retries (max 2) → failed
+    const bad = await http
+      .post('/wallet/me/payouts')
+      .set(auth(teacherToken))
+      .send({ amountMinor: 1000, momoNumber: 'FAIL' })
+      .expect(200);
+    expect(bad.body.status).toBe('processing'); // attempt 1 failed
+    await http.post('/admin/scheduler/auto-payouts').set(auth(adminToken)).expect(200); // retry → attempt 2
+    const failedQueue = await http.get('/admin/payouts/failed').set(auth(adminToken)).expect(200);
+    expect(failedQueue.body.some((p: { id: string }) => p.id === bad.body.id)).toBe(true);
+    // a failed payout moved no money
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(16000);
+  });
+
+  it('reconciles the ledger to zero imbalance', async () => {
+    const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+    expect(rec.body.ok).toBe(true);
+    expect(rec.body.accounts.every((a: { driftMinor: number }) => a.driftMinor === 0)).toBe(true);
+  });
+
+  it('enforces role-based access on wallet + admin money routes', async () => {
+    await http.get('/wallet/me').expect(401);
+    await http.get('/wallet/me').set(auth(parentToken)).expect(403); // teacher-only
+    await http.get('/admin/reconciliation').set(auth(teacherToken)).expect(403); // admin-only
+  });
+});

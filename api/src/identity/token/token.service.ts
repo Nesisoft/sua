@@ -1,0 +1,110 @@
+import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { randomUUID } from 'crypto';
+import type { UserRole } from '@sua/shared';
+import { AppConfigService } from '../../config/app-config.service';
+import { parseDurationToSeconds } from '../../common/duration';
+import { RedisService } from '../../redis/redis.service';
+
+export interface TokenPair {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
+}
+
+interface RefreshPayload {
+  sub: string;
+  role: UserRole;
+  type: string;
+  jti: string;
+}
+
+@Injectable()
+export class TokenService {
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly config: AppConfigService,
+    private readonly redis: RedisService,
+  ) {}
+
+  private refreshKey(jti: string): string {
+    return `refresh:${jti}`;
+  }
+
+  async issuePair(user: { id: string; role: UserRole }): Promise<TokenPair> {
+    const accessToken = await this.jwt.signAsync(
+      { sub: user.id, role: user.role, type: 'access' },
+      {
+        secret: this.config.env.JWT_ACCESS_SECRET,
+        expiresIn: this.config.env.JWT_ACCESS_TTL,
+      },
+    );
+
+    const jti = randomUUID();
+    const refreshToken = await this.jwt.signAsync(
+      { sub: user.id, role: user.role, type: 'refresh', jti },
+      {
+        secret: this.config.env.JWT_REFRESH_SECRET,
+        expiresIn: this.config.env.JWT_REFRESH_TTL,
+      },
+    );
+
+    await this.redis.client.set(
+      this.refreshKey(jti),
+      user.id,
+      'EX',
+      parseDurationToSeconds(this.config.env.JWT_REFRESH_TTL),
+    );
+
+    return {
+      accessToken,
+      refreshToken,
+      tokenType: 'Bearer',
+      expiresIn: parseDurationToSeconds(this.config.env.JWT_ACCESS_TTL),
+    };
+  }
+
+  /** Rotate a refresh token: validate, detect reuse, revoke the old jti, issue a new pair. */
+  async rotate(refreshToken: string): Promise<TokenPair> {
+    const payload = await this.verifyRefresh(refreshToken);
+
+    const key = this.refreshKey(payload.jti);
+    const ownerId = await this.redis.client.get(key);
+    if (!ownerId) {
+      // Validly signed but not in the allowlist => already rotated/revoked (reuse).
+      throw new UnauthorizedException('Refresh token has been revoked');
+    }
+    if (ownerId !== payload.sub) {
+      await this.redis.client.del(key);
+      throw new UnauthorizedException('Refresh token mismatch');
+    }
+
+    await this.redis.client.del(key);
+    return this.issuePair({ id: payload.sub, role: payload.role });
+  }
+
+  async revoke(refreshToken: string): Promise<void> {
+    try {
+      const payload = await this.verifyRefresh(refreshToken);
+      await this.redis.client.del(this.refreshKey(payload.jti));
+    } catch {
+      // Revoking an invalid/expired token is a no-op.
+    }
+  }
+
+  private async verifyRefresh(token: string): Promise<RefreshPayload> {
+    let payload: RefreshPayload;
+    try {
+      payload = await this.jwt.verifyAsync<RefreshPayload>(token, {
+        secret: this.config.env.JWT_REFRESH_SECRET,
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+    if (payload.type !== 'refresh' || !payload.jti) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+    return payload;
+  }
+}

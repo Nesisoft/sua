@@ -1,0 +1,260 @@
+import { INestApplication } from '@nestjs/common';
+import { createHmac } from 'crypto';
+import request from 'supertest';
+import { DataSource } from 'typeorm';
+import {
+  Booking,
+  Contract,
+  Payment,
+  Subject,
+  TeacherProfile,
+  TeacherSubject,
+  User,
+} from '../src/database/entities';
+import { UsersService } from '../src/identity/users/users.service';
+import {
+  PAYMENT_PROVIDER,
+  type InitializeParams,
+  type PaymentProvider,
+} from '../src/payments/payment-provider';
+import { resetAndMigrate } from './utils/reset-db';
+import { createTestApp, RecordingOtpSender } from './utils/test-app';
+
+const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+/** Mocks the Paystack HTTP client; signature verification still runs for real. */
+class FakePaystack implements PaymentProvider {
+  readonly name = 'paystack';
+  async initialize(p: InitializeParams) {
+    return { reference: p.reference, authorizationUrl: `https://paystack.test/${p.reference}` };
+  }
+  async verify(reference: string) {
+    return { status: 'success', amountMinor: 0, channel: 'card', raw: { reference } };
+  }
+}
+
+function signWebhook(body: string): string {
+  return createHmac('sha512', 'sk_test_dummy').update(body).digest('hex');
+}
+
+describe('discovery & booking (Phase 2)', () => {
+  let app: INestApplication;
+  let otpSender: RecordingOtpSender;
+  let http: ReturnType<typeof request>;
+  let ds: DataSource;
+  let adminToken: string;
+  let subjectId: string;
+  let teacherId: string;
+
+  beforeAll(async () => {
+    await resetAndMigrate();
+    const ctx = await createTestApp([{ provide: PAYMENT_PROVIDER, useValue: new FakePaystack() }]);
+    app = ctx.app;
+    otpSender = ctx.otpSender;
+    http = request(app.getHttpServer());
+    ds = app.get(DataSource);
+
+    // Seed an approved teacher offering a seeded SHS subject @ GH₵90/hr.
+    const subject = await ds.getRepository(Subject).findOneOrFail({ where: { levelId: 3 } });
+    subjectId = subject.id;
+    const teacher = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role: 'teacher',
+        phoneE164: '+233270000001',
+        fullName: 'Approved Tutor',
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+    teacherId = teacher.id;
+    await ds.getRepository(TeacherProfile).save(
+      ds.getRepository(TeacherProfile).create({
+        userId: teacherId,
+        capability: 'in_person',
+        serviceGeohash5: 'gbjk2',
+        serviceRadiusKm: 10,
+        languages: ['English'],
+        verificationStatus: 'approved',
+        approvedAt: new Date(),
+        ratingAvg: 4.5,
+        completedSessions: 0,
+      }),
+    );
+    await ds.getRepository(TeacherSubject).save(
+      ds.getRepository(TeacherSubject).create({
+        teacherId,
+        subjectId,
+        mode: 'in_person',
+        hourlyRateMinor: 9000,
+        currency: 'GHS',
+      }),
+    );
+
+    await app.get(UsersService).provisionStaff('+233200000999', 'admin', 'Ops Admin');
+    adminToken = (await login('+233200000999')).accessToken;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  async function login(phone: string, reg?: Record<string, unknown>) {
+    await http.post('/auth/otp/request').send({ phoneE164: phone }).expect(202);
+    const code = otpSender.lastCodeFor(phone);
+    const res = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: phone, code, ...(reg ?? {}) })
+      .expect(200);
+    return res.body;
+  }
+
+  it('requires child-data consent to add a ward', async () => {
+    const parent = await login('+233271000001', {
+      role: 'parent',
+      fullName: 'Parent A',
+      acceptTerms: true,
+      acceptPrivacy: true,
+    });
+    await http
+      .post('/parents/me/wards')
+      .set(auth(parent.accessToken))
+      .send({ fullName: 'Kojo', levelId: 3, acceptChildDataConsent: false })
+      .expect(400);
+    const ward = await http
+      .post('/parents/me/wards')
+      .set(auth(parent.accessToken))
+      .send({ fullName: 'Kojo', age: 16, levelId: 3, acceptChildDataConsent: true })
+      .expect(201);
+    expect(ward.body.id).toEqual(expect.any(String));
+
+    // child_data consent recorded on the ward's behalf
+    const consents = await ds.query(
+      "SELECT consent_type, on_behalf_of_ward FROM consents WHERE on_behalf_of_ward = $1",
+      [ward.body.id],
+    );
+    expect(consents[0].consent_type).toBe('child_data');
+  });
+
+  it('searches discovery with subject / rate / distance filters', async () => {
+    const bySubject = await http.get('/teachers').query({ subjectId }).expect(200);
+    expect(bySubject.body.some((t: { id: string }) => t.id === teacherId)).toBe(true);
+
+    const near = await http.get('/teachers').query({ near: 'gbjk2', radiusKm: 50 }).expect(200);
+    const found = near.body.find((t: { id: string }) => t.id === teacherId);
+    expect(found.distanceKm).toBe(0);
+
+    const tooPricey = await http.get('/teachers').query({ minRateMinor: 10000 }).expect(200);
+    expect(tooPricey.body.some((t: { id: string }) => t.id === teacherId)).toBe(false);
+  });
+
+  it('runs search → booking → Paystack pay → webhook → admin match → pending contract', async () => {
+    const parent = await login('+233271000002', {
+      role: 'parent',
+      fullName: 'Parent B',
+      acceptTerms: true,
+      acceptPrivacy: true,
+    });
+    const ptoken = parent.accessToken;
+    const ward = await http
+      .post('/parents/me/wards')
+      .set(auth(ptoken))
+      .send({ fullName: 'Abena', age: 15, levelId: 3, acceptChildDataConsent: true })
+      .expect(201);
+
+    // min-contract-months enforced
+    await http
+      .post('/bookings')
+      .set(auth(ptoken))
+      .send({
+        teacherId,
+        durationMonths: 2,
+        lines: [{ wardId: ward.body.id, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 2 }],
+      })
+      .expect(400);
+
+    const booking = await http
+      .post('/bookings')
+      .set(auth(ptoken))
+      .send({
+        teacherId,
+        durationMonths: 3,
+        lines: [{ wardId: ward.body.id, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 2 }],
+      })
+      .expect(201);
+    // 9000 × 1h × 2/wk × 13 weeks = 234000; fee clamps to the GHS 80 minimum (pct_bps=0)
+    expect(booking.body.estimatedTotalMinor).toBe(234000);
+    expect(booking.body.bookingFeeMinor).toBe(8000);
+    expect(booking.body.contractId).toEqual(expect.any(String));
+    expect(booking.body.contractStatus).toBe('pending');
+    const bookingId = booking.body.id;
+
+    const pay = await http.post(`/bookings/${bookingId}/pay`).set(auth(ptoken)).expect(200);
+    expect(pay.body.authorizationUrl).toContain('paystack.test');
+    const reference = pay.body.reference;
+
+    // Synthetic signed webhook (real signature verification path)
+    const webhookBody = JSON.stringify({
+      event: 'charge.success',
+      data: { reference, amount: 8000, channel: 'mobile_money' },
+    });
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', 'bad-signature')
+      .send(webhookBody)
+      .expect(401);
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(webhookBody))
+      .send(webhookBody)
+      .expect(200);
+    // idempotent re-delivery
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(webhookBody))
+      .send(webhookBody)
+      .expect(200);
+
+    const paidBooking = await ds.getRepository(Booking).findOneByOrFail({ id: bookingId });
+    expect(paidBooking.status).toBe('matching');
+    const payment = await ds
+      .getRepository(Payment)
+      .findOneByOrFail({ bookingId, paymentType: 'booking_fee' });
+    expect(payment.status).toBe('success');
+
+    // Admin sees it in the match queue and confirms
+    const queue = await http.get('/admin/bookings').set(auth(adminToken)).expect(200);
+    expect(queue.body.some((b: { bookingId: string }) => b.bookingId === bookingId)).toBe(true);
+
+    const confirmed = await http
+      .post(`/admin/bookings/${bookingId}/confirm`)
+      .set(auth(adminToken))
+      .send({})
+      .expect(200);
+    expect(confirmed.body.status).toBe('contract_created');
+    expect(confirmed.body.contractStatus).toBe('pending');
+
+    const contract = await ds
+      .getRepository(Contract)
+      .findOneByOrFail({ bookingId });
+    expect(contract.status).toBe('pending');
+    expect(contract.confirmedBy).toEqual(expect.any(String)); // the admin who confirmed
+    expect(contract.commissionBps).toBe(1500);
+    expect(contract.startDate).toEqual(expect.any(String));
+    expect(contract.trialEndsOn).toEqual(expect.any(String));
+    expect(contract.endDate).toEqual(expect.any(String));
+  });
+
+  it('enforces role-based access on booking routes', async () => {
+    await http.post('/bookings').expect(401);
+    // a teacher cannot create a booking
+    const teacherLogin = await login('+233270000001');
+    await http
+      .post('/bookings')
+      .set(auth(teacherLogin.accessToken))
+      .send({ teacherId, durationMonths: 3, lines: [] })
+      .expect(403);
+  });
+});

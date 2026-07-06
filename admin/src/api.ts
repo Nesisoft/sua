@@ -1,0 +1,162 @@
+import type {
+  ApprovalTimeKpiDto,
+  GrantBadgeRequest,
+  LogReferenceContactRequest,
+  ReviewDocumentRequest,
+  TeacherBadgeDto,
+  TeacherDocumentDto,
+  TeacherReferenceDto,
+  TeacherVerifStatus,
+  VerificationDecisionRequest,
+  VerificationDetailDto,
+  VerificationQueueItemDto,
+} from '@sua/shared';
+
+export interface AuthSession {
+  accessToken: string;
+  refreshToken: string;
+  userId: string;
+  role: string;
+  fullName: string | null;
+}
+
+interface VerifyOtpResponse {
+  accessToken: string;
+  refreshToken: string;
+  user: { id: string; role: string; fullName: string | null };
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+/** Thin, fully-typed client for the Sua admin endpoints. */
+export class SuaAdminApi {
+  private token?: string;
+
+  constructor(
+    private readonly baseUrl: string,
+    private readonly fetchImpl: typeof fetch = fetch.bind(globalThis),
+    token?: string,
+  ) {
+    this.token = token;
+  }
+
+  setToken(token?: string): void {
+    this.token = token;
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+    }
+    if (this.token) {
+      headers.authorization = `Bearer ${this.token}`;
+    }
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      throw new ApiError(res.status, await extractError(res));
+    }
+    if (res.status === 204) {
+      return undefined as T;
+    }
+    return (await res.json()) as T;
+  }
+
+  // --- auth ---
+  requestOtp(phoneE164: string): Promise<unknown> {
+    return this.request('POST', '/auth/otp/request', { phoneE164 });
+  }
+
+  async verifyOtp(phoneE164: string, code: string): Promise<AuthSession> {
+    const res = await this.request<VerifyOtpResponse>('POST', '/auth/otp/verify', {
+      phoneE164,
+      code,
+    });
+    return {
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken,
+      userId: res.user.id,
+      role: res.user.role,
+      fullName: res.user.fullName,
+    };
+  }
+
+  // --- verification ---
+  listQueue(status?: TeacherVerifStatus): Promise<VerificationQueueItemDto[]> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request('GET', `/admin/verifications${qs}`);
+  }
+
+  getDetail(teacherId: string): Promise<VerificationDetailDto> {
+    return this.request('GET', `/admin/verifications/${teacherId}`);
+  }
+
+  claim(teacherId: string): Promise<VerificationDetailDto> {
+    return this.request('POST', `/admin/verifications/${teacherId}/claim`);
+  }
+
+  reviewDocument(
+    teacherId: string,
+    documentId: string,
+    body: ReviewDocumentRequest,
+  ): Promise<TeacherDocumentDto> {
+    return this.request(
+      'POST',
+      `/admin/verifications/${teacherId}/documents/${documentId}/review`,
+      body,
+    );
+  }
+
+  logReferenceContact(
+    teacherId: string,
+    referenceId: string,
+    body: LogReferenceContactRequest,
+  ): Promise<TeacherReferenceDto> {
+    return this.request(
+      'POST',
+      `/admin/verifications/${teacherId}/references/${referenceId}/contact`,
+      body,
+    );
+  }
+
+  decide(teacherId: string, body: VerificationDecisionRequest): Promise<VerificationDetailDto> {
+    return this.request('POST', `/admin/verifications/${teacherId}/decision`, body);
+  }
+
+  grantBadge(teacherId: string, body: GrantBadgeRequest): Promise<TeacherBadgeDto[]> {
+    return this.request('POST', `/admin/verifications/${teacherId}/badges`, body);
+  }
+
+  approvalTimeKpi(): Promise<ApprovalTimeKpiDto> {
+    return this.request('GET', '/admin/verifications/kpi/approval-time');
+  }
+}
+
+/** Pull a human-readable message out of a Nest error body (string or string[]). */
+async function extractError(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { message?: string | string[] };
+    if (Array.isArray(body.message)) {
+      return body.message.join(', ');
+    }
+    if (body.message) {
+      return body.message;
+    }
+  } catch {
+    // non-JSON body
+  }
+  return res.statusText || `Request failed (${res.status})`;
+}

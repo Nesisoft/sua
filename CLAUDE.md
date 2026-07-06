@@ -2,10 +2,15 @@
 
 Sua is a verified home-tutoring marketplace for Ghana (built by Nesisoft).
 It has three delivery tiers:
-1. **Mobile app** (parents + teachers) — React Native (Expo), one role-aware app.
+1. **Mobile apps** — React Native (Expo). **Two separate apps** (decision 2026-07):
+   **Sua Parent** and **Sua Teacher**, over a shared core package. (Supersedes the
+   original single role-aware app; the Phase-1 mobile code is the seed to split.)
 2. **Web admin** (operations) — React (web).
 3. **Low-tech tier** (USSD + SMS fallback) — implemented INSIDE the API via Hubtel.
    This is NOT a separate app; do not scaffold one.
+
+The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
+`docs/Sua Prototype.html` (bundled artifact — design reference, not a code spec).
 
 ## Canonical sources — read before coding; these override any assumption
 - `docs/SUA-DEVELOPMENT-PLAN.md` — phase order (0–9) and per-phase exit criteria. **Build in this order.**
@@ -16,7 +21,7 @@ It has three delivery tiers:
 
 ## Locked technical decisions — do not change without explicit approval
 - Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: **BullMQ**.
-- Mobile: **React Native (Expo)**, single role-aware app (parent + teacher).
+- Mobile: **React Native (Expo)** — **two apps** (**Sua Parent** + **Sua Teacher**) over a shared core (decision 2026-07). Build in the deferred UI phase.
 - Admin: **React (web)**.
 - Payments: **Paystack + Hubtel** — MoMo (MTN, Telecel, AirtelTigo), card, bank. SMS + USSD via Hubtel.
 - Push: **Firebase Cloud Messaging**.
@@ -35,14 +40,21 @@ sua/
                     #   identity, teachers, parents, catalog, discovery, booking,
                     #   contracts, sessions, payments, wallet, trust, comms,
                     #   compliance, admin, shared. USSD + SMS live here.
-  mobile/           # Expo React Native (parent + teacher)
+  mobile/           # Expo React Native. To split into two apps in the UI phase:
+                    #   apps/parent, apps/teacher over a shared mobile-core package.
   admin/            # React web (operations)
   packages/shared/  # shared TS types, money utils, currency, enums
 ```
 
 ## How we work — IMPORTANT
 - Build **strictly phase by phase** per the development plan. Do NOT start a later phase until the current one meets its exit criteria.
-- For each phase: enter **plan mode**, propose a plan for THAT PHASE ONLY, wait for my approval, implement, write tests, then verify against that phase's exit criteria. Then stop.
+- **Delivery sequencing (adopted 2026-06): API-first across all phases; client UIs last.** Build the **API for
+  every phase** (phase by phase, each API-complete + tested) before implementing **any** client UI. Each
+  phase's exit criteria are evaluated against the **API** (with e2e tests + the smoke script); that phase's
+  mobile/admin work is **deferred and batched into a final UI phase** after the API phases are done. (Phase 1
+  shipped its admin + mobile UIs before this decision — that stands; **Phase 2 onward defers all UI**.)
+- For each phase: enter **plan mode**, propose a plan for THAT PHASE ONLY (**API + shared types**; UI deferred),
+  wait for my approval, implement, write tests, then verify against that phase's exit criteria. Then stop.
 - The SQL schema is the source of truth for data. If code needs a table/column not in it, **STOP and ask** — do not invent schema.
 - Where the docs are silent or ambiguous on **money, auth, payments, disputes, or child-safety/safeguarding**, **STOP and ask**. Do not guess on these.
 - **Child-safety and Ghana Data Protection Act (Act 843) rules are non-negotiable**: capture consent, encrypt sensitive fields, never store a minor's PII beyond what the schema defines.
@@ -50,8 +62,218 @@ sua/
 - Conventional Commits. Commit at each completed exit criterion. Secrets live in env, never in code.
 - **Keep this file current**: when a decision is made or a command changes, record it here.
 
-## Commands (fill in as each package is scaffolded)
-- API:    `cd api && pnpm install && pnpm start:dev`  · test `pnpm test` · lint `pnpm lint`
-- Admin:  `cd admin && pnpm install && pnpm dev`
-- Mobile: `cd mobile && pnpm install && pnpm start`
-- DB:     base schema is `docs/sua_engine_init.sql`, applied as migration 0001
+## Commands (pnpm workspaces; run from repo root unless noted)
+- Install:   `pnpm install`  (Node 22, `corepack enable`)
+- All:       lint `pnpm lint` · typecheck `pnpm typecheck` · unit tests `pnpm test` · build `pnpm build`
+- API:       `pnpm --filter @sua/api start:dev` · integration tests `pnpm --filter @sua/api test:e2e`
+- Admin:     `pnpm --filter @sua/admin dev`
+- Mobile:    `pnpm --filter @sua/mobile start`
+- DB:        base schema `docs/sua_engine_init.sql` is applied as migration `0001` by the runner —
+             `pnpm --filter @sua/api db:migrate` (or `db:reset` to drop+remigrate in dev).
+             `db:migrate` **auto-creates the database** if it doesn't exist (no manual `CREATE DATABASE`).
+             Additional SQL migrations go in `api/db/migrations/NNNN_*.sql`; `0003` seeds the subjects catalog.
+- Local deps: `docker compose up -d` (Postgres 16, Redis 7, MinIO). Copy `.env.example` → `api/.env`.
+
+## Phase status & Phase-0 decisions (record as we go)
+- **Phase 0 (Foundations): COMPLETE.** Auth + DB engine + CI live; exit criteria met.
+- Data access: **TypeORM** (`synchronize:false`); schema owned solely by the SQL file + custom runner.
+- **OTP challenges and refresh-token allowlist live in Redis** — the schema intentionally has no
+  OTP/refresh tables, and we do not invent any. Refresh tokens rotate with reuse detection.
+- OTP delivery in Phase 0 is a **log-only dev sender** behind an `OtpSender` interface; real
+  Hubtel SMS arrives in Phase 6.
+- Public OTP registration mints **parent/teacher only**; admin/super_admin are provisioned out-of-band.
+- KYC/Ghana Card encryption helper = **AES-256-GCM** + HMAC **blind index** (for uniqueness lookups).
+
+- **Phase 1 (Teacher onboarding & verification): COMPLETE.** Full three-gate flow (API),
+  admin verification console (web), and teacher onboarding wizard (mobile); exit criteria met.
+  Phase-1 decisions:
+  - **Ghana Card uniqueness:** migration `0002` adds `teacher_profiles.ghana_card_blind_index`
+    (+ partial unique index). The number is stored AES-256-GCM-encrypted; the blind index enforces
+    one-card-per-teacher (the random-IV ciphertext can't be). The raw number is never returned by any API.
+  - **Auth refinement:** existing users (any role, incl. admins) log in via OTP **without** re-sending a
+    role/consent; role + Act 843 consent are required only to *register* a new account. New
+    **`pnpm --filter @sua/api admin:create`** CLI provisions admin/super_admin.
+  - **Gate-2 requirements (defaults):** required docs = ghana_card_front, ghana_card_back,
+    academic_certificate; **≥2 referees**; signed Child-Safety declaration (version via
+    **`POLICY_VERSION_CHILD_SAFETY`** env); `kyc_processing` consent (captured when the card is saved).
+    Per-subject rates validated against the level's `pricing_bands`.
+  - **Verification transitions** all write `verification_reviews` (teacher submit uses the System-Sentinel
+    as actor). **Rejected → reapply after 30 days.**
+  - **On approval:** profile enters public discovery (`GET /teachers`, `/teachers/:id` — approved + active
+    only, safe fields), a **zero-balance `teacher_wallet`** ledger account is provisioned (no money moves
+    until Phase 4), badges granted (`verified` always; `ges_licensed` when a GES licence is accepted;
+    `school_verified`/`community_referred` are admin-granted), and an **approval-time KPI** is emitted
+    (computed from `verification_reviews`; `GET /admin/verifications/kpi/approval-time`).
+  - **Discovery** here is minimal (subject/capability/name); full search is Phase 2. The `subjects` catalog
+    is seeded with a baseline GES set by migration **`0003`**; full catalog CRUD management is Phase 2.
+  - **Clients share `@sua/shared` DTO types.** Admin (React) and mobile (Expo) use a small typed fetch
+    client; **no new runtime deps** (mobile imports shared types `import type`-only). Mobile KYC upload is
+    behind a `DocumentUploader` interface (placeholder uploader now; expo-document-picker on device later),
+    mirroring the Phase-0 `OtpSender` pattern.
+
+- **Phase 2 (Discovery & booking): API COMPLETE** (parent mobile booking flow + admin match UI are a
+  pending follow-up). Exit criterion met end-to-end (search → paid booking → confirmed pending contract).
+  Phase-2 decisions:
+  - **Parents/wards:** parent profile + ward CRUD; adding a ward **requires Act 843 child-data consent**
+    in the same request (recorded `on_behalf_of_ward`, version via **`POLICY_VERSION_CHILD_DATA`**); only
+    schema ward fields stored. **Address-proof file upload deferred** (no parent-document table) — coarse
+    `address_geohash5` only.
+  - **Discovery:** subject/level/mode/rate-band/min-rating/name + **coarse-geohash distance** (haversine
+    over geohash5 centroids, `api/src/common/geohash.ts`; no PostGIS) with sort. **Availability excluded**
+    (no schema; Phase 3); **reviews deferred** to Phase 5.
+  - **Booking math:** `estimated_total = Σ rate×hours×sessions/wk×weeks`, `weeks = round(months×52/12)`;
+    `booking_fee = clamp(applyBps(total, pct_bps), min, max)` → default `pct_bps=0` ⇒ fee = min (GHS 80).
+    Teacher rate **snapshotted** per line (integer pesewas).
+  - **Contract scaffolded at booking:** the schema has no booking-line store, so the parent's
+    per-(ward,subject,schedule) selections are persisted as a **`pending` contract** (+ contract_wards/
+    subjects/schedules) at booking time; admin match sets `commission_bps`/`confirmed_by`/dates and flips
+    the booking to `contract_created` (contract stays `pending` until the trial starts in Phase 3).
+  - **Multi-ward discount:** `contract_wards.discount_bps` (10%/15% by ward index) + indicative preview;
+    booking fee on **gross**; money effect (absorbed by commission, arch §3) is Phase 4.
+  - **Payments:** **real Paystack** (hosted checkout) behind a `PaymentProvider` interface; public webhook
+    verifies `x-paystack-signature` (HMAC-SHA512 over the raw body) and settles **idempotently** on
+    `provider_ref`; `rawBody:true` enabled at bootstrap. **HTTP mocked in tests**, test-mode keys via
+    `PAYSTACK_SECRET_KEY`. **All double-entry ledger postings deferred to Phase 4** — Phase 2 writes
+    `payments` rows only; a no-match reject is **status-only** (`refunded`/`reversed`).
+
+- **Phase 3 (Session lifecycle): API COMPLETE.** Exit criterion met (scheduled → mutual-scan open →
+  closed → logged, all edge cases + notifications). Phase-3 decisions:
+  - **Scheduling engine = real BullMQ** (`bullmq` + `@nestjs/bullmq` added) driving repeatable
+    generate/reminders/timeouts jobs; **all logic lives in directly-tested services**, the queue just
+    triggers them. Gated by **`SCHEDULER_ENABLED`** (off in tests). Admin trigger endpoints
+    (`POST /admin/scheduler/{generate,reminders,timeouts}`) run the same logic on demand.
+  - **Session generation** materialises `sessions` from `contract_schedules` for confirmed contracts over
+    a rolling 28-day window, **skipping `calendar_exceptions`**, idempotent; `amount_minor` set to gross
+    `rate×hours` (commission/net + settlement are Phase 4 — **no money moves here**).
+  - **State machine:** a guarded `session_status` helper writes a `session_events` row on **every**
+    transition (`SessionEventsService`).
+  - **Mutual-scan check-in to spec (§6):** teacher arrive → single-use HMAC `checkin_tokens`
+    (`token_hash = HMAC(CHECKIN_TOKEN_SECRET, nonce|session|kind)`, 5-min expiry) → parent/ward scans the
+    nonce → `open` with GPS + device in the event; close reverses roles. Required tests cover HMAC,
+    single-use, expiry, replay. **Virtual** = dual "join" taps within `VIRTUAL_JOIN_WINDOW_MINUTES`
+    (tracked in Redis) → `open`. Edge cases: `no_access`, and a `teacher_no_show` sweep at
+    `SESSION_NO_SHOW_MINUTES`.
+  - **Ward-as-scanner:** parent issues a one-time pairing code → device redeems it for a standing secret
+    (hashed via the blind index); **scan-only**, parent notified on every ward action. No minor account.
+  - **Notifications recorded only** (`notifications` rows, status `queued`) for reminders/late/no-show/
+    log-submitted; FCM/SMS delivery is Phase 6. External video links live in `session_events.payload`
+    (no schema column); `progress_summaries` is Phase 6.
+  - **Transformer fix:** `bigintTransformer` now passes `undefined` through so columns with a DB DEFAULT
+    (e.g. `sessions.commission_minor`) aren't forced to NULL on insert (same class as the Phase-1
+    `rating_avg` fix).
+
+- **Phase 4 (Money engine): API COMPLETE.** Exit criterion met (verified session pays the teacher;
+  withdraw to MoMo; ledger reconciles to zero; forced MoMo failure → fallback queue). Phase-4 decisions:
+  - **Double-entry ledger (`wallet` module):** `LedgerService.post` writes **one balanced transaction**
+    (entries sum to zero) and updates `ledger_accounts.balance_minor` atomically (same DB transaction).
+    `ReconciliationService` verifies every `balance_minor` == Σ its entries (`GET /admin/reconciliation`).
+  - **Escrow funding (monthly):** parent-initiated **Paystack** charge (`payment_type=escrow_funding`,
+    `POST /contracts/:id/escrow/fund`); amount = Σ that month's sessions' gross; the signed webhook posts
+    `momo_clearing −X / escrow_holding +X` + one `escrow_holds` row per contract per month (period carried
+    via `payment.raw_response.escrow`).
+  - **Settlement (scheduler two-window):** `logged→verified` after `fee_rules.dispute_window_hours`, then
+    `verified→settled` after `escrow_autorelease_hours`, posting `escrow_holding −gross /
+    teacher_wallet +net / platform_revenue +commission` (`splitCommission`, `contracts.commission_bps`).
+    `no_access` releases `no_access_fee_bps` (40%) escrow→wallet, **no commission**. Driven by
+    `POST /admin/scheduler/settle` + the repeatable BullMQ `settle` job.
+  - **Payouts:** **Paystack Transfers** behind a `PayoutProvider` interface (mocked in CI). On-demand
+    (`POST /wallet/me/payouts`) + auto-withdraw (`payout_preferences.threshold_minor`); success posts
+    `teacher_wallet −X / momo_clearing +X`; failures retry up to **`PAYOUT_MAX_ATTEMPTS`** then
+    `status=failed` → **manual fallback queue** (`GET /admin/payouts/failed`, `POST
+    /admin/payouts/:id/retry`).
+  - **Refunds:** the Phase-2 booking-fee **ledger posting is now done here** (`momo_clearing →
+    platform_revenue` on success); a no-match reject reverses it into `refund_clearing`; escrow
+    cancellation refunds (`escrow_holding → refund_clearing`) via `POST /admin/contracts/:id/escrow-refund`.
+    **MoMo reversal to the parent is an explicit ops step; dispute-triggered refunds are Phase 5** (no
+    parent-wallet account type exists).
+  - **No new deps** (Paystack Transfers uses `fetch`; BullMQ from Phase 3). `PaymentsModule` →
+    `WalletModule` (one direction, no cycle).
+
+- **Phase 5 (Trust & operations): API COMPLETE.** Exit criteria met (parent reviews after a contract;
+  dispute auto-pulls evidence and resolves with a ledger effect; 3 complaints auto-pause a teacher;
+  every KPI populates). **No schema/migration** — the five tables (`reviews`, `disputes`,
+  `dispute_evidence`, `conduct_complaints`, `safeguarding_cases`) already exist in `0001`; entities in
+  `database/entities/trust.entities.ts`. **No session state-machine change** — the ALLOWED table already
+  supports `logged/verified→disputed` and `disputed→verified/cancelled`; a `disputed` session is
+  auto-skipped by the settlement sweeps (they query `logged`/`verified`). New **`trust` module**
+  (reviews, disputes, complaints, safeguarding); admin KPIs live in the **`admin` module**. Phase-5 decisions:
+  - **Reviews:** parent-only, `POST /contracts/:id/review`, allowed once the contract has **≥1 session
+    with `verified_at` set** (excludes `no_access`); one review per contract (schema unique). Publishing a
+    review recomputes the teacher's denormalised `rating_avg` (AVG of published). `completed_sessions` now
+    increments on every **delivered** settlement (`settleSession` + partial/`teacher_favour` dispute settle;
+    **not** `no_access` or `full_refund`). Public `GET /teachers/:id/reviews`.
+  - **Disputes:** either party (`raised_role` parent/teacher) opens on a **`logged`/`verified`** session
+    (`POST /sessions/:id/dispute`); this transitions the session to `disputed` (freezing auto-settlement)
+    and **auto-snapshots evidence** into `dispute_evidence` (session_log + session_events check-ins +
+    raiser statement; messages arrive Phase 6). Party statements via `POST /disputes/:id/evidence`;
+    raiser `POST /disputes/:id/withdraw` returns the session to `verified`. Admin rules via
+    `POST /admin/disputes/:id/resolve`.
+  - **Dispute money (`SettlementService.settleDispute`, posts through the Phase-4 ledger):**
+    `full_refund` → `escrow_holding −gross / refund_clearing +gross`, session `cancelled`;
+    `partial_refund(R)` → `escrow −gross / refund_clearing +R / teacher_wallet +net(gross−R) /
+    platform_revenue +commission(gross−R)` (0<R<gross), session `settled`;
+    `teacher_favour|none` → normal settlement (reuses `settleSession`), session `settled`. Refunds land in
+    `refund_clearing`; **MoMo reversal to the parent stays a manual ops step** (no parent-wallet account).
+  - **Safeguarding auto-pause = two-tier** (`SAFEGUARDING_COMPLAINT_THRESHOLD`=3 /
+    `SAFEGUARDING_COMPLAINT_WINDOW_DAYS`=30): a **welfare/safety** complaint opens a `senior_escalation`
+    case + sets `users.status='suspended'` **and** freezes the teacher's `trial`/`active` contracts
+    (`contract.status='suspended'`); **3 conduct complaints in 30 days** opens a `standard` case + suspends
+    the user only (dropped from discovery, new bookings blocked; existing scheduled sessions run until an
+    admin rules). Suspension is enforced at the **auth layer** (JWT strategy 401s any non-active user);
+    the frozen-contract check-in guard (`SessionLifecycleService.assertContractNotSuspended` → 403) is
+    defence-in-depth. `booking.service` also rejects a suspended teacher for new bookings. Reinstatement
+    restores frozen contracts to **`trial` if still within the trial window, else `active`**; welfare
+    escalation of an existing case **preserves the original trigger** and writes an audit row.
+  - **Admin KPIs + live-ops** (`AdminKpiService`, mirrors the approval-time KPI: query → compute →
+    `logger.log('kpi.*')` → DTO): `GET /admin/kpi/{completion-rate,dispute-resolution-time,
+    payout-success-rate,teacher-retention}` + `GET /admin/dashboards/live-ops`.
+  - **No new deps.** `TrustModule` imports `WalletModule` + `SessionsModule` + `CommsModule` (leaf, no cycle).
+  - **Known hardening (deferred to Phase 8, tracked):** money-engine operations (`ledger.post` +
+    escrow-mark + status transition) are not wrapped in a single DB transaction and `ledger_transactions.
+    reference` has no unique constraint, so a crash-then-retry / concurrent run could double-post. Happy
+    path is correct + reconciles to zero; fix = unique-reference idempotency + transaction wrapping +
+    `SELECT … FOR UPDATE` on holds. This is a pre-existing Phase-4 pattern; Phase 5 follows it consistently.
+
+- **Phase 6 (Communication & notifications): API COMPLETE.** Exit criteria met (masked parent↔teacher
+  messaging with no number leak; a critical alert falls back to SMS when push is unavailable; a USSD code
+  returns a session status; the monthly progress summary generates). **No schema/migration** — the four
+  tables (`conversations`, `messages`, `notifications`, `progress_summaries`) already exist in `0001`;
+  entities in `database/entities/comms.entities.ts` + `progress.entities.ts`. Expanded **`comms` module**.
+  Phase-6 decisions:
+  - **In-app messaging:** one per-contract thread (`MessagingService`), parent↔teacher only. Bodies are
+    **PII-masked server-side before storage** via `maskPii` (`packages/shared/src/pii.ts` — redacts
+    Ghana/E.164 phones + emails to `••••`; **redact-and-deliver**, the message still goes through). Endpoints
+    `GET /me/conversations`, `GET|POST /contracts/:id/messages`, `POST /contracts/:id/messages/read`.
+    **Admins get audited read-only** access (`GET /admin/conversations/:id/messages` → writes an
+    `audit_log` `conversation.read`) for dispute/safeguarding review.
+  - **Notification fan-out:** `NotificationsService.dispatchQueued` drains `queued` rows — **FCM push
+    primary** (recipient's latest `user_devices.push_token`), **Hubtel SMS fallback for critical templates**
+    (`CRITICAL_NOTIFICATION_TEMPLATES` in `@sua/shared`) when no token / push fails; non-critical rows are
+    marked `delivered` (readable in-app). `record`/`recordMany` surface unchanged — Phases 3–5 callers
+    untouched. Inbox: `GET /me/notifications`, `POST /me/notifications/:id/read`. Device token refresh:
+    `PUT /me/devices` (`UsersService.upsertDevice`).
+  - **Providers behind interfaces** (mirrors `OtpSender`/`PayoutProvider`, env-gated, **log-only default**,
+    HTTP mocked in tests, **no new deps**): `SmsSender` (`SMS_SENDER=log|hubtel`, Hubtel via `fetch`) +
+    `PushSender` (`PUSH_SENDER=log|fcm`, **FCM HTTP v1** with a node-`crypto`-signed service-account JWT,
+    access token cached in Redis). **`OTP_SENDER=hubtel` now delivers via the shared `SmsSender`** (was a
+    stub that threw); IdentityModule imports CommsModule (one-directional, no cycle).
+  - **USSD (tier-3, inside the API):** public `POST /ussd` (Hubtel callback shape; optional
+    `USSD_SHARED_SECRET` header), stateless with transient menu state in Redis keyed by USSD session id.
+    Identifies the caller by MSISDN → next/last session status. **Attendance confirmation is an
+    `audit_log` acknowledgement only — it does NOT drive the session state machine** (the mutual-scan
+    check-in stays the sole co-presence mechanism); promoting USSD to a real check-in transition is
+    deferred (would change the session state machine).
+  - **Monthly progress summaries** (`ProgressSummaryService`): rolls each ward's **verified** sessions +
+    their logs for the just-ended calendar month into a `progress_summaries` row (`sessions_completed`,
+    `avg_engagement`, `summary` JSONB = `{topics, homework, narrative}`), **idempotent** on
+    `(contract, ward, period_start)`, notifies the parent (`progress_summary_ready`). Reads:
+    `GET /me/progress-summaries`, `GET /contracts/:id/progress-summaries`.
+  - **Scheduler:** two new repeatable BullMQ jobs — `notifications` (~60s → `dispatchQueued`) and
+    `progress` (~24h → `generateDue`) — plus admin triggers `POST /admin/scheduler/{dispatch-notifications,
+    progress}` (same direct-service pattern as `settle`). `SchedulerModule` imports `CommsModule`.
+  - **Phase-5 hook fulfilled:** dispute-open evidence now snapshots the (masked) conversation thread into
+    `dispute_evidence` (`evidenceType='message'`) via `MessagingService.snapshotForContract`.
+  - **Tests:** `pii.test.ts` (shared) + `notifications.dispatch.spec.ts` (fake senders: push→sent,
+    no-token+critical→SMS, non-critical→delivered, no-phone→failed) + `comms.e2e-spec.ts` (masking, 403
+    non-party, admin audited read, push success, SMS fallback, USSD status, progress generation +
+    idempotency).
