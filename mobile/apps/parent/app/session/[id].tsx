@@ -1,0 +1,290 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Linking, Text, View } from 'react-native';
+import { Dialog, Portal, TouchableRipple } from 'react-native-paper';
+import { useQueryClient } from '@tanstack/react-query';
+import { Stack, router, useLocalSearchParams } from 'expo-router';
+import {
+  AlertNote,
+  Button,
+  Card,
+  CheckinScanner,
+  Field,
+  GreenHeader,
+  GreenScreen,
+  Icon,
+  IconTile,
+  Loading,
+  Muted,
+  QrView,
+  Screen,
+  StatusBadge,
+  colors,
+  fonts,
+  qk,
+  shortDateTime,
+  styles,
+  useApi,
+  useSession,
+  useToast,
+} from '@sua/mobile-core';
+
+const OPENABLE = ['scheduled', 'reminded', 'teacher_arrived'];
+
+export default function ParentSession() {
+  const id = String(useLocalSearchParams<{ id: string }>().id ?? '');
+  const api = useApi();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { data: session, isLoading } = useSession(id);
+
+  const [scanning, setScanning] = useState(false);
+  const [closeNonce, setCloseNonce] = useState<string | null>(null);
+  const [closeExpiry, setCloseExpiry] = useState<string | null>(null);
+  const [joinLink, setJoinLink] = useState<{ code: string; link: string } | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const refresh = () => qc.invalidateQueries({ queryKey: qk.session(id) });
+  const back = () => router.back();
+
+  async function act(fn: () => Promise<unknown>, done?: string) {
+    setBusy(true);
+    try {
+      await fn();
+      await refresh();
+      if (done) toast.success(done);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Something went wrong');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Poll while showing the close code, so the screen advances when the teacher scans.
+  useEffect(() => {
+    if (!closeNonce || session?.status !== 'open') return;
+    const t = setInterval(refresh, 4000);
+    return () => clearInterval(t);
+  }, [closeNonce, session?.status, refresh]);
+
+  // Live countdown on the close token.
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!closeExpiry) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [closeExpiry]);
+  const countdown = useMemo(() => {
+    if (!closeExpiry) return null;
+    const ms = new Date(closeExpiry).getTime() - now;
+    if (ms <= 0) return '0:00';
+    const s = Math.floor(ms / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, [closeExpiry, now]);
+
+  if (isLoading || !session) {
+    return (
+      <Screen header={<GreenHeader title="Session" onBack={back} compact />}>
+        <Loading text="Loading session…" />
+      </Screen>
+    );
+  }
+
+  const virtual = session.mode === 'virtual';
+  const s = session.status;
+
+  // --- immersive: parent scanning the tutor's open code (in-person) ---
+  if (!virtual && scanning && OPENABLE.includes(s)) {
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <GreenScreen onBack={() => setScanning(false)}>
+          <Text style={ui.bigWhite}>Scan your tutor’s code</Text>
+          <Text style={ui.subWhite}>Point your camera at the QR your tutor is showing to start the session.</Text>
+          <View style={ui.qrCard}>
+            <CheckinScanner
+              onScan={(nonce) => {
+                setScanning(false);
+                void act(() => api.scanOpen(id, nonce), 'Checked in — session open');
+              }}
+            />
+          </View>
+        </GreenScreen>
+      </>
+    );
+  }
+
+  // --- immersive: parent showing the close code for the tutor to scan (in-person) ---
+  if (!virtual && s === 'open' && closeNonce) {
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <GreenScreen onBack={back}>
+          <Text style={ui.bigWhite}>Show this to your tutor</Text>
+          <Text style={ui.subWhite}>They scan this code to end the session and submit the log.</Text>
+          <View style={ui.qrCard}>
+            <QrView value={closeNonce} />
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={ui.pulse} />
+            <Text style={ui.subWhite}>Waiting for your tutor · code expires in {countdown ?? '—'}</Text>
+          </View>
+        </GreenScreen>
+      </>
+    );
+  }
+
+  return (
+    <Screen header={<GreenHeader title="Session" subtitle={shortDateTime(session.scheduledStart)} onBack={back} compact />}>
+      <Card>
+        <View style={styles.rowBetween}>
+          <View style={styles.row}>
+            <IconTile icon={virtual ? 'video-outline' : 'map-marker-outline'} tone="brandSoft" />
+            <View style={{ gap: 2 }}>
+              <Text style={styles.h3}>{virtual ? 'Virtual session' : 'In-person session'}</Text>
+              <Muted>{session.durationMinutes ? `${Math.round(session.durationMinutes / 60)} hr` : shortDateTime(session.scheduledStart)}</Muted>
+            </View>
+          </View>
+          <StatusBadge status={s} />
+        </View>
+      </Card>
+
+      {/* start (in-person) */}
+      {!virtual && OPENABLE.includes(s) && (
+        <>
+          {s === 'teacher_arrived' ? (
+            <AlertNote tone="info" icon="check-circle">Your tutor has arrived — scan their code to start.</AlertNote>
+          ) : (
+            <AlertNote tone="info" icon="clock-outline">When your tutor arrives, scan the QR they show to start the session.</AlertNote>
+          )}
+          <Button title="Scan tutor’s code" accent icon="qrcode-scan" loading={busy} onPress={() => setScanning(true)} />
+        </>
+      )}
+
+      {/* start (virtual) */}
+      {virtual && OPENABLE.includes(s) && (
+        <>
+          <Button title="Join session" primary icon="video" loading={busy} onPress={() => act(() => api.virtualJoin(id), 'Joined — waiting for your tutor')} />
+          <Card>
+            <View style={styles.row}>
+              <IconTile icon="link-variant" tone="accent" />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.h3}>Child joining on their own device?</Text>
+                <Muted>Generate a one-time link — no account or login needed.</Muted>
+              </View>
+            </View>
+            {joinLink ? (
+              <>
+                <AlertNote tone="info" icon="link-variant">Code {joinLink.code} · share the link with your child’s device.</AlertNote>
+                <Button title="Open join link" tone="ghost" icon="open-in-new" onPress={() => Linking.openURL(joinLink.link).catch(() => {})} />
+              </>
+            ) : (
+              <Button
+                title="Get a join link"
+                tone="ghost"
+                icon="link-plus"
+                loading={busy}
+                onPress={() =>
+                  act(async () => {
+                    const r = await api.createStudentJoinCode(id);
+                    setJoinLink({ code: r.code, link: r.link });
+                  }, 'Join link ready')
+                }
+              />
+            )}
+          </Card>
+        </>
+      )}
+
+      {/* open (in-person) → parent shows close code */}
+      {!virtual && s === 'open' && (
+        <>
+          <AlertNote tone="info" icon="shield-check">Session is in progress. When it’s done, show the close code for your tutor to scan.</AlertNote>
+          <Button
+            title="Show close code"
+            primary
+            icon="qrcode"
+            loading={busy}
+            onPress={() =>
+              act(async () => {
+                const t = await api.generateCloseCode(id);
+                setCloseNonce(t.nonce);
+                setCloseExpiry(t.expiresAt);
+              })
+            }
+          />
+        </>
+      )}
+
+      {/* open (virtual) */}
+      {virtual && s === 'open' && (
+        <AlertNote tone="info" icon="video-check">Session is in progress. Your tutor will end and log it when you’re done.</AlertNote>
+      )}
+
+      {/* done */}
+      {['closed', 'logged', 'verified', 'settled'].includes(s) && (
+        <Card tone="brand">
+          <View style={styles.row}>
+            <IconTile icon="check-circle" tone="brand" />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.h3, { color: colors.brandDark }]}>Session complete</Text>
+              <Muted style={{ color: colors.inkSoft }}>
+                {s === 'settled' || s === 'verified' ? 'Payment released to your tutor.' : 'Being verified — payment releases shortly.'}
+              </Muted>
+            </View>
+          </View>
+        </Card>
+      )}
+      {['verified', 'settled'].includes(s) && (
+        <Button title="Leave a review" tone="ghost" icon="star-outline" onPress={() => setReviewOpen(true)} />
+      )}
+
+      {['no_access', 'teacher_no_show', 'cancelled', 'expired', 'disputed'].includes(s) && (
+        <AlertNote tone="warn" icon="information-outline">This session is {s.replace(/_/g, ' ')} — no action needed here.</AlertNote>
+      )}
+
+      {/* review dialog */}
+      <Portal>
+        <Dialog visible={reviewOpen} onDismiss={() => setReviewOpen(false)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
+          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>Rate your tutor</Dialog.Title>
+          <Dialog.Content style={{ gap: 12 }}>
+            <View style={{ flexDirection: 'row', gap: 4, justifyContent: 'center' }}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <TouchableRipple key={n} onPress={() => setRating(n)} borderless style={{ padding: 4 }}>
+                  <Icon name={n <= rating ? 'star' : 'star-outline'} size={34} color={colors.accent} />
+                </TouchableRipple>
+              ))}
+            </View>
+            <Field label="Comment (optional)" value={comment} onChangeText={setComment} multiline placeholder="How did the sessions go?" />
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button title="Cancel" tone="ghost" compact full={false} onPress={() => setReviewOpen(false)} />
+            <Button
+              title="Publish"
+              primary
+              compact
+              full={false}
+              loading={busy}
+              onPress={() =>
+                act(async () => {
+                  await api.submitReview(session.contractId, { rating, comment: comment || undefined });
+                  setReviewOpen(false);
+                  setComment('');
+                }, 'Review published — thank you!')
+              }
+            />
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+    </Screen>
+  );
+}
+
+const ui = {
+  bigWhite: { fontFamily: fonts.display, color: colors.brandInk, fontSize: 28, textAlign: 'center' as const, letterSpacing: -0.5 },
+  subWhite: { fontFamily: fonts.body, color: 'rgba(255,255,255,0.85)', fontSize: 14, textAlign: 'center' as const, lineHeight: 20, paddingHorizontal: 12 },
+  qrCard: { backgroundColor: colors.brandInk, borderRadius: 20, padding: 18 },
+  pulse: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#7BE0B0' },
+};

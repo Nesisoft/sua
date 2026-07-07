@@ -426,6 +426,13 @@ sua/
     taken from `createBooking`'s response at checkout. Paystack is **hosted-page checkout** (opened via
     `Linking`, no new native dep) — the agreed decision; a WebView wrapper can replace it later.
   - **Verification:** `typecheck` + `lint` green (mobile-core/parent); Parent **web bundle renders** — login
-    hero + the Act-843 consent step verified in-preview against the live API (Send-code round-trips). **Next
-    UI slices:** parent-side session **check-in** (scan/close/student-join) + escrow **top-up** + review
-    submission; then the **shadcn/ui admin** build-out.
+    hero + the Act-843 consent step verified in-preview against the live API (Send-code round-trips).
+  - **Parent-side session check-in (follow-up, DONE):** mobile-core adds `scanOpen`/`generateCloseCode`/
+    `createStudentJoinCode` (routes `POST /sessions/:id/{scan-open,close-code,student-join-code}`). New
+    parent **`session/[id]`** mirrors the teacher check-in with reversed roles: in-person the parent **scans
+    the tutor's open QR** (immersive `GreenScreen` + `CheckinScanner` → `scanOpen`) then **shows a close code**
+    for the tutor to scan (`QrView` + live countdown + auto-poll to `closed`); virtual = **Join** (`virtualJoin`)
+    + a one-time **student-join link** (`createStudentJoinCode`) for the ward's own device; a **review** Paper
+    `Dialog` (tap-stars + comment → `submitReview`) on verified/settled sessions. Home + Sessions rows now open
+    it. **Next UI slices:** escrow **monthly top-up** (`fundEscrow` → Paystack) + contract **amendments** on the
+    parent side; then the **shadcn/ui admin** build-out.

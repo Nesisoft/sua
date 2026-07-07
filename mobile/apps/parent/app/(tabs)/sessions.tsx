@@ -1,4 +1,5 @@
 import { Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import {
   Card,
   DayTile,
@@ -25,6 +26,7 @@ function fmtTime(iso: string) {
 }
 
 export default function Sessions() {
+  const router = useRouter();
   const { data, isLoading, isError } = useSessions();
 
   if (isLoading) return <Screen contentStyle={{ paddingTop: 24 }}><Loading text="Loading sessions…" /></Screen>;
@@ -36,7 +38,7 @@ export default function Sessions() {
   const row = (s: SessionDto) => {
     const t = dayTile(s.scheduledStart);
     return (
-      <Card key={s.id}>
+      <Card key={s.id} onPress={() => router.push(`/session/${s.id}`)}>
         <View style={styles.row}>
           <DayTile top={t.top} bottom={t.bottom} tone={UPCOMING.includes(s.status) ? 'brand' : 'sand'} />
           <View style={{ flex: 1, gap: 2 }}>

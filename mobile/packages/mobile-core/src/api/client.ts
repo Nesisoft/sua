@@ -3,6 +3,7 @@ import type {
   AddTeacherSubjectRequest,
   BookingDetailDto,
   BookingDto,
+  CheckinTokenResponse,
   ContractAmendmentDto,
   ConversationListItem,
   CreateBookingRequest,
@@ -23,6 +24,7 @@ import type {
   RequestPayoutRequest,
   SessionDetailDto,
   SessionDto,
+  StudentJoinCodeResponse,
   SubmitReviewRequest,
   SubmitSessionLogRequest,
   TeacherProfileDto,
@@ -204,6 +206,16 @@ export class SuaApi {
   }
   reportNoAccess(sessionId: string, note?: string): Promise<SessionDto> {
     return this.request('POST', `/sessions/${sessionId}/no-access`, { note });
+  }
+  // parent-side check-in: scan the teacher's open code, then show a close code
+  scanOpen(sessionId: string, nonce: string, lat?: number, lng?: number): Promise<SessionDto> {
+    return this.request('POST', `/sessions/${sessionId}/scan-open`, { nonce, lat, lng });
+  }
+  generateCloseCode(sessionId: string): Promise<CheckinTokenResponse> {
+    return this.request('POST', `/sessions/${sessionId}/close-code`);
+  }
+  createStudentJoinCode(sessionId: string): Promise<StudentJoinCodeResponse> {
+    return this.request('POST', `/sessions/${sessionId}/student-join-code`);
   }
   submitLog(sessionId: string, body: SubmitSessionLogRequest): Promise<unknown> {
     return this.request('POST', `/sessions/${sessionId}/log`, body);
