@@ -434,5 +434,14 @@ sua/
     for the tutor to scan (`QrView` + live countdown + auto-poll to `closed`); virtual = **Join** (`virtualJoin`)
     + a one-time **student-join link** (`createStudentJoinCode`) for the ward's own device; a **review** Paper
     `Dialog` (tap-stars + comment → `submitReview`) on verified/settled sessions. Home + Sessions rows now open
-    it. **Next UI slices:** escrow **monthly top-up** (`fundEscrow` → Paystack) + contract **amendments** on the
-    parent side; then the **shadcn/ui admin** build-out.
+    it.
+  - **Escrow top-up + amendments (follow-up, DONE):** new parent **`booking/detail/[id]`** (reached by tapping
+    a Wallet booking; sits beside the `booking/[teacherId]` configurator to avoid a route clash). Shows the
+    plan summary + lines, and for a **`trial`/`active`** contract: **Fund this month** (`fundEscrow` →
+    Paystack hosted checkout via `Linking`) and a **Changes** section — lists `contract_amendments`, lets the
+    parent **approve/reject** the tutor's `proposed` changes (`respondAmendment`) or **withdraw** their own,
+    and **propose** a `mode_change` via a Paper `Dialog` (`proposeAmendment`). The amendment's
+    `contractSubjectId` is resolved from the contract's generated sessions (booking lines don't carry it);
+    the propose UI hides with a note until sessions exist. No mobile-core/client change — reuses
+    `fundEscrow`/`useAmendments`/`proposeAmendment`/`respondAmendment`/`withdrawAmendment`. **Next UI slices:**
+    the **shadcn/ui admin** build-out (ops queues, verification console, dispute/safeguarding, KPIs).
