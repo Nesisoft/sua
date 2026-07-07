@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import type { TeacherVerificationStatusDto, TeachingCapability } from '@sua/shared';
+import type { TeacherSubjectDto, TeacherVerificationStatusDto, TeachingCapability } from '@sua/shared';
 import {
   AlertNote,
   Badge,
@@ -15,6 +15,7 @@ import {
   H1,
   InfoCard,
   Label,
+  ListRow,
   Loading,
   Muted,
   ProgressSteps,
@@ -28,6 +29,7 @@ import {
   fonts,
   humanize,
   isValidGhanaPhone,
+  money,
   placeholderUploader,
   qk,
   stepTitle,
@@ -71,6 +73,7 @@ export default function Onboarding() {
   const [subjectId, setSubjectId] = useState<string | null>(null);
   const [mode, setMode] = useState<TeachingCapability>('in_person');
   const [rate, setRate] = useState('');
+  const [mySubjects, setMySubjects] = useState<TeacherSubjectDto[]>([]);
   const [card, setCard] = useState('');
   const [refName, setRefName] = useState('');
   const [refPhone, setRefPhone] = useState('');
@@ -99,6 +102,7 @@ export default function Onboarding() {
           setBio(profile.bio ?? '');
           setYears(profile.yearsExperience ? String(profile.yearsExperience) : '');
           setGeohash(profile.serviceGeohash5 ?? '');
+          setMySubjects(profile.subjects ?? []);
         }
       })
       .catch((err) => toast.error(messageOf(err)));
@@ -248,14 +252,43 @@ export default function Onboarding() {
           <Button
             title="Add subject"
             tone="ghost"
+            icon="plus"
             disabled={busy || !subjectId || !rate}
             onPress={() =>
-              run(() => api.addSubject({ subjectId: subjectId as string, mode, hourlyRateMinor: Math.round(Number(rate) * 100) }), {
-                done: 'Subject added',
-              })
+              run(
+                async () => {
+                  const updated = await api.addSubject({
+                    subjectId: subjectId as string,
+                    mode,
+                    hourlyRateMinor: Math.round(Number(rate) * 100),
+                  });
+                  setMySubjects(updated.subjects);
+                  setSubjectId(null);
+                  setRate('');
+                },
+                { done: 'Subject added' },
+              )
             }
           />
-          {checklist.hasSubjects ? <AlertNote tone="info" icon="check">At least one subject added.</AlertNote> : null}
+
+          {mySubjects.length > 0 && (
+            <>
+              <Label>Your subjects</Label>
+              <Card style={{ gap: 16 }}>
+                {mySubjects.map((s) => (
+                  <ListRow
+                    key={s.id}
+                    icon="book-check-outline"
+                    iconTone="brandSoft"
+                    title={`${s.subjectName}${s.levelCode ? ` · ${s.levelCode}` : ''}`}
+                    subtitle={`${humanize(s.mode)} · ${money(s.hourlyRateMinor, s.currency)}/hr`}
+                    right={<Badge label="Added" icon="check" tone="brand" />}
+                  />
+                ))}
+              </Card>
+            </>
+          )}
+
           <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.hasSubjects} />
         </>
       )}

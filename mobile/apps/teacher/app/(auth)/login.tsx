@@ -10,7 +10,6 @@ import {
   Muted,
   PhoneField,
   Screen,
-  Segmented,
   colors,
   fonts,
   isValidGhanaPhone,
@@ -24,7 +23,6 @@ export default function Login() {
   const login = useAuth((s) => s.login);
   const toast = useToast();
 
-  const [role, setRole] = useState<'teacher' | 'parent'>('teacher');
   const [stepCode, setStepCode] = useState(false);
   const [phone, setPhone] = useState('+233');
   const [code, setCode] = useState('');
@@ -81,29 +79,11 @@ export default function Login() {
             </Muted>
           </View>
 
-          <Segmented
-            value={role}
-            onChange={setRole}
-            options={[
-              { value: 'teacher', label: "I'm a teacher" },
-              { value: 'parent', label: "I'm a parent" },
-            ]}
-          />
-
-          {role === 'parent' ? (
-            <AlertNote tone="info" icon="cellphone-arrow-down">
-              Parents sign up in the <Text style={{ fontFamily: fonts.semibold }}>Sua Parent</Text> app. Switch back to
-              “I’m a teacher” to continue here.
-            </AlertNote>
-          ) : (
-            <>
-              <PhoneField label="Phone number" value={phone} onChangeText={setPhone} error={error} />
-              <Button title="Send code" primary loading={busy} onPress={send} icon="arrow-right" />
-              <Muted style={{ textAlign: 'center', fontSize: 12.5, lineHeight: 18 }}>
-                We’ll text a one-time code. By continuing you agree to Sua’s Terms & Privacy Policy.
-              </Muted>
-            </>
-          )}
+          <PhoneField label="Phone number" value={phone} onChangeText={setPhone} error={error} />
+          <Button title="Send code" primary loading={busy} onPress={send} icon="arrow-right" />
+          <Muted style={{ textAlign: 'center', fontSize: 12.5, lineHeight: 18 }}>
+            We’ll text a one-time code. By continuing you agree to Sua’s Terms & Privacy Policy.
+          </Muted>
         </>
       ) : (
         <>
