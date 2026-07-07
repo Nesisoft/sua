@@ -1,189 +1,402 @@
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
+import {
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  ScrollView,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  type TextInputProps,
-  View,
-} from 'react-native';
-import { colors, fonts, styles } from '../theme';
+  Button as PaperButton,
+  Checkbox as PaperCheckbox,
+  Divider as PaperDivider,
+  HelperText,
+  Switch as PaperSwitch,
+  TextInput as PaperTextInput,
+  Tooltip as PaperTooltip,
+  TouchableRipple,
+} from 'react-native-paper';
+import { colors, fonts, radius, spacing, styles } from '../theme';
 
-export function Screen({ children }: { children: ReactNode }) {
-  return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
-      {children}
-    </ScrollView>
-  );
-}
+type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
 
-export function Card({ children, onPress }: { children: ReactNode; onPress?: () => void }) {
-  if (onPress) {
-    return (
-      <Pressable style={styles.card} onPress={onPress}>
-        {children}
-      </Pressable>
-    );
-  }
-  return <View style={styles.card}>{children}</View>;
-}
-
-/** A prominent brand-coloured stat card (e.g. the wallet balance). */
-export function Hero({
-  label,
-  value,
-  caption,
-  tone = 'brand',
+/** Thin wrapper over Material Community Icons using Sua ink as the default colour. */
+export function Icon({
+  name,
+  size = 20,
+  color = colors.ink,
 }: {
-  label: string;
-  value: string;
-  caption?: string;
-  tone?: 'brand' | 'accent';
+  name: IconName;
+  size?: number;
+  color?: string;
 }) {
-  const bg = tone === 'accent' ? colors.accent : colors.brand;
+  return <MaterialCommunityIcons name={name} size={size} color={color} />;
+}
+
+const SERIF = Platform.select({ ios: 'Georgia', android: 'serif', default: 'Georgia' });
+
+/** The Sua logo mark: brand-green rounded square with a white serif "s". */
+export function Logo({ size = 44, wordmark, onDark }: { size?: number; wordmark?: boolean; onDark?: boolean }) {
   return (
-    <View style={[styles.card, { backgroundColor: bg, borderColor: bg }]}>
-      <Text style={{ color: colors.brandInk, opacity: 0.85, fontFamily: fonts.medium, fontSize: 13 }}>
-        {label}
-      </Text>
-      <Text style={{ color: colors.brandInk, fontFamily: fonts.display, fontSize: 32, letterSpacing: -0.5 }}>
-        {value}
-      </Text>
-      {caption ? (
-        <Text style={{ color: colors.brandInk, opacity: 0.85, fontFamily: fonts.body, fontSize: 13 }}>
-          {caption}
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size * 0.3,
+          backgroundColor: onDark ? colors.brandInk : colors.brand,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Text style={{ fontFamily: SERIF, color: onDark ? colors.brand : colors.brandInk, fontSize: size * 0.6, marginTop: -size * 0.04 }}>
+          s
+        </Text>
+      </View>
+      {wordmark ? (
+        <Text style={{ fontFamily: fonts.display, fontSize: size * 0.62, color: onDark ? colors.brandInk : colors.ink, letterSpacing: -0.5 }}>
+          Sua
         </Text>
       ) : null}
     </View>
   );
 }
 
-/** A small section header above a group of cards. */
-export function SectionTitle({ children }: { children: ReactNode }) {
+// --- layout -----------------------------------------------------------------
+
+export function Screen({
+  children,
+  header,
+  contentStyle,
+}: {
+  children: ReactNode;
+  /** Full-bleed node (e.g. GreenHeader) rendered above the padded body. */
+  header?: ReactNode;
+  contentStyle?: StyleProp<ViewStyle>;
+}) {
   return (
-    <Text
-      style={{
-        color: colors.faint,
-        fontFamily: fonts.semibold,
-        fontSize: 12,
-        letterSpacing: 0.6,
-        textTransform: 'uppercase',
-        marginTop: 4,
-      }}
-    >
-      {children}
-    </Text>
+    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+      {header}
+      <View style={[styles.scroll, contentStyle]}>{children}</View>
+    </ScrollView>
   );
 }
 
-export function H1({ children }: { children: ReactNode }) {
-  return <Text style={styles.h1}>{children}</Text>;
+/** Immersive full-bleed brand-green screen (the mutual-scan check-in flow). */
+export function GreenScreen({ children, onBack }: { children: ReactNode; onBack?: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[ui.greenScreen, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 24 }]}>
+      {onBack ? (
+        <TouchableRipple onPress={onBack} style={ui.greenBack} borderless>
+          <Icon name="chevron-left" size={28} color={colors.brandInk} />
+        </TouchableRipple>
+      ) : null}
+      <View style={ui.greenBody}>{children}</View>
+    </View>
+  );
 }
-export function H2({ children }: { children: ReactNode }) {
-  return <Text style={styles.h2}>{children}</Text>;
+
+/** The rounded brand-green header band at the top of Home / Wallet / onboarding. */
+export function GreenHeader({
+  title,
+  subtitle,
+  right,
+  onBack,
+  children,
+  compact,
+}: {
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+  onBack?: () => void;
+  /** Extra content under the title (e.g. badge pills). */
+  children?: ReactNode;
+  compact?: boolean;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[ui.header, { paddingTop: insets.top + (compact ? 12 : 20) }]}>
+      {onBack ? (
+        <TouchableRipple onPress={onBack} style={ui.headerBack} borderless>
+          <Icon name="chevron-left" size={26} color={colors.brandInk} />
+        </TouchableRipple>
+      ) : null}
+      <View style={styles.rowBetween}>
+        <View style={{ flex: 1, gap: 4 }}>
+          {subtitle ? <Text style={ui.headerKicker}>{subtitle}</Text> : null}
+          <Text style={ui.headerTitle}>{title}</Text>
+        </View>
+        {right}
+      </View>
+      {children ? <View style={[styles.row, { marginTop: 12 }]}>{children}</View> : null}
+    </View>
+  );
 }
-export function Muted({ children }: { children: ReactNode }) {
-  return <Text style={styles.muted}>{children}</Text>;
+
+export function Card({
+  children,
+  onPress,
+  style,
+  tone = 'plain',
+}: {
+  children: ReactNode;
+  onPress?: () => void;
+  style?: StyleProp<ViewStyle>;
+  tone?: 'plain' | 'brand' | 'accent' | 'mint';
+}) {
+  const toneStyle =
+    tone === 'accent'
+      ? { backgroundColor: colors.accentSoft, borderColor: '#F1DFB0' }
+      : tone === 'brand'
+        ? { backgroundColor: colors.brandSoft, borderColor: '#D5E7DE' }
+        : tone === 'mint'
+          ? { backgroundColor: colors.cardAlt, borderColor: '#DCE9E2' }
+          : null;
+  if (onPress) {
+    return (
+      <TouchableRipple onPress={onPress} style={[styles.card, toneStyle, style]} borderless>
+        <View style={{ gap: spacing.sm }}>{children}</View>
+      </TouchableRipple>
+    );
+  }
+  return <View style={[styles.card, toneStyle, style]}>{children}</View>;
+}
+
+export function Divider() {
+  return <PaperDivider style={{ backgroundColor: colors.border }} />;
+}
+
+// --- typography -------------------------------------------------------------
+
+export function H1({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  return <Text style={[styles.h1, style]}>{children}</Text>;
+}
+export function H2({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  return <Text style={[styles.h2, style]}>{children}</Text>;
+}
+export function Muted({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  return <Text style={[styles.muted, style]}>{children}</Text>;
+}
+export function Body({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  return <Text style={[styles.body, style]}>{children}</Text>;
 }
 export function ErrorText({ children }: { children: ReactNode }) {
   return children ? <Text style={styles.error}>{children}</Text> : null;
 }
+export function Label({ children }: { children: ReactNode }) {
+  return <Text style={ui.label}>{children}</Text>;
+}
+export function SectionTitle({ children }: { children: ReactNode }) {
+  return <Text style={ui.section}>{children}</Text>;
+}
+
+// --- buttons ----------------------------------------------------------------
+
+export type ButtonTone = 'primary' | 'accent' | 'white' | 'ghost' | 'danger';
 
 export function Button({
   title,
   onPress,
   primary,
   accent,
+  tone,
   disabled,
   loading,
+  icon,
+  full = true,
+  compact,
+  style,
 }: {
   title: string;
   onPress: () => void;
   primary?: boolean;
   accent?: boolean;
+  tone?: ButtonTone;
   disabled?: boolean;
   loading?: boolean;
+  icon?: IconName;
+  full?: boolean;
+  compact?: boolean;
+  style?: StyleProp<ViewStyle>;
 }) {
-  const isDisabled = disabled || loading;
-  const filled = primary || accent;
+  const resolved: ButtonTone = tone ?? (primary ? 'primary' : accent ? 'accent' : 'ghost');
+  const cfg: Record<ButtonTone, { mode: 'contained' | 'outlined' | 'text'; bg?: string; fg: string }> = {
+    primary: { mode: 'contained', bg: colors.brand, fg: colors.brandInk },
+    accent: { mode: 'contained', bg: colors.accent, fg: '#3A2C08' },
+    white: { mode: 'contained', bg: colors.brandInk, fg: colors.brand },
+    ghost: { mode: 'outlined', fg: colors.brand },
+    danger: { mode: 'outlined', fg: colors.danger },
+  };
+  const c = cfg[resolved];
   return (
-    <Pressable
+    <PaperButton
+      mode={c.mode}
       onPress={onPress}
-      disabled={isDisabled}
+      disabled={disabled || loading}
+      loading={loading}
+      buttonColor={c.bg}
+      textColor={c.fg}
+      icon={icon}
+      compact={compact}
+      rippleColor={c.mode === 'contained' ? 'rgba(255,255,255,0.18)' : undefined}
       style={[
-        styles.btn,
-        primary && styles.btnPrimary,
-        accent && styles.btnAccent,
-        isDisabled && styles.btnDisabled,
+        { borderRadius: radius.sm, alignSelf: full ? 'stretch' : 'flex-start' },
+        c.mode === 'outlined' && { borderColor: resolved === 'danger' ? colors.danger : colors.border, borderWidth: 1.5 },
+        style,
       ]}
+      contentStyle={{ height: compact ? 40 : 52, paddingHorizontal: compact ? 10 : 8 }}
+      labelStyle={{ fontFamily: fonts.semibold, fontSize: compact ? 14 : 16, letterSpacing: 0.1 }}
     >
-      {loading ? (
-        <ActivityIndicator color={filled ? colors.brandInk : colors.brand} />
-      ) : (
-        <Text style={filled ? styles.btnTextPrimary : styles.btnText}>{title}</Text>
-      )}
-    </Pressable>
+      {title}
+    </PaperButton>
   );
 }
 
+// --- inputs -----------------------------------------------------------------
+
 export function Field({
   label,
+  error,
+  helper,
+  right,
+  style,
   ...props
-}: { label: string } & TextInputProps) {
+}: {
+  label?: string;
+  error?: string | null;
+  helper?: string;
+  right?: ReactNode;
+} & ComponentProps<typeof PaperTextInput>) {
   return (
-    <View>
-      <Text style={styles.label}>{label}</Text>
-      <TextInput style={styles.input} placeholderTextColor={colors.muted} {...props} />
+    <View style={{ gap: 4 }}>
+      {label ? <Label>{label}</Label> : null}
+      <PaperTextInput
+        mode="outlined"
+        dense
+        outlineColor={error ? colors.danger : colors.border}
+        activeOutlineColor={error ? colors.danger : colors.brand}
+        textColor={colors.ink}
+        placeholderTextColor={colors.faint}
+        outlineStyle={{ borderRadius: radius.sm, borderWidth: 1.5 }}
+        contentStyle={{ fontFamily: fonts.body }}
+        style={[{ backgroundColor: colors.card, fontSize: 16 }, style]}
+        right={right}
+        {...props}
+      />
+      {error ? (
+        <HelperText type="error" visible padding="none" style={{ fontFamily: fonts.medium }}>
+          {error}
+        </HelperText>
+      ) : helper ? (
+        <HelperText type="info" visible padding="none" style={{ fontFamily: fonts.body, color: colors.muted }}>
+          {helper}
+        </HelperText>
+      ) : null}
     </View>
   );
 }
+
+/** Ghana phone input: fixed +233 prefix chip + national-number field. Emits E.164. */
+export function PhoneField({
+  label = 'Phone number',
+  value,
+  onChangeText,
+  error,
+}: {
+  label?: string;
+  value: string;
+  onChangeText: (e164: string) => void;
+  error?: string | null;
+}) {
+  const national = value.replace(/^\+?233/, '').replace(/\D/g, '').slice(0, 9);
+  const pretty = national.replace(/(\d{2})(\d{3})(\d{0,4})/, (_, a, b, c) => [a, b, c].filter(Boolean).join(' '));
+  return (
+    <View style={{ gap: 4 }}>
+      <Label>{label}</Label>
+      <View style={[ui.phoneWrap, error ? { borderColor: colors.danger } : null]}>
+        <View style={ui.phonePrefix}>
+          <Text style={{ fontSize: 15 }}>🇬🇭</Text>
+          <Text style={{ fontFamily: fonts.semibold, color: colors.ink, fontSize: 15 }}>+233</Text>
+        </View>
+        <PaperTextInput
+          mode="flat"
+          underlineColor="transparent"
+          activeUnderlineColor="transparent"
+          keyboardType="phone-pad"
+          value={pretty}
+          onChangeText={(t) => onChangeText('+233' + t.replace(/\D/g, '').replace(/^233/, '').slice(0, 9))}
+          placeholder="24 123 4567"
+          placeholderTextColor={colors.faint}
+          textColor={colors.ink}
+          contentStyle={{ fontFamily: fonts.body }}
+          style={{ flex: 1, backgroundColor: 'transparent', fontSize: 16, height: 48 }}
+        />
+      </View>
+      {error ? (
+        <HelperText type="error" visible padding="none" style={{ fontFamily: fonts.medium }}>
+          {error}
+        </HelperText>
+      ) : null}
+    </View>
+  );
+}
+
+// --- selection controls -----------------------------------------------------
 
 export function Chip({
   label,
   active,
   onPress,
+  icon,
 }: {
   label: string;
   active?: boolean;
   onPress?: () => void;
+  icon?: IconName;
 }) {
   return (
-    <Pressable style={[styles.chip, active && styles.chipActive]} onPress={onPress}>
-      <Text style={active ? styles.chipTextActive : styles.chipText}>{label}</Text>
-    </Pressable>
+    <TouchableRipple onPress={onPress} style={[styles.chip, active && styles.chipActive]} borderless>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        {icon ? <Icon name={icon} size={15} color={active ? colors.brandInk : colors.inkSoft} /> : null}
+        <Text style={active ? styles.chipTextActive : styles.chipText}>{label}</Text>
+      </View>
+    </TouchableRipple>
   );
 }
 
-const STATUS_TONE: Record<string, string> = {
-  ok: colors.ok,
-  approved: colors.ok,
-  settled: colors.ok,
-  verified: colors.ok,
-  open: colors.brand,
-  pending: colors.warn,
-  warn: colors.warn,
-  scheduled: colors.muted,
-  danger: colors.danger,
-  rejected: colors.danger,
-  failed: colors.danger,
-};
-
-export function StatusBadge({ status, tone }: { status: string; tone?: string }) {
-  const color = STATUS_TONE[tone ?? status] ?? colors.muted;
+/** Segmented control on a sand track — the login role toggle. */
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+}) {
   return (
-    <View style={[styles.badge, { backgroundColor: `${color}22` }]}>
-      <Text style={[styles.badgeText, { color }]}>{status.replace(/_/g, ' ')}</Text>
+    <View style={ui.segTrack}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <TouchableRipple key={o.value} onPress={() => onChange(o.value)} style={[ui.segItem, on && ui.segItemOn]} borderless>
+            <Text style={[ui.segText, { color: on ? colors.brand : colors.muted }]}>{o.label}</Text>
+          </TouchableRipple>
+        );
+      })}
     </View>
   );
 }
 
-export function EmptyState({ text }: { text: string }) {
-  return (
-    <View style={[styles.card, { alignItems: 'center' }]}>
-      <Muted>{text}</Muted>
-    </View>
-  );
+export function Toggle({ value, onValueChange }: { value: boolean; onValueChange: (v: boolean) => void }) {
+  return <PaperSwitch value={value} onValueChange={onValueChange} color={colors.brand} />;
 }
 
 export function Checkbox({
@@ -196,11 +409,448 @@ export function Checkbox({
   onToggle: () => void;
 }) {
   return (
-    <Pressable style={styles.checkItem} onPress={onToggle}>
-      <Text style={{ color: value ? colors.brand : colors.muted, fontSize: 18 }}>
-        {value ? '☑' : '☐'}
-      </Text>
-      <Muted>{label}</Muted>
-    </Pressable>
+    <TouchableRipple onPress={onToggle} style={{ borderRadius: radius.sm }} borderless>
+      <View style={styles.checkItem}>
+        <PaperCheckbox status={value ? 'checked' : 'unchecked'} color={colors.brand} uncheckedColor={colors.faint} />
+        <Muted style={{ flex: 1 }}>{label}</Muted>
+      </View>
+    </TouchableRipple>
   );
 }
+
+/** A tappable card with a square checkbox + title + description (safety declaration). */
+export function CheckCard({
+  title,
+  description,
+  value,
+  onToggle,
+}: {
+  title: string;
+  description?: string;
+  value: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <TouchableRipple onPress={onToggle} style={[styles.card, value && { borderColor: colors.brand }]} borderless>
+      <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }}>
+        <PaperCheckbox status={value ? 'checked' : 'unchecked'} color={colors.brand} uncheckedColor={colors.faint} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.h3}>{title}</Text>
+          {description ? <Muted>{description}</Muted> : null}
+        </View>
+      </View>
+    </TouchableRipple>
+  );
+}
+
+// --- building blocks --------------------------------------------------------
+
+export type Tone = 'brand' | 'accent' | 'sand' | 'brandSoft' | 'danger';
+
+const TILE_BG: Record<Tone, string> = {
+  brand: colors.brand,
+  accent: colors.accent,
+  sand: colors.sand,
+  brandSoft: colors.brandSoft,
+  danger: colors.dangerSoft,
+};
+const TILE_FG: Record<Tone, string> = {
+  brand: colors.brandInk,
+  accent: '#FFFFFF',
+  sand: colors.muted,
+  brandSoft: colors.brand,
+  danger: colors.danger,
+};
+
+/** Rounded square icon tile used across cards and list rows. */
+export function IconTile({ icon, tone = 'sand', size = 44 }: { icon: IconName; tone?: Tone; size?: number }) {
+  return (
+    <View style={[ui.tile, { width: size, height: size, backgroundColor: TILE_BG[tone] }]}>
+      <Icon name={icon} size={size * 0.46} color={TILE_FG[tone]} />
+    </View>
+  );
+}
+
+/** Circle with initials. `onDark` renders for use on the green header. */
+export function Avatar({ name, size = 44, onDark }: { name?: string | null; size?: number; onDark?: boolean }) {
+  const initials = (name ?? '')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
+  return (
+    <View
+      style={[
+        ui.avatar,
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 3.2,
+          backgroundColor: onDark ? 'rgba(255,255,255,0.16)' : colors.brand,
+        },
+      ]}
+    >
+      <Text style={{ fontFamily: fonts.displaySemi, color: colors.brandInk, fontSize: size * 0.34 }}>
+        {initials || '·'}
+      </Text>
+    </View>
+  );
+}
+
+/** Pill badge, e.g. "✓ Verified", "★ 4.9". `onDark` for the header band. */
+export function Badge({
+  label,
+  icon,
+  tone = 'brand',
+  onDark,
+}: {
+  label: string;
+  icon?: IconName;
+  tone?: 'brand' | 'accent' | 'neutral';
+  onDark?: boolean;
+}) {
+  const bg = onDark
+    ? 'rgba(255,255,255,0.16)'
+    : tone === 'accent'
+      ? colors.accentSoft
+      : tone === 'neutral'
+        ? colors.sand
+        : colors.brandSoft;
+  const fg = onDark ? colors.brandInk : tone === 'accent' ? colors.accentDark : tone === 'neutral' ? colors.muted : colors.brand;
+  return (
+    <View style={[ui.badge, { backgroundColor: bg }]}>
+      {icon ? <Icon name={icon} size={13} color={fg} /> : null}
+      <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: fg }}>{label}</Text>
+    </View>
+  );
+}
+
+/** A leading-icon / title / trailing row used for settings, earnings, nav cards. */
+export function ListRow({
+  icon,
+  iconTone = 'brandSoft',
+  title,
+  subtitle,
+  right,
+  value,
+  onPress,
+  danger,
+}: {
+  icon?: IconName;
+  iconTone?: Tone;
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+  value?: string;
+  onPress?: () => void;
+  danger?: boolean;
+}) {
+  const inner = (
+    <View style={ui.row}>
+      {icon ? <IconTile icon={icon} tone={iconTone} /> : null}
+      <View style={{ flex: 1, gap: 1 }}>
+        <Text style={[styles.h3, danger && { color: colors.danger }]}>{title}</Text>
+        {subtitle ? <Muted>{subtitle}</Muted> : null}
+      </View>
+      {value ? <Text style={{ fontFamily: fonts.semibold, color: colors.ink, fontSize: 15 }}>{value}</Text> : null}
+      {right}
+      {onPress && !right && !value ? <Icon name="chevron-right" size={22} color={colors.faint} /> : null}
+    </View>
+  );
+  if (onPress) {
+    return (
+      <TouchableRipple onPress={onPress} style={{ borderRadius: radius.sm }} borderless>
+        {inner}
+      </TouchableRipple>
+    );
+  }
+  return inner;
+}
+
+/** A document-upload row: sand "+" tile → green check + green border once done. */
+export function UploadRow({
+  title,
+  status,
+  onPress,
+  busy,
+}: {
+  title: string;
+  status: 'required' | 'optional' | 'uploaded' | 'complete';
+  onPress?: () => void;
+  busy?: boolean;
+}) {
+  const done = status === 'uploaded' || status === 'complete';
+  const statusText = { required: 'Required', optional: 'Optional', uploaded: 'Uploaded', complete: 'Required · complete' }[status];
+  const statusColor = done ? colors.brand : status === 'required' ? colors.warn : colors.muted;
+  return (
+    <TouchableRipple onPress={onPress} disabled={busy || !onPress} style={[styles.card, done && { borderColor: colors.brand }]} borderless>
+      <View style={ui.row}>
+        <View style={[ui.tile, { width: 44, height: 44, backgroundColor: done ? colors.brand : colors.sand }]}>
+          {busy ? (
+            <ActivityIndicator size="small" color={done ? colors.brandInk : colors.brand} />
+          ) : (
+            <Icon name={done ? 'check' : 'plus'} size={22} color={done ? colors.brandInk : colors.muted} />
+          )}
+        </View>
+        <View style={{ flex: 1, gap: 1 }}>
+          <Text style={styles.h3}>{title}</Text>
+          <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: statusColor }}>{statusText}</Text>
+        </View>
+        {onPress ? <Icon name={done ? 'refresh' : 'chevron-right'} size={20} color={colors.faint} /> : null}
+      </View>
+    </TouchableRipple>
+  );
+}
+
+/** Green-tinted informational card with an icon tile (prototype "Subjects come after verification"). */
+export function InfoCard({ icon = 'information', title, children }: { icon?: IconName; title: string; children?: ReactNode }) {
+  return (
+    <View style={[styles.card, { backgroundColor: colors.brandSoft, borderColor: '#D5E7DE', flexDirection: 'row', gap: spacing.md }]}>
+      <IconTile icon={icon} tone="brand" />
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text style={[styles.h3, { color: colors.brandDark }]}>{title}</Text>
+        {typeof children === 'string' ? <Muted style={{ color: colors.inkSoft }}>{children}</Muted> : children}
+      </View>
+    </View>
+  );
+}
+
+/** Compact tinted note (prototype privacy line "We store only a coarse service area…"). */
+export function AlertNote({
+  children,
+  tone = 'warn',
+  icon,
+}: {
+  children: ReactNode;
+  tone?: 'info' | 'warn' | 'danger';
+  icon?: IconName;
+}) {
+  const map = {
+    info: { bg: colors.brandSoft, fg: colors.brandDark, icon: (icon ?? 'information') as IconName },
+    warn: { bg: colors.accentSoft, fg: colors.warn, icon: (icon ?? 'map-marker') as IconName },
+    danger: { bg: colors.dangerSoft, fg: colors.danger, icon: (icon ?? 'alert-circle') as IconName },
+  }[tone];
+  return (
+    <View style={[ui.note, { backgroundColor: map.bg }]}>
+      <Icon name={map.icon} size={16} color={map.fg} />
+      <Text style={{ flex: 1, fontFamily: fonts.medium, fontSize: 13, color: map.fg, lineHeight: 19 }}>{children}</Text>
+    </View>
+  );
+}
+
+/** A prominent brand/accent stat card (wallet balance). */
+export function Hero({
+  label,
+  value,
+  caption,
+  tone = 'brand',
+  action,
+}: {
+  label: string;
+  value: string;
+  caption?: string;
+  tone?: 'brand' | 'accent';
+  action?: ReactNode;
+}) {
+  const bg = tone === 'accent' ? colors.accent : colors.brand;
+  return (
+    <View style={[styles.card, { backgroundColor: bg, borderColor: bg, gap: 6 }]}>
+      <Text style={{ color: colors.brandInk, opacity: 0.85, fontFamily: fonts.medium, fontSize: 13 }}>{label}</Text>
+      <Text style={{ color: colors.brandInk, fontFamily: fonts.display, fontSize: 34, letterSpacing: -0.6 }}>{value}</Text>
+      {caption ? (
+        <Text style={{ color: colors.brandInk, opacity: 0.85, fontFamily: fonts.body, fontSize: 13 }}>{caption}</Text>
+      ) : null}
+      {action ? <View style={{ marginTop: 8 }}>{action}</View> : null}
+    </View>
+  );
+}
+
+/** N-segment progress bar (onboarding step indicator). */
+export function ProgressSteps({ total, current, onDark }: { total: number; current: number; onDark?: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      {Array.from({ length: total }).map((_, i) => (
+        <View
+          key={i}
+          style={{
+            flex: 1,
+            height: 5,
+            borderRadius: 3,
+            backgroundColor: i < current ? (onDark ? colors.brandInk : colors.brand) : onDark ? 'rgba(255,255,255,0.28)' : colors.border,
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
+/** Star rating row. */
+export function Stars({ value, size = 15, color = colors.accent }: { value: number; size?: number; color?: string }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 1 }}>
+      {[1, 2, 3, 4, 5].map((i) => (
+        <Icon key={i} name={i <= Math.round(value) ? 'star' : 'star-outline'} size={size} color={color} />
+      ))}
+    </View>
+  );
+}
+
+/** Small stacked date/time tile for session rows. */
+export function DayTile({ top, bottom, tone = 'brand' }: { top: string; bottom: string; tone?: 'brand' | 'sand' }) {
+  const dark = tone === 'brand';
+  return (
+    <View style={[ui.dayTile, { backgroundColor: dark ? colors.brand : colors.sand }]}>
+      <Text style={{ fontFamily: fonts.display, fontSize: 18, color: dark ? colors.brandInk : colors.ink }}>{top}</Text>
+      <Text style={{ fontFamily: fonts.semibold, fontSize: 10, color: dark ? 'rgba(255,255,255,0.8)' : colors.muted, letterSpacing: 0.5 }}>
+        {bottom}
+      </Text>
+    </View>
+  );
+}
+
+const STATUS_TONE: Record<string, string> = {
+  ok: colors.ok,
+  approved: colors.ok,
+  settled: colors.ok,
+  verified: colors.ok,
+  open: colors.brand,
+  pending: colors.warn,
+  warn: colors.warn,
+  scheduled: colors.muted,
+  reminded: colors.muted,
+  danger: colors.danger,
+  rejected: colors.danger,
+  failed: colors.danger,
+  disputed: colors.danger,
+  no_access: colors.warn,
+};
+
+export function StatusBadge({ status, tone }: { status: string; tone?: string }) {
+  const color = STATUS_TONE[tone ?? status] ?? colors.muted;
+  return (
+    <View style={[styles.badge, { backgroundColor: `${color}22` }]}>
+      <Text style={[styles.badgeText, { color }]}>{status.replace(/_/g, ' ')}</Text>
+    </View>
+  );
+}
+
+export function EmptyState({ text, icon = 'inbox-outline' }: { text: string; icon?: IconName }) {
+  return (
+    <View style={[styles.card, { alignItems: 'center', gap: spacing.sm, paddingVertical: 28 }]}>
+      <IconTile icon={icon} tone="sand" size={48} />
+      <Muted style={{ textAlign: 'center' }}>{text}</Muted>
+    </View>
+  );
+}
+
+export function Loading({ text }: { text?: string }) {
+  return (
+    <View style={{ paddingVertical: 40, alignItems: 'center', gap: 12 }}>
+      <ActivityIndicator color={colors.brand} />
+      {text ? <Muted>{text}</Muted> : null}
+    </View>
+  );
+}
+
+/** Re-export Paper's Tooltip (long-press on device, hover on web). */
+export const Tooltip = PaperTooltip;
+
+export { useToast, ToastProvider } from './toast';
+export type { ToastTone } from './toast';
+export { useConfirm, DialogProvider } from './dialog';
+export type { ConfirmOptions } from './dialog';
+export { AppRoot } from './root';
+
+// --- local styles -----------------------------------------------------------
+
+const ui = StyleSheet.create({
+  header: {
+    backgroundColor: colors.brand,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xl,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+  },
+  headerBack: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', marginBottom: 6, marginLeft: -6 },
+  headerKicker: {
+    color: 'rgba(255,255,255,0.82)',
+    fontFamily: fonts.semibold,
+    fontSize: 12,
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+  },
+  headerTitle: { color: colors.brandInk, fontFamily: fonts.display, fontSize: 30, letterSpacing: -0.6 },
+  greenScreen: { flex: 1, backgroundColor: colors.brand, paddingHorizontal: spacing.xl },
+  greenBack: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: -8 },
+  greenBody: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
+  label: {
+    fontFamily: fonts.semibold,
+    fontSize: 12,
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    color: colors.muted,
+  },
+  section: {
+    color: colors.ink,
+    fontFamily: fonts.displaySemi,
+    fontSize: 17,
+    letterSpacing: -0.2,
+    marginTop: 4,
+  },
+  phoneWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    backgroundColor: colors.card,
+    overflow: 'hidden',
+  },
+  phonePrefix: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    backgroundColor: colors.sand,
+    borderRightWidth: 1.5,
+    borderRightColor: colors.border,
+  },
+  segTrack: {
+    flexDirection: 'row',
+    backgroundColor: colors.sand,
+    borderRadius: radius.pill,
+    padding: 4,
+    gap: 4,
+  },
+  segItem: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: radius.pill },
+  segItemOn: {
+    backgroundColor: colors.card,
+    shadowColor: '#16241D',
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  segText: { fontFamily: fonts.semibold, fontSize: 14 },
+  tile: { borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  avatar: { alignItems: 'center', justifyContent: 'center' },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: radius.pill,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  note: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    borderRadius: radius.sm,
+    padding: 12,
+  },
+  dayTile: { width: 52, height: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+});

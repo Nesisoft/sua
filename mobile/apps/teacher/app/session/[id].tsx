@@ -1,140 +1,258 @@
-import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useLocalSearchParams } from 'expo-router';
 import {
+  AlertNote,
   Button,
   Card,
   CheckinScanner,
-  ErrorText,
-  H2,
+  Chip,
+  Field,
+  GreenHeader,
+  GreenScreen,
+  IconTile,
+  Label,
+  Loading,
   Muted,
   QrView,
   Screen,
   StatusBadge,
+  colors,
+  fonts,
+  qk,
   shortDateTime,
   styles,
-  qk,
   useApi,
   useSession,
+  useToast,
 } from '@sua/mobile-core';
-import { messageOf } from '../../src/errors';
+
+const ENGAGEMENT = [
+  { value: 1 as const, label: 'Low' },
+  { value: 2 as const, label: 'Medium' },
+  { value: 3 as const, label: 'High' },
+];
 
 export default function SessionDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const id = String(useLocalSearchParams<{ id: string }>().id ?? '');
   const api = useApi();
   const qc = useQueryClient();
+  const toast = useToast();
   const { data: session, isLoading } = useSession(id);
 
-  const [nonce, setNonce] = useState<string | null>(null); // open QR the parent scans
-  const [scanning, setScanning] = useState(false); // camera open to scan the close code
+  const [nonce, setNonce] = useState<string | null>(null);
+  const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
   const [topics, setTopics] = useState('');
+  const [engagement, setEngagement] = useState<1 | 2 | 3>(3);
+  const [homework, setHomework] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const refresh = () => qc.invalidateQueries({ queryKey: qk.session(id) });
+  const back = () => router.back();
 
-  async function act(fn: () => Promise<unknown>) {
+  async function act(fn: () => Promise<unknown>, done?: string) {
     setBusy(true);
-    setError(null);
     try {
       await fn();
       await refresh();
+      if (done) toast.success(done);
     } catch (err) {
-      setError(messageOf(err));
+      toast.error(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
       setBusy(false);
     }
   }
 
+  // Poll while waiting for the parent to scan, so the screen auto-advances to "open".
+  useEffect(() => {
+    if (!nonce || session?.status === 'open') return;
+    const t = setInterval(refresh, 4000);
+    return () => clearInterval(t);
+  }, [nonce, session?.status, refresh]);
+
+  // Live countdown on the check-in token.
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!expiresAt) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [expiresAt]);
+  const countdown = useMemo(() => {
+    if (!expiresAt) return null;
+    const ms = new Date(expiresAt).getTime() - now;
+    if (ms <= 0) return '0:00';
+    const total = Math.floor(ms / 1000);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }, [expiresAt, now]);
+
   if (isLoading || !session) {
-    return <Screen><Muted>Loading session…</Muted></Screen>;
+    return (
+      <Screen header={<GreenHeader title="Session" onBack={back} compact />}>
+        <Loading text="Loading session…" />
+      </Screen>
+    );
   }
 
   const virtual = session.mode === 'virtual';
   const s = session.status;
 
+  // --- immersive: showing the QR, waiting for the parent to scan (in-person) ---
+  if (!virtual && nonce && s !== 'open' && ['scheduled', 'reminded', 'teacher_arrived'].includes(s)) {
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <GreenScreen onBack={back}>
+          <Text style={ui.bigWhite}>Show this to the parent</Text>
+          <Text style={ui.subWhite}>They scan this code to confirm you’ve both arrived and start the session.</Text>
+          <View style={ui.qrCard}>
+            <QrView value={nonce} />
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={ui.pulse} />
+            <Text style={ui.subWhite}>Waiting for parent · token expires in {countdown ?? '—'}</Text>
+          </View>
+        </GreenScreen>
+      </>
+    );
+  }
+
+  // --- immersive: scanning the parent's close code ---
+  if (!virtual && s === 'open' && scanning) {
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <GreenScreen onBack={() => setScanning(false)}>
+          <Text style={ui.bigWhite}>Scan the parent’s code</Text>
+          <Text style={ui.subWhite}>Point your camera at the parent’s close code to end the session.</Text>
+          <View style={ui.qrCard}>
+            <CheckinScanner
+              onScan={(data) => {
+                setScanning(false);
+                void act(() => api.scanClose(id, data), 'Session closed — log it next');
+              }}
+            />
+          </View>
+        </GreenScreen>
+      </>
+    );
+  }
+
+  // --- immersive: session open ---
+  if (!virtual && s === 'open') {
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <GreenScreen onBack={back}>
+          <View style={ui.checkCircle}>
+            <Text style={{ color: colors.brandInk, fontSize: 40 }}>✓</Text>
+          </View>
+          <Text style={ui.bigWhite}>Parent checked in</Text>
+          <Text style={ui.subWhite}>Session is open. Both devices confirmed co-presence. Teach away — close when you’re done.</Text>
+          <View style={{ alignSelf: 'stretch', paddingHorizontal: 8 }}>
+            <Button title="End & log session" tone="white" onPress={() => setScanning(true)} />
+          </View>
+        </GreenScreen>
+      </>
+    );
+  }
+
+  // --- normal screen (start / virtual / log / summary) ---
   return (
-    <Screen>
-      <Stack.Screen options={{ headerShown: true, title: 'Session' }} />
+    <Screen header={<GreenHeader title="Session" subtitle={shortDateTime(session.scheduledStart)} onBack={back} compact />}>
       <Card>
         <View style={styles.rowBetween}>
-          <Text style={styles.body}>{shortDateTime(session.scheduledStart)}</Text>
+          <View style={styles.row}>
+            <IconTile icon={virtual ? 'video-outline' : 'map-marker-outline'} tone="brandSoft" />
+            <View style={{ gap: 2 }}>
+              <Text style={styles.h3}>{virtual ? 'Virtual session' : 'In-person session'}</Text>
+              <Muted>{session.durationMinutes ? `${Math.round(session.durationMinutes / 60)} hr` : shortDateTime(session.scheduledStart)}</Muted>
+            </View>
+          </View>
           <StatusBadge status={s} />
         </View>
-        <Muted>{virtual ? 'Virtual session' : 'In-person session'}</Muted>
       </Card>
 
-      <ErrorText>{error}</ErrorText>
-
-      {/* --- open the session --- */}
+      {/* start */}
       {['scheduled', 'reminded', 'teacher_arrived'].includes(s) && (
-        <Card>
-          <H2>Start the session</H2>
+        <>
+          <AlertNote tone="info" icon="clock-outline">Check-in opens 15 minutes before the session.</AlertNote>
           {virtual ? (
-            <Button title="Join session" primary loading={busy} onPress={() => act(() => api.virtualJoin(id))} />
-          ) : nonce ? (
-            <>
-              <Muted>Show this code to the parent to scan.</Muted>
-              <QrView value={nonce} />
-            </>
+            <Button title="Join session" primary loading={busy} icon="video" onPress={() => act(() => api.virtualJoin(id), 'Joined — waiting for the student')} />
           ) : (
             <Button
-              title="I've arrived"
-              primary
+              title="I've arrived — check in"
+              accent
               loading={busy}
               onPress={() =>
                 act(async () => {
                   const token = await api.arrive(id);
                   setNonce(token.nonce);
+                  setExpiresAt(token.expiresAt);
                 })
               }
             />
           )}
-          <Button title="Parent not home" loading={busy} onPress={() => act(() => api.reportNoAccess(id))} />
-        </Card>
+          <Button title="Parent not home" tone="ghost" loading={busy} onPress={() => act(() => api.reportNoAccess(id), 'Reported — no-access recorded')} />
+        </>
       )}
 
-      {/* --- close the session --- */}
-      {s === 'open' && (
-        <Card>
-          <H2>End the session</H2>
-          {virtual ? (
-            <Button title="End session" primary loading={busy} onPress={() => act(() => api.virtualClose(id))} />
-          ) : scanning ? (
-            <CheckinScanner
-              onScan={(data) => {
-                setScanning(false);
-                void act(() => api.scanClose(id, data));
-              }}
-            />
-          ) : (
-            <Button title="Scan parent's close code" primary onPress={() => setScanning(true)} />
-          )}
-        </Card>
+      {/* virtual close */}
+      {virtual && s === 'open' && (
+        <Button title="End session" primary loading={busy} onPress={() => act(() => api.virtualClose(id), 'Session closed — log it next')} />
       )}
 
-      {/* --- submit the log --- */}
+      {/* log form */}
       {s === 'closed' && (
         <Card>
-          <H2>Session log</H2>
-          <Text style={styles.label}>What did you cover?</Text>
-          <TextInput style={styles.input} value={topics} onChangeText={setTopics} multiline />
+          <Text style={styles.h2}>Log the session</Text>
+          <Muted>Submit within 2 hours to release your payment.</Muted>
+          <Field label="Topics covered" value={topics} onChangeText={setTopics} multiline placeholder="What did you cover?" />
+          <View style={{ gap: 6 }}>
+            <Label>Engagement</Label>
+            <View style={styles.row}>
+              {ENGAGEMENT.map((e) => (
+                <Chip key={e.value} label={e.label} active={engagement === e.value} onPress={() => setEngagement(e.value)} />
+              ))}
+            </View>
+          </View>
+          <Field label="Homework & note to parent" value={homework} onChangeText={setHomework} multiline placeholder="Optional" />
           <Button
             title="Submit log"
             primary
             loading={busy}
             disabled={!topics}
-            onPress={() => act(() => api.submitLog(id, { topicsCovered: topics, engagement: 3 }))}
+            onPress={() => act(() => api.submitLog(id, { topicsCovered: topics, engagement, homework: homework || undefined }), 'Log submitted — parent notified')}
           />
         </Card>
       )}
 
       {['logged', 'verified', 'settled'].includes(s) && (
-        <Card>
-          <Muted>Log submitted. This session is being settled.</Muted>
+        <Card tone="brand">
+          <View style={styles.row}>
+            <IconTile icon="check-circle" tone="brand" />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.h3, { color: colors.brandDark }]}>Log submitted</Text>
+              <Muted style={{ color: colors.inkSoft }}>
+                {s === 'settled' ? 'Payment released to your wallet.' : 'This session is being verified and settled.'}
+              </Muted>
+            </View>
+          </View>
         </Card>
+      )}
+
+      {['no_access', 'teacher_no_show', 'cancelled', 'expired', 'disputed'].includes(s) && (
+        <AlertNote tone="warn" icon="information-outline">This session is {s.replace(/_/g, ' ')} — no further action needed here.</AlertNote>
       )}
     </Screen>
   );
 }
+
+const ui = {
+  bigWhite: { fontFamily: fonts.display, color: colors.brandInk, fontSize: 28, textAlign: 'center' as const, letterSpacing: -0.5 },
+  subWhite: { fontFamily: fonts.body, color: 'rgba(255,255,255,0.85)', fontSize: 14, textAlign: 'center' as const, lineHeight: 20, paddingHorizontal: 12 },
+  qrCard: { backgroundColor: colors.brandInk, borderRadius: 20, padding: 18 },
+  pulse: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#7BE0B0' },
+  checkCircle: { width: 96, height: 96, borderRadius: 48, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center' as const, justifyContent: 'center' as const },
+};

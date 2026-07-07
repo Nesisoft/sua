@@ -6,6 +6,12 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "@sua/teacher", "exec", "expo", "start", "--web", "--port", "8082"],
       "port": 8082
+    },
+    {
+      "name": "prototype",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["--yes", "serve", "docs", "--listen", "8090", "--no-clipboard"],
+      "port": 8090
     }
   ]
 }

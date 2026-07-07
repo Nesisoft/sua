@@ -16,6 +16,7 @@ import type {
   SessionDto,
   SubmitSessionLogRequest,
   TeacherProfileDto,
+  TeacherReviewsResponse,
   TeacherVerificationStatusDto,
   UpdatePayoutPreferenceRequest,
   UpdateTeacherProfileRequest,
@@ -192,6 +193,11 @@ export class SuaApi {
   }
   submitLog(sessionId: string, body: SubmitSessionLogRequest): Promise<unknown> {
     return this.request('POST', `/sessions/${sessionId}/log`, body);
+  }
+
+  // --- reviews (public) ---
+  listTeacherReviews(teacherId: string): Promise<TeacherReviewsResponse> {
+    return this.request('GET', `/teachers/${teacherId}/reviews`);
   }
 
   // --- wallet ---

@@ -1,10 +1,13 @@
-import { Text, type ColorValue } from 'react-native';
+import { type ColorValue } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Redirect, Tabs } from 'expo-router';
-import { colors, useAuth } from '@sua/mobile-core';
+import { colors, fonts, useAuth } from '@sua/mobile-core';
 
-const icon = (glyph: string) =>
-  function TabIcon({ color }: { color: ColorValue }) {
-    return <Text style={{ fontSize: 18, color }}>{glyph}</Text>;
+type IconName = keyof typeof MaterialCommunityIcons.glyphMap;
+
+const tab = (active: IconName, inactive: IconName) =>
+  function TabIcon({ color, focused, size }: { color: ColorValue; focused: boolean; size: number }) {
+    return <MaterialCommunityIcons name={focused ? active : inactive} color={color as string} size={size ?? 24} />;
   };
 
 export default function TabsLayout() {
@@ -14,16 +17,22 @@ export default function TabsLayout() {
   return (
     <Tabs
       screenOptions={{
-        headerStyle: { backgroundColor: colors.brand },
-        headerTintColor: colors.brandInk,
+        headerShown: false,
         tabBarActiveTintColor: colors.brand,
+        tabBarInactiveTintColor: colors.faint,
+        tabBarStyle: {
+          backgroundColor: colors.card,
+          borderTopColor: colors.border,
+          paddingTop: 6,
+        },
+        tabBarLabelStyle: { fontFamily: fonts.semibold, fontSize: 11, marginTop: 2 },
       }}
     >
-      <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: icon('🏠') }} />
-      <Tabs.Screen name="sessions" options={{ title: 'Sessions', tabBarIcon: icon('📅') }} />
-      <Tabs.Screen name="wallet" options={{ title: 'Wallet', tabBarIcon: icon('💰') }} />
-      <Tabs.Screen name="messages" options={{ title: 'Messages', tabBarIcon: icon('💬') }} />
-      <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: icon('👤') }} />
+      <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: tab('home-variant', 'home-variant-outline') }} />
+      <Tabs.Screen name="sessions" options={{ title: 'Sessions', tabBarIcon: tab('calendar-clock', 'calendar-clock-outline') }} />
+      <Tabs.Screen name="wallet" options={{ title: 'Wallet', tabBarIcon: tab('wallet', 'wallet-outline') }} />
+      <Tabs.Screen name="reviews" options={{ title: 'Reviews', tabBarIcon: tab('star', 'star-outline') }} />
+      <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tab('account-circle', 'account-circle-outline') }} />
     </Tabs>
   );
 }

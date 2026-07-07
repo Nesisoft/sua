@@ -370,5 +370,37 @@ sua/
   - **`@sua/parent`** — scaffold (login + placeholder home) proving the shared core drives two apps.
   - **Verification:** `pnpm -r typecheck` + `pnpm -r lint` green across all 6 packages; `mobile-core`
     unit tests pass. Running the apps on a device/simulator against the API is a manual step
-    (`EXPO_PUBLIC_API_URL`). **Next UI slices:** the full Parent journey, then admin ops/dispute/compliance
-    build-out.
+    (`EXPO_PUBLIC_API_URL`).
+
+- **UI Phase — Part 2 (react-native-paper design system + Teacher app matched to the prototype): DONE.**
+  Decision (2026-07): **mobile = react-native-paper (MD3), admin = shadcn/ui** (admin build is a later
+  slice). The Teacher app was reskinned end-to-end to the `docs/Sua Prototype.html` design (warm cream /
+  green / gold, Bricolage + Hanken). **No backend change** — mobile + `@sua/shared` types only.
+  - **Paper foundation in `@sua/mobile-core`:** `react-native-paper@5` + `@expo/vector-icons@15`
+    (+ `react-native-safe-area-context`). `theme/paper.ts` maps the prototype tokens into an MD3 theme +
+    a custom **icon renderer** (`settings.icon` → `@expo/vector-icons`, so Paper needs **no native icon
+    font** on device or web). New composed root **`AppRoot`** = SafeAreaProvider → PaperProvider →
+    `SuaProvider` (query+auth) → **ToastProvider** (Paper `Snackbar`) → **DialogProvider** (Paper
+    `Dialog`, promise-based `useConfirm`). Both apps' `_layout` now wrap in `AppRoot`.
+  - **UI kit rebuilt on Paper** (`ui/index.tsx`, same exports kept so nothing broke, many added): Button
+    (Paper Button tones primary/accent/white/ghost/danger), Field/PhoneField (Paper TextInput +
+    HelperText), Checkbox/CheckCard/Toggle (Paper Checkbox/Switch), Tooltip (Paper), plus prototype
+    building blocks — `GreenHeader`, `GreenScreen`, `ProgressSteps`, `InfoCard`, `AlertNote`, `Badge`,
+    `Avatar`, `Logo`, `IconTile`, `ListRow`, `UploadRow`, `Segmented`, `Stars`, `DayTile`, `Hero`. All
+    press feedback uses Paper `TouchableRipple`.
+  - **Teacher screens matched to the prototype** (added features the prototype lacked): **Login** (logo +
+    hero + role toggle + +233 `PhoneField` + legal), **Onboarding** (green header + `ProgressSteps` +
+    `UploadRow` doc cards + `InfoCard`/`AlertNote`, plus the **Under-review timeline** and **You're-verified**
+    states — all 7 gated steps/logic preserved), **Home** (green header w/ avatar + Verified/★ badges,
+    wallet summary card, actionable alert, subjects & messages rows, today's sessions), **Sessions** (green
+    "now" card + gold check-in CTA + upcoming/past), **Session/check-in** (immersive `GreenScreen` QR with a
+    **live token countdown** + auto-poll to `open`, "Parent checked in", scanner, log form w/ engagement
+    Low/Med/High), **Wallet** (green header + inset balance card + **Paper Dialog** withdraw sheet +
+    auto-withdraw `Toggle` + earnings ledger), **Reviews** (NEW tab: rating summary + distribution bars +
+    review cards), **Profile** (avatar + badge pills + grouped settings + Act843 export + `useConfirm` sign
+    out), **Chat** (masked bubbles + pinned input), plus **Messages** + **Notifications** stack screens.
+    Tab bar is now **Home · Sessions · Wallet · Reviews · Profile** (Messages/Notifications moved to stack
+    routes reachable from Home). New client-only bits: `SuaApi.listTeacherReviews` + `useTeacherReviews`.
+  - **Verification:** `typecheck` + `lint` green for mobile-core/teacher/parent; mobile-core 11 unit tests
+    pass; Teacher web bundle rendered in-preview. **Next UI slices:** apply Paper to the **Parent** journey,
+    then the **shadcn/ui admin** build-out.
