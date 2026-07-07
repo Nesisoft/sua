@@ -1,60 +1,133 @@
 import { useState } from 'react';
-import { Alert } from 'react-native';
+import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import {
+  Avatar,
+  Badge,
   Button,
   Card,
-  H2,
+  Divider,
+  H1,
+  ListRow,
+  Loading,
   Muted,
   Screen,
-  StatusBadge,
-  titleCase,
+  SectionTitle,
+  colors,
+  fonts,
+  styles,
   useApi,
   useAuth,
+  useConfirm,
+  usePayoutPreference,
   useProfile,
+  useToast,
 } from '@sua/mobile-core';
+import type { BadgeType } from '@sua/shared';
 import { messageOf } from '../../src/errors';
+
+const BADGE_LABEL: Record<BadgeType, string> = {
+  verified: 'Verified',
+  ges_licensed: 'GES Licensed',
+  school_verified: 'School-Verified',
+  community_referred: 'Community-Referred',
+};
 
 export default function Profile() {
   const api = useApi();
+  const toast = useToast();
+  const confirm = useConfirm();
   const logout = useAuth((s) => s.logout);
   const profile = useProfile();
+  const pref = usePayoutPreference();
   const [busy, setBusy] = useState(false);
+
+  if (profile.isLoading) return <Screen><Loading /></Screen>;
+  const p = profile.data;
+  const approved = p?.verificationStatus === 'approved';
+  const subjects = (p?.subjects ?? []).map((s) => s.subjectName).join(' · ');
+  const momo = pref.data?.momoNumber;
 
   async function exportData() {
     setBusy(true);
     try {
       const data = await api.exportMyData();
-      Alert.alert('Your data', `Export generated ${data.generatedAt}. Consents: ${data.consents.length}.`);
+      toast.success(`Export ready · ${data.consents.length} consents on file`);
     } catch (err) {
-      Alert.alert('Export failed', messageOf(err));
+      toast.error(messageOf(err));
     } finally {
       setBusy(false);
     }
   }
 
   async function signOut() {
+    const ok = await confirm({ title: 'Sign out?', message: 'You’ll need your phone number to sign back in.', confirmLabel: 'Sign out', danger: true });
+    if (!ok) return;
     await logout();
     router.replace('/(auth)/login');
   }
 
   return (
-    <Screen>
-      <Card>
-        <H2>{profile.data?.fullName ?? 'Your profile'}</H2>
-        <Muted>{profile.data?.phoneE164 ?? ''}</Muted>
-        {profile.data && (
-          <StatusBadge status={titleCase(profile.data.verificationStatus)} tone={profile.data.verificationStatus === 'approved' ? 'approved' : 'pending'} />
-        )}
+    <Screen contentStyle={{ paddingTop: 24 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+        <Avatar name={p?.fullName} size={68} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <H1 style={{ fontSize: 24 }}>{p?.fullName ?? 'Your profile'}</H1>
+          <Muted>{subjects || p?.phoneE164 || ''}</Muted>
+        </View>
+      </View>
+
+      {(p?.badges?.length ?? 0) > 0 && (
+        <View style={styles.row}>
+          {p?.badges.map((b) => (
+            <Badge key={b.badge} label={BADGE_LABEL[b.badge]} icon="check-decagram" tone="brand" />
+          ))}
+        </View>
+      )}
+
+      {/* settings */}
+      <Card style={{ gap: 0, paddingVertical: 4 }}>
+        <View style={{ paddingVertical: 12 }}>
+          <ListRow
+            title="Available for new bookings"
+            subtitle={approved ? 'Your profile is live in search' : 'Goes live once you’re verified'}
+            right={<Badge label={approved ? 'Live' : 'Pending'} tone={approved ? 'brand' : 'neutral'} />}
+          />
+        </View>
+        <Divider />
+        <View style={{ paddingVertical: 12 }}>
+          <ListRow
+            title="Service area"
+            value={p?.serviceGeohash5 ? `~${p.serviceRadiusKm} km` : 'Not set'}
+          />
+        </View>
+        <Divider />
+        <View style={{ paddingVertical: 12 }}>
+          <ListRow title="Languages" value={(p?.languages ?? []).join(', ') || '—'} />
+        </View>
+        <Divider />
+        <View style={{ paddingVertical: 12 }}>
+          <ListRow
+            title="Payout preferences"
+            value={momo ? `···${momo.slice(-4)}` : 'Add MoMo'}
+            onPress={() => router.push('/(tabs)/wallet')}
+          />
+        </View>
       </Card>
 
+      <SectionTitle>Privacy (Act 843)</SectionTitle>
       <Card>
-        <H2>Privacy (Act 843)</H2>
-        <Muted>Download a copy of the data Sua holds about you.</Muted>
-        <Button title="Export my data" loading={busy} onPress={exportData} />
+        <ListRow
+          icon="download"
+          iconTone="brandSoft"
+          title="Export my data"
+          subtitle="Download everything Sua holds about you"
+          right={<Button title="Export" tone="ghost" compact full={false} loading={busy} onPress={exportData} />}
+        />
       </Card>
 
-      <Button title="Sign out" onPress={signOut} />
+      <Button title="Sign out" tone="danger" icon="logout" onPress={signOut} />
+      <Text style={{ textAlign: 'center', color: colors.faint, fontFamily: fonts.body, fontSize: 12 }}>Sua · Teacher</Text>
     </Screen>
   );
 }

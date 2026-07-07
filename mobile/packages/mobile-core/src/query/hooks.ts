@@ -44,6 +44,15 @@ export function usePayoutPreference() {
   return useQuery({ queryKey: qk.payoutPreference, queryFn: () => api.getPayoutPreference() });
 }
 
+export function useTeacherReviews(teacherId: string | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.reviews(teacherId ?? 'me'),
+    queryFn: () => api.listTeacherReviews(teacherId as string),
+    enabled: !!teacherId,
+  });
+}
+
 export function useConversations() {
   const api = useApi();
   return useQuery({ queryKey: qk.conversations, queryFn: () => api.listConversations() });

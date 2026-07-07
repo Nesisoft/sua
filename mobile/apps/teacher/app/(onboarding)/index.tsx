@@ -1,48 +1,71 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import type { TeacherVerificationStatusDto, TeachingCapability } from '@sua/shared';
+import type { TeacherSubjectDto, TeacherVerificationStatusDto, TeachingCapability } from '@sua/shared';
 import {
+  AlertNote,
+  Badge,
   Button,
   Card,
+  CheckCard,
   Chip,
-  ErrorText,
-  H2,
+  Field,
+  GreenHeader,
+  H1,
+  InfoCard,
+  Label,
+  ListRow,
+  Loading,
   Muted,
+  ProgressSteps,
   Screen,
+  UploadRow,
   CHILD_SAFETY_POLICY_VERSION,
   MIN_TEACHER_REFERENCES,
   ONBOARDING_STEPS,
   TEACHING_CAPABILITIES,
   colors,
+  fonts,
   humanize,
   isValidGhanaPhone,
+  money,
   placeholderUploader,
   qk,
   stepTitle,
   styles,
   useApi,
+  useToast,
   validateGhanaCard,
   type CatalogSubject,
   type OnboardingStep,
 } from '@sua/mobile-core';
 import { messageOf } from '../../src/errors';
 
-// A real device build swaps placeholderUploader → imagePickerUploader.
 const uploader = placeholderUploader;
+
+const STEP_KICKER: Record<OnboardingStep, string> = {
+  profile: 'Your profile',
+  subjects: 'Subjects & rates',
+  ghana_card: 'Identity',
+  documents: 'Verification',
+  references: 'Referees',
+  safety: 'Child safety',
+  review: 'Review',
+};
 
 export default function Onboarding() {
   const api = useApi();
   const qc = useQueryClient();
+  const toast = useToast();
 
   const [status, setStatus] = useState<TeacherVerificationStatusDto | null>(null);
   const [subjects, setSubjects] = useState<CatalogSubject[]>([]);
   const [step, setStep] = useState<OnboardingStep>('profile');
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [capability, setCapability] = useState<TeachingCapability>('in_person');
+  const [fullName, setFullName] = useState('');
+  const [capability, setCapability] = useState<TeachingCapability>('both');
   const [languages, setLanguages] = useState('English');
   const [bio, setBio] = useState('');
   const [years, setYears] = useState('');
@@ -50,10 +73,12 @@ export default function Onboarding() {
   const [subjectId, setSubjectId] = useState<string | null>(null);
   const [mode, setMode] = useState<TeachingCapability>('in_person');
   const [rate, setRate] = useState('');
+  const [mySubjects, setMySubjects] = useState<TeacherSubjectDto[]>([]);
   const [card, setCard] = useState('');
   const [refName, setRefName] = useState('');
   const [refPhone, setRefPhone] = useState('');
   const [refRel, setRefRel] = useState('');
+  const [safetyChecked, setSafetyChecked] = useState(false);
 
   const refresh = useCallback(async () => {
     const s = await api.getStatus();
@@ -62,285 +87,373 @@ export default function Onboarding() {
   }, [api, qc]);
 
   useEffect(() => {
-    Promise.all([api.getStatus(), api.listSubjects().catch(() => [] as CatalogSubject[])])
-      .then(([s, subs]) => {
+    Promise.all([
+      api.getStatus(),
+      api.getProfile().catch(() => null),
+      api.listSubjects().catch(() => [] as CatalogSubject[]),
+    ])
+      .then(([s, profile, subs]) => {
         setStatus(s);
         setSubjects(subs);
+        if (profile) {
+          setFullName(profile.fullName ?? '');
+          setCapability(profile.capability ?? 'both');
+          setLanguages((profile.languages ?? ['English']).join(', '));
+          setBio(profile.bio ?? '');
+          setYears(profile.yearsExperience ? String(profile.yearsExperience) : '');
+          setGeohash(profile.serviceGeohash5 ?? '');
+          setMySubjects(profile.subjects ?? []);
+        }
       })
-      .catch((err) => setError(messageOf(err)));
-  }, [api]);
+      .catch((err) => toast.error(messageOf(err)));
+  }, [api, toast]);
 
   const run = useCallback(
-    async (fn: () => Promise<unknown>, nextStep?: OnboardingStep) => {
+    async (fn: () => Promise<unknown>, opts?: { next?: OnboardingStep; done?: string }) => {
       setBusy(true);
-      setError(null);
       try {
         await fn();
         await refresh();
-        if (nextStep) setStep(nextStep);
+        if (opts?.done) toast.success(opts.done);
+        if (opts?.next) setStep(opts.next);
       } catch (err) {
-        setError(messageOf(err));
+        toast.error(messageOf(err));
       } finally {
         setBusy(false);
       }
     },
-    [refresh],
+    [refresh, toast],
   );
 
-  if (!status) return <Screen><Muted>Loading…</Muted></Screen>;
+  if (!status) return <Screen><Loading text="Loading…" /></Screen>;
 
+  // --- approved: "You're verified!" ---
+  if (status.verificationStatus === 'approved') {
+    return (
+      <Screen contentStyle={{ paddingTop: 80, alignItems: 'center', gap: 16 }}>
+        <View style={ui.bigCircle}>
+          <Text style={{ color: colors.brandInk, fontSize: 46 }}>✓</Text>
+        </View>
+        <H1 style={{ textAlign: 'center' }}>You’re verified!</H1>
+        <Muted style={{ textAlign: 'center', fontSize: 15, lineHeight: 22 }}>
+          Your profile is now live in search and your wallet is active. Families can book you.
+        </Muted>
+        <View style={[styles.row, { justifyContent: 'center' }]}>
+          <Badge label="Verified" icon="check-decagram" tone="brand" />
+          <Badge label="Wallet active" icon="wallet" tone="brand" />
+        </View>
+        <View style={{ alignSelf: 'stretch', marginTop: 12 }}>
+          <Button title="Go to dashboard" primary onPress={() => router.replace('/(tabs)')} />
+        </View>
+      </Screen>
+    );
+  }
+
+  // --- in review: spinner + timeline ---
+  if (status.verificationStatus === 'documents_submitted' || status.verificationStatus === 'under_review') {
+    const reviewing = status.verificationStatus === 'under_review';
+    return (
+      <Screen contentStyle={{ paddingTop: 64, alignItems: 'center', gap: 16 }}>
+        <ActivityIndicator size="large" color={colors.brand} />
+        <H1 style={{ textAlign: 'center' }}>Under review</H1>
+        <Muted style={{ textAlign: 'center', fontSize: 15, lineHeight: 22 }}>
+          Our team is checking your documents and calling your referees. Most teachers are approved within 24 hours.
+        </Muted>
+        <Card style={{ alignSelf: 'stretch', gap: 14 }}>
+          <TimelineRow state="done" label="Documents submitted" />
+          <TimelineRow state={reviewing ? 'active' : 'pending'} label="Admin review in progress" />
+          <TimelineRow state="pending" label="Decision & wallet activation" index="3" />
+        </Card>
+        <Button title="Back to app" tone="ghost" onPress={() => router.replace('/(tabs)')} />
+      </Screen>
+    );
+  }
+
+  // --- the wizard ---
   const checklist = status.checklist;
   const index = ONBOARDING_STEPS.indexOf(step);
-  const next = ONBOARDING_STEPS[index + 1];
   const prev = ONBOARDING_STEPS[index - 1];
-  const editable =
-    status.verificationStatus === 'registered' || status.verificationStatus === 'more_info_required';
+  const next = ONBOARDING_STEPS[index + 1];
 
   return (
-    <Screen>
-      <Card>
-        <H2>{humanize(status.verificationStatus)}</H2>
-        <Muted>
-          {editable
-            ? 'Complete every step, then submit for review.'
-            : 'Your application is in review — nothing more to do for now.'}
-        </Muted>
-        {status.rejectedReason && <ErrorText>Reason: {status.rejectedReason}</ErrorText>}
-        <Button title="Back to app" onPress={() => router.replace('/(tabs)')} />
-      </Card>
+    <Screen
+      header={
+        <GreenHeader
+          subtitle={`Step ${index + 1} of ${ONBOARDING_STEPS.length} · ${STEP_KICKER[step]}`}
+          title={stepTitle(step)}
+          onBack={prev ? () => setStep(prev) : () => router.replace('/(tabs)')}
+        >
+          <View style={{ flex: 1 }}>
+            <ProgressSteps total={ONBOARDING_STEPS.length} current={index + 1} onDark />
+          </View>
+        </GreenHeader>
+      }
+    >
+      {status.rejectedReason ? <AlertNote tone="danger">Reason: {status.rejectedReason}</AlertNote> : null}
 
-      {editable && (
-        <Card>
-          <Muted>
-            Step {index + 1} of {ONBOARDING_STEPS.length}
-          </Muted>
-          <H2>{stepTitle(step)}</H2>
-          <ErrorText>{error}</ErrorText>
-
-          {step === 'profile' && (
-            <View style={{ gap: 10 }}>
-              <Text style={styles.label}>I can teach</Text>
-              <View style={styles.row}>
-                {TEACHING_CAPABILITIES.map((c) => (
-                  <Chip key={c} label={humanize(c)} active={capability === c} onPress={() => setCapability(c)} />
-                ))}
-              </View>
-              <Text style={styles.label}>Languages (comma separated)</Text>
-              <TextInput style={styles.input} value={languages} onChangeText={setLanguages} />
-              <Text style={styles.label}>Short bio</Text>
-              <TextInput style={styles.input} value={bio} onChangeText={setBio} multiline />
-              <Text style={styles.label}>Years of experience</Text>
-              <TextInput style={styles.input} value={years} onChangeText={setYears} keyboardType="number-pad" />
-              <Text style={styles.label}>Service area (geohash, ~5km)</Text>
-              <TextInput style={styles.input} value={geohash} onChangeText={setGeohash} />
-              <Button
-                title="Save & continue"
-                primary
-                loading={busy}
-                onPress={() =>
-                  run(
-                    () =>
-                      api.updateProfile({
-                        capability,
-                        languages: languages.split(',').map((l) => l.trim()).filter(Boolean),
-                        bio: bio || undefined,
-                        yearsExperience: years ? Number(years) : undefined,
-                        serviceGeohash5: geohash || undefined,
-                      }),
-                    'subjects',
-                  )
-                }
-              />
-            </View>
-          )}
-
-          {step === 'subjects' && (
-            <View style={{ gap: 10 }}>
-              <Muted>Pick a subject and set your hourly rate (within the band).</Muted>
-              <View style={styles.row}>
-                {subjects.map((s) => (
-                  <Chip key={s.id} label={s.name} active={subjectId === s.id} onPress={() => setSubjectId(s.id)} />
-                ))}
-              </View>
-              <Text style={styles.label}>Delivery</Text>
-              <View style={styles.row}>
-                {TEACHING_CAPABILITIES.map((c) => (
-                  <Chip key={c} label={humanize(c)} active={mode === c} onPress={() => setMode(c)} />
-                ))}
-              </View>
-              <Text style={styles.label}>Hourly rate (GH₵)</Text>
-              <TextInput style={styles.input} value={rate} onChangeText={setRate} keyboardType="decimal-pad" />
-              <Button
-                title="Add subject"
-                disabled={busy || !subjectId || !rate}
-                onPress={() =>
-                  run(() =>
-                    api.addSubject({
-                      subjectId: subjectId as string,
-                      mode,
-                      hourlyRateMinor: Math.round(Number(rate) * 100),
-                    }),
-                  )
-                }
-              />
-              {checklist.hasSubjects && <Muted>✓ At least one subject added.</Muted>}
-              <Nav prev={prev} next={next} setStep={setStep} canNext={checklist.hasSubjects} />
-            </View>
-          )}
-
-          {step === 'ghana_card' && (
-            <View style={{ gap: 10 }}>
-              <Text style={styles.label}>Ghana Card PIN</Text>
-              <TextInput
-                style={styles.input}
-                value={card}
-                onChangeText={setCard}
-                autoCapitalize="characters"
-                placeholder="GHA-123456789-0"
-              />
-              <Muted>
-                By saving, you consent to Sua processing your Ghana Card for KYC (Act 843). It is
-                encrypted and never shared.
-              </Muted>
-              <Button
-                title="Save & consent"
-                primary
-                disabled={busy || !validateGhanaCard(card)}
-                onPress={() => run(() => api.setGhanaCard(card.trim().toUpperCase()), 'documents')}
-              />
-              <Nav prev={prev} next={next} setStep={setStep} canNext={checklist.hasGhanaCard} />
-            </View>
-          )}
-
-          {step === 'documents' && (
-            <View style={{ gap: 10 }}>
-              <Muted>Upload each required document.</Muted>
-              {checklist.requiredDocuments.map((d) => (
-                <View key={d.docType} style={styles.rowBetween}>
-                  <Text style={styles.body}>
-                    {d.uploaded ? '✓ ' : '• '}
-                    {humanize(d.docType)}
-                  </Text>
-                  <Button
-                    title={d.uploaded ? 'Re-upload' : 'Upload'}
-                    disabled={busy}
-                    onPress={() =>
-                      run(async () => {
-                        const key = await uploader.upload(api, d.docType);
-                        await api.addDocument(d.docType, key);
-                      })
-                    }
-                  />
-                </View>
+      {step === 'profile' && (
+        <>
+          <Field label="Full name (as on Ghana Card)" value={fullName} onChangeText={setFullName} placeholder="Kwabena Osei" />
+          <Field label="Short bio" value={bio} onChangeText={setBio} multiline placeholder="GES-licensed Maths & Physics tutor…" />
+          <View style={{ gap: 6 }}>
+            <Label>I can teach</Label>
+            <View style={styles.row}>
+              {TEACHING_CAPABILITIES.map((c) => (
+                <Chip key={c} label={humanize(c)} active={capability === c} onPress={() => setCapability(c)} />
               ))}
-              <Nav
-                prev={prev}
-                next={next}
-                setStep={setStep}
-                canNext={checklist.requiredDocuments.every((d) => d.uploaded)}
-              />
             </View>
+          </View>
+          <Field label="Languages (comma separated)" value={languages} onChangeText={setLanguages} placeholder="English, Twi" />
+          <Field label="Years of experience" value={years} onChangeText={setYears} keyboardType="number-pad" placeholder="8" />
+          <Field label="Service area (geohash, ~5 km)" value={geohash} onChangeText={setGeohash} placeholder="e.g. w3gv6" />
+          <InfoCard icon="book-open-variant" title="Subjects come after verification">
+            Once you’re approved, add as many subjects and rates as you teach from your dashboard.
+          </InfoCard>
+          <AlertNote tone="warn" icon="map-marker">We store only a coarse service area (~5 km) — never your exact address.</AlertNote>
+          <Button
+            title="Continue to verification"
+            primary
+            loading={busy}
+            onPress={() =>
+              run(
+                () =>
+                  api.updateProfile({
+                    fullName: fullName || undefined,
+                    capability,
+                    languages: languages.split(',').map((l) => l.trim()).filter(Boolean),
+                    bio: bio || undefined,
+                    yearsExperience: years ? Number(years) : undefined,
+                    serviceGeohash5: geohash || undefined,
+                  }),
+                { next: 'subjects', done: 'Profile saved' },
+              )
+            }
+          />
+        </>
+      )}
+
+      {step === 'subjects' && (
+        <>
+          <Muted>Pick a subject and set your hourly rate (within the level’s band).</Muted>
+          <View style={styles.row}>
+            {subjects.map((s) => (
+              <Chip key={s.id} label={s.name} active={subjectId === s.id} onPress={() => setSubjectId(s.id)} />
+            ))}
+          </View>
+          <View style={{ gap: 6 }}>
+            <Label>Delivery</Label>
+            <View style={styles.row}>
+              {TEACHING_CAPABILITIES.map((c) => (
+                <Chip key={c} label={humanize(c)} active={mode === c} onPress={() => setMode(c)} />
+              ))}
+            </View>
+          </View>
+          <Field label="Hourly rate (GH₵)" value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder="120" />
+          <Button
+            title="Add subject"
+            tone="ghost"
+            icon="plus"
+            disabled={busy || !subjectId || !rate}
+            onPress={() =>
+              run(
+                async () => {
+                  const updated = await api.addSubject({
+                    subjectId: subjectId as string,
+                    mode,
+                    hourlyRateMinor: Math.round(Number(rate) * 100),
+                  });
+                  setMySubjects(updated.subjects);
+                  setSubjectId(null);
+                  setRate('');
+                },
+                { done: 'Subject added' },
+              )
+            }
+          />
+
+          {mySubjects.length > 0 && (
+            <>
+              <Label>Your subjects</Label>
+              <Card style={{ gap: 16 }}>
+                {mySubjects.map((s) => (
+                  <ListRow
+                    key={s.id}
+                    icon="book-check-outline"
+                    iconTone="brandSoft"
+                    title={`${s.subjectName}${s.levelCode ? ` · ${s.levelCode}` : ''}`}
+                    subtitle={`${humanize(s.mode)} · ${money(s.hourlyRateMinor, s.currency)}/hr`}
+                    right={<Badge label="Added" icon="check" tone="brand" />}
+                  />
+                ))}
+              </Card>
+            </>
           )}
 
-          {step === 'references' && (
-            <View style={{ gap: 10 }}>
-              <Muted>
-                Add at least {MIN_TEACHER_REFERENCES} referees ({checklist.referencesProvided} added).
-              </Muted>
-              <Text style={styles.label}>Name</Text>
-              <TextInput style={styles.input} value={refName} onChangeText={setRefName} />
-              <Text style={styles.label}>Phone</Text>
-              <TextInput style={styles.input} value={refPhone} onChangeText={setRefPhone} keyboardType="phone-pad" />
-              <Text style={styles.label}>Relationship</Text>
-              <TextInput style={styles.input} value={refRel} onChangeText={setRefRel} />
-              <Button
-                title="Add referee"
-                disabled={busy || !refName || !refRel || !isValidGhanaPhone(refPhone)}
-                onPress={() =>
-                  run(async () => {
-                    await api.addReference({ refName, refPhone, relationship: refRel });
-                    setRefName('');
-                    setRefPhone('');
-                    setRefRel('');
-                  })
-                }
-              />
-              <Nav
-                prev={prev}
-                next={next}
-                setStep={setStep}
-                canNext={checklist.referencesProvided >= MIN_TEACHER_REFERENCES}
-              />
-            </View>
-          )}
+          <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.hasSubjects} />
+        </>
+      )}
 
-          {step === 'safety' && (
-            <View style={{ gap: 10 }}>
-              <Muted>
-                I agree to Sua&apos;s Child Safety &amp; Code of Conduct (v{CHILD_SAFETY_POLICY_VERSION}): I
-                will safeguard every child, never be alone inappropriately, and report any concern.
-              </Muted>
-              {checklist.safetyDeclarationSigned ? (
-                <Muted>✓ Signed.</Muted>
-              ) : (
-                <Button
-                  title="I agree & sign"
-                  primary
-                  disabled={busy}
-                  onPress={() => run(() => api.signSafetyDeclaration(CHILD_SAFETY_POLICY_VERSION), 'review')}
-                />
-              )}
-              <Nav prev={prev} next={next} setStep={setStep} canNext={checklist.safetyDeclarationSigned} />
-            </View>
-          )}
+      {step === 'ghana_card' && (
+        <>
+          <Field
+            label="Ghana Card PIN"
+            value={card}
+            onChangeText={setCard}
+            autoCapitalize="characters"
+            placeholder="GHA-123456789-0"
+          />
+          <AlertNote tone="info" icon="shield-lock">
+            By saving, you consent to Sua processing your Ghana Card for KYC (Act 843). It is encrypted and never shared.
+          </AlertNote>
+          <Button
+            title="Save & consent"
+            primary
+            disabled={busy || !validateGhanaCard(card)}
+            loading={busy}
+            onPress={() => run(() => api.setGhanaCard(card.trim().toUpperCase()), { next: 'documents', done: 'Ghana Card saved' })}
+          />
+          <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.hasGhanaCard} />
+        </>
+      )}
 
-          {step === 'review' && (
-            <View style={{ gap: 8 }}>
-              <Check ok={checklist.hasSubjects} label="Subjects added" />
-              <Check ok={checklist.hasGhanaCard} label="Ghana Card saved" />
-              <Check ok={checklist.kycConsentGranted} label="KYC consent granted" />
-              <Check ok={checklist.requiredDocuments.every((d) => d.uploaded)} label="Required documents uploaded" />
-              <Check ok={checklist.referencesProvided >= MIN_TEACHER_REFERENCES} label={`${MIN_TEACHER_REFERENCES} referees added`} />
-              <Check ok={checklist.safetyDeclarationSigned} label="Child Safety declaration signed" />
-              <Button
-                title="Submit for review"
-                primary
-                disabled={busy || !checklist.canSubmit}
-                onPress={() => run(() => api.submitVerification())}
-              />
-              <Button title="Back" onPress={() => setStep(prev)} />
-            </View>
+      {step === 'documents' && (
+        <>
+          <Muted>Upload each required document. A clear photo is fine.</Muted>
+          {checklist.requiredDocuments.map((d) => (
+            <UploadRow
+              key={d.docType}
+              title={humanize(d.docType)}
+              status={d.uploaded ? 'uploaded' : 'required'}
+              busy={busy}
+              onPress={() =>
+                run(async () => {
+                  const key = await uploader.upload(api, d.docType);
+                  await api.addDocument(d.docType, key);
+                })
+              }
+            />
+          ))}
+          <UploadRow
+            title="GES licence"
+            status="optional"
+            busy={busy}
+            onPress={() =>
+              run(async () => {
+                const key = await uploader.upload(api, 'ges_licence');
+                await api.addDocument('ges_licence', key);
+              }, { done: 'GES licence uploaded' })
+            }
+          />
+          <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.requiredDocuments.every((d) => d.uploaded)} />
+        </>
+      )}
+
+      {step === 'references' && (
+        <>
+          <Muted>Add at least {MIN_TEACHER_REFERENCES} referees ({checklist.referencesProvided} added).</Muted>
+          <Field label="Name" value={refName} onChangeText={setRefName} placeholder="Referee’s name" />
+          <Field label="Phone" value={refPhone} onChangeText={setRefPhone} keyboardType="phone-pad" placeholder="+233…" />
+          <Field label="Relationship" value={refRel} onChangeText={setRefRel} placeholder="e.g. Head teacher" />
+          <Button
+            title="Add referee"
+            tone="ghost"
+            disabled={busy || !refName || !refRel || !isValidGhanaPhone(refPhone)}
+            onPress={() =>
+              run(
+                async () => {
+                  await api.addReference({ refName, refPhone, relationship: refRel });
+                  setRefName('');
+                  setRefPhone('');
+                  setRefRel('');
+                },
+                { done: 'Referee added' },
+              )
+            }
+          />
+          {checklist.referencesProvided >= MIN_TEACHER_REFERENCES ? (
+            <AlertNote tone="info" icon="check">{checklist.referencesProvided} referees added.</AlertNote>
+          ) : null}
+          <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.referencesProvided >= MIN_TEACHER_REFERENCES} />
+        </>
+      )}
+
+      {step === 'safety' && (
+        <>
+          <CheckCard
+            title="Child-Safety & Code of Conduct"
+            description={`I have read and sign the safeguarding declaration (v${CHILD_SAFETY_POLICY_VERSION}). I will safeguard every child, never be alone inappropriately, and report any concern.`}
+            value={safetyChecked || checklist.safetyDeclarationSigned}
+            onToggle={() => setSafetyChecked((v) => !v)}
+          />
+          {checklist.safetyDeclarationSigned ? (
+            <AlertNote tone="info" icon="check">Declaration signed.</AlertNote>
+          ) : (
+            <Button
+              title="I agree & sign"
+              primary
+              disabled={busy || !safetyChecked}
+              loading={busy}
+              onPress={() => run(() => api.signSafetyDeclaration(CHILD_SAFETY_POLICY_VERSION), { next: 'review', done: 'Declaration signed' })}
+            />
           )}
-        </Card>
+          <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.safetyDeclarationSigned} />
+        </>
+      )}
+
+      {step === 'review' && (
+        <>
+          <Card style={{ gap: 12 }}>
+            <ReviewItem ok={checklist.hasSubjects} label="Subjects added" />
+            <ReviewItem ok={checklist.hasGhanaCard} label="Ghana Card saved" />
+            <ReviewItem ok={checklist.kycConsentGranted} label="KYC consent granted" />
+            <ReviewItem ok={checklist.requiredDocuments.every((d) => d.uploaded)} label="Required documents uploaded" />
+            <ReviewItem ok={checklist.referencesProvided >= MIN_TEACHER_REFERENCES} label={`${MIN_TEACHER_REFERENCES} referees added`} />
+            <ReviewItem ok={checklist.safetyDeclarationSigned} label="Child-Safety declaration signed" />
+          </Card>
+          <Button
+            title="Submit for review"
+            primary
+            loading={busy}
+            disabled={busy || !checklist.canSubmit}
+            onPress={() => run(() => api.submitVerification(), { done: 'Submitted for review' })}
+          />
+        </>
       )}
     </Screen>
   );
 }
 
-function Nav({
-  prev,
-  next,
-  setStep,
-  canNext,
-}: {
-  prev: OnboardingStep | undefined;
-  next: OnboardingStep | undefined;
-  setStep: (s: OnboardingStep) => void;
-  canNext: boolean;
-}) {
+function StepNav({ onNext, canNext }: { onNext?: () => void; canNext: boolean }) {
+  if (!onNext) return null;
+  return <Button title="Next" primary disabled={!canNext} onPress={onNext} />;
+}
+
+function ReviewItem({ ok, label }: { ok: boolean; label: string }) {
   return (
-    <View style={styles.rowBetween}>
-      {prev ? <Button title="Back" onPress={() => setStep(prev)} /> : <View />}
-      {next ? <Button title="Next" primary disabled={!canNext} onPress={() => setStep(next)} /> : <View />}
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: ok ? colors.brand : colors.sand, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ color: ok ? colors.brandInk : colors.faint, fontSize: 13 }}>{ok ? '✓' : '○'}</Text>
+      </View>
+      <Text style={{ fontFamily: ok ? fonts.medium : fonts.body, color: ok ? colors.ink : colors.muted, fontSize: 15 }}>{label}</Text>
     </View>
   );
 }
 
-function Check({ ok, label }: { ok: boolean; label: string }) {
+function TimelineRow({ state, label, index }: { state: 'done' | 'active' | 'pending'; label: string; index?: string }) {
+  const bg = state === 'done' ? colors.brand : state === 'active' ? colors.accent : colors.sand;
+  const fg = state === 'pending' ? colors.faint : colors.brandInk;
   return (
-    <View style={styles.checkItem}>
-      <Text style={{ color: ok ? colors.brand : colors.muted }}>{ok ? '✓' : '○'}</Text>
-      <Text style={ok ? styles.body : styles.muted}>{label}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ color: fg, fontSize: 13, fontFamily: fonts.semibold }}>{state === 'done' ? '✓' : state === 'active' ? '●' : index ?? '·'}</Text>
+      </View>
+      <Text style={{ fontFamily: state === 'pending' ? fonts.body : fonts.semibold, color: state === 'pending' ? colors.muted : colors.ink, fontSize: 15 }}>
+        {label}
+      </Text>
     </View>
   );
 }
+
+const ui = {
+  bigCircle: { width: 108, height: 108, borderRadius: 54, backgroundColor: colors.brand, alignItems: 'center' as const, justifyContent: 'center' as const },
+};

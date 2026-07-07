@@ -12,5 +12,6 @@ export const qk = {
   messages: (contractId: string) => ['messages', contractId] as const,
   notifications: ['notifications'] as const,
   amendments: (contractId: string) => ['amendments', contractId] as const,
+  reviews: (teacherId: string) => ['teacher', teacherId, 'reviews'] as const,
   dataExport: ['me', 'data-export'] as const,
 };

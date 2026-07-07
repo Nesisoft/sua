@@ -13,7 +13,7 @@ import {
   HankenGrotesk_600SemiBold,
   HankenGrotesk_700Bold,
 } from '@expo-google-fonts/hanken-grotesk';
-import { SuaProvider, useAuth } from '@sua/mobile-core';
+import { AppRoot, useAuth } from '@sua/mobile-core';
 import { runtime } from '../src/runtime';
 
 void SplashScreen.preventAutoHideAsync();
@@ -41,9 +41,9 @@ function RootNav() {
 
 export default function RootLayout() {
   return (
-    <SuaProvider runtime={runtime}>
+    <AppRoot runtime={runtime}>
       <RootNav />
       <StatusBar style="dark" />
-    </SuaProvider>
+    </AppRoot>
   );
 }
