@@ -1,0 +1,115 @@
+import { Text, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  GreenHeader,
+  Loading,
+  Muted,
+  Screen,
+  SectionTitle,
+  Stars,
+  colors,
+  fonts,
+  humanize,
+  money,
+  styles,
+  useTeacher,
+  useTeacherReviews,
+} from '@sua/mobile-core';
+import type { BadgeType, PublicTeacherDto } from '@sua/shared';
+
+const BADGE_LABEL: Record<BadgeType, string> = {
+  verified: 'Verified',
+  ges_licensed: 'GES Licensed',
+  school_verified: 'School-Verified',
+  community_referred: 'Community-Referred',
+};
+
+function minRate(t: PublicTeacherDto) {
+  const rates = t.subjects.map((s) => s.hourlyRateMinor).filter((n) => n > 0);
+  return rates.length ? Math.min(...rates) : null;
+}
+
+export default function TeacherProfile() {
+  const id = String(useLocalSearchParams<{ id: string }>().id ?? '');
+  const teacher = useTeacher(id);
+  const reviews = useTeacherReviews(id);
+
+  if (teacher.isLoading || !teacher.data) {
+    return (
+      <Screen header={<GreenHeader title="Tutor" onBack={() => router.back()} compact />}>
+        <Loading />
+      </Screen>
+    );
+  }
+  const t = teacher.data;
+  const rate = minRate(t);
+  const subjectNames = [...new Set(t.subjects.map((s) => s.subjectName))].join(' · ');
+  const delivery = t.capability === 'both' ? 'In-person · Virtual' : humanize(t.capability);
+
+  return (
+    <Screen header={<GreenHeader title={t.fullName ?? 'Tutor'} subtitle="Verified tutor" onBack={() => router.back()} compact />}>
+      <Card style={{ alignItems: 'center', gap: 8 }}>
+        <Avatar name={t.fullName} size={72} />
+        <Text style={styles.h2}>{t.fullName ?? 'Tutor'}</Text>
+        <Muted>{subjectNames}</Muted>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Stars value={t.ratingAvg} size={15} />
+          <Muted>{t.ratingAvg ? `${t.ratingAvg.toFixed(1)} · ${reviews.data?.count ?? 0} reviews` : 'New tutor'}</Muted>
+        </View>
+        <View style={[styles.row, { justifyContent: 'center' }]}>
+          {t.badges.map((b) => (
+            <Badge key={b.badge} label={BADGE_LABEL[b.badge]} icon="check-decagram" tone="brand" />
+          ))}
+        </View>
+      </Card>
+
+      <Card style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
+        <Stat value={rate != null ? money(rate) : '—'} label="per hour" />
+        <Stat value={t.yearsExperience != null ? `${t.yearsExperience} yrs` : '—'} label="experience" />
+        <Stat value={delivery} label="delivery" />
+      </Card>
+
+      {t.bio ? (
+        <>
+          <SectionTitle>About</SectionTitle>
+          <Card>
+            <Muted style={{ fontSize: 14.5, lineHeight: 21, color: colors.inkSoft }}>{t.bio}</Muted>
+          </Card>
+        </>
+      ) : null}
+
+      {reviews.data && reviews.data.reviews.length > 0 && (
+        <>
+          <SectionTitle>Recent reviews</SectionTitle>
+          {reviews.data.reviews.slice(0, 3).map((r) => (
+            <Card key={r.id}>
+              <Stars value={r.rating} />
+              {r.comment ? <Muted style={{ color: colors.inkSoft, fontSize: 14.5, lineHeight: 21 }}>“{r.comment}”</Muted> : null}
+              <Muted style={{ fontSize: 12 }}>— Verified parent</Muted>
+            </Card>
+          ))}
+        </>
+      )}
+
+      <View style={{ marginTop: 6 }}>
+        <Muted style={{ textAlign: 'center', marginBottom: 6 }}>
+          {rate != null ? `From ${money(rate)}/hr` : 'Contact for rates'}
+        </Muted>
+        <Button title="Book this tutor" primary icon="calendar-check" onPress={() => router.push(`/booking/${t.id}`)} />
+      </View>
+    </Screen>
+  );
+}
+
+function Stat({ value, label }: { value: string; label: string }) {
+  return (
+    <View style={{ alignItems: 'center', gap: 2 }}>
+      <Text style={{ fontFamily: fonts.displaySemi, fontSize: 17, color: colors.ink }}>{value}</Text>
+      <Muted style={{ fontSize: 12 }}>{label}</Muted>
+    </View>
+  );
+}

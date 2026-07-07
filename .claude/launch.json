@@ -8,6 +8,12 @@
       "port": 8082
     },
     {
+      "name": "parent-web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@sua/parent", "exec", "expo", "start", "--web", "--port", "8084"],
+      "port": 8084
+    },
+    {
       "name": "prototype",
       "runtimeExecutable": "npx",
       "runtimeArgs": ["--yes", "serve", "docs", "--listen", "8090", "--no-clipboard"],

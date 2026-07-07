@@ -14,4 +14,11 @@ export const qk = {
   amendments: (contractId: string) => ['amendments', contractId] as const,
   reviews: (teacherId: string) => ['teacher', teacherId, 'reviews'] as const,
   dataExport: ['me', 'data-export'] as const,
+  // parent
+  parentProfile: ['parent', 'profile'] as const,
+  wards: ['parent', 'wards'] as const,
+  teacherSearch: (query: Record<string, unknown>) => ['teachers', 'search', query] as const,
+  teacher: (id: string) => ['teachers', id] as const,
+  bookings: ['bookings'] as const,
+  booking: (id: string) => ['bookings', id] as const,
 };

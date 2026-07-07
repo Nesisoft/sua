@@ -1,0 +1,199 @@
+import { useMemo, useState } from 'react';
+import { Linking, Text, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useMutation } from '@tanstack/react-query';
+import {
+  AlertNote,
+  Button,
+  Card,
+  Chip,
+  Divider,
+  EmptyState,
+  GreenHeader,
+  Label,
+  Loading,
+  Muted,
+  Screen,
+  colors,
+  fonts,
+  humanize,
+  money,
+  styles,
+  useApi,
+  useTeacher,
+  useToast,
+  useWards,
+} from '@sua/mobile-core';
+import { estimateLineMinor, weeksForMonths, type DeliveryMode } from '@sua/shared';
+import { messageOf } from '../../src/errors';
+
+/** Standard booking fee (fee_rules default: pct 0 ⇒ the GHS 80 minimum). Confirmed at checkout. */
+const BOOKING_FEE_MINOR = 8000;
+
+export default function Booking() {
+  const teacherId = String(useLocalSearchParams<{ teacherId: string }>().teacherId ?? '');
+  const api = useApi();
+  const toast = useToast();
+  const teacher = useTeacher(teacherId);
+  const wards = useWards();
+
+  const [wardId, setWardId] = useState<string | null>(null);
+  const [subjectId, setSubjectId] = useState<string | null>(null);
+  const [mode, setMode] = useState<DeliveryMode>('in_person');
+  const [days, setDays] = useState(3);
+  const [hours, setHours] = useState(2);
+  const [months, setMonths] = useState(3);
+
+  const t = teacher.data;
+
+  const subjects = useMemo(() => {
+    const map = new Map<string, { subjectId: string; subjectName: string }>();
+    (t?.subjects ?? []).forEach((s) => map.set(s.subjectId, { subjectId: s.subjectId, subjectName: s.subjectName }));
+    return [...map.values()];
+  }, [t]);
+
+  const modes: DeliveryMode[] = t?.capability === 'both' ? ['in_person', 'virtual'] : t?.capability === 'virtual' ? ['virtual'] : ['in_person'];
+
+  const rate = useMemo(() => {
+    if (!t || !subjectId) return null;
+    const forMode = t.subjects.find((s) => s.subjectId === subjectId && s.mode === mode);
+    const any = t.subjects.filter((s) => s.subjectId === subjectId).map((s) => s.hourlyRateMinor);
+    return forMode?.hourlyRateMinor ?? (any.length ? Math.min(...any) : null);
+  }, [t, subjectId, mode]);
+
+  const perSession = rate != null ? estimateLineMinor(rate, hours, 1, 1) : 0;
+  const firstMonth = rate != null ? estimateLineMinor(rate, hours, days, weeksForMonths(1)) : 0;
+
+  const book = useMutation({
+    mutationFn: async () => {
+      const booking = await api.createBooking({
+        teacherId,
+        durationMonths: months,
+        lines: [{ wardId: wardId as string, subjectId: subjectId as string, mode, hoursPerSession: hours, sessionsPerWeek: days }],
+      });
+      const pay = await api.payBooking(booking.id);
+      return pay;
+    },
+    onSuccess: async (pay) => {
+      toast.success('Opening secure checkout…');
+      await Linking.openURL(pay.authorizationUrl).catch(() => toast.error('Could not open the payment page.'));
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
+  if (teacher.isLoading || !t) {
+    return (
+      <Screen header={<GreenHeader title="Book" onBack={() => router.back()} compact />}>
+        <Loading />
+      </Screen>
+    );
+  }
+
+  const noWards = (wards.data?.length ?? 0) === 0;
+  const canPay = !!wardId && !!subjectId && rate != null && !book.isPending;
+
+  return (
+    <Screen header={<GreenHeader title="Configure booking" subtitle={`with ${t.fullName ?? 'your tutor'}`} onBack={() => router.back()} compact />}>
+      {noWards ? (
+        <>
+          <EmptyState icon="account-child-outline" text="Add a child first — you’ll pick who this booking is for." />
+          <Button title="Add a child" primary icon="plus" onPress={() => router.push('/wards')} />
+        </>
+      ) : (
+        <>
+          <View style={{ gap: 8 }}>
+            <Label>For which child?</Label>
+            <View style={styles.row}>
+              {wards.data?.map((w) => (
+                <Chip key={w.id} label={w.fullName} active={wardId === w.id} onPress={() => setWardId(w.id)} />
+              ))}
+            </View>
+          </View>
+
+          <View style={{ gap: 8 }}>
+            <Label>Subject</Label>
+            <View style={styles.row}>
+              {subjects.map((s) => (
+                <Chip key={s.subjectId} label={s.subjectName} active={subjectId === s.subjectId} onPress={() => setSubjectId(s.subjectId)} />
+              ))}
+            </View>
+          </View>
+
+          <View style={{ gap: 8 }}>
+            <Label>Mode</Label>
+            <View style={styles.row}>
+              {modes.map((m) => (
+                <Chip key={m} label={humanize(m)} active={mode === m} onPress={() => setMode(m)} />
+              ))}
+            </View>
+          </View>
+
+          <Stepper label="Days / week" value={days} min={1} max={7} onChange={setDays} />
+          <Stepper label="Hours / session" value={hours} min={1} max={4} onChange={setHours} />
+
+          <View style={{ gap: 8 }}>
+            <Label>Duration (min. 3 months)</Label>
+            <View style={styles.row}>
+              {[3, 6, 12].map((m) => (
+                <Chip key={m} label={`${m} months`} active={months === m} onPress={() => setMonths(m)} />
+              ))}
+            </View>
+          </View>
+
+          {/* summary */}
+          <Card style={{ gap: 10 }}>
+            <SummaryRow label={`Per session (${hours} hr${hours > 1 ? 's' : ''}${rate != null ? ` × ${money(rate)}` : ''})`} value={rate != null ? money(perSession) : '—'} />
+            <Divider />
+            <SummaryRow label="First month — escrow" value={rate != null ? money(firstMonth) : '—'} />
+            <SummaryRow label="Booking fee (due now)" value={money(BOOKING_FEE_MINOR)} strong />
+          </Card>
+
+          <AlertNote tone="info" icon="shield-check">
+            You pay one month at a time — not the whole term. Escrow releases to the teacher per verified session.
+          </AlertNote>
+
+          <Button
+            title={`Pay booking fee · ${money(BOOKING_FEE_MINOR)}`}
+            primary
+            icon="lock"
+            loading={book.isPending}
+            disabled={!canPay}
+            onPress={() => book.mutate()}
+          />
+        </>
+      )}
+    </Screen>
+  );
+}
+
+function Stepper({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (n: number) => void }) {
+  return (
+    <View style={{ gap: 8 }}>
+      <Label>{label}</Label>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+        <StepBtn icon="minus" disabled={value <= min} onPress={() => onChange(Math.max(min, value - 1))} />
+        <Text style={{ fontFamily: fonts.displaySemi, fontSize: 22, color: colors.ink, minWidth: 28, textAlign: 'center' }}>{value}</Text>
+        <StepBtn icon="plus" disabled={value >= max} onPress={() => onChange(Math.min(max, value + 1))} />
+      </View>
+    </View>
+  );
+}
+
+function StepBtn({ icon, onPress, disabled }: { icon: 'plus' | 'minus'; onPress: () => void; disabled?: boolean }) {
+  return (
+    <View style={{ opacity: disabled ? 0.4 : 1 }}>
+      <Button title="" icon={icon} tone="ghost" compact full={false} disabled={disabled} onPress={onPress} />
+    </View>
+  );
+}
+
+function SummaryRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <View style={styles.rowBetween}>
+      <Muted style={strong ? { color: colors.ink, fontFamily: fonts.semibold } : undefined}>{label}</Muted>
+      <Text style={{ fontFamily: strong ? fonts.bold : fonts.semibold, fontSize: strong ? 17 : 15, color: strong ? colors.brand : colors.ink }}>
+        {value}
+      </Text>
+    </View>
+  );
+}

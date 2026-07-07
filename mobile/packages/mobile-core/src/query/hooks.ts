@@ -80,3 +80,39 @@ export function useAmendments(contractId: string) {
     enabled: !!contractId,
   });
 }
+
+// --- parent hooks ---
+
+export function useParentProfile() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.parentProfile, queryFn: () => api.getParentProfile() });
+}
+
+export function useWards() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.wards, queryFn: () => api.listWards() });
+}
+
+export function useTeacherSearch(query: import('@sua/shared').TeacherSearchQuery, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.teacherSearch(query as Record<string, unknown>),
+    queryFn: () => api.searchTeachers(query),
+    enabled,
+  });
+}
+
+export function useTeacher(id: string | undefined) {
+  const api = useApi();
+  return useQuery({ queryKey: qk.teacher(id ?? ''), queryFn: () => api.getTeacher(id as string), enabled: !!id });
+}
+
+export function useBookings() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.bookings, queryFn: () => api.listBookings() });
+}
+
+export function useBooking(id: string | undefined) {
+  const api = useApi();
+  return useQuery({ queryKey: qk.booking(id ?? ''), queryFn: () => api.getBooking(id as string), enabled: !!id });
+}
