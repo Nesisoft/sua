@@ -69,7 +69,7 @@ export default function Home() {
       {next && (
         <>
           <SectionTitle>Upcoming session</SectionTitle>
-          <Card onPress={() => router.push('/(tabs)/sessions')}>
+          <Card onPress={() => router.push(`/session/${next.id}`)}>
             <View style={styles.row}>
               <DayTile {...timeTile(next.scheduledStart)} />
               <View style={{ flex: 1, gap: 2 }}>
@@ -79,7 +79,7 @@ export default function Home() {
                   {new Date(next.scheduledStart).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
                 </Muted>
               </View>
-              <Button title="View" primary compact full={false} onPress={() => router.push('/(tabs)/sessions')} />
+              <Button title={next.status === 'teacher_arrived' ? 'Check in' : 'View'} primary compact full={false} onPress={() => router.push(`/session/${next.id}`)} />
             </View>
           </Card>
         </>
