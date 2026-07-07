@@ -1,15 +1,18 @@
 import { Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import {
   AlertNote,
   Card,
   EmptyState,
   GreenHeader,
+  Icon,
   IconTile,
   Loading,
   Muted,
   Screen,
   SectionTitle,
   StatusBadge,
+  colors,
   money,
   styles,
   useBookings,
@@ -17,6 +20,7 @@ import {
 import type { BookingDto } from '@sua/shared';
 
 export default function Wallet() {
+  const router = useRouter();
   const bookings = useBookings();
 
   return (
@@ -31,15 +35,15 @@ export default function Wallet() {
         <EmptyState icon="receipt-text-outline" text="No bookings yet. Book a tutor and your escrow activity shows here." />
       )}
       {bookings.data?.map((b) => (
-        <BookingCard key={b.id} b={b} />
+        <BookingCard key={b.id} b={b} onPress={() => router.push(`/booking/detail/${b.id}`)} />
       ))}
     </Screen>
   );
 }
 
-function BookingCard({ b }: { b: BookingDto }) {
+function BookingCard({ b, onPress }: { b: BookingDto; onPress: () => void }) {
   return (
-    <Card>
+    <Card onPress={onPress}>
       <View style={styles.row}>
         <IconTile icon="receipt-text-outline" tone="brandSoft" />
         <View style={{ flex: 1, gap: 2 }}>
@@ -47,6 +51,7 @@ function BookingCard({ b }: { b: BookingDto }) {
           <Muted>Booking fee {money(b.bookingFeeMinor, b.currency)} · {new Date(b.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</Muted>
         </View>
         <StatusBadge status={b.contractStatus ?? b.status} />
+        <Icon name="chevron-right" size={20} color={colors.faint} />
       </View>
     </Card>
   );
