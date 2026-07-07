@@ -1,26 +1,40 @@
 import type {
   AddTeacherReferenceRequest,
   AddTeacherSubjectRequest,
+  BookingDetailDto,
+  BookingDto,
   ContractAmendmentDto,
   ConversationListItem,
+  CreateBookingRequest,
+  CreateWardRequest,
   DataExportDto,
+  FundEscrowRequest,
+  FundEscrowResponse,
   MessageDto,
   MessagesResponse,
   NotificationDto,
+  ParentProfileDto,
+  PayBookingResponse,
   PayoutDto,
   PayoutPreferenceDto,
   ProposeAmendmentRequest,
+  PublicTeacherDto,
   RegisterDeviceRequest,
   RequestPayoutRequest,
   SessionDetailDto,
   SessionDto,
+  SubmitReviewRequest,
   SubmitSessionLogRequest,
   TeacherProfileDto,
   TeacherReviewsResponse,
+  TeacherSearchQuery,
   TeacherVerificationStatusDto,
+  UpdateParentProfileRequest,
   UpdatePayoutPreferenceRequest,
   UpdateTeacherProfileRequest,
+  UpdateWardRequest,
   WalletDto,
+  WardDto,
 } from '@sua/shared';
 import { ApiError, extractError } from './errors';
 
@@ -198,6 +212,61 @@ export class SuaApi {
   // --- reviews (public) ---
   listTeacherReviews(teacherId: string): Promise<TeacherReviewsResponse> {
     return this.request('GET', `/teachers/${teacherId}/reviews`);
+  }
+  submitReview(contractId: string, body: SubmitReviewRequest): Promise<unknown> {
+    return this.request('POST', `/contracts/${contractId}/review`, body);
+  }
+
+  // --- discovery (public) ---
+  searchTeachers(query: TeacherSearchQuery = {}): Promise<PublicTeacherDto[]> {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    }
+    const suffix = qs.toString();
+    return this.request('GET', `/teachers${suffix ? `?${suffix}` : ''}`);
+  }
+  getTeacher(id: string): Promise<PublicTeacherDto> {
+    return this.request('GET', `/teachers/${id}`);
+  }
+
+  // --- parent profile + wards ---
+  getParentProfile(): Promise<ParentProfileDto> {
+    return this.request('GET', '/parents/me');
+  }
+  updateParentProfile(body: UpdateParentProfileRequest): Promise<ParentProfileDto> {
+    return this.request('PUT', '/parents/me/profile', body);
+  }
+  listWards(): Promise<WardDto[]> {
+    return this.request('GET', '/parents/me/wards');
+  }
+  createWard(body: CreateWardRequest): Promise<WardDto> {
+    return this.request('POST', '/parents/me/wards', body);
+  }
+  updateWard(id: string, body: UpdateWardRequest): Promise<WardDto> {
+    return this.request('PUT', `/parents/me/wards/${id}`, body);
+  }
+  deleteWard(id: string): Promise<void> {
+    return this.request('DELETE', `/parents/me/wards/${id}`);
+  }
+
+  // --- booking ---
+  listBookings(): Promise<BookingDto[]> {
+    return this.request('GET', '/bookings');
+  }
+  getBooking(id: string): Promise<BookingDetailDto> {
+    return this.request('GET', `/bookings/${id}`);
+  }
+  createBooking(body: CreateBookingRequest): Promise<BookingDetailDto> {
+    return this.request('POST', '/bookings', body);
+  }
+  payBooking(id: string): Promise<PayBookingResponse> {
+    return this.request('POST', `/bookings/${id}/pay`);
+  }
+
+  // --- escrow (monthly funding) ---
+  fundEscrow(contractId: string, body: FundEscrowRequest = {}): Promise<FundEscrowResponse> {
+    return this.request('POST', `/contracts/${contractId}/escrow/fund`, body);
   }
 
   // --- wallet ---

@@ -402,5 +402,30 @@ sua/
     Tab bar is now **Home · Sessions · Wallet · Reviews · Profile** (Messages/Notifications moved to stack
     routes reachable from Home). New client-only bits: `SuaApi.listTeacherReviews` + `useTeacherReviews`.
   - **Verification:** `typecheck` + `lint` green for mobile-core/teacher/parent; mobile-core 11 unit tests
-    pass; Teacher web bundle rendered in-preview. **Next UI slices:** apply Paper to the **Parent** journey,
-    then the **shadcn/ui admin** build-out.
+    pass; Teacher web bundle rendered in-preview. (Merged in PR #9.)
+
+- **UI Phase — Part 3 (Sua Parent app — discovery→booking funnel on Paper): DONE.** The Parent app moved
+  from scaffold to a full journey against the live API, matched to the `docs/Sua Prototype.html` Parent flow
+  (same Paper design system). **No backend change** — mobile + `@sua/shared` types only.
+  - **mobile-core client + hooks expanded** with the parent surface: discovery (`searchTeachers` `GET
+    /teachers?…`, `getTeacher`), parent profile (`getParentProfile`/`updateParentProfile`), wards
+    (`listWards`/`createWard`/`updateWard`/`deleteWard`), bookings (`listBookings`/`getBooking`/
+    `createBooking`/`payBooking`), `submitReview`, `fundEscrow` + hooks `useParentProfile`, `useWards`,
+    `useTeacherSearch`, `useTeacher`, `useBookings`, `useBooking`.
+  - **`@sua/parent`** restructured into `(auth)` + `(tabs)` groups (mirrors teacher). Screens: **Login**
+    (prototype hero + +233 `PhoneField` + Act-843 consent `CheckCard`s), **Home** (green header "The … home"
+    + Family/Escrow badges + upcoming session + Find/Children cards + "Why families trust Sua"), **Find**
+    (subject/mode/distance filters → `results`), **Results** (tutor cards: avatar, rate, subjects,
+    rating·distance, badges), **Teacher profile** (`teacher/[id]`: stat row + About + reviews + Book),
+    **Booking configurator** (`booking/[teacherId]`: child/subject/mode chips + days/hours steppers +
+    3/6/12-month + per-session/first-month-escrow/booking-fee summary → `createBooking`→`payBooking`→
+    Paystack hosted checkout via `Linking`), **Wards** (list + add with child-data consent), **Sessions**,
+    **Wallet** (escrow/bookings), **Chat** (conversations + thread). Tab bar: **Home · Find · Sessions ·
+    Wallet · Chat**.
+  - **Booking fee** shown as the GHS 80 standard (fee_rules default) in the preview; the exact figure is
+    taken from `createBooking`'s response at checkout. Paystack is **hosted-page checkout** (opened via
+    `Linking`, no new native dep) — the agreed decision; a WebView wrapper can replace it later.
+  - **Verification:** `typecheck` + `lint` green (mobile-core/parent); Parent **web bundle renders** — login
+    hero + the Act-843 consent step verified in-preview against the live API (Send-code round-trips). **Next
+    UI slices:** parent-side session **check-in** (scan/close/student-join) + escrow **top-up** + review
+    submission; then the **shadcn/ui admin** build-out.
