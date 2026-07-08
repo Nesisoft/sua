@@ -524,3 +524,24 @@ sua/
   - **Verified:** `typecheck` + `lint` + `build` (Vite, 1663 modules) + `vitest` (7) green; login + shell +
     nav + verifications render in-preview. **Next admin slices:** booking match, disputes, safeguarding,
     payouts, reconciliation, metrics — replacing the stubs (client methods added per slice).
+
+- **Mobile Expo Go runtime fixes (DONE):** two launch-blocking bugs in the Expo Go dev flow; **no backend
+  change** (mobile deps + one `mobile-core` file).
+  - **(1) Native crash** (`SIGSEGV` in `libworklets.so` on launch): root `.npmrc` `auto-install-peers=true`
+    + `expo-router`'s optional `"*"` peers let pnpm pull the **latest** `react-native-gesture-handler` /
+    `-reanimated` / `-worklets` instead of Expo Go SDK 57's frozen natives → JS↔native ABI mismatch. Fixed by
+    pinning to `expo/bundledNativeModules.json` (**2.32.0 / 4.5.0 / 0.10.0**) via root `pnpm.overrides` +
+    explicit app deps. **Rule:** never bump `expo` core alone — the `expo-*` family moves together
+    (`expo@57.0.4` + `expo-notifications@57.0.3` breaks the `PermissionResponse` re-export → typecheck fail);
+    verify mobile deps with `cd mobile/apps/teacher && npx expo install --check` (**ignore** the TypeScript-6
+    flag — the monorepo is intentionally TS 5.x).
+  - **(2) Push cascade** (`Cannot read property 'ErrorBoundary' of undefined`, every route): `mobile-core/src/
+    devices/push.ts` **statically** imported `expo-notifications`, which **throws on load in Expo Go** (remote
+    push removed in SDK 53) — and via expo-router's eager route loading that one bad import took down all
+    screens. Now **lazy-imported + Expo-Go-guarded** (`Constants.executionEnvironment === StoreClient` →
+    best-effort no-op; `expo-constants` declared in `mobile-core`). Real FCM push (device banner) needs a **dev
+    build** + Firebase + server `PUSH_SENDER=fcm`; in Expo Go, exercise notifications via the in-app inbox
+    (`GET /me/notifications`) + Hubtel SMS for critical templates. **After any mobile dep change, restart Metro
+    with `-c`** (Metro caches the bundle).
+  - **Verified:** `typecheck` + `lint` green (mobile-core/teacher/parent); mobile-core 11 unit tests pass; app
+    boots in Expo Go on-device (native crash gone).

@@ -18,6 +18,7 @@
   "peerDependencies": {
     "@expo/vector-icons": "*",
     "expo-camera": "*",
+    "expo-constants": "*",
     "expo-image-picker": "*",
     "expo-notifications": "*",
     "expo-secure-store": "*",
@@ -32,6 +33,7 @@
     "@types/jest": "^29.5.12",
     "@types/react": "^19.2.0",
     "expo-camera": "~57.0.0",
+    "expo-constants": "~57.0.3",
     "expo-image-picker": "~57.0.2",
     "expo-notifications": "~57.0.3",
     "expo-secure-store": "~57.0.0",
