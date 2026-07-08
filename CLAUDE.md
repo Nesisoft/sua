@@ -479,5 +479,23 @@ sua/
     new **`/disputes`** + **`/dispute/[id]`** screens in both apps (teacher: Profile → Disputes; parent:
     Wallet → Disputes & refunds).
   - **Verified:** `typecheck` + `lint` green (mobile-core/teacher/parent); both web bundles boot clean with
-    the new routes. **Remaining gaps:** progress summaries, ward-device pairing, teacher-side amendments,
-    parent notifications inbox, catalog levels/pricing-bands.
+    the new routes.
+
+- **Gap-fills — Part 3 (remaining backend-ready UI/UX gaps): DONE.** Surfaces the rest of the already-built
+  backend; no backend change. All 8 audited gaps are now closed.
+  - **Progress summaries (parent):** `listProgressSummaries` (`GET /me/progress-summaries`) + `useProgressSummaries`;
+    new **`/progress`** screen — per-month, per-ward cards (sessions, engagement, topics, homework, narrative);
+    Home gets a "Progress reports" card.
+  - **Parent notifications inbox:** new **`/notifications`** (mirrors the teacher inbox, parent-oriented
+    templates) + a Home card with an unread badge (`markNotificationRead` + `useNotifications`, already present).
+  - **Catalog levels (ward form):** `listLevels` (`GET /catalog/levels`) + `useLevels` + `CatalogLevel`; the
+    add-child form now has a **class/level chip picker** (sets `wards.level_id` → correct device strategy).
+  - **Ward-device pairing (parent):** `listWardDevices`/`createWardDevice`/`revokeWardDevice`
+    (`/parents/me/wards/:id/devices`); the Wards screen shows **"Pair a device"** per non-`parent_device` ward
+    → a Paper `Dialog` with the one-time pairing code + scan-only explainer.
+  - **Teacher-side amendments:** new reusable **`AmendmentsPanel`** in `@sua/mobile-core/contracts` (resolves
+    `contractSubjectId` from the contract's sessions + subject names from the catalog, so it works for **either**
+    role). New teacher **`/amendments/[contractId]`** screen (linked from the session detail); the parent
+    **booking detail** was refactored to reuse the same panel (de-duped the earlier inline copy).
+  - **Verified:** `typecheck` + `lint` green (mobile-core/teacher/parent); mobile-core 11 unit tests pass;
+    parent web bundle boots clean with all new routes. **Next:** the **shadcn/ui admin** build-out.

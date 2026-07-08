@@ -24,6 +24,11 @@ export function useFeeRules() {
   return useQuery({ queryKey: qk.feeRules, queryFn: () => api.listFeeRules(), staleTime: 3_600_000 });
 }
 
+export function useLevels() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.levels, queryFn: () => api.listLevels(), staleTime: 3_600_000 });
+}
+
 export function useSessions() {
   const api = useApi();
   return useQuery({ queryKey: qk.sessions, queryFn: () => api.listSessions() });
@@ -80,6 +85,11 @@ export function useNotifications() {
 export function useDisputes() {
   const api = useApi();
   return useQuery({ queryKey: qk.disputes, queryFn: () => api.listMyDisputes() });
+}
+
+export function useProgressSummaries() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.progressSummaries, queryFn: () => api.listProgressSummaries() });
 }
 
 export function useDispute(id: string | undefined) {

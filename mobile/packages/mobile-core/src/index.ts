@@ -6,7 +6,7 @@ export { SuaProvider, useApi, useAuth } from './provider';
 // API client
 export { SuaApi } from './api/client';
 export { ApiError } from './api/errors';
-export type { AuthSession, Registration, CatalogSubject, SignedUpload, CatalogFeeRule } from './api/client';
+export type { AuthSession, Registration, CatalogSubject, SignedUpload, CatalogFeeRule, CatalogLevel } from './api/client';
 
 // Auth
 export { createAuthStore } from './auth/store';
@@ -30,6 +30,9 @@ export * from './ui';
 
 // Trust & safety (disputes + complaints)
 export * from './trust';
+
+// Contract amendments (shared panel)
+export * from './contracts';
 
 // Device adapters
 export * from './devices/uploader';

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
+import { Dialog, Portal } from 'react-native-paper';
 import { router } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -8,10 +9,12 @@ import {
   Button,
   Card,
   CheckCard,
+  Chip,
   EmptyState,
   Field,
   GreenHeader,
   IconTile,
+  Label,
   Loading,
   Muted,
   Screen,
@@ -21,6 +24,7 @@ import {
   qk,
   styles,
   useApi,
+  useLevels,
   useToast,
   useWards,
 } from '@sua/mobile-core';
@@ -38,20 +42,22 @@ export default function Wards() {
   const qc = useQueryClient();
   const toast = useToast();
   const wards = useWards();
+  const levels = useLevels();
 
   const [name, setName] = useState('');
   const [age, setAge] = useState('');
-  const [classLabel, setClassLabel] = useState('');
+  const [levelId, setLevelId] = useState<number | null>(null);
   const [school, setSchool] = useState('');
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pairing, setPairing] = useState<{ code: string; ward: string } | null>(null);
 
   const add = useMutation({
     mutationFn: () =>
       api.createWard({
         fullName: name.trim(),
         age: age ? Number(age) : undefined,
-        classLabel: classLabel || undefined,
+        levelId: levelId ?? undefined,
         schoolName: school || undefined,
         acceptChildDataConsent: consent,
       }),
@@ -59,13 +65,22 @@ export default function Wards() {
       toast.success('Child added');
       setName('');
       setAge('');
-      setClassLabel('');
+      setLevelId(null);
       setSchool('');
       setConsent(false);
       setError(null);
       await qc.invalidateQueries({ queryKey: qk.wards });
     },
     onError: (err) => setError(messageOf(err)),
+  });
+
+  const pair = useMutation({
+    mutationFn: (wardId: string) => api.createWardDevice(wardId, 'Child device'),
+    onSuccess: (res, wardId) => {
+      const ward = wards.data?.find((w) => w.id === wardId)?.fullName ?? 'your child';
+      setPairing({ code: res.pairingCode, ward });
+    },
+    onError: (err) => toast.error(messageOf(err)),
   });
 
   return (
@@ -75,29 +90,39 @@ export default function Wards() {
         <EmptyState icon="account-child-outline" text="No children added yet. Add one below to start booking tutors." />
       )}
       {wards.data?.map((w) => (
-        <Card key={w.id}>
+        <Card key={w.id} style={{ gap: 12 }}>
           <View style={styles.row}>
             <IconTile icon="account-child" tone="brandSoft" />
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.h3}>{w.fullName}</Text>
-              <Muted>
-                {[w.levelCode ?? w.classLabel, w.schoolName].filter(Boolean).join(' · ') || 'No class set'}
-              </Muted>
+              <Muted>{[w.levelCode ?? w.classLabel, w.schoolName].filter(Boolean).join(' · ') || 'No class set'}</Muted>
             </View>
             <Badge label={DEVICE_LABEL[w.deviceStrategy]} tone="neutral" />
           </View>
+          {w.deviceStrategy !== 'parent_device' && (
+            <Button
+              title="Pair a device"
+              tone="ghost"
+              icon="cellphone-link"
+              compact
+              full={false}
+              loading={pair.isPending && pair.variables === w.id}
+              onPress={() => pair.mutate(w.id)}
+            />
+          )}
         </Card>
       ))}
 
       <SectionTitle>Add a child</SectionTitle>
       <Card style={{ gap: 12 }}>
         <Field label="Full name" value={name} onChangeText={setName} placeholder="Child’s name" />
-        <View style={{ flexDirection: 'row', gap: 12 }}>
-          <View style={{ flex: 1 }}>
-            <Field label="Age" value={age} onChangeText={setAge} keyboardType="number-pad" placeholder="12" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Field label="Class" value={classLabel} onChangeText={setClassLabel} placeholder="JHS 2" />
+        <Field label="Age" value={age} onChangeText={setAge} keyboardType="number-pad" placeholder="12" />
+        <View style={{ gap: 8 }}>
+          <Label>Class / level</Label>
+          <View style={styles.row}>
+            {(levels.data ?? []).map((l) => (
+              <Chip key={l.id} label={l.name} active={levelId === l.id} onPress={() => setLevelId(levelId === l.id ? null : l.id)} />
+            ))}
           </View>
         </View>
         <Field label="School (optional)" value={school} onChangeText={setSchool} placeholder="School name" />
@@ -109,17 +134,27 @@ export default function Wards() {
         />
         <AlertNote tone="info" icon="shield-lock">We store only what’s needed — never more of a minor’s data than the service requires.</AlertNote>
         {error ? <AlertNote tone="danger">{error}</AlertNote> : null}
-        <Button
-          title="Add child"
-          primary
-          loading={add.isPending}
-          disabled={!name.trim() || !consent}
-          onPress={() => add.mutate()}
-        />
+        <Button title="Add child" primary loading={add.isPending} disabled={!name.trim() || !consent} onPress={() => add.mutate()} />
       </Card>
       <Text style={{ textAlign: 'center', color: colors.faint, fontFamily: fonts.body, fontSize: 12, marginTop: 4 }}>
         Add each child once — you’ll pick who a booking is for at checkout.
       </Text>
+
+      <Portal>
+        <Dialog visible={!!pairing} onDismiss={() => setPairing(null)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
+          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>Pair {pairing?.ward}’s device</Dialog.Title>
+          <Dialog.Content style={{ gap: 12, alignItems: 'center' }}>
+            <Text style={{ fontFamily: fonts.display, fontSize: 34, letterSpacing: 4, color: colors.brand }}>{pairing?.code}</Text>
+            <Muted style={{ textAlign: 'center' }}>
+              Enter this one-time code on your child’s device to pair it. The paired device can only scan to check in —
+              it can’t book or pay, and you’re notified of every action.
+            </Muted>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button title="Done" primary compact full={false} onPress={() => setPairing(null)} />
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
     </Screen>
   );
 }
