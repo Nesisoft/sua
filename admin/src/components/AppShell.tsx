@@ -1,0 +1,84 @@
+import { NavLink, Outlet } from 'react-router-dom';
+import {
+  BarChart3,
+  Banknote,
+  Handshake,
+  Scale,
+  ShieldAlert,
+  ShieldCheck,
+  BookOpenCheck,
+  LogOut,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { useAuth } from '@/lib/auth';
+import { Button } from '@/components/ui/button';
+
+const NAV = [
+  { to: '/verifications', label: 'Verifications', icon: ShieldCheck },
+  { to: '/bookings', label: 'Booking match', icon: Handshake },
+  { to: '/disputes', label: 'Disputes', icon: Scale },
+  { to: '/safeguarding', label: 'Safeguarding', icon: ShieldAlert },
+  { to: '/payouts', label: 'Payouts', icon: Banknote },
+  { to: '/reconciliation', label: 'Reconciliation', icon: BookOpenCheck },
+  { to: '/metrics', label: 'Metrics', icon: BarChart3 },
+];
+
+export function AppShell() {
+  const { session, logout } = useAuth();
+  return (
+    <div className="flex min-h-screen">
+      <aside className="hidden w-60 shrink-0 flex-col border-r bg-card md:flex">
+        <div className="flex items-center gap-2.5 px-5 py-5">
+          <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <span className="font-display text-lg" style={{ fontFamily: 'Georgia, serif' }}>
+              s
+            </span>
+          </div>
+          <div className="leading-tight">
+            <div className="font-display text-base font-semibold">Sua</div>
+            <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Operations</div>
+          </div>
+        </div>
+        <nav className="flex-1 space-y-1 px-3">
+          {NAV.map(({ to, label, icon: Icon }) => (
+            <NavLink
+              key={to}
+              to={to}
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                  isActive ? 'bg-brand-soft text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                )
+              }
+            >
+              <Icon className="size-4" />
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="border-t p-3">
+          <div className="mb-2 px-2 text-sm">
+            <div className="font-medium">{session?.fullName ?? 'Admin'}</div>
+            <div className="text-xs text-muted-foreground">{session?.role}</div>
+          </div>
+          <Button variant="ghost" size="sm" className="w-full justify-start" onClick={logout}>
+            <LogOut className="size-4" /> Sign out
+          </Button>
+        </div>
+      </aside>
+
+      <main className="flex-1 overflow-x-hidden">
+        {/* mobile top bar */}
+        <div className="flex items-center justify-between border-b bg-card px-4 py-3 md:hidden">
+          <span className="font-display font-semibold">Sua Ops</span>
+          <Button variant="ghost" size="sm" onClick={logout}>
+            <LogOut className="size-4" />
+          </Button>
+        </div>
+        <div className="mx-auto max-w-6xl px-4 py-6 md:px-8">
+          <Outlet />
+        </div>
+      </main>
+    </div>
+  );
+}

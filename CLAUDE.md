@@ -498,4 +498,29 @@ sua/
     role). New teacher **`/amendments/[contractId]`** screen (linked from the session detail); the parent
     **booking detail** was refactored to reuse the same panel (de-duped the earlier inline copy).
   - **Verified:** `typecheck` + `lint` green (mobile-core/teacher/parent); mobile-core 11 unit tests pass;
-    parent web bundle boots clean with all new routes. **Next:** the **shadcn/ui admin** build-out.
+    parent web bundle boots clean with all new routes.
+
+- **CI hygiene (DONE):** mobile-core Jest resolved `@sua/shared` from the built `dist/`, but CI runs
+  `pnpm test` **before** `pnpm build`, so `format.test.ts` (the one suite importing a runtime value,
+  `formatMinor`) failed with "Cannot find module '@sua/shared'" — reddening CI on `main` and every PR.
+  Fixed with a Jest `moduleNameMapper` pointing `@sua/shared` at `packages/shared/src` (mirrors the tsconfig
+  path alias); tests no longer depend on a prior build. CI is green (lint/typecheck/test/e2e/build).
+
+- **Admin — Part 1 (shadcn/ui foundation + verification console): DONE.** The admin (React + Vite) moved
+  from plain-CSS to the locked **shadcn/ui** design system, Sua-branded. **No backend change.**
+  - **Foundation:** Tailwind v3 + `tailwindcss-animate` + CSS-variable theme (warm canvas, brand-green
+    primary, gold accent, sage muted; light + dark) in `src/styles.css`; `cn()` util; hand-written
+    shadcn components in `src/components/ui/` (button/card/input/label/badge/table/dialog/tabs/sonner) on
+    Radix + `class-variance-authority`. `@/*` path alias (Vite + tsconfig). Bricolage + Hanken via Google
+    Fonts. New deps: `@radix-ui/*`, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react`,
+    `react-router-dom`, `sonner`, `@tanstack/react-query`.
+  - **Shell:** `AppShell` sidebar nav (Verifications · Booking match · Disputes · Safeguarding · Payouts ·
+    Reconciliation · Metrics) + `react-router` routes; `AuthProvider` (localStorage-persisted admin session,
+    `useApi`/`useAuth`); `QueryClient`; themed `Toaster`.
+  - **Verification console reskinned** end-to-end on the new system (list + KPI stat cards + filter; teacher
+    detail with documents accept/reject, reference-contact logging, claim/approve/more-info/reject decisions,
+    subjects, review history) — all Phase-1 actions preserved, now via TanStack Query. The other six ops
+    routes are `Placeholder` stubs pending their slices.
+  - **Verified:** `typecheck` + `lint` + `build` (Vite, 1663 modules) + `vitest` (7) green; login + shell +
+    nav + verifications render in-preview. **Next admin slices:** booking match, disputes, safeguarding,
+    payouts, reconciliation, metrics — replacing the stubs (client methods added per slice).
