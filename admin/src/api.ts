@@ -1,5 +1,9 @@
 import type {
+  AdminBookingQueueItemDto,
   ApprovalTimeKpiDto,
+  BookingDetailDto,
+  BookingStatus,
+  ConfirmMatchRequest,
   GrantBadgeRequest,
   LogReferenceContactRequest,
   ReviewDocumentRequest,
@@ -142,6 +146,24 @@ export class SuaAdminApi {
 
   approvalTimeKpi(): Promise<ApprovalTimeKpiDto> {
     return this.request('GET', '/admin/verifications/kpi/approval-time');
+  }
+
+  // --- booking match ---
+  listBookingQueue(status?: BookingStatus): Promise<AdminBookingQueueItemDto[]> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request('GET', `/admin/bookings${qs}`);
+  }
+
+  getBookingDetail(bookingId: string): Promise<BookingDetailDto> {
+    return this.request('GET', `/admin/bookings/${bookingId}`);
+  }
+
+  confirmMatch(bookingId: string, body: ConfirmMatchRequest): Promise<BookingDetailDto> {
+    return this.request('POST', `/admin/bookings/${bookingId}/confirm`, body);
+  }
+
+  rejectMatch(bookingId: string, body: { reason?: string }): Promise<BookingDetailDto> {
+    return this.request('POST', `/admin/bookings/${bookingId}/reject`, body);
   }
 }
 
