@@ -8,4 +8,9 @@ module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
   testMatch: ['**/*.test.ts'],
+  // Resolve the workspace types package from source so these tests don't depend on
+  // @sua/shared having been built first (CI runs `test` before `build`).
+  moduleNameMapper: {
+    '^@sua/shared$': '<rootDir>/../../../packages/shared/src/index.ts',
+  },
 };
