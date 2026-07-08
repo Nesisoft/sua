@@ -31,7 +31,7 @@ import {
   useTeacher,
   useToast,
 } from '@sua/mobile-core';
-import type { ContractAmendmentDto, DeliveryMode } from '@sua/shared';
+import { estimateLineMinor, weeksForMonths, type ContractAmendmentDto, type DeliveryMode } from '@sua/shared';
 import { messageOf } from '../../../src/errors';
 
 const ACTIVE = ['trial', 'active'];
@@ -107,6 +107,11 @@ export default function BookingDetail() {
   }
   const b = booking.data;
   const isActive = b.contractStatus != null && ACTIVE.includes(b.contractStatus);
+  // Escrow is billed monthly; estimatedTotalMinor is the whole-term total.
+  const monthEscrow = b.lines.reduce(
+    (sum, l) => sum + estimateLineMinor(l.hourlyRateMinor, l.hoursPerSession, l.sessionsPerWeek, weeksForMonths(1)),
+    0,
+  );
 
   return (
     <Screen header={<GreenHeader title={teacher.data?.fullName ?? 'Your booking'} subtitle="Tutoring plan" onBack={() => router.back()} compact />}>
@@ -114,7 +119,7 @@ export default function BookingDetail() {
       <Card>
         <View style={styles.rowBetween}>
           <View style={{ gap: 2 }}>
-            <Muted>Monthly estimate</Muted>
+            <Muted>Plan total · {b.durationMonths} months</Muted>
             <Text style={{ fontFamily: fonts.display, fontSize: 26, color: colors.brand, letterSpacing: -0.5 }}>
               {money(b.estimatedTotalMinor, b.currency)}
             </Text>
@@ -123,7 +128,7 @@ export default function BookingDetail() {
         </View>
         <Divider />
         <View style={styles.rowBetween}>
-          <Muted>{b.durationMonths}-month plan</Muted>
+          <Muted>≈ {money(monthEscrow, b.currency)}/month</Muted>
           <Muted>Booking fee {money(b.bookingFeeMinor, b.currency)}</Muted>
         </View>
       </Card>
@@ -156,7 +161,7 @@ export default function BookingDetail() {
               <IconTile icon="shield-check" tone="brand" />
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={styles.h3}>Fund this month</Text>
-                <Muted>≈ {money(b.estimatedTotalMinor, b.currency)} · released to your tutor per verified session.</Muted>
+                <Muted>≈ {money(monthEscrow, b.currency)} · released to your tutor per verified session.</Muted>
               </View>
             </View>
             <Button title="Fund with MoMo / card" primary icon="lock" loading={fund.isPending} onPress={() => fund.mutate()} />

@@ -87,6 +87,8 @@ export interface TeacherProfileDto {
   serviceGeohash5: string | null;
   serviceRadiusKm: number;
   photoUrl: string | null;
+  /** Teacher-owned pause switch: when false, hidden from discovery and un-bookable (existing contracts unaffected). */
+  acceptingBookings: boolean;
   verificationStatus: TeacherVerifStatus;
   approvedAt: string | null;
   rejectedReason: string | null;
@@ -195,6 +197,11 @@ export interface AddTeacherSubjectRequest {
   mode: TeachingCapability;
   hourlyRateMinor: number;
   currency?: string;
+}
+
+/** Teacher pauses/resumes new bookings (PUT /teachers/me/availability). */
+export interface SetAvailabilityRequest {
+  acceptingBookings: boolean;
 }
 
 export interface SetGhanaCardRequest {

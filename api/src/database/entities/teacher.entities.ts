@@ -64,6 +64,10 @@ export class TeacherProfile {
   @Column({ type: 'text', array: true, default: () => "'{}'" })
   languages!: string[];
 
+  /** Teacher-owned pause switch — hidden from discovery + un-bookable when false (migration 0005). */
+  @Column({ name: 'accepting_bookings', type: 'boolean', default: true })
+  acceptingBookings!: boolean;
+
   @Column({
     name: 'verification_status',
     type: 'enum',

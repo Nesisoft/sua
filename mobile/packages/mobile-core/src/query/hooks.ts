@@ -19,6 +19,11 @@ export function useSubjects() {
   return useQuery({ queryKey: qk.subjects, queryFn: () => api.listSubjects(), staleTime: 3_600_000 });
 }
 
+export function useFeeRules() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.feeRules, queryFn: () => api.listFeeRules(), staleTime: 3_600_000 });
+}
+
 export function useSessions() {
   const api = useApi();
   return useQuery({ queryKey: qk.sessions, queryFn: () => api.listSessions() });

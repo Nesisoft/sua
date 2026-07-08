@@ -98,6 +98,7 @@ export class TeachersService {
       capability: 'in_person',
       serviceRadiusKm: 10,
       languages: [],
+      acceptingBookings: true,
       verificationStatus: 'registered',
       ratingAvg: 0,
       completedSessions: 0,
@@ -131,6 +132,20 @@ export class TeachersService {
     await this.audit.record({
       actorId: userId,
       action: 'teacher.profile_updated',
+      entityType: 'teacher_profiles',
+      entityId: userId,
+    });
+    return this.getProfileDto(userId);
+  }
+
+  /** Teacher pauses/resumes new bookings (hides from discovery + blocks new bookings). */
+  async setAvailability(userId: string, acceptingBookings: boolean): Promise<TeacherProfileDto> {
+    const profile = await this.ensureProfile(userId);
+    profile.acceptingBookings = acceptingBookings;
+    await this.profiles.save(profile);
+    await this.audit.record({
+      actorId: userId,
+      action: acceptingBookings ? 'teacher.bookings_resumed' : 'teacher.bookings_paused',
       entityType: 'teacher_profiles',
       entityId: userId,
     });
@@ -462,7 +477,7 @@ export class TeachersService {
     // enriched view (subjects/badges). Fine at pilot scale; a dedicated search
     // index (pg_trgm/PostGIS) is a later optimisation.
     const profiles = await this.profiles.find({
-      where: { verificationStatus: 'approved' },
+      where: { verificationStatus: 'approved', acceptingBookings: true },
       take: 500,
     });
     let result = await this.enrichPublic(profiles);
@@ -504,7 +519,7 @@ export class TeachersService {
 
   async getPublic(id: string): Promise<PublicTeacherDto> {
     const profile = await this.profiles.findOne({
-      where: { userId: id, verificationStatus: 'approved' },
+      where: { userId: id, verificationStatus: 'approved', acceptingBookings: true },
     });
     if (!profile) {
       throw new NotFoundException('Teacher not found');

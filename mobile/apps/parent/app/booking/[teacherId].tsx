@@ -20,15 +20,16 @@ import {
   money,
   styles,
   useApi,
+  useFeeRules,
   useTeacher,
   useToast,
   useWards,
 } from '@sua/mobile-core';
-import { estimateLineMinor, weeksForMonths, type DeliveryMode } from '@sua/shared';
+import { applyBps, clampMinor, estimateLineMinor, weeksForMonths, type DeliveryMode } from '@sua/shared';
 import { messageOf } from '../../src/errors';
 
-/** Standard booking fee (fee_rules default: pct 0 ⇒ the GHS 80 minimum). Confirmed at checkout. */
-const BOOKING_FEE_MINOR = 8000;
+/** Fallback if fee-rules haven't loaded (fee_rules default: pct 0 ⇒ the GHS 80 minimum). */
+const FALLBACK_FEE_MINOR = 8000;
 
 export default function Booking() {
   const teacherId = String(useLocalSearchParams<{ teacherId: string }>().teacherId ?? '');
@@ -36,6 +37,7 @@ export default function Booking() {
   const toast = useToast();
   const teacher = useTeacher(teacherId);
   const wards = useWards();
+  const feeRules = useFeeRules();
 
   const [wardId, setWardId] = useState<string | null>(null);
   const [subjectId, setSubjectId] = useState<string | null>(null);
@@ -63,6 +65,16 @@ export default function Booking() {
 
   const perSession = rate != null ? estimateLineMinor(rate, hours, 1, 1) : 0;
   const firstMonth = rate != null ? estimateLineMinor(rate, hours, days, weeksForMonths(1)) : 0;
+  // Booking fee mirrors the backend: clamp(applyBps(full-term total, pct), min, max) using the active GHS rule.
+  const bookingFee = useMemo(() => {
+    const total = rate != null ? estimateLineMinor(rate, hours, days, weeksForMonths(months)) : 0;
+    const today = new Date().toISOString().slice(0, 10);
+    const rule = (feeRules.data ?? [])
+      .filter((r) => r.currency === 'GHS' && (!r.effectiveTo || r.effectiveTo >= today))
+      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
+    if (!rule) return FALLBACK_FEE_MINOR;
+    return clampMinor(applyBps(total, rule.bookingFeePctBps), rule.bookingFeeMinMinor, rule.bookingFeeMaxMinor);
+  }, [rate, hours, days, months, feeRules.data]);
 
   const book = useMutation({
     mutationFn: async () => {
@@ -145,7 +157,7 @@ export default function Booking() {
             <SummaryRow label={`Per session (${hours} hr${hours > 1 ? 's' : ''}${rate != null ? ` × ${money(rate)}` : ''})`} value={rate != null ? money(perSession) : '—'} />
             <Divider />
             <SummaryRow label="First month — escrow" value={rate != null ? money(firstMonth) : '—'} />
-            <SummaryRow label="Booking fee (due now)" value={money(BOOKING_FEE_MINOR)} strong />
+            <SummaryRow label="Booking fee (due now)" value={money(bookingFee)} strong />
           </Card>
 
           <AlertNote tone="info" icon="shield-check">
@@ -153,7 +165,7 @@ export default function Booking() {
           </AlertNote>
 
           <Button
-            title={`Pay booking fee · ${money(BOOKING_FEE_MINOR)}`}
+            title={`Pay booking fee · ${money(bookingFee)}`}
             primary
             icon="lock"
             loading={book.isPending}

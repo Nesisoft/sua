@@ -22,6 +22,7 @@ import { AddTeacherDocumentDto } from './dto/add-teacher-document.dto';
 import { AddTeacherReferenceDto } from './dto/add-teacher-reference.dto';
 import { AddTeacherSubjectDto } from './dto/add-teacher-subject.dto';
 import { ListTeachersQueryDto } from './dto/list-teachers.query.dto';
+import { SetAvailabilityDto } from './dto/set-availability.dto';
 import { SetGhanaCardDto } from './dto/set-ghana-card.dto';
 import { SignSafetyDeclarationDto } from './dto/sign-safety-declaration.dto';
 import { UpdateTeacherProfileDto } from './dto/update-teacher-profile.dto';
@@ -47,6 +48,11 @@ export class TeacherSelfController {
   @Put('profile')
   updateProfile(@CurrentUser() user: AuthUser, @Body() dto: UpdateTeacherProfileDto) {
     return this.teachers.updateProfile(user.userId, dto);
+  }
+
+  @Put('availability')
+  setAvailability(@CurrentUser() user: AuthUser, @Body() dto: SetAvailabilityDto) {
+    return this.teachers.setAvailability(user.userId, dto.acceptingBookings);
   }
 
   @Post('subjects')

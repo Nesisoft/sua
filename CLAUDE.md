@@ -77,7 +77,8 @@ sua/
              `pnpm --filter @sua/api db:migrate` (or `db:reset` to drop+remigrate in dev).
              `db:migrate` **auto-creates the database** if it doesn't exist (no manual `CREATE DATABASE`).
              Additional SQL migrations go in `api/db/migrations/NNNN_*.sql`; `0003` seeds the subjects
-             catalog; `0004` adds the unique `ledger_transactions.reference` index (money idempotency).
+             catalog; `0004` adds the unique `ledger_transactions.reference` index (money idempotency);
+             `0005` adds `teacher_profiles.accepting_bookings` (teacher self-pause for bookings).
 - Local deps: `docker compose up -d` (Postgres 16, Redis 7, MinIO). Copy `.env.example` → `api/.env`.
 
 ## Phase status & Phase-0 decisions (record as we go)
@@ -443,5 +444,25 @@ sua/
     and **propose** a `mode_change` via a Paper `Dialog` (`proposeAmendment`). The amendment's
     `contractSubjectId` is resolved from the contract's generated sessions (booking lines don't carry it);
     the propose UI hides with a note until sessions exist. No mobile-core/client change — reuses
-    `fundEscrow`/`useAmendments`/`proposeAmendment`/`respondAmendment`/`withdrawAmendment`. **Next UI slices:**
-    the **shadcn/ui admin** build-out (ops queues, verification console, dispute/safeguarding, KPIs).
+    `fundEscrow`/`useAmendments`/`proposeAmendment`/`respondAmendment`/`withdrawAmendment`.
+
+- **Gap-fills — Part 1 (stubs finished + teacher availability toggle): DONE.** A front-to-back audit
+  (every mobile client call vs. the API route map) confirmed the apps call **nothing** the backend lacks;
+  this batch closes the residual stubs + the one true backend gap.
+  - **Stubs finished (mobile only):** teacher onboarding now uses the real `imagePickerUploader` (was the
+    dev `placeholderUploader`); the parent booking configurator computes the **exact booking fee** from
+    `GET /catalog/fee-rules` (new `listFeeRules`/`useFeeRules` + `CatalogFeeRule`) via the shared
+    `applyBps`/`clampMinor` (mirrors the server), falling back to GHS 80; and the parent **booking detail**
+    mislabel is fixed — `estimatedTotalMinor` is the **whole-term** total (shown as "Plan total · N months"),
+    with a separately-computed **per-month** escrow figure.
+  - **Teacher availability toggle (backend + UI):** migration **`0005`** adds
+    `teacher_profiles.accepting_bookings BOOLEAN NOT NULL DEFAULT true`. New **`PUT /teachers/me/availability`**
+    (`TeachersService.setAvailability`); `TeacherProfileDto` gains `acceptingBookings`. A paused teacher is
+    **filtered out of discovery** (`listPublic` + `getPublic`) and **rejected for new bookings**
+    (`booking.service`), while existing contracts/sessions are untouched (distinct from
+    `users.status='suspended'` safeguarding). The teacher **Profile** screen swaps the read-only badge for a
+    real Paper `Toggle` (`SuaApi.setAvailability`). e2e in `booking.e2e-spec` (pause → hidden + 404 +
+    booking 400 → resume → visible). Migration applied to dev.
+  - **Next:** the 8 backend-ready UI/UX gaps — safeguarding/dispute reporting, progress summaries, ward-device
+    pairing, teacher-side amendments, parent notifications inbox, catalog levels/pricing-bands — then the
+    **shadcn/ui admin** build-out.
