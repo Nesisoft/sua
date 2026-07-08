@@ -4,11 +4,15 @@ import type {
   BookingDetailDto,
   BookingDto,
   CheckinTokenResponse,
+  ConductComplaintDto,
   ContractAmendmentDto,
   ConversationListItem,
   CreateBookingRequest,
+  CreateComplaintRequest,
   CreateWardRequest,
   DataExportDto,
+  DisputeDetailDto,
+  DisputeDto,
   FundEscrowRequest,
   FundEscrowResponse,
   MessageDto,
@@ -245,6 +249,26 @@ export class SuaApi {
   }
   submitReview(contractId: string, body: SubmitReviewRequest): Promise<unknown> {
     return this.request('POST', `/contracts/${contractId}/review`, body);
+  }
+
+  // --- disputes + safeguarding (trust) ---
+  raiseDispute(sessionId: string, reason: string): Promise<DisputeDetailDto> {
+    return this.request('POST', `/sessions/${sessionId}/dispute`, { reason });
+  }
+  listMyDisputes(): Promise<DisputeDto[]> {
+    return this.request('GET', '/disputes/mine');
+  }
+  getDispute(id: string): Promise<DisputeDetailDto> {
+    return this.request('GET', `/disputes/${id}`);
+  }
+  addDisputeEvidence(id: string, statement: string): Promise<DisputeDetailDto> {
+    return this.request('POST', `/disputes/${id}/evidence`, { statement });
+  }
+  withdrawDispute(id: string): Promise<DisputeDto> {
+    return this.request('POST', `/disputes/${id}/withdraw`);
+  }
+  fileComplaint(body: CreateComplaintRequest): Promise<ConductComplaintDto> {
+    return this.request('POST', '/conduct/complaints', body);
   }
 
   // --- discovery (public) ---

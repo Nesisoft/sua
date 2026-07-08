@@ -16,6 +16,8 @@ import {
   Loading,
   Muted,
   QrView,
+  ReportConcernButton,
+  ReportProblemButton,
   Screen,
   StatusBadge,
   colors,
@@ -241,9 +243,24 @@ export default function ParentSession() {
         <Button title="Leave a review" tone="ghost" icon="star-outline" onPress={() => setReviewOpen(true)} />
       )}
 
-      {['no_access', 'teacher_no_show', 'cancelled', 'expired', 'disputed'].includes(s) && (
+      {['logged', 'verified'].includes(s) && <ReportProblemButton sessionId={id} />}
+
+      {s === 'disputed' && (
+        <>
+          <AlertNote tone="warn" icon="scale-balance">This session is under dispute — our team is reviewing.</AlertNote>
+          <Button title="View disputes" tone="ghost" icon="gavel" onPress={() => router.push('/disputes')} />
+        </>
+      )}
+
+      {['no_access', 'teacher_no_show', 'cancelled', 'expired'].includes(s) && (
         <AlertNote tone="warn" icon="information-outline">This session is {s.replace(/_/g, ' ')} — no action needed here.</AlertNote>
       )}
+
+      {/* safeguarding — always available */}
+      <View style={{ marginTop: 8 }}>
+        <ReportConcernButton teacherId={session.teacherId} label="Report a concern about your tutor" />
+      </View>
+
 
       {/* review dialog */}
       <Portal>
