@@ -28,6 +28,9 @@ export * from './utils/format';
 export * from './theme';
 export * from './ui';
 
+// Trust & safety (disputes + complaints)
+export * from './trust';
+
 // Device adapters
 export * from './devices/uploader';
 export { QrView, CheckinScanner } from './devices/qr';

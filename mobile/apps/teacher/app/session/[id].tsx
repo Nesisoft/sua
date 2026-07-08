@@ -16,6 +16,7 @@ import {
   Loading,
   Muted,
   QrView,
+  ReportProblemButton,
   Screen,
   StatusBadge,
   colors,
@@ -242,7 +243,16 @@ export default function SessionDetail() {
         </Card>
       )}
 
-      {['no_access', 'teacher_no_show', 'cancelled', 'expired', 'disputed'].includes(s) && (
+      {['logged', 'verified'].includes(s) && <ReportProblemButton sessionId={id} />}
+
+      {s === 'disputed' && (
+        <>
+          <AlertNote tone="warn" icon="scale-balance">This session is under dispute — our team is reviewing. Settlement is paused.</AlertNote>
+          <Button title="View disputes" tone="ghost" icon="gavel" onPress={() => router.push('/disputes')} />
+        </>
+      )}
+
+      {['no_access', 'teacher_no_show', 'cancelled', 'expired'].includes(s) && (
         <AlertNote tone="warn" icon="information-outline">This session is {s.replace(/_/g, ' ')} — no further action needed here.</AlertNote>
       )}
     </Screen>

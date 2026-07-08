@@ -140,6 +140,10 @@ export default function Profile() {
         </View>
       </Card>
 
+      <Card onPress={() => router.push('/disputes')}>
+        <ListRow icon="scale-balance" iconTone="brandSoft" title="Disputes" subtitle="Report or track a session issue" onPress={() => router.push('/disputes')} />
+      </Card>
+
       <SectionTitle>Privacy (Act 843)</SectionTitle>
       <Card>
         <ListRow

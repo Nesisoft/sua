@@ -7,6 +7,7 @@ import {
   GreenHeader,
   Icon,
   IconTile,
+  ListRow,
   Loading,
   Muted,
   Screen,
@@ -28,6 +29,10 @@ export default function Wallet() {
       <AlertNote tone="info" icon="shield-check">
         Your money is held in escrow and released to the teacher only after each session is verified.
       </AlertNote>
+
+      <Card onPress={() => router.push('/disputes')}>
+        <ListRow icon="scale-balance" iconTone="brandSoft" title="Disputes & refunds" subtitle="Report or track a session issue" onPress={() => router.push('/disputes')} />
+      </Card>
 
       <SectionTitle>Your bookings</SectionTitle>
       {bookings.isLoading && <Loading />}

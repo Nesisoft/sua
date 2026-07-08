@@ -77,6 +77,16 @@ export function useNotifications() {
   return useQuery({ queryKey: qk.notifications, queryFn: () => api.listNotifications() });
 }
 
+export function useDisputes() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.disputes, queryFn: () => api.listMyDisputes() });
+}
+
+export function useDispute(id: string | undefined) {
+  const api = useApi();
+  return useQuery({ queryKey: qk.dispute(id ?? ''), queryFn: () => api.getDispute(id as string), enabled: !!id });
+}
+
 export function useAmendments(contractId: string) {
   const api = useApi();
   return useQuery({

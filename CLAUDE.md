@@ -466,3 +466,18 @@ sua/
   - **Next:** the 8 backend-ready UI/UX gaps — safeguarding/dispute reporting, progress summaries, ward-device
     pairing, teacher-side amendments, parent notifications inbox, catalog levels/pricing-bands — then the
     **shadcn/ui admin** build-out.
+
+- **Gap-fills — Part 2 (safeguarding/dispute reporting — both apps): DONE.** Surfaces the already-built
+  Phase-5 trust flows; no backend change. New reusable **`trust/`** module in `@sua/mobile-core` (imports the
+  presentational `ui` kit — no cycle) with client methods `raiseDispute`/`listMyDisputes`/`getDispute`/
+  `addDisputeEvidence`/`withdrawDispute`/`fileComplaint` + `useDisputes`/`useDispute`:
+  - **`ReportProblemButton`** (either party) — Paper `Dialog` → `POST /sessions/:id/dispute`; shown on
+    `logged`/`verified` sessions in both apps; a `disputed` session shows a "settlement paused" note + link.
+  - **`ReportConcernButton`** (parent) — conduct/welfare/safety/inappropriate `Chip`s + detail →
+    `POST /conduct/complaints`; welfare/safety shows a same-day-escalation note. On the parent session screen.
+  - **`DisputeCard`** + **`DisputeDetailView`** (status, snapshotted evidence, add-statement, withdraw) drive
+    new **`/disputes`** + **`/dispute/[id]`** screens in both apps (teacher: Profile → Disputes; parent:
+    Wallet → Disputes & refunds).
+  - **Verified:** `typecheck` + `lint` green (mobile-core/teacher/parent); both web bundles boot clean with
+    the new routes. **Remaining gaps:** progress summaries, ward-device pairing, teacher-side amendments,
+    parent notifications inbox, catalog levels/pricing-bands.
