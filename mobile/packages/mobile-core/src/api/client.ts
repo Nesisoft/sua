@@ -9,6 +9,7 @@ import type {
   ConversationListItem,
   CreateBookingRequest,
   CreateComplaintRequest,
+  CreateWardDeviceResponse,
   CreateWardRequest,
   DataExportDto,
   DisputeDetailDto,
@@ -20,6 +21,7 @@ import type {
   NotificationDto,
   ParentProfileDto,
   PayBookingResponse,
+  ProgressSummaryDto,
   PayoutDto,
   PayoutPreferenceDto,
   ProposeAmendmentRequest,
@@ -29,6 +31,7 @@ import type {
   SessionDetailDto,
   SessionDto,
   StudentJoinCodeResponse,
+  WardDeviceDto,
   SubmitReviewRequest,
   SubmitSessionLogRequest,
   TeacherProfileDto,
@@ -63,6 +66,15 @@ export interface CatalogSubject {
   name: string;
   levelId: number;
   isActive: boolean;
+}
+
+/** A curriculum level from GET /catalog/levels (e.g. Primary 1 … SHS 3, Tertiary). */
+export interface CatalogLevel {
+  id: number;
+  code: string;
+  name: string;
+  examContext: string | null;
+  sortOrder: number;
 }
 
 export interface SignedUpload {
@@ -170,6 +182,9 @@ export class SuaApi {
   }
   listFeeRules(): Promise<CatalogFeeRule[]> {
     return this.request('GET', '/catalog/fee-rules');
+  }
+  listLevels(): Promise<CatalogLevel[]> {
+    return this.request('GET', '/catalog/levels');
   }
 
   // --- teacher onboarding ---
@@ -303,6 +318,16 @@ export class SuaApi {
   deleteWard(id: string): Promise<void> {
     return this.request('DELETE', `/parents/me/wards/${id}`);
   }
+  // ward-device pairing (parent issues a code; the child's device redeems it, scan-only)
+  listWardDevices(wardId: string): Promise<WardDeviceDto[]> {
+    return this.request('GET', `/parents/me/wards/${wardId}/devices`);
+  }
+  createWardDevice(wardId: string, deviceLabel?: string): Promise<CreateWardDeviceResponse> {
+    return this.request('POST', `/parents/me/wards/${wardId}/devices`, { deviceLabel });
+  }
+  revokeWardDevice(wardId: string, deviceId: string): Promise<void> {
+    return this.request('POST', `/parents/me/wards/${wardId}/devices/${deviceId}/revoke`);
+  }
 
   // --- booking ---
   listBookings(): Promise<BookingDto[]> {
@@ -361,6 +386,14 @@ export class SuaApi {
   }
   registerDevice(body: RegisterDeviceRequest): Promise<void> {
     return this.request('PUT', '/me/devices', body);
+  }
+
+  // --- progress summaries ---
+  listProgressSummaries(): Promise<ProgressSummaryDto[]> {
+    return this.request('GET', '/me/progress-summaries');
+  }
+  listContractProgress(contractId: string): Promise<ProgressSummaryDto[]> {
+    return this.request('GET', `/contracts/${contractId}/progress-summaries`);
   }
 
   // --- contract amendments ---

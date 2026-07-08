@@ -18,6 +18,7 @@ import {
   registerForPush,
   styles,
   useApi,
+  useNotifications,
   useParentProfile,
   useSessions,
   useWards,
@@ -43,6 +44,8 @@ export default function Home() {
   const profile = useParentProfile();
   const wards = useWards();
   const sessions = useSessions();
+  const notifications = useNotifications();
+  const unread = (notifications.data ?? []).filter((n) => n.status !== 'read').length;
 
   useEffect(() => {
     void registerForPush(api);
@@ -102,6 +105,27 @@ export default function Home() {
           title="Your children"
           subtitle={wardCount > 0 ? `${wardCount} added · tap to manage or add another` : 'Add a child to start booking'}
           onPress={() => router.push('/wards')}
+        />
+      </Card>
+
+      <Card onPress={() => router.push('/progress')}>
+        <ListRow
+          icon="file-chart-outline"
+          iconTone="brandSoft"
+          title="Progress reports"
+          subtitle="Monthly summaries for each child"
+          onPress={() => router.push('/progress')}
+        />
+      </Card>
+
+      <Card onPress={() => router.push('/notifications')}>
+        <ListRow
+          icon="bell-outline"
+          iconTone="brandSoft"
+          title="Notifications"
+          subtitle={unread > 0 ? `${unread} new` : 'Reminders & updates'}
+          right={unread > 0 ? <Badge label={String(unread)} tone="brand" /> : undefined}
+          onPress={() => router.push('/notifications')}
         />
       </Card>
 

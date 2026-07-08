@@ -243,6 +243,8 @@ export default function SessionDetail() {
         </Card>
       )}
 
+      <Button title="Contract changes" tone="ghost" icon="swap-horizontal" onPress={() => router.push(`/amendments/${session.contractId}`)} />
+
       {['logged', 'verified'].includes(s) && <ReportProblemButton sessionId={id} />}
 
       {s === 'disputed' && (
