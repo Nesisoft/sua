@@ -1,172 +1,75 @@
-:root {
-  --bg: #f6f7f9;
-  --card: #ffffff;
-  --border: #e2e5ea;
-  --ink: #1c2430;
-  --muted: #6b7480;
-  --brand: #126e51;
-  --brand-ink: #ffffff;
-  --danger: #b42318;
-  --warn: #b25e09;
-  --ok: #126e51;
-}
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
-* {
-  box-sizing: border-box;
-}
+/*
+ * Sua admin theme — shadcn/ui tokens dressed in the Sua brand: warm off-white
+ * canvas, brand-green primary, gold accent, sage muted. HSL channels so Tailwind
+ * can apply opacity.
+ */
+@layer base {
+  :root {
+    --background: 40 33% 98%;
+    --foreground: 158 30% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 158 30% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 158 30% 12%;
+    --primary: 162 75% 24%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 40 25% 94%;
+    --secondary-foreground: 158 22% 20%;
+    --muted: 40 22% 94%;
+    --muted-foreground: 155 8% 42%;
+    --accent: 152 33% 93%;
+    --accent-foreground: 162 60% 22%;
+    --destructive: 3 74% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 40 18% 88%;
+    --input: 40 18% 86%;
+    --ring: 162 75% 24%;
+    --brand: 162 75% 24%;
+    --brand-soft: 152 33% 93%;
+    --gold: 38 72% 52%;
+    --success: 162 55% 30%;
+    --warning: 32 88% 38%;
+    --radius: 0.6rem;
+  }
 
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background: var(--bg);
-  color: var(--ink);
-}
+  .dark {
+    --background: 160 26% 8%;
+    --foreground: 40 20% 94%;
+    --card: 160 24% 11%;
+    --card-foreground: 40 20% 94%;
+    --popover: 160 24% 11%;
+    --popover-foreground: 40 20% 94%;
+    --primary: 152 52% 46%;
+    --primary-foreground: 160 40% 8%;
+    --secondary: 160 16% 18%;
+    --secondary-foreground: 40 20% 94%;
+    --muted: 160 16% 18%;
+    --muted-foreground: 150 10% 62%;
+    --accent: 160 20% 20%;
+    --accent-foreground: 40 20% 94%;
+    --destructive: 3 62% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 160 14% 22%;
+    --input: 160 14% 22%;
+    --ring: 152 52% 46%;
+    --brand: 152 52% 46%;
+    --brand-soft: 160 24% 16%;
+    --gold: 38 72% 55%;
+    --success: 152 52% 46%;
+    --warning: 34 84% 52%;
+  }
 
-.app-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 1.25rem;
-  background: var(--brand);
-  color: var(--brand-ink);
-}
-
-.app-header h1 {
-  font-size: 1.1rem;
-  margin: 0;
-}
-
-.container {
-  max-width: 960px;
-  margin: 1.25rem auto;
-  padding: 0 1rem;
-}
-
-.card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 1rem 1.25rem;
-  margin-bottom: 1rem;
-}
-
-.row {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.spread {
-  justify-content: space-between;
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-th,
-td {
-  text-align: left;
-  padding: 0.55rem 0.5rem;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.92rem;
-}
-
-th {
-  color: var(--muted);
-  font-weight: 600;
-}
-
-button {
-  font: inherit;
-  border: 1px solid var(--border);
-  background: #fff;
-  color: var(--ink);
-  border-radius: 7px;
-  padding: 0.45rem 0.8rem;
-  cursor: pointer;
-}
-
-button.primary {
-  background: var(--brand);
-  color: var(--brand-ink);
-  border-color: var(--brand);
-}
-
-button.danger {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-input,
-select {
-  font: inherit;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  width: 100%;
-}
-
-.link {
-  background: none;
-  border: none;
-  color: var(--brand);
-  cursor: pointer;
-  padding: 0;
-  text-decoration: underline;
-}
-
-.badge {
-  display: inline-block;
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  border: 1px solid var(--border);
-  background: #f0f2f5;
-  margin-right: 0.35rem;
-}
-
-.status {
-  font-weight: 600;
-  text-transform: capitalize;
-}
-
-.status-approved {
-  color: var(--ok);
-}
-.status-rejected {
-  color: var(--danger);
-}
-.status-more_info_required,
-.status-under_review,
-.status-documents_submitted {
-  color: var(--warn);
-}
-
-.muted {
-  color: var(--muted);
-  font-size: 0.88rem;
-}
-
-.error {
-  color: var(--danger);
-  font-size: 0.9rem;
-}
-
-.field {
-  margin-bottom: 0.75rem;
-}
-
-.field label {
-  display: block;
-  font-size: 0.85rem;
-  color: var(--muted);
-  margin-bottom: 0.25rem;
+  * {
+    border-color: hsl(var(--border));
+  }
+  body {
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: 'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
 }
