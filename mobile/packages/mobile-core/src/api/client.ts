@@ -67,6 +67,18 @@ export interface SignedUpload {
   expiresIn: number;
 }
 
+/** A row from GET /catalog/fee-rules — drives the client-side booking-fee preview. */
+export interface CatalogFeeRule {
+  currency: string;
+  bookingFeePctBps: number;
+  bookingFeeMinMinor: number;
+  bookingFeeMaxMinor: number;
+  commissionBps: number;
+  minContractMonths: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+}
+
 interface AuthResponse {
   accessToken: string;
   refreshToken: string;
@@ -152,6 +164,9 @@ export class SuaApi {
   listSubjects(): Promise<CatalogSubject[]> {
     return this.request('GET', '/catalog/subjects');
   }
+  listFeeRules(): Promise<CatalogFeeRule[]> {
+    return this.request('GET', '/catalog/fee-rules');
+  }
 
   // --- teacher onboarding ---
   getProfile(): Promise<TeacherProfileDto> {
@@ -162,6 +177,9 @@ export class SuaApi {
   }
   updateProfile(body: UpdateTeacherProfileRequest): Promise<TeacherProfileDto> {
     return this.request('PUT', '/teachers/me/profile', body);
+  }
+  setAvailability(acceptingBookings: boolean): Promise<TeacherProfileDto> {
+    return this.request('PUT', '/teachers/me/availability', { acceptingBookings });
   }
   addSubject(body: AddTeacherSubjectRequest): Promise<TeacherProfileDto> {
     return this.request('POST', '/teachers/me/subjects', body);

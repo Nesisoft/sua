@@ -257,4 +257,57 @@ describe('discovery & booking (Phase 2)', () => {
       .send({ teacherId, durationMonths: 3, lines: [] })
       .expect(403);
   });
+
+  it('lets a teacher pause bookings — hidden from discovery + un-bookable — then resume', async () => {
+    const ttoken = (await login('+233270000001')).accessToken;
+
+    // self-view exposes the flag (defaults on)
+    const before = await http.get('/teachers/me').set(auth(ttoken)).expect(200);
+    expect(before.body.acceptingBookings).toBe(true);
+
+    // pause
+    const paused = await http
+      .put('/teachers/me/availability')
+      .set(auth(ttoken))
+      .send({ acceptingBookings: false })
+      .expect(200);
+    expect(paused.body.acceptingBookings).toBe(false);
+
+    // dropped from discovery + direct public view
+    const hidden = await http.get('/teachers').query({ subjectId }).expect(200);
+    expect(hidden.body.some((t: { id: string }) => t.id === teacherId)).toBe(false);
+    await http.get(`/teachers/${teacherId}`).expect(404);
+
+    // un-bookable
+    const parent = await login('+233271000009', {
+      role: 'parent',
+      fullName: 'Parent C',
+      acceptTerms: true,
+      acceptPrivacy: true,
+    });
+    const ward = await http
+      .post('/parents/me/wards')
+      .set(auth(parent.accessToken))
+      .send({ fullName: 'Yaa', age: 14, levelId: 3, acceptChildDataConsent: true })
+      .expect(201);
+    await http
+      .post('/bookings')
+      .set(auth(parent.accessToken))
+      .send({
+        teacherId,
+        durationMonths: 3,
+        lines: [{ wardId: ward.body.id, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 2 }],
+      })
+      .expect(400);
+
+    // resume → discoverable again
+    const resumed = await http
+      .put('/teachers/me/availability')
+      .set(auth(ttoken))
+      .send({ acceptingBookings: true })
+      .expect(200);
+    expect(resumed.body.acceptingBookings).toBe(true);
+    const shown = await http.get('/teachers').query({ subjectId }).expect(200);
+    expect(shown.body.some((t: { id: string }) => t.id === teacherId)).toBe(true);
+  });
 });

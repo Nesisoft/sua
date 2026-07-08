@@ -3,6 +3,7 @@ export const qk = {
   profile: ['teacher', 'profile'] as const,
   status: ['teacher', 'status'] as const,
   subjects: ['catalog', 'subjects'] as const,
+  feeRules: ['catalog', 'fee-rules'] as const,
   sessions: ['sessions'] as const,
   session: (id: string) => ['sessions', id] as const,
   wallet: ['wallet'] as const,

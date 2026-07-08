@@ -53,7 +53,7 @@ export class BookingService {
 
   async createBooking(parentId: string, dto: CreateBookingDto): Promise<BookingDetailDto> {
     const teacher = await this.teachers.findOne({ where: { userId: dto.teacherId } });
-    if (!teacher || teacher.verificationStatus !== 'approved') {
+    if (!teacher || teacher.verificationStatus !== 'approved' || !teacher.acceptingBookings) {
       throw new BadRequestException('Teacher is not available for booking');
     }
     // A suspended teacher (safeguarding pause) cannot be freshly booked.

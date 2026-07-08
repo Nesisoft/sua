@@ -112,6 +112,7 @@ export function buildTeacherProfileDto(parts: ProfileParts): TeacherProfileDto {
     serviceGeohash5: profile.serviceGeohash5,
     serviceRadiusKm: profile.serviceRadiusKm,
     photoUrl: profile.photoUrl,
+    acceptingBookings: profile.acceptingBookings,
     verificationStatus: profile.verificationStatus,
     approvedAt: iso(profile.approvedAt),
     rejectedReason: profile.rejectedReason,

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Avatar,
   Badge,
@@ -13,8 +14,10 @@ import {
   Muted,
   Screen,
   SectionTitle,
+  Toggle,
   colors,
   fonts,
+  qk,
   styles,
   useApi,
   useAuth,
@@ -35,12 +38,22 @@ const BADGE_LABEL: Record<BadgeType, string> = {
 
 export default function Profile() {
   const api = useApi();
+  const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   const logout = useAuth((s) => s.logout);
   const profile = useProfile();
   const pref = usePayoutPreference();
   const [busy, setBusy] = useState(false);
+
+  const availability = useMutation({
+    mutationFn: (next: boolean) => api.setAvailability(next),
+    onSuccess: async (_d, next) => {
+      toast.show(next ? 'You’re live for new bookings' : 'Paused — you won’t appear in search');
+      await qc.invalidateQueries({ queryKey: qk.profile });
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
 
   if (profile.isLoading) return <Screen><Loading /></Screen>;
   const p = profile.data;
@@ -90,8 +103,20 @@ export default function Profile() {
         <View style={{ paddingVertical: 12 }}>
           <ListRow
             title="Available for new bookings"
-            subtitle={approved ? 'Your profile is live in search' : 'Goes live once you’re verified'}
-            right={<Badge label={approved ? 'Live' : 'Pending'} tone={approved ? 'brand' : 'neutral'} />}
+            subtitle={
+              !approved
+                ? 'Goes live once you’re verified'
+                : p?.acceptingBookings
+                  ? 'You appear in search and can be booked'
+                  : 'Paused — hidden from search'
+            }
+            right={
+              approved ? (
+                <Toggle value={!!p?.acceptingBookings} onValueChange={(v) => availability.mutate(v)} />
+              ) : (
+                <Badge label="Pending" tone="neutral" />
+              )
+            }
           />
         </View>
         <Divider />

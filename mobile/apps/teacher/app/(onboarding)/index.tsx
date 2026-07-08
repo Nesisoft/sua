@@ -28,9 +28,9 @@ import {
   colors,
   fonts,
   humanize,
+  imagePickerUploader,
   isValidGhanaPhone,
   money,
-  placeholderUploader,
   qk,
   stepTitle,
   styles,
@@ -42,7 +42,7 @@ import {
 } from '@sua/mobile-core';
 import { messageOf } from '../../src/errors';
 
-const uploader = placeholderUploader;
+const uploader = imagePickerUploader;
 
 const STEP_KICKER: Record<OnboardingStep, string> = {
   profile: 'Your profile',
