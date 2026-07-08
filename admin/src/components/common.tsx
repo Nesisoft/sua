@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { Card, CardContent } from '@/components/ui/card';
 
 export function PageHeader({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
@@ -47,6 +48,21 @@ export function Stat({ label, value, hint }: { label: string; value: ReactNode; 
         {hint ? <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div> : null}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Compact, monospace short ID for people/entities the API returns by UUID only
+ * (no name/phone). Full value shows on hover — enough for ops without a backend
+ * name-resolution change.
+ */
+export function IdTag({ id, className }: { id: string | null | undefined; className?: string }) {
+  if (!id) return <span className="text-muted-foreground">—</span>;
+  const short = id.length <= 10 ? id : `${id.slice(0, 8)}…`;
+  return (
+    <span className={cn('font-mono text-xs', className)} title={id}>
+      {short}
+    </span>
   );
 }
 

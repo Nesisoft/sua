@@ -102,4 +102,34 @@ describe('SuaAdminApi', () => {
     api.setToken('later');
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it('lists the booking queue with the status filter', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listBookingQueue('matching');
+    expect(calls[0].url).toBe('http://api/admin/bookings?status=matching');
+    expect(calls[0].headers.authorization).toBe('Bearer tok');
+  });
+
+  it('confirms a match with commission + start date', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');
+    await api.confirmMatch('b1', { commissionBps: 1500, startDate: '2026-07-10' });
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/bookings/b1/confirm',
+      method: 'POST',
+      body: { commissionBps: 1500, startDate: '2026-07-10' },
+    });
+  });
+
+  it('rejects a match with a reason', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');
+    await api.rejectMatch('b1', { reason: 'No match' });
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/bookings/b1/reject',
+      method: 'POST',
+      body: { reason: 'No match' },
+    });
+  });
 });
