@@ -19,6 +19,7 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
 - `docs/SUA-ARCHITECTURE.md` — locked decisions, state machines (session, contract, verification, amendment), the check-in protocol, the double-entry money flow, and the NestJS module map (§8).
 - `docs/journey/*.svg` — user-journey diagrams for each flow.
 - `docs/Sua_Business_Proposal.docx` — business context (rates, fees, market). Context, not a code spec.
+- `docs/SUA-API-REFERENCE.md` — **descriptive** reference for all 129 REST endpoints (method/path/auth/payloads/description), grouped by audience. Regenerate/update when routes change; the controllers/DTOs remain the source of truth.
 
 ## Locked technical decisions — do not change without explicit approval
 - Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: **BullMQ**.
@@ -590,3 +591,41 @@ sua/
     "Match confirmed" success. Fixed by validating the commission client-side (integer 0–10000, else toast +
     abort) before `confirmMatch`. **Lesson:** a client that omits a field via `NaN`→`null` bypasses
     class-validator `@IsOptional` — validate numeric optionals before sending on any money path.
+
+- **Backend API reference (DONE):** `docs/SUA-API-REFERENCE.md` documents **all 129 REST endpoints** across the
+  28 controllers, grouped by audience (public · shared/authenticated · teacher · parent · ward device · admin)
+  with method, path, auth/roles, JSON request + response payloads, and a description + notes each, plus a
+  conventions preamble (base URL, phone-first OTP→JWT + roles, pesewa money, error envelope, rate limits +
+  Paystack webhook). Extracted per-controller (one reader each) then assembled + cross-checked against a `grep`
+  of every route decorator (count matches: 129). PR #26.
+
+- **Admin — Part 3 (gap-fill screens — every admin capability now has UI): DONE.** With the six ops slices
+  (Part 2) live, this closes the remaining admin `/admin/*` (and public `/catalog/*`) capabilities that had no
+  console UI. **No backend change** — pure admin client (methods on `SuaAdminApi` + screens + `api.test.ts`),
+  same shadcn/prototype pattern; branches now follow the repo's Conventional-Commit convention (`feat/…`,
+  `docs/…`), not `claude/*`. Delivered one PR per gap area, each test/lint/typecheck/build + CI green before
+  merge (PRs #27–#31):
+  - **Catalog** (#27, `/catalog`, nav): **read-only** reference (the catalog has no admin mutation endpoints) —
+    tabbed Subjects/Levels/Pricing bands/Fee rules/Currencies over `GET /catalog/*`, level-code joins, pesewa
+    money, bps→% formatting. `listCurrencies`/`listLevels`/`listSubjects`/`listPricingBands`/`listFeeRules`
+    (+ hand-defined `Catalog*` types mirroring the ORM entities).
+  - **Scheduler** (#28, `/scheduler`, nav): a card grid for the **9** `POST /admin/scheduler/*` manual triggers
+    (generate/reminders/timeouts/settle/auto-payouts/dispatch-notifications/progress/monitor/retention), each
+    with a Run action + returned counts + last-run time; money/state jobs are badged + confirm-gated; a run
+    invalidates the `['admin']` query cache. `runSchedulerJob(job)` over a typed `SchedulerJob` union.
+  - **Compliance** (#29, `/compliance`, nav): Act-843 consent-coverage stats + gaps table (`GET
+    /admin/compliance/consent-coverage`) and a guarded right-to-erasure card (`POST
+    /admin/compliance/users/:id/erase`) behind a destructive confirm (PII scrubbed + deactivated;
+    ledger/session/payment preserved). `getConsentCoverage`/`eraseUser`.
+  - **Conversation audit** (#30, `/conversations`, nav): audited read of a contract's masked parent↔teacher
+    thread (`GET /admin/conversations/:contractId/messages`, writes a `conversation.read` audit row); prefilled
+    via `?contractId=` and linked from the dispute detail. `readConversation`.
+  - **Escrow refund** (#31): folded into the Reconciliation money-ops page — contract-id → confirm → `POST
+    /admin/contracts/:id/escrow-refund` (escrow holding → refund clearing), shows the refunded amount +
+    refetches. `escrowRefund`.
+  - **Verified per slice:** `pnpm --filter @sua/admin typecheck · lint · test · build` green (**22** unit tests
+    total) + each route rendered in the Vite preview (no console errors; stale `?t=` HMR cache lines when a
+    shared file is edited mid-session are cleared by a fresh load / the production build). A closing
+    multi-agent adversarial review cross-checked each new screen against its controller/DTO/service and
+    found them **sound — 0 defects** (the hand-defined `Catalog*` client types were confirmed to match the
+    ORM entity property names exactly, incl. `bigint`-transformer money columns serialising as numbers).
