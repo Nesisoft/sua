@@ -9,6 +9,8 @@ import { Bookings } from '@/routes/Bookings';
 import { BookingDetail } from '@/routes/BookingDetail';
 import { Disputes } from '@/routes/Disputes';
 import { DisputeDetail } from '@/routes/DisputeDetail';
+import { Safeguarding } from '@/routes/Safeguarding';
+import { SafeguardingDetail } from '@/routes/SafeguardingDetail';
 
 export function App() {
   const { session } = useAuth();
@@ -24,7 +26,8 @@ export function App() {
         <Route path="/bookings/:bookingId" element={<BookingDetail />} />
         <Route path="/disputes" element={<Disputes />} />
         <Route path="/disputes/:disputeId" element={<DisputeDetail />} />
-        <Route path="/safeguarding" element={<Placeholder title="Safeguarding" />} />
+        <Route path="/safeguarding" element={<Safeguarding />} />
+        <Route path="/safeguarding/:caseId" element={<SafeguardingDetail />} />
         <Route path="/payouts" element={<Placeholder title="Payouts" />} />
         <Route path="/reconciliation" element={<Placeholder title="Reconciliation" />} />
         <Route path="/metrics" element={<Placeholder title="Metrics" />} />

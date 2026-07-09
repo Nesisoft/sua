@@ -150,4 +150,26 @@ describe('SuaAdminApi', () => {
       body: { resolution: 'partial_refund', refundMinor: 4000, rulingNote: 'Half' },
     });
   });
+
+  it('lists safeguarding cases with the status filter', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listSafeguardingCases('investigating');
+    expect(calls[0].url).toBe('http://api/admin/safeguarding-cases?status=investigating');
+  });
+
+  it('assigns and resolves a safeguarding case', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');
+    await api.assignCase('c1', { assignedTo: 'admin-1' });
+    await api.resolveCase('c1', { outcome: 'reinstated', note: 'Cleared' });
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/safeguarding-cases/c1/assign',
+      body: { assignedTo: 'admin-1' },
+    });
+    expect(calls[1]).toMatchObject({
+      url: 'http://api/admin/safeguarding-cases/c1/resolve',
+      body: { outcome: 'reinstated', note: 'Cleared' },
+    });
+  });
 });
