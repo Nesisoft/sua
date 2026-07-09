@@ -545,3 +545,48 @@ sua/
     with `-c`** (Metro caches the bundle).
   - **Verified:** `typecheck` + `lint` green (mobile-core/teacher/parent); mobile-core 11 unit tests pass; app
     boots in Expo Go on-device (native crash gone).
+
+- **Admin — Part 2 (the six ops slices — build-out COMPLETE): DONE.** The six `Placeholder` stubs left by
+  Part 1 are now live surfaces over the already-built `/admin/*` endpoints. **No backend change** — pure
+  admin client (client methods on `SuaAdminApi` + screens + `api.test.ts` cases), matching the Part-1
+  verification-console pattern (TanStack Query, `PageHeader`/`Stat`/`Loading`/`EmptyState`/`ErrorState`,
+  status-`Badge` via `statusVariant`). **Decision (this batch):** person entities the API returns by UUID
+  only are shown via a reusable **`IdTag`** (compact monospace, full value on hover) — names would need a
+  backend DTO change, deferred. Delivered **one PR per slice, each test/lint/typecheck/build-green + CI-green
+  before merge** (PRs #19–#24):
+  - **Booking match** (#19, `/bookings` + `/bookings/:id`): queue (status filter, pipeline-value stat,
+    parent/teacher names — resolved server-side in `AdminBookingQueueItemDto`) → detail (lines, multi-ward
+    discounts, summary) with **Confirm match** (commission bps + start date → pending contract) and
+    **Reject (refund)** dialogs. `listBookingQueue`/`getBookingDetail`/`confirmMatch`/`rejectMatch`.
+  - **Disputes** (#20, `/disputes` + `/disputes/:id`): queue (status filter, awaiting-ruling stat) → detail
+    with a **generic evidence viewer** (renders each `dispute_evidence` snapshot key/value + JSON fallback)
+    and a **Resolve** dialog (`full_refund`/`partial_refund` GHS→pesewas/`teacher_favour`/`none` + note;
+    ledger effect applied server-side by `settleDispute`). `listDisputes`/`getDispute`/`resolveDispute`.
+  - **Safeguarding** (#21, `/safeguarding` + `/safeguarding/:id`): queue (severity badge; open + escalation
+    stats) → detail with complaints list, **Assign** (defaults to the signed-in admin's `userId`, editable
+    UUID) and **Resolve** (outcome + note; reinstate-vs-cancel semantics spelled out) dialogs.
+    `listSafeguardingCases`/`getSafeguardingCase`/`assignCase`/`resolveCase`; `severityVariant` helper.
+  - **Payouts** (#22, `/payouts`): the manual **failed-payout fallback queue** (single screen — the admin
+    surface is only the queue + retry) with per-row **Retry** (`adminRetry` resets attempts; row leaves on
+    success). `listFailedPayouts`/`retryPayout`.
+  - **Reconciliation** (#23, `/reconciliation`): read-only **ledger drift report** — OK/FAIL integrity
+    banner + per-account table (`balanceMinor` vs `computedMinor` vs `driftMinor`), drifting rows sorted
+    first + highlighted, Re-check refetch. `getReconciliation`.
+  - **Metrics** (#24, `/metrics`): KPI + live-ops dashboard over `GET /admin/metrics` (single snapshot) +
+    the approval-time KPI — key-performance tiles (completion/dispute-resolution/payout-success/retention
+    as %, approval time), alert tiles (failed payouts, stuck sessions), 24h live-ops grid, Refresh.
+    `getMetrics`; `formatDuration` relocated to `lib/format` (+ `percent`); dead `Placeholder` removed.
+  - **Verified per slice:** `pnpm --filter @sua/admin typecheck · lint · test · build` green (**17** unit
+    tests total) + each route rendered in the Vite preview (header/filter/stats + graceful error state; no
+    console errors — note Vite HMR shows stale `?t=` cache errors when a shared file is edited mid-session,
+    cleared by a fresh load / the production build). **NOTE:** the admin dev-server preview needs
+    `VITE_API_URL` pointing at a running API to show live data; screens were verified against the error
+    state (no API in preview).
+  - **Adversarial review (multi-agent) + hardening:** a per-slice review pass cross-checking each client
+    call/UI against the actual controller/DTO/service found the console sound except **one** confirmed
+    money-path defect (now fixed in `BookingDetail`): a malformed commission entry (e.g. a separator like
+    `"1,500"`) became `NaN` → `JSON.stringify` `null` → the backend's `@IsOptional` **skipped** validation
+    → `dto.commissionBps ?? feeRule.commissionBps` silently applied the **default 1500 bps** while showing a
+    "Match confirmed" success. Fixed by validating the commission client-side (integer 0–10000, else toast +
+    abort) before `confirmMatch`. **Lesson:** a client that omits a field via `NaN`→`null` bypasses
+    class-validator `@IsOptional` — validate numeric optionals before sending on any money path.
