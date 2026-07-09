@@ -5,9 +5,11 @@ import type {
   BookingStatus,
   ConfirmMatchRequest,
   AssignCaseRequest,
+  ConsentCoverageDto,
   DisputeDetailDto,
   DisputeDto,
   DisputeStatus,
+  EraseUserResponse,
   GrantBadgeRequest,
   LogReferenceContactRequest,
   OpsMetricsDto,
@@ -292,6 +294,15 @@ export class SuaAdminApi {
   // --- scheduler / ops jobs ---
   runSchedulerJob(job: SchedulerJob): Promise<Record<string, number>> {
     return this.request('POST', `/admin/scheduler/${job}`);
+  }
+
+  // --- compliance (Act 843) ---
+  getConsentCoverage(): Promise<ConsentCoverageDto> {
+    return this.request('GET', '/admin/compliance/consent-coverage');
+  }
+
+  eraseUser(userId: string): Promise<EraseUserResponse> {
+    return this.request('POST', `/admin/compliance/users/${userId}/erase`);
   }
 
   // --- catalog reference (read-only) ---

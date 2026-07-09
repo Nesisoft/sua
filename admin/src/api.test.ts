@@ -199,6 +199,15 @@ describe('SuaAdminApi', () => {
     expect(calls[0].headers.authorization).toBe('Bearer tok');
   });
 
+  it('gets consent coverage and erases a user', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { totalChecked: 0, gaps: [] } }, calls), 'tok');
+    await api.getConsentCoverage();
+    await api.eraseUser('u-9');
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/compliance/consent-coverage', method: 'GET' });
+    expect(calls[1]).toMatchObject({ url: 'http://api/admin/compliance/users/u-9/erase', method: 'POST' });
+  });
+
   it('runs a scheduler job (POST, no body)', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { settled: 3 } }, calls), 'tok');
