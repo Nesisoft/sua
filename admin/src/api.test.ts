@@ -182,4 +182,12 @@ describe('SuaAdminApi', () => {
     expect(calls[1]).toMatchObject({ url: 'http://api/admin/payouts/p1/retry', method: 'POST' });
     expect(calls[1].body).toBeUndefined();
   });
+
+  it('fetches the reconciliation report', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { ok: true, accounts: [] } }, calls), 'tok');
+    await api.getReconciliation();
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/reconciliation', method: 'GET' });
+    expect(calls[0].body).toBeUndefined();
+  });
 });
