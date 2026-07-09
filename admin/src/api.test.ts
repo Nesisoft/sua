@@ -132,4 +132,22 @@ describe('SuaAdminApi', () => {
       body: { reason: 'No match' },
     });
   });
+
+  it('lists disputes with the status filter', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listDisputes('under_review');
+    expect(calls[0].url).toBe('http://api/admin/disputes?status=under_review');
+  });
+
+  it('resolves a dispute with a partial refund', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');
+    await api.resolveDispute('d1', { resolution: 'partial_refund', refundMinor: 4000, rulingNote: 'Half' });
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/disputes/d1/resolve',
+      method: 'POST',
+      body: { resolution: 'partial_refund', refundMinor: 4000, rulingNote: 'Half' },
+    });
+  });
 });
