@@ -199,6 +199,14 @@ describe('SuaAdminApi', () => {
     expect(calls[0].headers.authorization).toBe('Bearer tok');
   });
 
+  it('runs a scheduler job (POST, no body)', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { settled: 3 } }, calls), 'tok');
+    await api.runSchedulerJob('settle');
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/scheduler/settle', method: 'POST' });
+    expect(calls[0].body).toBeUndefined();
+  });
+
   it('fetches catalog reference sections', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');

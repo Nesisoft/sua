@@ -36,6 +36,18 @@ export interface AuthSession {
   fullName: string | null;
 }
 
+/** The manual scheduler-trigger jobs under POST /admin/scheduler/:job. */
+export type SchedulerJob =
+  | 'generate'
+  | 'reminders'
+  | 'timeouts'
+  | 'settle'
+  | 'auto-payouts'
+  | 'dispatch-notifications'
+  | 'progress'
+  | 'monitor'
+  | 'retention';
+
 // --- catalog reference (public read endpoints; shapes mirror the ORM entities) ---
 export interface CatalogCurrency {
   code: string;
@@ -275,6 +287,11 @@ export class SuaAdminApi {
   // --- metrics / live-ops ---
   getMetrics(): Promise<OpsMetricsDto> {
     return this.request('GET', '/admin/metrics');
+  }
+
+  // --- scheduler / ops jobs ---
+  runSchedulerJob(job: SchedulerJob): Promise<Record<string, number>> {
+    return this.request('POST', `/admin/scheduler/${job}`);
   }
 
   // --- catalog reference (read-only) ---
