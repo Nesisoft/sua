@@ -282,9 +282,13 @@ export class SuaAdminApi {
     return this.request('POST', `/admin/payouts/${payoutId}/retry`);
   }
 
-  // --- reconciliation ---
+  // --- reconciliation & money ops ---
   getReconciliation(): Promise<ReconciliationReportDto> {
     return this.request('GET', '/admin/reconciliation');
+  }
+
+  escrowRefund(contractId: string): Promise<{ refundedMinor: number }> {
+    return this.request('POST', `/admin/contracts/${contractId}/escrow-refund`);
   }
 
   // --- metrics / live-ops ---
