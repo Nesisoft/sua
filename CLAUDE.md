@@ -71,9 +71,15 @@ sua/
 - All:       lint `pnpm lint` · typecheck `pnpm typecheck` · unit tests `pnpm test` · build `pnpm build`
 - API:       `pnpm --filter @sua/api start:dev` · integration tests `pnpm --filter @sua/api test:e2e`
 - Admin:     `pnpm --filter @sua/admin dev`
-- Mobile:    `pnpm --filter @sua/teacher start` (Sua Teacher) · `pnpm --filter @sua/parent start` (Sua Parent).
-             Shared core: `@sua/mobile-core` (`pnpm --filter @sua/mobile-core test`). Point apps at the API
-             with `EXPO_PUBLIC_API_URL`. Metro is configured for the pnpm monorepo (watchFolders).
+- Mobile:    `pnpm --filter @sua/teacher start` (Sua Teacher, Metro :8081) · `pnpm --filter @sua/parent start`
+             (Sua Parent, Metro :8082) — distinct ports so **both apps run at once on two phones** against the one
+             API (:3000). `start` runs **`mobile/scripts/start-expo.mjs`**, which **auto-detects this machine's
+             current LAN IPv4** (skipping WSL/Hyper-V/virtual adapters) and sets `REACT_NATIVE_PACKAGER_HOSTNAME`
+             + `EXPO_PUBLIC_API_URL=http://<ip>:3000` — no hardcoded IP to edit when the network changes. Override
+             per-run with `SUA_LAN_IP=<ip>`, `SUA_API_URL=<url>` (e.g. emulator `http://10.0.2.2:3000`), or
+             `SUA_API_PORT`; explicit `.env` values still win. `start:tunnel` uses `--tunnel`. Shared core:
+             `@sua/mobile-core` (`pnpm --filter @sua/mobile-core test`). Metro is configured for the pnpm monorepo
+             (watchFolders). After any mobile dep change, restart Metro with `-c`.
 - DB:        base schema `docs/sua_engine_init.sql` is applied as migration `0001` by the runner —
              `pnpm --filter @sua/api db:migrate` (or `db:reset` to drop+remigrate in dev).
              `db:migrate` **auto-creates the database** if it doesn't exist (no manual `CREATE DATABASE`).

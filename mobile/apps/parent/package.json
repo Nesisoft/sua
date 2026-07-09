@@ -5,9 +5,10 @@
   "description": "Sua Parent — Expo app (expo-router). Scaffold; full screens are a later UI slice.",
   "main": "expo-router/entry",
   "scripts": {
-    "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "start": "node ../../scripts/start-expo.mjs --port 8082",
+    "start:tunnel": "node ../../scripts/start-expo.mjs --port 8082 --tunnel",
+    "android": "node ../../scripts/start-expo.mjs --port 8082 --android",
+    "ios": "node ../../scripts/start-expo.mjs --port 8082 --ios",
     "web": "expo start --web",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
