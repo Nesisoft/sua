@@ -1,0 +1,2496 @@
+# Sua — Backend API Reference
+
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **129 endpoints across 28 controllers**. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+
+_Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
+
+## Conventions
+
+- **Base URL** — the API has **no global route prefix**; paths below are relative to the host (dev: `http://localhost:3000`). Configure clients with `EXPO_PUBLIC_API_URL` (mobile) / `VITE_API_URL` (admin).
+- **Content type** — `application/json` for all request/response bodies unless noted (file bytes go to object storage separately; see `POST /storage/uploads`).
+- **Money** — every monetary value is an **integer in minor units (pesewas)** with an ISO currency code (default `GHS`). Never floats. Every money movement is one balanced double-entry ledger transaction.
+- **Dates** — ISO-8601 strings (e.g. `2026-07-09T10:30:00.000Z`); plain dates as `YYYY-MM-DD`.
+- **IDs** — UUIDs unless stated (curriculum level ids are small integers).
+
+## Authentication & roles
+
+Auth is **phone-first OTP → JWT** (no email/password primary path).
+
+1. `POST /auth/otp/request` with a Ghana phone → an OTP is delivered (SMS via Hubtel in prod; log-only in dev).
+2. `POST /auth/otp/verify` with the code → **registers** a new `parent`/`teacher` (role + Act-843 consent required) **or logs in** an existing user, returning an **access token** + **refresh token**.
+3. Send the access token on protected calls: `Authorization: Bearer <accessToken>`.
+4. `POST /auth/refresh` rotates the refresh token (single-use, with reuse detection); `POST /auth/logout` revokes it.
+
+**Roles:** `parent`, `teacher`, `admin`, `super_admin`, `system`. Public OTP registration mints `parent`/`teacher` only; admins are provisioned out-of-band (`pnpm --filter @sua/api admin:create`). Role guards are enforced per route (the **Auth** line on each endpoint states who may call it). A user whose account is `suspended` (safeguarding) is rejected with `401` at the JWT layer on every protected call.
+
+## Errors
+
+Standard NestJS error envelope:
+
+```jsonc
+{ "statusCode": 400, "message": "Amount must be positive", "error": "Bad Request" }
+// validation failures return message as a string[] of individual violations
+```
+
+| Status | Meaning |
+|---|---|
+| `400` | Validation / bad state (e.g. wrong session status, invalid amount) |
+| `401` | Missing/invalid token, or a suspended account |
+| `403` | Authenticated but wrong role, or not a party to the resource |
+| `404` | Not found or not owned by the caller |
+| `409` | Conflict (e.g. Ghana Card already registered, ward still referenced) |
+| `429` | Rate limited (global throttler; stricter per-route limits on public endpoints) |
+
+## Rate limiting & webhooks
+
+- A global throttler applies to all routes; `POST /ussd` (20/min) and `POST /sessions/student-join` (10/min) have stricter per-route limits.
+- `POST /payments/paystack/webhook` is public but verified by an **HMAC-SHA512 signature** (`x-paystack-signature`) over the raw body, and settles **idempotently** on the provider reference.
+- **Pagination:** list endpoints return full result sets at pilot scale (no pagination) unless a note says otherwise.
+
+## Contents
+
+- [Public — no authentication](#public-no-authentication) — 15 endpoints
+- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 27 endpoints
+- [Teacher](#teacher) — 21 endpoints
+- [Parent](#parent) — 20 endpoints
+- [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
+- [Admin & operations](#admin-operations) — 43 endpoints
+
+---
+
+## Public — no authentication
+
+Reachable without a token. Auth bootstrapping, reference/catalog reads, public teacher discovery, the Paystack webhook, the USSD callback, and health probes.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/auth/otp/request` | Requests an OTP challenge for a Ghana phone number (AuthService.requestOtp → OtpService.requestOtp, which generates and delivers a one-time code via the OtpSender and stores the challenge in Redis). |
+| `POST` | `/auth/otp/verify` | Verifies the OTP code and either registers a new parent/teacher account or logs in an existing user, then issues a JWT access+refresh token pair (AuthService.verifyOtp → OtpService.verifyOtp, UsersService.registerOrVerify, ConsentService.recordMany, TokenService.issuePair). |
+| `POST` | `/auth/refresh` | Rotates a refresh token: validates it, detects reuse against the Redis allowlist, revokes the old jti, and issues a fresh access+refresh pair (AuthService.refresh → TokenService.rotate). |
+| `GET` | `/teachers` | Public discovery search over APPROVED, accepting-bookings, active teachers with subject/level/rate/capability/rating/geohash-distance filters and sorting. |
+| `GET` | `/teachers/:id` | Returns a single approved teacher's public discovery profile by user id. |
+| `GET` | `/catalog/currencies` | Lists all configured currencies from the seeded reference data (CatalogService.listCurrencies → currencies.find()). |
+| `GET` | `/catalog/levels` | Lists curriculum levels ordered by sortOrder ascending (CatalogService.listLevels → levels.find({ order: { sortOrder: 'ASC' } })). |
+| `GET` | `/catalog/subjects` | Lists all subjects in the catalog (CatalogService.listSubjects → subjects.find()). |
+| `GET` | `/catalog/pricing-bands` | Lists per-level min/max hourly rate bands used to validate teacher and amendment rates (CatalogService.listPricingBands → pricingBands.find()). |
+| `GET` | `/catalog/fee-rules` | Lists platform fee-rule configuration (booking fee, commission, discounts, trial/escrow windows) (CatalogService.listFeeRules → feeRules.find()). |
+| `POST` | `/payments/paystack/webhook` | Receives Paystack webhook events, verifies the HMAC-SHA512 signature against the raw body, and on charge.success settles the matching payment — posting the booking-fee ledger entry and advancing the booking to 'matching', or recording the monthly escrow hold for escrow_funding. |
+| `GET` | `/teachers/:teacherId/reviews` | Lists a teacher's published reviews together with their aggregate rating and review count. |
+| `POST` | `/ussd` | Handles the Hubtel USSD callback — identifies the caller by MSISDN and returns the menu / next-session / last-session status, recording an attendance acknowledgement to the audit log. |
+| `GET` | `/health` | Liveness probe: runs an empty Terminus health check to confirm the process is up and serving. |
+| `GET` | `/health/ready` | Readiness probe: checks that Postgres (TypeORM ping), Redis (PING→PONG), object storage (ping), and DB migrations (no pending versions) are all reachable/applied. |
+
+### Identity & auth
+
+#### `POST` /auth/otp/request
+
+Requests an OTP challenge for a Ghana phone number (AuthService.requestOtp → OtpService.requestOtp, which generates and delivers a one-time code via the OtpSender and stores the challenge in Redis).
+
+**Auth:** Public — no auth
+
+**Request:**
+
+```ts
+{ phoneE164: string }  // must match +233 followed by 9 digits (Ghana E.164)
+```
+
+**Response:**
+
+```ts
+{ status: string }  // always { status: 'otp_sent' }
+```
+
+**Notes:** Returns 202 Accepted (@HttpCode). Body is validated: phoneE164 must be Ghana E.164 (+233XXXXXXXXX). Does not reveal whether the phone is registered. OTP delivery is a log-only dev sender in early phases; real Hubtel SMS in Phase 6.
+
+#### `POST` /auth/otp/verify
+
+Verifies the OTP code and either registers a new parent/teacher account or logs in an existing user, then issues a JWT access+refresh token pair (AuthService.verifyOtp → OtpService.verifyOtp, UsersService.registerOrVerify, ConsentService.recordMany, TokenService.issuePair).
+
+**Auth:** Public — no auth
+
+**Request:**
+
+```ts
+{ phoneE164: string, code: string /* 4-8 digits */, role?: 'parent'|'teacher', fullName?: string, acceptTerms?: boolean, acceptPrivacy?: boolean, device?: { platform: 'ios'|'android'|'web', pushToken?: string, label?: string } }
+```
+
+**Response:**
+
+```ts
+{ user: { id: string, role: string, status: string, phoneE164: string|null, fullName: string|null, phoneVerifiedAt: Date|null, createdAt: Date }, created: boolean, accessToken: string, refreshToken: string, tokenType: 'Bearer', expiresIn: number /* access-token TTL in seconds */ }
+```
+
+**Notes:** Returns 200 OK (@HttpCode). Captures caller IP (@Ip) for consent records. NEW accounts require role plus acceptTerms===true and acceptPrivacy===true (else 400); on creation, terms+privacy consents are recorded (Act 843) and a user.registered audit row written. Existing users log in without re-sending role/consent (a conflicting role → 409). Public registration mints parent/teacher only. Optional device is persisted (addDevice). created flags first-time registration vs login.
+
+#### `POST` /auth/refresh
+
+Rotates a refresh token: validates it, detects reuse against the Redis allowlist, revokes the old jti, and issues a fresh access+refresh pair (AuthService.refresh → TokenService.rotate).
+
+**Auth:** Public — no auth (bearer is the refresh token in the body)
+
+**Request:**
+
+```ts
+{ refreshToken: string }
+```
+
+**Response:**
+
+```ts
+{ accessToken: string, refreshToken: string, tokenType: 'Bearer', expiresIn: number /* seconds */ }
+```
+
+**Notes:** Returns 200 OK (@HttpCode). Refresh tokens are single-use with reuse detection: a validly-signed token missing from the Redis allowlist (already rotated/revoked) → 401; owner mismatch → 401 and the jti is deleted. Invalid/expired signature → 401.
+
+### Teachers
+
+#### `GET` /teachers
+
+Public discovery search over APPROVED, accepting-bookings, active teachers with subject/level/rate/capability/rating/geohash-distance filters and sorting.
+
+**Auth:** Public — no auth (no JwtAuthGuard)
+
+**Request:**
+
+```ts
+query: ListTeachersQueryDto { subjectId?: string(uuid), levelId?: number(int 1–4), capability?: 'in_person'|'virtual'|'both', minRateMinor?: number(int ≥0), maxRateMinor?: number(int ≥0), minRating?: number(0–5), near?: string(≤12, geohash5), radiusKm?: number(≥0), q?: string(≤80, name search), sort?: 'rating'|'distance'|'rate_asc'|'rate_desc' }
+```
+
+**Response:**
+
+```ts
+PublicTeacherDto[] — each { id: string, fullName: string|null, capability: 'in_person'|'virtual'|'both', languages: string[], bio: string|null, yearsExperience: number|null, serviceGeohash5: string|null, serviceRadiusKm: number, photoUrl: string|null, ratingAvg: number, completedSessions: number, subjects: TeacherSubjectDto[], badges: TeacherBadgeDto[], distanceKm?: number }
+```
+
+**Notes:** Safe fields only — no PII (no phone/email/Ghana Card). Only approved + acceptingBookings + users.status='active' teachers appear. Loads up to 500 profiles then filters in-app (no dedicated search index at pilot). distanceKm (haversine over geohash5 centroids, 0.1km rounding) added only when `near` supplied; radiusKm filters by it. Default sort is 'rating' desc. No pagination.
+
+#### `GET` /teachers/:id
+
+Returns a single approved teacher's public discovery profile by user id.
+
+**Auth:** Public — no auth (no JwtAuthGuard)
+
+**Request:**
+
+```ts
+path: { id: string(uuid) } — ParseUUIDPipe
+```
+
+**Response:** `PublicTeacherDto (same shape as an element of GET /teachers)`
+
+**Notes:** Safe fields only (no PII). 404 unless the teacher is verification_status='approved', acceptingBookings=true, and users.status='active'.
+
+### Catalog
+
+#### `GET` /catalog/currencies
+
+Lists all configured currencies from the seeded reference data (CatalogService.listCurrencies → currencies.find()).
+
+**Auth:** Public — no auth (global ThrottlerGuard rate limiting applies; no per-route @Throttle)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+Currency[] — { code: string /* char(3), PK */, name: string, symbol: string, minorUnit: number /* smallint, default 2 */, isActive: boolean }
+```
+
+**Notes:** Read-only reference lookup. Money uses these minorUnit conventions (pesewas for GHS). No pagination — returns all rows unordered.
+
+#### `GET` /catalog/levels
+
+Lists curriculum levels ordered by sortOrder ascending (CatalogService.listLevels → levels.find({ order: { sortOrder: 'ASC' } })).
+
+**Auth:** Public — no auth (global ThrottlerGuard rate limiting applies; no per-route @Throttle)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+CurriculumLevel[] — { id: number /* smallint, PK */, code: string, name: string, examContext: string | null, sortOrder: number /* smallint */ }
+```
+
+**Notes:** Ordered by sortOrder ASC. Used by the parent ward form to set wards.level_id (which drives the age-based device strategy). No pagination.
+
+#### `GET` /catalog/subjects
+
+Lists all subjects in the catalog (CatalogService.listSubjects → subjects.find()).
+
+**Auth:** Public — no auth (global ThrottlerGuard rate limiting applies; no per-route @Throttle)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+Subject[] — { id: string /* uuid, PK */, name: string, levelId: number /* smallint, FK curriculum_levels.id */, isActive: boolean }
+```
+
+**Notes:** Seeded with the baseline GES set (migration 0003). Returns both active and inactive rows (no isActive filter). No pagination/ordering.
+
+#### `GET` /catalog/pricing-bands
+
+Lists per-level min/max hourly rate bands used to validate teacher and amendment rates (CatalogService.listPricingBands → pricingBands.find()).
+
+**Auth:** Public — no auth (global ThrottlerGuard rate limiting applies; no per-route @Throttle)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+PricingBand[] — { id: string /* uuid, PK */, levelId: number /* smallint */, currency: string /* char(3) */, minRateMinor: number /* bigint minor units */, maxRateMinor: number /* bigint minor units */, effectiveFrom: string /* date */, effectiveTo: string | null /* date */ }
+```
+
+**Notes:** Rates are integer minor units (pesewas). Returns all rows including expired/future bands (no effective-date filter). No pagination.
+
+#### `GET` /catalog/fee-rules
+
+Lists platform fee-rule configuration (booking fee, commission, discounts, trial/escrow windows) (CatalogService.listFeeRules → feeRules.find()).
+
+**Auth:** Public — no auth (global ThrottlerGuard rate limiting applies; no per-route @Throttle)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+FeeRule[] — { id: string /* uuid, PK */, currency: string /* char(3) */, bookingFeeMinMinor: number /* bigint */, bookingFeeMaxMinor: number /* bigint */, bookingFeePctBps: number /* int, default 0 */, commissionBps: number /* int, default 1500 */, ward2DiscountBps: number /* int, default 1000 */, ward3plusDiscountBps: number /* int, default 1500 */, noAccessFeeBps: number /* int, default 4000 */, trialDays: number /* int, default 14 */, minContractMonths: number /* int, default 3 */, escrowAutoreleaseHours: number /* int, default 72 */, disputeWindowHours: number /* int, default 48 */, effectiveFrom: string /* date */, effectiveTo: string | null /* date */ }
+```
+
+**Notes:** Minor-unit fee bounds are integer pesewas; all rates are basis points (bps). Clients compute the exact booking fee via clampMinor(applyBps(total, bookingFeePctBps), min, max). Commission default 1500 bps (15%). Returns all rows including expired/future (no effective-date filter). No pagination.
+
+### Payments
+
+#### `POST` /payments/paystack/webhook
+
+Receives Paystack webhook events, verifies the HMAC-SHA512 signature against the raw body, and on charge.success settles the matching payment — posting the booking-fee ledger entry and advancing the booking to 'matching', or recording the monthly escrow hold for escrow_funding.
+
+**Auth:** Public — no JWT; authenticated by Paystack HMAC signature in the x-paystack-signature header (HMAC-SHA512 over the raw request body)
+
+**Request:**
+
+```ts
+raw Paystack event JSON (parsed from rawBody): { event: string, data: { reference: string, amount?: number, channel?: string } } — the handler only acts on event === 'charge.success' with a data.reference
+```
+
+**Response:**
+
+```ts
+{ received: true }
+```
+
+**Notes:** Returns HTTP 200 (@HttpCode(OK)). Requires rawBody:true at bootstrap so the raw buffer is available for HMAC verification. Invalid/missing signature → 401 Unauthorized. Fully idempotent: non-'charge.success' events, unknown references, and amount mismatches are acknowledged with no action, and a payment already in status 'success' is a no-op. On a genuine success it marks the payment 'success', refines the channel from the event, and either (booking_fee) posts a balanced double-entry ledger txn (momo_clearing −amount / platform_revenue +amount, reference 'booking:fee:<paymentId>') and flips the booking from draft/payment_pending/paid to 'matching', or (escrow_funding) calls EscrowService.recordFunded to post momo→escrow and create the escrow_holds row; finally writes a 'payment.succeeded' audit_log entry.
+
+### Trust & safeguarding
+
+#### `GET` /teachers/:teacherId/reviews
+
+Lists a teacher's published reviews together with their aggregate rating and review count.
+
+**Auth:** Public — no auth (PublicReviewsController has no JwtAuthGuard; shown on the teacher's discovery profile)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+TeacherReviewsResponse = { teacherId: string, ratingAvg: number | null, count: number, reviews: ReviewDto[] }  where ReviewDto = { id: string, contractId: string, parentId: string, teacherId: string, rating: number, comment: string | null, isPublished: boolean, createdAt: string }
+```
+
+**Notes:** Published reviews only (isPublished=true), ordered by createdAt DESC. ratingAvg is the teacher_profiles denormalised rating_avg (null if the profile has none); count is the number of published reviews returned. No pagination.
+
+### Communications
+
+#### `POST` /ussd
+
+Handles the Hubtel USSD callback — identifies the caller by MSISDN and returns the menu / next-session / last-session status, recording an attendance acknowledgement to the audit log.
+
+**Auth:** Public — no JWT; optional USSD shared-secret header (x-ussd-secret, 403 on mismatch); per-route rate limited (@Throttle 20 req / 60s)
+
+**Request:**
+
+```ts
+header: { 'x-ussd-secret'?: string }; body (UssdRequest): { sessionId: string, msisdn: string, type?: string, message?: string, serviceCode?: string }
+```
+
+**Response:**
+
+```ts
+UssdResponse: { type: 'Response' | 'Release', message: string }  // 'Response' keeps the session open for more input, 'Release' ends it; returned with HTTP 200
+```
+
+**Notes:** Public webhook (Hubtel USSD callback shape). If USSD_SHARED_SECRET env is set, the x-ussd-secret header must match or 403. Returns HTTP 200 (@HttpCode). Stateless: transient menu state stored in Redis keyed by USSD sessionId (120s TTL). Caller looked up by normalized MSISDN → E.164; unregistered numbers get a 'not registered' Release. Menu: 1=next session, 2=last session (then 1=confirm attendance). Attendance confirmation writes an audit_log row ('ussd.attendance_confirmed') only and does NOT drive the session state machine — mutual-scan check-in remains the sole co-presence mechanism.
+
+### Health
+
+#### `GET` /health
+
+Liveness probe: runs an empty Terminus health check to confirm the process is up and serving.
+
+**Auth:** Public — no auth
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+HealthCheckResult { status: 'ok'|'error', info?: Record<string,{ status: string }>, error?: Record<string,{ status: string }>, details: Record<string,{ status: string }> } — for liveness, no indicators run so status is 'ok' with empty info/details
+```
+
+**Notes:** No guards; safe for load-balancer/orchestrator liveness probes. Returns HTTP 200 on 'ok', 503 (ServiceUnavailable) on 'error'.
+
+#### `GET` /health/ready
+
+Readiness probe: checks that Postgres (TypeORM ping), Redis (PING→PONG), object storage (ping), and DB migrations (no pending versions) are all reachable/applied.
+
+**Auth:** Public — no auth
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+HealthCheckResult { status: 'ok'|'error', info?: {...}, error?: {...}, details: Record<'database'|'redis'|'storage'|'migrations', { status: 'up'|'down', message?: string, applied?: number[] }> } — 'migrations' includes applied version numbers when up; failing indicators carry a 'message'
+```
+
+**Notes:** Aggregates four HealthIndicators (database, redis, storage, migrations). Returns HTTP 200 when all up, 503 (ServiceUnavailable) if any check throws HealthCheckError; the 'migrations' indicator fails when discovered migration versions are not all present in schema_migrations.
+
+---
+
+## Shared — any authenticated user (cross-role)
+
+Require a valid JWT. Several are shared by parents **and** teachers (messaging, disputes, amendments, complaints); the per-endpoint **Auth** line states the exact roles.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/auth/logout` | Revokes the supplied refresh token by deleting its jti from the Redis allowlist (AuthService.logout → TokenService.revoke). |
+| `GET` | `/auth/me` | Returns the current authenticated user's public profile, resolved from the JWT subject (AuthService.me → UsersService.findById → toPublicUser). |
+| `PUT` | `/me/devices` | Registers or refreshes the caller's device push token (FCM) for notification fan-out, upserting by pushToken so token rotation does not accumulate duplicate user_devices rows. |
+| `GET` | `/sessions/me` | Lists the caller's sessions ordered by scheduled start (teacher: sessions they teach; parent: sessions across their contracts). |
+| `GET` | `/sessions/:id` | Returns one session with its full event timeline and log; caller must be the session's teacher, the contract's parent, or an admin. |
+| `POST` | `/sessions/:id/join` | Virtual dual-tap: the caller marks their side joined; the session opens once both teacher and parent sides have joined within the window. |
+| `POST` | `/contracts/:contractId/amendments` | Proposes a mutual contract amendment (mode_change \| schedule_change \| rate_change) on a trial/active contract, pending counter-party approval. |
+| `GET` | `/contracts/:contractId/amendments` | Lists all amendments for a contract, newest first. |
+| `GET` | `/amendments/:id` | Fetches a single contract amendment by id. |
+| `POST` | `/amendments/:id/respond` | Counter-party approves or rejects a proposed amendment; approval applies the change to the contract. |
+| `POST` | `/amendments/:id/withdraw` | Proposing party withdraws their own still-open amendment. |
+| `POST` | `/sessions/:sessionId/dispute` | A contract party (parent or teacher) opens a dispute on a logged/verified session, transitioning it to 'disputed' (freezing auto-settlement) and auto-snapshotting evidence. |
+| `GET` | `/disputes/mine` | Lists all disputes on the caller's own contracts (as parent or teacher), newest first, without evidence. |
+| `GET` | `/disputes/:id` | Returns full dispute detail (including the evidence snapshot list) if the caller is a party to the dispute's contract. |
+| `POST` | `/disputes/:id/evidence` | A party adds a free-text statement to an active dispute; the first statement moves the dispute from 'open' to 'evidence_gathering'. |
+| `POST` | `/disputes/:id/withdraw` | The party who raised the dispute withdraws it; a session-scoped dispute returns the session to 'verified' so it settles normally. |
+| `POST` | `/conduct/complaints` | Files a conduct/welfare complaint about a teacher, records it, and hands it to the safeguarding evaluator which applies the two-tier auto-pause policy. |
+| `GET` | `/me/conversations` | Lists the caller's per-contract conversation threads, each with its most recent message and the caller's unread count. |
+| `GET` | `/contracts/:contractId/messages` | Returns the full message thread for a contract, auto-creating the conversation if one does not yet exist. |
+| `POST` | `/contracts/:contractId/messages` | Sends a message on the contract thread; the body is PII-masked server-side before storage and the counter-party is notified. |
+| `POST` | `/contracts/:contractId/messages/read` | Marks every message in the thread not sent by the caller as read (sets read_at = now()). |
+| `GET` | `/me/notifications` | Lists the signed-in user's own notification inbox, newest-first (NotificationsService.listForUser). |
+| `POST` | `/me/notifications/:id/read` | Marks one of the caller's notifications as read, setting its status to 'read' (NotificationsService.markRead). |
+| `GET` | `/contracts/:contractId/progress-summaries` | Lists the monthly progress summaries for one contract, visible to that contract's parent or teacher (or any admin), newest period first. |
+| `GET` | `/me/data-export` | Exports the calling user's Act 843 DSAR bundle — their user record, teacher/parent profile, wards, consents, plus the sessions/payments/reviews tied to their contracts — never including the Ghana Card ciphertext or blind index. |
+| `POST` | `/me/consents/:type/withdraw` | Withdraws the caller's currently-active consent of the given type by stamping withdrawnAt on all matching non-withdrawn consent rows, after validating :type against the CONSENT_TYPES vocabulary. |
+| `POST` | `/storage/uploads` | Mints a short-lived presigned S3-compatible PUT URL namespaced to the current user (StorageService.getSignedUploadUrl) so the client can upload an object directly to the private bucket. |
+
+### Identity & auth
+
+#### `POST` /auth/logout
+
+Revokes the supplied refresh token by deleting its jti from the Redis allowlist (AuthService.logout → TokenService.revoke).
+
+**Auth:** JWT (any authenticated user)
+
+**Request:**
+
+```ts
+{ refreshToken: string }
+```
+
+**Response:** `204 No Content`
+
+**Notes:** Returns 204 (@HttpCode). Guarded by JwtAuthGuard (valid access token required). Revoking an invalid/expired refresh token is a silent no-op.
+
+#### `GET` /auth/me
+
+Returns the current authenticated user's public profile, resolved from the JWT subject (AuthService.me → UsersService.findById → toPublicUser).
+
+**Auth:** JWT (any authenticated user)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ id: string, role: string, status: string, phoneE164: string|null, fullName: string|null, phoneVerifiedAt: Date|null, createdAt: Date } | null  // PublicUser, or null if the user id no longer exists
+```
+
+**Notes:** Guarded by JwtAuthGuard. Never returns sensitive/KYC fields — only the safe PublicUser shape.
+
+#### `PUT` /me/devices
+
+Registers or refreshes the caller's device push token (FCM) for notification fan-out, upserting by pushToken so token rotation does not accumulate duplicate user_devices rows.
+
+**Auth:** JWT (any authenticated user)
+
+**Request:**
+
+```ts
+{ platform: 'ios'|'android'|'web', pushToken?: string (max 512), label?: string (max 120) }
+```
+
+**Response:** `204 No Content`
+
+**Notes:** @UseGuards(JwtAuthGuard); no @Roles so any logged-in user. Idempotent upsert: if a row with the same (userId, pushToken) exists it updates platform/label/lastSeenAt, else inserts a new user_devices row (pushToken/label stored as null when omitted). Returns HTTP 204 (empty body). Powers Phase-6 push (FCM) delivery.
+
+### Sessions
+
+#### `GET` /sessions/me
+
+Lists the caller's sessions ordered by scheduled start (teacher: sessions they teach; parent: sessions across their contracts).
+
+**Auth:** JWT (teacher or parent role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+SessionDto[] where SessionDto = { id: string, contractId: string, contractSubjectId: string, teacherId: string, wardId: string, subjectId: string, mode: SessionMode, status: SessionStatus, scheduledStart: string, scheduledEnd: string, openedAt: string|null, closedAt: string|null, durationMinutes: number|null, amountMinor: number, currency: string, createdAt: string }
+```
+
+**Notes:** SessionsController. amountMinor is integer pesewas (gross). A parent with no contracts returns []; any other role returns [].
+
+#### `GET` /sessions/:id
+
+Returns one session with its full event timeline and log; caller must be the session's teacher, the contract's parent, or an admin.
+
+**Auth:** JWT (teacher, parent, or admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+SessionDetailDto = SessionDto & { events: SessionEventDto[], log: SessionLogDto|null }; SessionEventDto = { id: string, eventType: SessionEventType, actorId: string|null, payload: Record<string,unknown>, createdAt: string }; SessionLogDto = { sessionId: string, topicsCovered: string, engagement: number|null, homework: string|null, parentNotes: string|null, submittedAt: string }
+```
+
+**Notes:** SessionsController. 403 if not a participant; 404 if session not found. events ordered by createdAt ASC.
+
+#### `POST` /sessions/:id/join
+
+Virtual dual-tap: the caller marks their side joined; the session opens once both teacher and parent sides have joined within the window.
+
+**Auth:** JWT (teacher or parent role)
+
+**Request:**
+
+```ts
+VirtualOpenDto { externalLink?: string }
+```
+
+**Response:**
+
+```ts
+VirtualJoinResponse = { status: SessionStatus, bothJoined: boolean }
+```
+
+**Notes:** SessionsController. HTTP 200. Requires mode 'virtual'; teacher must own the session / parent must own the contract; rejects suspended contracts. Sets Redis 'vjoin:<id>:<role>' with TTL = VIRTUAL_JOIN_WINDOW_MINUTES; when both sides present and not already open, sets openedAt and transitions -> open (session_opened).
+
+### Contracts & amendments
+
+#### `POST` /contracts/:contractId/amendments
+
+Proposes a mutual contract amendment (mode_change | schedule_change | rate_change) on a trial/active contract, pending counter-party approval.
+
+**Auth:** JWT (parent or teacher role; caller must be a party to the contract)
+
+**Request:**
+
+```ts
+{ amendmentType: 'mode_change'|'schedule_change'|'rate_change', changePayload: { contractSubjectId: string, mode?: 'in_person'|'virtual', hourlyRateMinor?: number (pesewas, >=0), schedules?: { weekday: number (0-6), startTime: string 'HH:MM' (24h), durationMinutes: number (15-480) }[] } }
+```
+
+**Response:**
+
+```ts
+ContractAmendmentDto { id: string, contractId: string, contractSubjectId: string|null, requestedBy: string, amendmentType: 'mode_change'|'schedule_change'|'rate_change'|'ward_add', changePayload: Record<string,unknown>, status: 'proposed'|'approved'|'rejected'|'applied'|'cancelled', respondedBy: string|null, respondedAt: string|null (ISO), appliedAt: string|null (ISO), createdAt: string (ISO) }
+```
+
+**Notes:** 201 Created. Contract must be 'trial' or 'active' (else 400); caller must be a party (else 403). ward_add is rejected at validation (deferred). Per-type required fields: mode_change→mode (and must differ from current), rate_change→hourlyRateMinor (validated against the active pricing_bands row for the subject's level/currency), schedule_change→>=1 slot. Records an 'amendment_proposed' notification to the counter-party and an 'amendment.proposed' audit_log entry. Amendment is created with status='proposed'.
+
+#### `GET` /contracts/:contractId/amendments
+
+Lists all amendments for a contract, newest first.
+
+**Auth:** JWT (parent or teacher role; caller must be a party to the contract)
+
+**Request:** _none_
+
+**Response:** `ContractAmendmentDto[]`
+
+**Notes:** Caller must be a party to the contract (else 403); contract must exist (else 404). Ordered by createdAt DESC.
+
+#### `GET` /amendments/:id
+
+Fetches a single contract amendment by id.
+
+**Auth:** JWT (parent or teacher role; caller must be a party to the amendment's contract)
+
+**Request:** _none_
+
+**Response:** `ContractAmendmentDto`
+
+**Notes:** 404 if the amendment is not found; 403 if the caller is not a party to the parent contract.
+
+#### `POST` /amendments/:id/respond
+
+Counter-party approves or rejects a proposed amendment; approval applies the change to the contract.
+
+**Auth:** JWT (parent or teacher role; caller must be the counter-party, i.e. NOT the proposer)
+
+**Request:**
+
+```ts
+{ decision: 'approve'|'reject' }
+```
+
+**Response:**
+
+```ts
+ContractAmendmentDto (status 'applied' on approve, 'rejected' on reject; respondedBy/respondedAt set, appliedAt set on approve)
+```
+
+**Notes:** 200 OK. Amendment must still be 'proposed' (else 400); caller must be a party (else 403) and must NOT be the proposing party (else 403). On approve, applies the change and mutates state: mode_change → sets contract_subjects.mode + flips FUTURE scheduled sessions of that subject; rate_change → future-only rate update (funded month keeps its amount); schedule_change → replaces contract_schedules, deletes future scheduled sessions, and regenerates over a rolling 28-day horizon. Records an 'amendment_responded' notification to the proposer and an 'amendment.approved'/'amendment.rejected' audit_log entry.
+
+#### `POST` /amendments/:id/withdraw
+
+Proposing party withdraws their own still-open amendment.
+
+**Auth:** JWT (parent or teacher role; caller must be the proposing party)
+
+**Request:** _none_
+
+**Response:** `ContractAmendmentDto (status 'cancelled')`
+
+**Notes:** 200 OK. Only the proposing party (requestedBy) may withdraw (else 403); amendment must still be 'proposed' (else 400). Sets status='cancelled' and records an 'amendment.cancelled' audit_log entry. No counter-party notification.
+
+### Trust & safeguarding
+
+#### `POST` /sessions/:sessionId/dispute
+
+A contract party (parent or teacher) opens a dispute on a logged/verified session, transitioning it to 'disputed' (freezing auto-settlement) and auto-snapshotting evidence.
+
+**Auth:** JWT (parent or teacher role) — class-level @Roles('parent','teacher')
+
+**Request:**
+
+```ts
+{ reason: string }  // 3–2000 chars
+```
+
+**Response:**
+
+```ts
+DisputeDetailDto { id: string, contractId: string, sessionId: string|null, raisedBy: string, raisedRole: 'parent'|'teacher'|'admin', reason: string, status: DisputeStatus ('open'|'evidence_gathering'|'under_review'|'resolved'|'withdrawn'), resolution: DisputeResolution ('full_refund'|'partial_refund'|'teacher_favour'|'none'), refundMinor: number, resolvedBy: string|null, rulingNote: string|null, createdAt: string, resolvedAt: string|null, evidence: DisputeEvidenceDto[] }  // DisputeEvidenceDto { id: string, evidenceType: string, refId: string|null, snapshot: Record<string,unknown>, createdAt: string }
+```
+
+**Notes:** Returns 201 Created. Only callable by a party of the session's contract (partyOf → 403 if neither parent nor teacher). Session must be 'logged' or 'verified' else 400; a second active dispute on the same session is rejected 400. Side effects: transitions session logged/verified→disputed (writes a 'dispute_opened' session_event), auto-snapshots evidence (session_log + check-in events + masked message thread + raiser statement), notifies the counterparty ('dispute_opened'), and writes an audit_log ('dispute.opened'). Money settled at admin resolution only (refundMinor starts 0).
+
+#### `GET` /disputes/mine
+
+Lists all disputes on the caller's own contracts (as parent or teacher), newest first, without evidence.
+
+**Auth:** JWT (parent or teacher role) — class-level @Roles('parent','teacher')
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+DisputeDto[]  // each: { id, contractId, sessionId: string|null, raisedBy, raisedRole: 'parent'|'teacher'|'admin', reason, status: DisputeStatus, resolution: DisputeResolution, refundMinor: number, resolvedBy: string|null, rulingNote: string|null, createdAt: string, resolvedAt: string|null }
+```
+
+**Notes:** Ordered by createdAt DESC. Returns [] if the caller has no contracts. Summary rows only — no evidence array (that is on the detail route).
+
+#### `GET` /disputes/:id
+
+Returns full dispute detail (including the evidence snapshot list) if the caller is a party to the dispute's contract.
+
+**Auth:** JWT (parent or teacher role) — class-level @Roles('parent','teacher')
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+DisputeDetailDto { ...DisputeDto fields, evidence: DisputeEvidenceDto[] (ordered createdAt ASC) }
+```
+
+**Notes:** 404 if the dispute id is unknown. Service's detailFor allows admin/super_admin to bypass the party check, but this controller is @Roles('parent','teacher') only, so in practice 403 is thrown for a non-party caller. :id is validated by ParseUUIDPipe (400 on malformed UUID).
+
+#### `POST` /disputes/:id/evidence
+
+A party adds a free-text statement to an active dispute; the first statement moves the dispute from 'open' to 'evidence_gathering'.
+
+**Auth:** JWT (parent or teacher role) — class-level @Roles('parent','teacher')
+
+**Request:**
+
+```ts
+{ statement: string }  // 1–4000 chars
+```
+
+**Response:** `DisputeDetailDto  // updated dispute with the new statement appended to evidence[]`
+
+**Notes:** Returns 200 OK (explicit @HttpCode(200), not 201). 403 if the caller is not a party (parentId/teacherId) to the dispute's contract; 400 if the dispute is already closed (status not in open|evidence_gathering|under_review); 404 if the dispute is unknown. Persists a DisputeEvidence row (evidenceType='statement', snapshot={statement, by:userId}). No ledger effect.
+
+#### `POST` /disputes/:id/withdraw
+
+The party who raised the dispute withdraws it; a session-scoped dispute returns the session to 'verified' so it settles normally.
+
+**Auth:** JWT (parent or teacher role) — class-level @Roles('parent','teacher')
+
+**Request:** _none_
+
+**Response:** `DisputeDetailDto  // dispute now status='withdrawn' with resolvedAt set`
+
+**Notes:** Returns 200 OK (explicit @HttpCode(200)). Only the raiser (raisedBy === userId) may withdraw, else 403; 400 if the dispute is already closed; 404 if unknown. Side effects: sets status='withdrawn' + resolvedAt; if the session is still 'disputed' transitions it back to 'verified' (writes a 'verified' session_event, sets verifiedAt if unset); notifies the counterparty ('dispute_withdrawn'); writes an audit_log ('dispute.withdrawn').
+
+#### `POST` /conduct/complaints
+
+Files a conduct/welfare complaint about a teacher, records it, and hands it to the safeguarding evaluator which applies the two-tier auto-pause policy.
+
+**Auth:** JWT (roles: parent, teacher, admin, super_admin) — JwtAuthGuard + RolesGuard
+
+**Request:**
+
+```ts
+{ teacherId: string /* UUID */, category: 'conduct'|'welfare'|'safety'|'inappropriate', detail?: string /* max 4000 */ }
+```
+
+**Response:**
+
+```ts
+ConductComplaintDto { id: string, teacherId: string, complainantId: string|null, category: string, detail: string|null, isWelfare: boolean, createdAt: string } (HTTP 201)
+```
+
+**Notes:** Returns 404 if teacherId is not a user with role='teacher'. Sets isWelfare=true for 'welfare'/'safety' categories (same-day senior escalation, freezes teacher contracts); writes an audit_log 'complaint.created' row; then calls SafeguardingService.evaluate — 3 conduct complaints in 30 days auto-pauses the teacher (dropped from discovery, new bookings blocked). complainantId is the caller's JWT userId.
+
+### Communications
+
+#### `GET` /me/conversations
+
+Lists the caller's per-contract conversation threads, each with its most recent message and the caller's unread count.
+
+**Auth:** JWT (parent or teacher role) — @Roles('parent','teacher')
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ConversationListItem[] — each { id: string, contractId: string, createdAt: string, lastMessage: MessageDto | null, unreadCount: number } where MessageDto = { id: string, conversationId: string, senderId: string, body: string, readAt: string | null, createdAt: string }
+```
+
+**Notes:** Threads are the conversations for every contract where the user is parentId or teacherId; returns [] when the user is party to no contracts. Ordered by conversation createdAt DESC. No pagination.
+
+#### `GET` /contracts/:contractId/messages
+
+Returns the full message thread for a contract, auto-creating the conversation if one does not yet exist.
+
+**Auth:** JWT (parent or teacher role) — @Roles('parent','teacher'); caller must be a party to the contract
+
+**Request:** `— (path: contractId: string (UUID, ParseUUIDPipe))`
+
+**Response:**
+
+```ts
+MessagesResponse — { conversation: ConversationDto { id: string, contractId: string, createdAt: string }, messages: MessageDto[] { id: string, conversationId: string, senderId: string, body: string, readAt: string | null, createdAt: string } }
+```
+
+**Notes:** 403 ForbiddenException if caller is neither the contract's parent nor teacher; 404 NotFoundException if the contract does not exist. Messages ordered createdAt ASC. Conversation lazily created via getOrCreate.
+
+#### `POST` /contracts/:contractId/messages
+
+Sends a message on the contract thread; the body is PII-masked server-side before storage and the counter-party is notified.
+
+**Auth:** JWT (parent or teacher role) — @Roles('parent','teacher'); caller must be a party to the contract
+
+**Request:**
+
+```ts
+{ body: string }  // SendMessageDto: @IsString, 1–4000 chars (MinLength 1, MaxLength 4000)
+```
+
+**Response:**
+
+```ts
+MessageDto — { id: string, conversationId: string, senderId: string, body: string, readAt: string | null, createdAt: string }
+```
+
+**Notes:** HTTP 201 Created (@HttpCode). Body run through maskPii() (redacts Ghana/E.164 phones + emails to '••••') before persistence — stored/returned body is the masked text. Records a queued 'message_received' notification for the other party (recipient = the party who is not the sender). 403/404 as on the GET. Conversation auto-created.
+
+#### `POST` /contracts/:contractId/messages/read
+
+Marks every message in the thread not sent by the caller as read (sets read_at = now()).
+
+**Auth:** JWT (parent or teacher role) — @Roles('parent','teacher'); caller must be a party to the contract
+
+**Request:** `— (path: contractId: string (UUID))`
+
+**Response:** `204 No Content`
+
+**Notes:** HTTP 204 (@HttpCode). No-op (still 204) if no conversation exists for the contract. 403 if not a party; 404 if contract not found. Updates only rows where sender_id != caller AND read_at IS NULL.
+
+#### `GET` /me/notifications
+
+Lists the signed-in user's own notification inbox, newest-first (NotificationsService.listForUser).
+
+**Auth:** JWT (any authenticated user)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+NotificationDto[] where NotificationDto = { id: string, channel: NotificationChannel, template: string, payload: Record<string, unknown>, status: NotificationStatus, createdAt: string, sentAt: string | null }
+```
+
+**Notes:** Rows ordered by createdAt DESC, scoped to the caller's userId. NotificationChannel = 'push'|'sms'|'in_app'|'email'|'ussd'; NotificationStatus = 'queued'|'sent'|'delivered'|'failed'|'read'. No pagination.
+
+#### `POST` /me/notifications/:id/read
+
+Marks one of the caller's notifications as read, setting its status to 'read' (NotificationsService.markRead).
+
+**Auth:** JWT (any authenticated user)
+
+**Request:** `— (path param :id is a UUID; no body)`
+
+**Response:** `204 No Content`
+
+**Notes:** Returns 204 (@HttpCode NO_CONTENT). :id validated by ParseUUIDPipe (400 on non-UUID). Update is scoped to { id, userId }, so it is idempotent and a no-op if the notification is not owned by / not found for the caller.
+
+#### `GET` /contracts/:contractId/progress-summaries
+
+Lists the monthly progress summaries for one contract, visible to that contract's parent or teacher (or any admin), newest period first.
+
+**Auth:** JWT — @Roles('parent','teacher','admin','super_admin'); service further restricts to the contract's parent or teacher, or any admin
+
+**Request:** `— (path param contractId: string UUID via ParseUUIDPipe; no body/query)`
+
+**Response:**
+
+```ts
+ProgressSummaryDto[] where ProgressSummaryDto = { id: string, contractId: string, wardId: string, periodStart: string (YYYY-MM-DD), periodEnd: string (YYYY-MM-DD), sessionsCompleted: number, avgEngagement: number | null, summary: { topics: string[], homework: string[], narrative: string }, generatedAt: string (ISO) }
+```
+
+**Notes:** contractId must be a valid UUID (ParseUUIDPipe → 400 otherwise). Service ProgressSummaryService.listForContract 404s if the contract is missing and 403s ('Not a party to this contract') if a non-admin caller is neither the contract's parentId nor teacherId. Ordered by periodStart DESC. Read-only, no pagination.
+
+### Compliance (Act 843)
+
+#### `GET` /me/data-export
+
+Exports the calling user's Act 843 DSAR bundle — their user record, teacher/parent profile, wards, consents, plus the sessions/payments/reviews tied to their contracts — never including the Ghana Card ciphertext or blind index.
+
+**Auth:** JWT (any authenticated user)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+DataExportDto = { generatedAt: string, user: { id: string, role: UserRole, phoneE164: string|null, email: string|null, fullName: string|null, status: string, createdAt: string }, teacherProfile: Record<string,unknown>|null (Ghana Card fields stripped), parentProfile: Record<string,unknown>|null, wards: Record<string,unknown>[], consents: ConsentRecordDto[] { consentType: string, policyVersion: string, granted: boolean, onBehalfOfWard: string|null, grantedAt: string, withdrawnAt: string|null }, sessions: { id, status, scheduledStart }[], payments: { id, type, status, amountMinor }[], reviews: { id, rating, comment }[] }
+```
+
+**Notes:** DSAR self-service export. safeTeacherProfile() strips ghanaCardNumber + ghanaCardBlindIndex; sessions/payments/reviews are trimmed subsets (not full rows). amountMinor is pesewas. 404 if the user is not found.
+
+#### `POST` /me/consents/:type/withdraw
+
+Withdraws the caller's currently-active consent of the given type by stamping withdrawnAt on all matching non-withdrawn consent rows, after validating :type against the CONSENT_TYPES vocabulary.
+
+**Auth:** JWT (any authenticated user)
+
+**Request:**
+
+```ts
+path: { type: 'terms'|'privacy'|'kyc_processing'|'child_data'|'marketing' }; no body
+```
+
+**Response:**
+
+```ts
+{ withdrawn: number }
+```
+
+**Notes:** Returns HTTP 200 (explicit @HttpCode). 400 BadRequest if :type is not a known consent type. `withdrawn` = number of consent rows updated. Writes a `compliance.consent_withdrawn` audit_log row (actor = the caller).
+
+### Storage
+
+#### `POST` /storage/uploads
+
+Mints a short-lived presigned S3-compatible PUT URL namespaced to the current user (StorageService.getSignedUploadUrl) so the client can upload an object directly to the private bucket.
+
+**Auth:** JWT (any authenticated user) — JwtAuthGuard with no @Roles
+
+**Request:**
+
+```ts
+{ contentType?: string (<=127 chars), filename?: string (<=255 chars) }
+```
+
+**Response:**
+
+```ts
+SignedUrl { url: string, key: string, expiresIn: number }  // url = presigned PUT URL; key = 'uploads/<userId>/<uuid>'; expiresIn = STORAGE_SIGNED_URL_TTL_SECONDS
+```
+
+**Notes:** Returns 201 Created (@HttpCode). Object key is generated server-side as `uploads/<user.userId>/<randomUUID>` and namespaced to the authenticated user — the client-supplied `filename` is accepted by the DTO but NOT used to build the key. `contentType` is passed to the PutObjectCommand ContentType. Bucket is private; the returned URL is time-limited and expires after STORAGE_SIGNED_URL_TTL_SECONDS; downloads use a separately-minted signed GET URL. No idempotency (each call mints a fresh UUID key).
+
+---
+
+## Teacher
+
+Require a JWT with the `teacher` role. Onboarding/verification, profile, availability, subjects, KYC, and the teacher wallet + payouts.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/teachers/me` | Returns the authenticated teacher's own onboarding profile, lazily creating a fresh 'registered' profile row on first access. |
+| `GET` | `/teachers/me/status` | Returns a compact Gate-2 completeness checklist driving the 'what's left to submit' onboarding UI. |
+| `PUT` | `/teachers/me/profile` | Partial-updates the teacher's Gate-1 profile fields (and fullName on the user row), writing an audit record. |
+| `PUT` | `/teachers/me/availability` | Teacher self-pause/resume: toggles accepting_bookings to hide from discovery and block new bookings without touching existing contracts. |
+| `POST` | `/teachers/me/subjects` | Adds or updates (upsert on subjectId) a subject the teacher offers with a per-subject hourly rate validated against the level's active pricing band. |
+| `DELETE` | `/teachers/me/subjects/:id` | Removes a subject from the teacher's profile by its teacher_subjects row id. |
+| `PUT` | `/teachers/me/ghana-card` | Captures the teacher's Ghana Card PIN (AES-256-GCM encrypted + HMAC blind index), enforcing one-card-per-teacher and recording KYC-processing consent. |
+| `POST` | `/teachers/me/documents` | Registers a KYC document object-store key (previously uploaded via POST /storage/uploads); a still-pending same-type doc is superseded in place, otherwise a new history row is created. |
+| `POST` | `/teachers/me/references` | Adds a referee (name, phone, relationship) to the teacher's profile. |
+| `POST` | `/teachers/me/safety-declaration` | Records the teacher's signed Child-Safety & Code-of-Conduct declaration, requiring the submitted version to match the platform's current policy version. |
+| `POST` | `/teachers/me/submit` | Submits the completed profile for admin review, transitioning verification_status to documents_submitted and recording the transition (System-Sentinel as actor). |
+| `POST` | `/sessions/:id/arrive` | Teacher marks arrival at an in-person session and mints a single-use HMAC open check-in token (nonce) for the parent/ward to scan. |
+| `POST` | `/sessions/:id/scan-close` | Teacher scans the parent's close-code nonce to close an open in-person session, computing duration. |
+| `POST` | `/sessions/:id/virtual-close` | Teacher closes an open virtual session (no scan), computing duration. |
+| `POST` | `/sessions/:id/no-access` | Teacher reports the parent/ward was not available, moving the session to the no_access edge state. |
+| `POST` | `/sessions/:id/log` | Teacher submits the post-session log (topics, engagement, homework), moving the session to logged. |
+| `GET` | `/wallet/me` | Returns the authenticated teacher's wallet: current balance plus the 50 most recent ledger transactions with all their entries (legs). |
+| `GET` | `/wallet/me/payout-preferences` | Returns the teacher's payout preferences, falling back to defaults if none saved. |
+| `PUT` | `/wallet/me/payout-preferences` | Upserts the teacher's payout preferences (auto-withdraw toggle, threshold, MoMo number/channel) and returns the merged result. |
+| `GET` | `/wallet/me/payouts` | Lists all of the teacher's payouts (withdrawals), newest requested first. |
+| `POST` | `/wallet/me/payouts` | Requests a withdrawal to MoMo: validates balance, creates the payout, and attempts the transfer once via the payout provider. |
+
+### Teachers
+
+#### `GET` /teachers/me
+
+Returns the authenticated teacher's own onboarding profile, lazily creating a fresh 'registered' profile row on first access.
+
+**Auth:** JWT (teacher role) — JwtAuthGuard + RolesGuard @Roles('teacher')
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+TeacherProfileDto { userId: string, fullName: string|null, phoneE164: string|null, capability: 'in_person'|'virtual'|'both', languages: string[], bio: string|null, yearsExperience: number|null, serviceGeohash5: string|null, serviceRadiusKm: number, photoUrl: string|null, acceptingBookings: boolean, verificationStatus: TeacherVerifStatus, approvedAt: string|null, rejectedReason: string|null, ratingAvg: number, completedSessions: number, hasGhanaCard: boolean, safetyDeclarationSigned: boolean, kycConsentGranted: boolean, subjects: TeacherSubjectDto[], documents: TeacherDocumentDto[], references: TeacherReferenceDto[], badges: TeacherBadgeDto[] }
+```
+
+**Notes:** Self view only — document downloadUrl is NOT included (admin-only); Ghana Card number is never returned (hasGhanaCard boolean only). Side effect: auto-provisions the profile row if absent.
+
+#### `GET` /teachers/me/status
+
+Returns a compact Gate-2 completeness checklist driving the 'what's left to submit' onboarding UI.
+
+**Auth:** JWT (teacher role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+TeacherVerificationStatusDto { verificationStatus: TeacherVerifStatus, rejectedReason: string|null, checklist: { hasProfile: boolean, hasSubjects: boolean, hasGhanaCard: boolean, requiredDocuments: { docType: DocumentType, uploaded: boolean, status: DocumentStatus|null }[], referencesProvided: number, safetyDeclarationSigned: boolean, kycConsentGranted: boolean, canSubmit: boolean }, documentNotes: { docType: DocumentType, status: DocumentStatus, reviewNote: string|null }[] }
+```
+
+**Notes:** canSubmit requires: ≥1 subject, Ghana Card captured, all REQUIRED_TEACHER_DOCUMENTS uploaded (not rejected), ≥2 references, signed current-version safety declaration, and kyc_processing consent. documentNotes lists rejected-document reviewer notes.
+
+#### `PUT` /teachers/me/profile
+
+Partial-updates the teacher's Gate-1 profile fields (and fullName on the user row), writing an audit record.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+UpdateTeacherProfileDto { fullName?: string(≤160), capability?: 'in_person'|'virtual'|'both', languages?: string[](≤10, each ≤40), bio?: string(≤2000), yearsExperience?: number(0–80), serviceGeohash5?: string(≤12), serviceRadiusKm?: number(1–200), photoUrl?: string(≤1024) }
+```
+
+**Response:** `TeacherProfileDto (same shape as GET /teachers/me)`
+
+**Notes:** All fields optional (partial update). fullName is written to the users table, not teacher_profiles. serviceGeohash5 is coarse ~5km only (privacy §2.4). Emits audit action teacher.profile_updated.
+
+#### `PUT` /teachers/me/availability
+
+Teacher self-pause/resume: toggles accepting_bookings to hide from discovery and block new bookings without touching existing contracts.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+SetAvailabilityDto { acceptingBookings: boolean }
+```
+
+**Response:** `TeacherProfileDto (same shape as GET /teachers/me)`
+
+**Notes:** When false: teacher is filtered out of GET /teachers + GET /teachers/:id and rejected for new bookings; existing contracts/sessions unaffected. Distinct from safeguarding users.status='suspended'. Emits audit teacher.bookings_paused / teacher.bookings_resumed.
+
+#### `POST` /teachers/me/subjects
+
+Adds or updates (upsert on subjectId) a subject the teacher offers with a per-subject hourly rate validated against the level's active pricing band.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+AddTeacherSubjectDto { subjectId: string(uuid), mode: 'in_person'|'virtual'|'both', hourlyRateMinor: number(int ≥0, pesewas), currency?: string(len 3, default 'GHS') }
+```
+
+**Response:** `TeacherProfileDto (same shape as GET /teachers/me)`
+
+**Notes:** Returns HTTP 200 (not 201). Upserts on (teacherId, subjectId). hourlyRateMinor must fall within the active pricing_bands min/max for the subject's level in the given currency, else 400. currency is upper-cased. Emits audit teacher.subject_added.
+
+#### `DELETE` /teachers/me/subjects/:id
+
+Removes a subject from the teacher's profile by its teacher_subjects row id.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+path: { id: string(uuid) } — ParseUUIDPipe
+```
+
+**Response:** `TeacherProfileDto (same shape as GET /teachers/me)`
+
+**Notes:** :id is the teacher_subjects row id (not the catalog subjectId) and is scoped to the caller. 404 if the row isn't found on the caller's profile.
+
+#### `PUT` /teachers/me/ghana-card
+
+Captures the teacher's Ghana Card PIN (AES-256-GCM encrypted + HMAC blind index), enforcing one-card-per-teacher and recording KYC-processing consent.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+SetGhanaCardDto { number: string — matches /^GHA-\d{9}-\d$/i, e.g. 'GHA-123456789-0' }
+```
+
+**Response:**
+
+```ts
+{ hasGhanaCard: true }
+```
+
+**Notes:** Number stored encrypted; blind index enforces uniqueness → 409 Conflict if already registered to another teacher. Raw number is never returned. First capture records Act-843 kyc_processing consent (POLICY_VERSION_PRIVACY) using the caller IP. Emits audit teacher.ghana_card_set.
+
+#### `POST` /teachers/me/documents
+
+Registers a KYC document object-store key (previously uploaded via POST /storage/uploads); a still-pending same-type doc is superseded in place, otherwise a new history row is created.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+AddTeacherDocumentDto { docType: DocumentType ('ghana_card_front'|'ghana_card_back'|'academic_certificate'|'ges_licence'|'degree_certificate'|'professional_cert'), fileKey: string(≤512, must match /^uploads\//) }
+```
+
+**Response:**
+
+```ts
+TeacherDocumentDto { id: string, docType: DocumentType, status: DocumentStatus ('pending'|'accepted'|'rejected'), reviewNote: string|null, uploadedAt: string, reviewedAt: string|null, downloadUrl?: string }
+```
+
+**Notes:** Returns HTTP 201. Stores the access-controlled object key, never a public URL. Re-uploading a pending doc of the same type overwrites it (clears review fields); a new upload after accept/reject creates a fresh row (keeps history). downloadUrl is omitted here (admin detail only). Emits audit teacher.document_added.
+
+#### `POST` /teachers/me/references
+
+Adds a referee (name, phone, relationship) to the teacher's profile.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+AddTeacherReferenceDto { refName: string(≤160), refPhone: string — matches /^[+0-9][0-9 ()-]{6,19}$/ (local 0XX or E.164), relationship: string(≤120) }
+```
+
+**Response:** `TeacherProfileDto (same shape as GET /teachers/me)`
+
+**Notes:** Returns HTTP 200 (not 201). ≥2 references required before submit. Emits audit teacher.reference_added.
+
+#### `POST` /teachers/me/safety-declaration
+
+Records the teacher's signed Child-Safety & Code-of-Conduct declaration, requiring the submitted version to match the platform's current policy version.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+SignSafetyDeclarationDto { policyVersion: string(≤40) }
+```
+
+**Response:**
+
+```ts
+{ signed: true, policyVersion: string }
+```
+
+**Notes:** Returns HTTP 200. 400 if policyVersion != POLICY_VERSION_CHILD_SAFETY. Idempotent — re-signing the same version is a no-op (no duplicate row). Signature IP captured. Emits audit teacher.safety_declaration_signed.
+
+#### `POST` /teachers/me/submit
+
+Submits the completed profile for admin review, transitioning verification_status to documents_submitted and recording the transition (System-Sentinel as actor).
+
+**Auth:** JWT (teacher role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+TeacherVerificationStatusDto (same shape as GET /teachers/me/status, reflecting verificationStatus='documents_submitted')
+```
+
+**Notes:** Returns HTTP 200. Allowed only from 'registered' | 'more_info_required' | 'rejected' (else 400). A rejected teacher must wait TEACHER_REAPPLY_AFTER_DAYS=30 days (else 403). 400 with { message, checklist } if checklist.canSubmit is false. Writes a verification_reviews row with reviewerId=System-Sentinel (00000000-0000-0000-0000-000000000001) for reliable submission-time KPI. Emits audit teacher.submitted_for_review.
+
+### Sessions
+
+#### `POST` /sessions/:id/arrive
+
+Teacher marks arrival at an in-person session and mints a single-use HMAC open check-in token (nonce) for the parent/ward to scan.
+
+**Auth:** JWT (teacher role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+CheckinTokenResponse = { sessionId: string, kind: 'open'|'close' (here 'open'), nonce: string, expiresAt: string }
+```
+
+**Notes:** SessionsController. HTTP 200. Transitions status scheduled/reminded/teacher_arrived -> teacher_arrived and records qr_generated; rejects virtual sessions (open by dual-tap) and suspended contracts (403). Token TTL = CHECKIN_TOKEN_TTL_SECONDS; hash stored server-side, only the nonce is returned.
+
+#### `POST` /sessions/:id/scan-close
+
+Teacher scans the parent's close-code nonce to close an open in-person session, computing duration.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+ScanDto { nonce: string, lat?: number, lng?: number, deviceId?: string }
+```
+
+**Response:** `SessionDto`
+
+**Notes:** SessionsController. HTTP 200. Consumes the single-use close token (validates HMAC, expiry, not-yet-consumed); requires status 'open'; sets closedAt + durationMinutes and transitions -> closed (session_closed event).
+
+#### `POST` /sessions/:id/virtual-close
+
+Teacher closes an open virtual session (no scan), computing duration.
+
+**Auth:** JWT (teacher role)
+
+**Request:** _none_
+
+**Response:** `SessionDto`
+
+**Notes:** SessionsController. HTTP 200. Requires mode 'virtual' and status 'open'; sets closedAt + durationMinutes and transitions -> closed.
+
+#### `POST` /sessions/:id/no-access
+
+Teacher reports the parent/ward was not available, moving the session to the no_access edge state.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+NoAccessDto { note?: string }
+```
+
+**Response:** `SessionDto`
+
+**Notes:** SessionsController. HTTP 200. Allowed only from scheduled/reminded/teacher_arrived; transitions -> no_access (parent_not_available event, note in payload) and queues a session_no_access notification to the parent. Settles at no_access_fee_bps in Phase 4.
+
+#### `POST` /sessions/:id/log
+
+Teacher submits the post-session log (topics, engagement, homework), moving the session to logged.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+SubmitSessionLogDto { topicsCovered: string(<=2000), engagement: 1|2|3, homework?: string(<=2000), parentNotes?: string(<=2000) }
+```
+
+**Response:**
+
+```ts
+SessionLogDto = { sessionId: string, topicsCovered: string, engagement: number|null, homework: string|null, parentNotes: string|null, submittedAt: string }
+```
+
+**Notes:** SessionsController. HTTP 201. Requires status 'closed'; persists the log, transitions -> logged (log_submitted event), and queues a session_log_submitted notification to the parent. logged starts the Phase-4 dispute/settlement window.
+
+### Wallet & money
+
+#### `GET` /wallet/me
+
+Returns the authenticated teacher's wallet: current balance plus the 50 most recent ledger transactions with all their entries (legs).
+
+**Auth:** JWT (teacher role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+WalletDto { accountId: string, currency: string, balanceMinor: number, transactions: LedgerTransactionDto[] } where LedgerTransactionDto = { id: string, reference: string, description: string|null, sessionId: string|null, createdAt: string, entries: LedgerEntryDto[] } and LedgerEntryDto = { id: string, accountId: string, accountType: LedgerAccountType, amountMinor: number (+credit/-debit), currency: string, createdAt: string }. LedgerAccountType = 'teacher_wallet'|'platform_revenue'|'escrow_holding'|'momo_clearing'|'refund_clearing'.
+```
+
+**Notes:** balanceMinor and amountMinor are integer minor units (pesewas). Ensures a zero-balance teacher_wallet ledger account exists (currency defaults to GHS). Transactions capped at 50, newest first.
+
+#### `GET` /wallet/me/payout-preferences
+
+Returns the teacher's payout preferences, falling back to defaults if none saved.
+
+**Auth:** JWT (teacher role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+PayoutPreferenceDto { autoWithdraw: boolean, thresholdMinor: number, momoNumber: string|null, momoChannel: PaymentChannel }. PaymentChannel = 'mtn_momo'|'telecel_cash'|'airteltigo_money'|'card'|'bank'|'wallet'.
+```
+
+**Notes:** Defaults when unset: autoWithdraw=false, thresholdMinor=20000 (pesewas), momoNumber=null, momoChannel='mtn_momo'.
+
+#### `PUT` /wallet/me/payout-preferences
+
+Upserts the teacher's payout preferences (auto-withdraw toggle, threshold, MoMo number/channel) and returns the merged result.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+{ autoWithdraw?: boolean, thresholdMinor?: number (>=0), momoNumber?: string (<=40 chars), momoChannel?: PaymentChannel }
+```
+
+**Response:**
+
+```ts
+PayoutPreferenceDto { autoWithdraw: boolean, thresholdMinor: number, momoNumber: string|null, momoChannel: PaymentChannel }
+```
+
+**Notes:** Partial update — only provided fields are changed; creates the preference row on first save. thresholdMinor in pesewas. Drives the auto-withdraw scheduler job.
+
+#### `GET` /wallet/me/payouts
+
+Lists all of the teacher's payouts (withdrawals), newest requested first.
+
+**Auth:** JWT (teacher role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+PayoutDto[] where PayoutDto = { id: string, teacherId: string, amountMinor: number, currency: string, channel: PaymentChannel, momoNumber: string, status: PayoutStatus, isAuto: boolean, attemptCount: number, lastError: string|null, requestedAt: string, completedAt: string|null }. PayoutStatus = 'requested'|'processing'|'paid'|'failed'|'cancelled'.
+```
+
+**Notes:** Ordered by requestedAt DESC. No pagination.
+
+#### `POST` /wallet/me/payouts
+
+Requests a withdrawal to MoMo: validates balance, creates the payout, and attempts the transfer once via the payout provider.
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+{ amountMinor: number (>=1, integer pesewas), momoNumber?: string (<=40 chars), channel?: PaymentChannel }
+```
+
+**Response:**
+
+```ts
+PayoutDto { id, teacherId, amountMinor, currency, channel, momoNumber, status: PayoutStatus, isAuto: boolean, attemptCount: number, lastError: string|null, requestedAt: string, completedAt: string|null }
+```
+
+**Notes:** Returns HTTP 200 (not 201). 400 if no MoMo number on file (neither in body nor preferences), amount not positive, or amount exceeds wallet balance. On provider success posts a balanced ledger txn (teacher_wallet -X / momo_clearing +X, reference `payout:<id>`) and marks status='paid'; 'pending' stays 'processing'; failure retries up to PAYOUT_MAX_ATTEMPTS then status='failed' → admin fallback queue. channel/momoNumber default to the saved preference (channel ultimately 'mtn_momo').
+
+---
+
+## Parent
+
+Require a JWT with the `parent` role. Parent profile, wards (minors) + their scanner devices, discovery-to-booking, escrow funding, reviews, and progress reports.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/parents/me` | Returns the current parent's profile, lazily creating an empty profile row if none exists (ensureProfile). |
+| `PUT` | `/parents/me/profile` | Partially updates the parent's profile (address fields + geohash on parent_profiles, fullName on the users row) and returns the refreshed profile. |
+| `GET` | `/parents/me/wards` | Lists all of the parent's wards (minors), ordered by creation time, each with its resolved curriculum-level code and computed device strategy. |
+| `POST` | `/parents/me/wards` | Creates a ward (minor) for the parent after affirming Act 843 child-data consent, recording the consent (on-behalf-of-ward) and an audit entry. |
+| `PUT` | `/parents/me/wards/:id` | Partially updates one of the parent's own wards (ownership-scoped) and returns the refreshed ward. |
+| `DELETE` | `/parents/me/wards/:id` | Deletes one of the parent's own wards, refusing if it is referenced by any booking/contract. |
+| `POST` | `/parents/me/wards/:wardId/devices` | Issues a one-time pairing code for a ward's scanner device (WardDeviceService.create), storing only its blind-index hash and leaving the device inactive until paired. |
+| `GET` | `/parents/me/wards/:wardId/devices` | Lists all scanner devices paired/issued for a ward (WardDeviceService.list). |
+| `POST` | `/parents/me/wards/:wardId/devices/:deviceId/revoke` | Revokes a ward device (WardDeviceService.revoke), deactivating it and stamping revokedAt. |
+| `POST` | `/bookings` | Creates a draft booking and scaffolds a pending contract that persists the parent's per-(ward,subject) selections and schedules, snapshotting the teacher's current per-subject rates and computing the estimated total and booking fee. |
+| `GET` | `/bookings` | Lists the authenticated parent's bookings, newest first, each with its linked contract id/status if scaffolded. |
+| `GET` | `/bookings/:id` | Returns full detail for one of the parent's own bookings, including the scaffolded contract's lines, per-ward discounts, and an indicative projected multi-ward discount. |
+| `POST` | `/bookings/:id/pay` | Initializes a Paystack hosted-checkout payment for the booking fee and returns the authorization URL. |
+| `POST` | `/sessions/:id/scan-open` | Parent scans the teacher's open QR nonce to open an in-person session, capturing GPS. |
+| `POST` | `/sessions/:id/close-code` | Parent mints a single-use HMAC close token (nonce) for the teacher to scan to close the session. |
+| `POST` | `/sessions/:id/student-join-code` | Parent issues a one-time, TTL'd code/link so an account-free student can join a virtual session. |
+| `POST` | `/contracts/:id/escrow/fund` | Initializes the monthly escrow prepayment for a contract by creating an escrow_funding payment row and a Paystack hosted-checkout transaction, returning the checkout URL for the parent to pay that month's total. |
+| `POST` | `/contracts/:contractId/review` | Submits the parent's review (1–5 rating + optional comment) for a contract that has at least one verified session, publishes it, and recomputes the teacher's denormalised rating_avg. |
+| `GET` | `/contracts/:contractId/review` | Returns the calling parent's own review for the given contract, or null if they have not reviewed it yet. |
+| `GET` | `/me/progress-summaries` | Lists all monthly progress summaries across every contract belonging to the authenticated parent, newest period first. |
+
+### Parents & wards
+
+#### `GET` /parents/me
+
+Returns the current parent's profile, lazily creating an empty profile row if none exists (ensureProfile).
+
+**Auth:** JWT (parent role) — JwtAuthGuard + RolesGuard @Roles('parent')
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ParentProfileDto { userId: string, fullName: string|null, phoneE164: string|null, addressLine: string|null, city: string|null, region: string|null, addressGeohash5: string|null, addressVerifiedAt: string|null (ISO) }
+```
+
+**Notes:** fullName/phoneE164 are read from the users row; the rest from parent_profiles. addressGeohash5 is a coarse ~5km geohash only (never precise coordinates, privacy §2.4). Auto-creates a blank profile on first access.
+
+#### `PUT` /parents/me/profile
+
+Partially updates the parent's profile (address fields + geohash on parent_profiles, fullName on the users row) and returns the refreshed profile.
+
+**Auth:** JWT (parent role) — JwtAuthGuard + RolesGuard @Roles('parent')
+
+**Request:**
+
+```ts
+{ fullName?: string(<=160), addressLine?: string(<=255), city?: string(<=120), region?: string(<=120), addressGeohash5?: string(<=12) }
+```
+
+**Response:**
+
+```ts
+ParentProfileDto { userId: string, fullName: string|null, phoneE164: string|null, addressLine: string|null, city: string|null, region: string|null, addressGeohash5: string|null, addressVerifiedAt: string|null (ISO) }
+```
+
+**Notes:** All fields optional; only provided (!== undefined) fields are written. fullName updates the users table. Writes an audit_log 'parent.profile_updated' entry. No precise coordinates accepted — coarse geohash only.
+
+#### `GET` /parents/me/wards
+
+Lists all of the parent's wards (minors), ordered by creation time, each with its resolved curriculum-level code and computed device strategy.
+
+**Auth:** JWT (parent role) — JwtAuthGuard + RolesGuard @Roles('parent')
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+WardDto[] where WardDto = { id: string, fullName: string, age: number|null, levelId: number|null, levelCode: string|null, classLabel: string|null, schoolName: string|null, deviceStrategy: 'parent_device'|'own_device_with_parent_notify'|'own_device', createdAt: string (ISO) }
+```
+
+**Notes:** deviceStrategy is derived from levelId (deviceStrategyForLevel): 1=Primary→parent_device, 2=JHS→own_device_with_parent_notify, 3=SHS/4=Tertiary→own_device, null/unknown→parent_device. levelCode resolved from curriculum_levels.
+
+#### `POST` /parents/me/wards
+
+Creates a ward (minor) for the parent after affirming Act 843 child-data consent, recording the consent (on-behalf-of-ward) and an audit entry.
+
+**Auth:** JWT (parent role) — JwtAuthGuard + RolesGuard @Roles('parent')
+
+**Request:**
+
+```ts
+{ fullName: string(<=160), age?: int 1-120, levelId?: int 1-4, classLabel?: string(<=40), schoolName?: string(<=160), acceptChildDataConsent: boolean }
+```
+
+**Response:**
+
+```ts
+WardDto { id: string, fullName: string, age: number|null, levelId: number|null, levelCode: string|null, classLabel: string|null, schoolName: string|null, deviceStrategy: 'parent_device'|'own_device_with_parent_notify'|'own_device', createdAt: string (ISO) }
+```
+
+**Notes:** 201 Created. acceptChildDataConsent must be true or 400 (Act 843 safeguarding). Records a 'child_data' consent (policy version POLICY_VERSION_CHILD_DATA, onBehalfOfWard=ward.id, with source IP) and an audit_log 'parent.ward_added'. Only schema-defined minor fields are stored.
+
+#### `PUT` /parents/me/wards/:id
+
+Partially updates one of the parent's own wards (ownership-scoped) and returns the refreshed ward.
+
+**Auth:** JWT (parent role) — JwtAuthGuard + RolesGuard @Roles('parent')
+
+**Request:**
+
+```ts
+path :id = ward UUID (ParseUUIDPipe); body { fullName?: string(<=160), age?: int 1-120, levelId?: int 1-4, classLabel?: string(<=40), schoolName?: string(<=160) }
+```
+
+**Response:**
+
+```ts
+WardDto { id: string, fullName: string, age: number|null, levelId: number|null, levelCode: string|null, classLabel: string|null, schoolName: string|null, deviceStrategy: 'parent_device'|'own_device_with_parent_notify'|'own_device', createdAt: string (ISO) }
+```
+
+**Notes:** Only provided (!== undefined) fields are written. 404 if the ward doesn't exist or isn't owned by the caller. No consent re-capture (unlike create). Does not accept acceptChildDataConsent.
+
+#### `DELETE` /parents/me/wards/:id
+
+Deletes one of the parent's own wards, refusing if it is referenced by any booking/contract.
+
+**Auth:** JWT (parent role) — JwtAuthGuard + RolesGuard @Roles('parent')
+
+**Request:** `path :id = ward UUID (ParseUUIDPipe); no body`
+
+**Response:** `204 No Content`
+
+**Notes:** 404 if the ward doesn't exist or isn't owned. 409 Conflict if the ward is referenced by any contract_wards or contract_subjects row (booking/contract). On success writes an audit_log 'parent.ward_removed'.
+
+#### `POST` /parents/me/wards/:wardId/devices
+
+Issues a one-time pairing code for a ward's scanner device (WardDeviceService.create), storing only its blind-index hash and leaving the device inactive until paired.
+
+**Auth:** JWT (parent role)
+
+**Request:**
+
+```ts
+{ deviceLabel?: string }  // max 80 chars
+```
+
+**Response:**
+
+```ts
+CreateWardDeviceResponse { id: string, wardId: string, deviceLabel: string|null, isActive: boolean, authorisedAt: string, revokedAt: string|null, pairingCode: string }
+```
+
+**Notes:** HTTP 201. pairingCode is returned ONCE (only time it is exposed); stored as a blind-index hash. Device created isActive=false. Writes audit_log 'parent.ward_device_issued'. Parent must own the ward or 404.
+
+#### `GET` /parents/me/wards/:wardId/devices
+
+Lists all scanner devices paired/issued for a ward (WardDeviceService.list).
+
+**Auth:** JWT (parent role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+WardDeviceDto[] { id: string, wardId: string, deviceLabel: string|null, isActive: boolean, authorisedAt: string, revokedAt: string|null }
+```
+
+**Notes:** Ordered by authorisedAt ASC. Never returns the pairing code or device secret. Parent must own the ward or 404.
+
+#### `POST` /parents/me/wards/:wardId/devices/:deviceId/revoke
+
+Revokes a ward device (WardDeviceService.revoke), deactivating it and stamping revokedAt.
+
+**Auth:** JWT (parent role)
+
+**Request:** _none_
+
+**Response:** `204 No Content`
+
+**Notes:** HTTP 204. Sets isActive=false + revokedAt=now. Writes audit_log 'parent.ward_device_revoked'. Parent must own the ward (404) and device must exist for that ward (404).
+
+### Booking
+
+#### `POST` /bookings
+
+Creates a draft booking and scaffolds a pending contract that persists the parent's per-(ward,subject) selections and schedules, snapshotting the teacher's current per-subject rates and computing the estimated total and booking fee.
+
+**Auth:** JWT (parent role)
+
+**Request:**
+
+```ts
+{ teacherId: string(uuid), durationMonths: int 1..36, currency?: string(len 3), lines: Array<{ wardId: string(uuid), subjectId: string(uuid), mode: 'in_person'|'virtual', hoursPerSession: number 0.25..8 (<=2dp), sessionsPerWeek: int 1..14, schedule?: Array<{ weekday: int 0..6, startTime: string 'HH:MM' 24h, durationMinutes: int 15..480 }> }> (min 1) }
+```
+
+**Response:**
+
+```ts
+BookingDetailDto { id, parentId, teacherId: string; status: BookingStatus; currency: string; durationMonths: number; estimatedTotalMinor: number; bookingFeeMinor: number; contractId: string|null; contractStatus: ContractStatus|null; createdAt: string(ISO); lines: BookingLineDto[] { wardId, subjectId, subjectName, mode: DeliveryMode, hourlyRateMinor, hoursPerSession, sessionsPerWeek }; wardDiscounts: WardDiscountPreview[] { wardId, wardIndex, discountBps }; projectedDiscountMinor: number }
+```
+
+**Notes:** 201 Created. Money in integer pesewas. Validates: teacher approved + acceptingBookings + user status 'active'; durationMonths >= fee_rules.min_contract_months; no duplicate (ward,subject) lines; all wards belong to the parent; teacher offers each subject in the requested mode. estimated_total = Sigma rate*hours*sessions/wk*weeks (weeks=round(months*52/12)); booking_fee=clamp(applyBps(total, bookingFeePctBps), min, max). Creates a 'draft' Booking + 'pending' Contract with contract_wards/subjects/schedules; multi-ward discount_bps snapshotted (10%/15% by ward index). Writes a 'booking.created' audit_log. No ledger postings here (Phase 4).
+
+#### `GET` /bookings
+
+Lists the authenticated parent's bookings, newest first, each with its linked contract id/status if scaffolded.
+
+**Auth:** JWT (parent role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+BookingDto[] { id, parentId, teacherId: string; status: BookingStatus; currency: string; durationMonths: number; estimatedTotalMinor: number; bookingFeeMinor: number; contractId: string|null; contractStatus: ContractStatus|null; createdAt: string(ISO) }
+```
+
+**Notes:** Ordered by createdAt DESC. Returns [] when the parent has no bookings. No pagination.
+
+#### `GET` /bookings/:id
+
+Returns full detail for one of the parent's own bookings, including the scaffolded contract's lines, per-ward discounts, and an indicative projected multi-ward discount.
+
+**Auth:** JWT (parent role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+BookingDetailDto { ...BookingDto, lines: BookingLineDto[], wardDiscounts: WardDiscountPreview[], projectedDiscountMinor: number }
+```
+
+**Notes:** Path param id is a UUID (ParseUUIDPipe). Scoped to the caller (where id + parentId); 404 Not Found if the booking isn't theirs. projectedDiscountMinor is indicative only (money applied at settlement, Phase 4).
+
+#### `POST` /bookings/:id/pay
+
+Initializes a Paystack hosted-checkout payment for the booking fee and returns the authorization URL.
+
+**Auth:** JWT (parent role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+PayBookingResponse { paymentId: string; reference: string; authorizationUrl: string }
+```
+
+**Notes:** 200 OK (explicit @HttpCode). Path param id is a UUID. 404 if not the parent's booking; 400 if status is not 'draft'|'payment_pending' or bookingFeeMinor <= 0. Delegates to PaymentsService.initializeBookingFee (real Paystack, hosted checkout). Settlement of the payment happens idempotently via the Paystack webhook, not this call.
+
+### Sessions
+
+#### `POST` /sessions/:id/scan-open
+
+Parent scans the teacher's open QR nonce to open an in-person session, capturing GPS.
+
+**Auth:** JWT (parent role)
+
+**Request:**
+
+```ts
+ScanDto { nonce: string, lat?: number, lng?: number, deviceId?: string }
+```
+
+**Response:** `SessionDto`
+
+**Notes:** SessionsController. HTTP 200. Caller must be the contract's parent; requires mode 'in_person' and status 'teacher_arrived'; consumes the open token, records qr_scanned, sets openedAt/openLat/openLng and transitions -> open. GPS is a transient signal (scrubbed later by retention).
+
+#### `POST` /sessions/:id/close-code
+
+Parent mints a single-use HMAC close token (nonce) for the teacher to scan to close the session.
+
+**Auth:** JWT (parent role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+CheckinTokenResponse = { sessionId: string, kind: 'open'|'close' (here 'close'), nonce: string, expiresAt: string }
+```
+
+**Notes:** SessionsController. HTTP 200. Caller must be the contract's parent; requires status 'open'; records close_code_generated. Token TTL = CHECKIN_TOKEN_TTL_SECONDS.
+
+#### `POST` /sessions/:id/student-join-code
+
+Parent issues a one-time, TTL'd code/link so an account-free student can join a virtual session.
+
+**Auth:** JWT (parent role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+StudentJoinCodeResponse = { sessionId: string, code: string, link: string, expiresAt: string }
+```
+
+**Notes:** SessionsController. HTTP 201. Caller must be the contract's parent; requires mode 'virtual' and status scheduled/reminded/open; rejects suspended contracts. Code (8 hex chars) stored in Redis 'sjoin:<code>' with TTL = STUDENT_JOIN_CODE_TTL_SECONDS, single-use; link = STUDENT_JOIN_LINK_BASE/<code>; writes an audit_log row.
+
+### Payments
+
+#### `POST` /contracts/:id/escrow/fund
+
+Initializes the monthly escrow prepayment for a contract by creating an escrow_funding payment row and a Paystack hosted-checkout transaction, returning the checkout URL for the parent to pay that month's total.
+
+**Auth:** JWT (parent role)
+
+**Request:**
+
+```ts
+body: { period?: string /* 'YYYY-MM', defaults to current month */ }; path: id (contract UUID)
+```
+
+**Response:**
+
+```ts
+FundEscrowResponse { paymentId: string, reference: string, authorizationUrl: string, amountMinor: number, periodStart: string, periodEnd: string }
+```
+
+**Notes:** HTTP 200 (not 201). :id is validated as a UUID (ParseUUIDPipe). Verifies the contract belongs to the caller (403 if not, 404 if missing). Computes amountMinor as the sum of that calendar month's scheduled sessions' gross (integer pesewas); 400 'No sessions scheduled for that month to fund' if the amount is <= 0. Creates a Payment row (status initiated -> pending, provider Paystack, providerRef 'sua_<uuid>') carrying the escrow period in raw_response.escrow; the actual escrow_holds row + double-entry ledger posting (momo_clearing -X / escrow_holding +X) happen later in the signed Paystack webhook, idempotently. authorizationUrl is the Paystack hosted checkout link.
+
+### Trust & safeguarding
+
+#### `POST` /contracts/:contractId/review
+
+Submits the parent's review (1–5 rating + optional comment) for a contract that has at least one verified session, publishes it, and recomputes the teacher's denormalised rating_avg.
+
+**Auth:** JWT (parent role) — JwtAuthGuard + RolesGuard, @Roles('parent')
+
+**Request:**
+
+```ts
+{ rating: number /* int 1–5 */, comment?: string /* max 2000 chars */ }
+```
+
+**Response:**
+
+```ts
+ReviewDto = { id: string, contractId: string, parentId: string, teacherId: string, rating: number /* 1–5 */, comment: string | null, isPublished: boolean, createdAt: string /* ISO */ }
+```
+
+**Notes:** Returns 201 Created. One review per contract — 400 if already reviewed (schema UNIQUE(contract_id, parent_id)). Requires ≥1 session on the contract with verifiedAt set (excludes no_access) — 400 otherwise. 403 if caller is not the contract's parent; 404 if the contract does not exist. Review is created with isPublished=true. Side effects: recomputes teacher.rating_avg (AVG of published, 2dp), records a 'review_received' notification for the teacher, and writes an audit_log 'review.submitted'.
+
+#### `GET` /contracts/:contractId/review
+
+Returns the calling parent's own review for the given contract, or null if they have not reviewed it yet.
+
+**Auth:** JWT (parent role) — JwtAuthGuard + RolesGuard, @Roles('parent')
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ReviewDto | null  (ReviewDto = { id: string, contractId: string, parentId: string, teacherId: string, rating: number, comment: string | null, isPublished: boolean, createdAt: string })
+```
+
+**Notes:** 403 if the caller is not the contract's parent; 404 if the contract does not exist. Returns null (not 404) when the parent owns the contract but has not left a review.
+
+### Communications
+
+#### `GET` /me/progress-summaries
+
+Lists all monthly progress summaries across every contract belonging to the authenticated parent, newest period first.
+
+**Auth:** JWT (parent role) — JwtAuthGuard + RolesGuard + @Roles('parent')
+
+**Request:** `— (no body/query; parent resolved from JWT)`
+
+**Response:**
+
+```ts
+ProgressSummaryDto[] where ProgressSummaryDto = { id: string, contractId: string, wardId: string, periodStart: string (YYYY-MM-DD), periodEnd: string (YYYY-MM-DD), sessionsCompleted: number, avgEngagement: number | null, summary: { topics: string[], homework: string[], narrative: string }, generatedAt: string (ISO) }
+```
+
+**Notes:** Service ProgressSummaryService.listForParent finds the parent's contracts then their summaries ordered by periodStart DESC; returns [] if the parent has no contracts. Read-only, no pagination. Summaries are pre-generated by a scheduled BullMQ job (one row per contract+ward+calendar month), not created here.
+
+---
+
+## Ward device (account-free)
+
+Called by a paired student/ward device or an account-free student link — **no user JWT**. Authenticated instead by a one-time pairing code or a standing device secret; attendance always stays tied to the parent account.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/ward-devices/pair` | A ward device redeems its one-time pairing code for a standing device secret (WardDeviceService.pair), activating the device. |
+| `POST` | `/sessions/:id/ward-scan-open` | A paired ward device opens an in-person session on the parent's behalf by scanning the teacher's open QR. |
+| `POST` | `/sessions/student-join` | An account-free student redeems a one-time code (no login) to perform the parent-side virtual join, opening the session if the teacher has already joined. |
+
+### Parents & wards
+
+#### `POST` /ward-devices/pair
+
+A ward device redeems its one-time pairing code for a standing device secret (WardDeviceService.pair), activating the device.
+
+**Auth:** Public — no auth (pairing code supplied in body)
+
+**Request:**
+
+```ts
+{ pairingCode: string, deviceLabel?: string, pushToken?: string }  // pairingCode max 64, deviceLabel max 80, pushToken max 512
+```
+
+**Response:**
+
+```ts
+PairWardDeviceResponse { wardDeviceId: string, wardId: string, deviceSecret: string }
+```
+
+**Notes:** HTTP 200. Single-use: 400 'Invalid or already-used pairing code' if the code is unknown, the device is already active, or it was revoked. On success replaces the stored code-hash with a hash of a freshly generated deviceSecret, sets isActive=true, and stores deviceLabel/pushToken if provided. deviceSecret is returned once and must be persisted on the device for scan credentials.
+
+### Sessions
+
+#### `POST` /sessions/:id/ward-scan-open
+
+A paired ward device opens an in-person session on the parent's behalf by scanning the teacher's open QR.
+
+**Auth:** Public — no JWT; authenticated by the paired ward-device secret in the body (wardDeviceId + deviceSecret)
+
+**Request:**
+
+```ts
+WardScanDto extends ScanDto { nonce: string, lat?: number, lng?: number, deviceId?: string, wardDeviceId: string (uuid), deviceSecret: string(<=128) }
+```
+
+**Response:** `SessionDto`
+
+**Notes:** WardSessionController (no JwtAuthGuard). HTTP 200. Validates the ward-device credential and that the device's wardId matches the session (401 otherwise); opens like scan-open and queues a ward_opened_session notification to the parent.
+
+#### `POST` /sessions/student-join
+
+An account-free student redeems a one-time code (no login) to perform the parent-side virtual join, opening the session if the teacher has already joined.
+
+**Auth:** Public — no JWT; one-time code in body; per-route rate limited (@Throttle 10 requests / 60s)
+
+**Request:**
+
+```ts
+RedeemStudentJoinDto { code: string(len 4-64) }
+```
+
+**Response:**
+
+```ts
+VirtualJoinResponse = { status: SessionStatus, bothJoined: boolean }
+```
+
+**Notes:** WardSessionController (no JwtAuthGuard). HTTP 200, @Throttle 10/min. Looks up Redis 'sjoin:<code>' (400 if invalid/expired), deletes it (single-use), performs the parent-side dual-tap join (attendance stays tied to the parent's account, payload viaStudent:true), rejects suspended contracts, and queues a ward_joined_session notification to the parent.
+
+---
+
+## Admin & operations
+
+Require a JWT with the `admin` or `super_admin` role. Verification console, booking match, disputes, safeguarding, money ops (reconciliation/payouts/refunds), compliance (Act 843), KPIs/live-ops, audited conversation read, and scheduler triggers.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/auth/admin/ping` | Role-guard smoke/demo endpoint that confirms admin-level access and echoes the caller's role. |
+| `GET` | `/admin/reconciliation` | Runs the ledger reconciliation check: for every account compares its denormalised balance against the sum of its entries and reports any drift. |
+| `GET` | `/admin/payouts/failed` | Lists payouts stuck in the manual fallback queue (status='failed'), oldest first. |
+| `POST` | `/admin/payouts/:id/retry` | Admin re-triggers a stuck/failed payout: resets the attempt counter and re-attempts the transfer once. |
+| `POST` | `/admin/contracts/:id/escrow-refund` | Refunds all unreleased escrow for a contract into refund_clearing (e.g |
+| `GET` | `/admin/disputes` | Lists the dispute queue (optionally filtered by status), newest first. |
+| `GET` | `/admin/disputes/:id` | Returns a single dispute with its auto-snapshotted evidence. |
+| `POST` | `/admin/disputes/:id/resolve` | Rules on a dispute: applies the resolution to the ledger, closes the dispute, and notifies both parties. |
+| `GET` | `/admin/safeguarding-cases` | Lists safeguarding cases newest-first, optionally filtered by case status. |
+| `GET` | `/admin/safeguarding-cases/:id` | Returns one safeguarding case plus the full complaint log for its teacher. |
+| `POST` | `/admin/safeguarding-cases/:id/assign` | Assigns the case to an admin and moves it from open to investigating. |
+| `POST` | `/admin/safeguarding-cases/:id/resolve` | Resolves a case with an outcome, either reinstating the teacher or cancelling their frozen contracts. |
+| `GET` | `/admin/complaints` | Lists conduct complaints for a given teacher, newest-first. |
+| `GET` | `/admin/conversations/:contractId/messages` | Admin read-only access to a contract's message thread for dispute/safeguarding review, writing an audit-log entry on every read. |
+| `GET` | `/admin/compliance/consent-coverage` | Reports every parent/teacher still missing a required Act 843 consent — terms + privacy for all, kyc_processing for teachers, and child_data for parents who have at least one ward. |
+| `POST` | `/admin/compliance/users/:id/erase` | Right-to-erasure — anonymizes the user's PII (user, teacher/parent profiles, wards, referees), deletes KYC document rows + their storage objects, withdraws all live consents, and deactivates the account, while preserving ledger/session/payment rows for financial audit. |
+| `GET` | `/admin/verifications` | Lists the teacher-verification queue, optionally filtered to one verification status (defaults to the active review statuses). |
+| `GET` | `/admin/verifications/kpi/approval-time` | Returns the average and max admin review turnaround (submission to approval) across all approved teachers. |
+| `GET` | `/admin/verifications/:teacherId` | Returns the full verification detail for one teacher (profile, subjects, documents, references, badges, and review history). |
+| `POST` | `/admin/verifications/:teacherId/claim` | Claims a submitted application for review, transitioning it from documents_submitted to under_review. |
+| `POST` | `/admin/verifications/:teacherId/documents/:documentId/review` | Accepts or rejects a single uploaded teacher document, recording the reviewer, note, and timestamp. |
+| `POST` | `/admin/verifications/:teacherId/references/:referenceId/contact` | Records the outcome of contacting a teacher's referee, stamping the contact time. |
+| `POST` | `/admin/verifications/:teacherId/decision` | Records the verification decision (approve, request more info, or reject) and runs the approval side effects when approved. |
+| `POST` | `/admin/verifications/:teacherId/badges` | Grants (or un-revokes) a trust badge on a teacher and returns the teacher's active badges. |
+| `GET` | `/admin/bookings` | Lists the booking-match queue (paid bookings awaiting an admin match), oldest first, with parent/teacher names resolved server-side. |
+| `GET` | `/admin/bookings/:id` | Returns the full admin detail for one booking (plan lines, multi-ward discounts, and estimated totals) via BookingService.getDetailForAdmin. |
+| `POST` | `/admin/bookings/:id/confirm` | Confirms the match: sets commission bps + start/trial/end dates on the scaffolded pending contract and flips the booking to contract_created. |
+| `POST` | `/admin/bookings/:id/reject` | Rejects the match (no suitable teacher): sets booking to refunded, cancels the scaffold contract, and reverses the booking-fee revenue into refund_clearing. |
+| `GET` | `/admin/dashboards/live-ops` | Returns a live-ops snapshot for the operations dashboard: current open sessions plus 24h counts of late/no-show/no-access events and open disputes/safeguarding cases. |
+| `GET` | `/admin/metrics` | Single Phase-8 observability snapshot combining the four KPIs, the live-ops view, and alert counters (failed payouts, stuck open sessions) computed in parallel. |
+| `GET` | `/admin/kpi/completion-rate` | Computes the session completion-rate KPI: verified sessions divided by all scheduled sessions. |
+| `GET` | `/admin/kpi/dispute-resolution-time` | Computes the mean hours from dispute creation to resolution over resolved disputes. |
+| `GET` | `/admin/kpi/payout-success-rate` | Computes the payout success-rate KPI: paid payouts divided by (paid + failed). |
+| `GET` | `/admin/kpi/teacher-retention` | Computes teacher retention: approved teachers with at least one verified session divided by all approved teachers. |
+| `POST` | `/admin/scheduler/generate` | Materialises sessions from contract_schedules for confirmed pending/trial/active contracts over a rolling 28-day window (SessionSchedulingService.generateForActiveContracts). |
+| `POST` | `/admin/scheduler/reminders` | Transitions scheduled sessions falling inside the SESSION_REMINDER_LEAD_HOURS window to 'reminded' and records reminder notifications (SessionSchedulingService.runDueReminders). |
+| `POST` | `/admin/scheduler/timeouts` | Sweeps scheduled/reminded sessions past the late and no-show thresholds, flagging late arrivals and teacher no-shows (SessionSchedulingService.sweepTimeouts). |
+| `POST` | `/admin/scheduler/settle` | Two-window settlement: verifies logged sessions past the dispute window then settles verified sessions past the escrow auto-release window (SettlementService.verifyDueSessions + settleDueSessions). |
+| `POST` | `/admin/scheduler/auto-payouts` | Runs auto-withdrawals for wallets whose payout_preferences.autoWithdraw is on (with a MoMo number) and retries payouts stuck in 'processing' (PayoutService.autoWithdrawDue + retryDue). |
+| `POST` | `/admin/scheduler/dispatch-notifications` | Drains queued notifications — FCM push primary, Hubtel SMS fallback for critical templates, in-app delivered otherwise (NotificationsService.dispatchQueued). |
+| `POST` | `/admin/scheduler/progress` | Generates due monthly per-ward progress summaries by rolling up the just-ended month's verified sessions and logs (ProgressSummaryService.generateDue). |
+| `POST` | `/admin/scheduler/monitor` | Detects stuck 'open' sessions (past STUCK_SESSION_HOURS) and failed payouts, emitting Redis-deduped admin alerts (MonitoringService.runAll). |
+| `POST` | `/admin/scheduler/retention` | Scrubs transient check-in GPS (sessions.open_lat/open_lng) from settled sessions older than the retention window (RetentionService.purgeDue). |
+
+### Identity & auth
+
+#### `GET` /auth/admin/ping
+
+Role-guard smoke/demo endpoint that confirms admin-level access and echoes the caller's role.
+
+**Auth:** JWT (admin/super_admin role)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ ok: boolean, role: string }  // e.g. { ok: true, role: 'admin' }
+```
+
+**Notes:** Guarded by JwtAuthGuard + RolesGuard with @Roles('admin','super_admin'); any other role → 403. Demonstrates RBAC; carries no business logic.
+
+### Wallet & money
+
+#### `GET` /admin/reconciliation
+
+Runs the ledger reconciliation check: for every account compares its denormalised balance against the sum of its entries and reports any drift.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ReconciliationReportDto { ok: boolean, checkedAt: string, accounts: ReconciliationAccountDto[] } where ReconciliationAccountDto = { accountId: string, accountType: LedgerAccountType, ownerId: string|null, currency: string, balanceMinor: number, computedMinor: number, driftMinor: number }
+```
+
+**Notes:** ok is true only when every account's driftMinor === 0 (balanceMinor === computedMinor). Read-only; amounts in pesewas.
+
+#### `GET` /admin/payouts/failed
+
+Lists payouts stuck in the manual fallback queue (status='failed'), oldest first.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+PayoutDto[] { id, teacherId, amountMinor, currency, channel, momoNumber, status: PayoutStatus, isAuto, attemptCount, lastError: string|null, requestedAt, completedAt }
+```
+
+**Notes:** Filtered to status='failed', ordered by requestedAt ASC (oldest first) so ops clears the backlog in order.
+
+#### `POST` /admin/payouts/:id/retry
+
+Admin re-triggers a stuck/failed payout: resets the attempt counter and re-attempts the transfer once.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** `— (path param :id is the payout UUID)`
+
+**Response:**
+
+```ts
+PayoutDto { id, teacherId, amountMinor, currency, channel, momoNumber, status: PayoutStatus, isAuto, attemptCount, lastError: string|null, requestedAt, completedAt }
+```
+
+**Notes:** Returns HTTP 200. :id validated as UUID (ParseUUIDPipe) → 400 if malformed. 404 if payout not found; 400 if already 'paid'. Resets attemptCount=0 and lastError=null before re-processing (same ledger posting/idempotency as a normal payout).
+
+#### `POST` /admin/contracts/:id/escrow-refund
+
+Refunds all unreleased escrow for a contract into refund_clearing (e.g. on cancellation) and returns the total refunded.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** `— (path param :id is the contract UUID)`
+
+**Response:**
+
+```ts
+{ refundedMinor: number }
+```
+
+**Notes:** Returns HTTP 200. :id validated as UUID (ParseUUIDPipe) → 400 if malformed. For each hold posts a balanced ledger txn (escrow_holding -remaining / refund_clearing +remaining, reference `escrow:refund:<holdId>`) and marks it refunded; MoMo reversal to the parent remains a manual ops step. refundedMinor is total pesewas moved (0 if nothing to refund).
+
+### Trust & safeguarding
+
+#### `GET` /admin/disputes
+
+Lists the dispute queue (optionally filtered by status), newest first.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+query: { status?: 'open'|'evidence_gathering'|'under_review'|'resolved'|'withdrawn' }
+```
+
+**Response:**
+
+```ts
+DisputeDto[] where DisputeDto = { id: string, contractId: string, sessionId: string|null, raisedBy: string, raisedRole: 'parent'|'teacher'|'admin', reason: string, status: 'open'|'evidence_gathering'|'under_review'|'resolved'|'withdrawn', resolution: 'full_refund'|'partial_refund'|'teacher_favour'|'none', refundMinor: number, resolvedBy: string|null, rulingNote: string|null, createdAt: string, resolvedAt: string|null }
+```
+
+**Notes:** Ordered by createdAt DESC. No pagination. Omitting status returns all disputes. Money fields (refundMinor) are integer pesewas.
+
+#### `GET` /admin/disputes/:id
+
+Returns a single dispute with its auto-snapshotted evidence.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** `— (path param :id is a UUID, validated by ParseUUIDPipe)`
+
+**Response:**
+
+```ts
+DisputeDetailDto = DisputeDto & { evidence: DisputeEvidenceDto[] } where DisputeEvidenceDto = { id: string, evidenceType: string /* session_log|checkin|message|statement */, refId: string|null, snapshot: Record<string,unknown>, createdAt: string }
+```
+
+**Notes:** 404 if the dispute is not found. Evidence ordered by createdAt ASC; snapshots are immutable evidence captured at dispute creation (session log, check-in events, masked messages, statements).
+
+#### `POST` /admin/disputes/:id/resolve
+
+Rules on a dispute: applies the resolution to the ledger, closes the dispute, and notifies both parties.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ resolution: 'full_refund'|'partial_refund'|'teacher_favour'|'none', refundMinor?: number, rulingNote?: string }
+```
+
+**Response:**
+
+```ts
+DisputeDetailDto (the updated dispute with status 'resolved', its resolution/refundMinor/resolvedBy/rulingNote/resolvedAt set, plus evidence[])
+```
+
+**Notes:** Returns HTTP 200 (not 201). refundMinor is integer pesewas, required and >0 for partial_refund (else 400); rulingNote max 2000 chars. 400 if the dispute is already closed (not in open/evidence_gathering/under_review). For a session-scoped dispute the session must be in 'disputed' status (else 400/404); settlement.settleDispute posts the double-entry ledger effect: full_refund cancels the session (refund = session.amountMinor), partial_refund refunds refundMinor and settles the remainder, teacher_favour/none settle normally. Contract-level disputes (no sessionId) apply no automatic ledger effect (ops-handled). Writes an audit_log 'dispute.resolved' entry and queues 'dispute_resolved' notifications to parent + teacher.
+
+#### `GET` /admin/safeguarding-cases
+
+Lists safeguarding cases newest-first, optionally filtered by case status.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+query: { status?: 'open'|'investigating'|'resolved' }
+```
+
+**Response:**
+
+```ts
+SafeguardingCaseDto[] — { id: string, teacherId: string, trigger: string, severity: 'standard'|'senior_escalation', status: 'open'|'investigating'|'resolved', outcome: string|null, assignedTo: string|null, createdAt: string, resolvedAt: string|null }[]
+```
+
+**Notes:** status is validated via @IsIn(SAFEGUARDING_STATUSES) but omitting it returns all cases. No pagination.
+
+#### `GET` /admin/safeguarding-cases/:id
+
+Returns one safeguarding case plus the full complaint log for its teacher.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+SafeguardingCaseDetailDto — SafeguardingCaseDto fields + complaints: ConductComplaintDto[] (each { id: string, teacherId: string, complainantId: string|null, category: string, detail: string|null, isWelfare: boolean, createdAt: string })
+```
+
+**Notes:** :id validated by ParseUUIDPipe (400 on non-UUID). 404 'Safeguarding case not found' if missing. complaints ordered createdAt DESC.
+
+#### `POST` /admin/safeguarding-cases/:id/assign
+
+Assigns the case to an admin and moves it from open to investigating.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ assignedTo: string /* UUID */ }
+```
+
+**Response:**
+
+```ts
+SafeguardingCaseDto — { id, teacherId, trigger, severity, status, outcome, assignedTo, createdAt, resolvedAt }
+```
+
+**Notes:** Returns HTTP 200 (not 201). Sets assignedTo; if status='open' transitions to 'investigating'. Writes an audit_log 'safeguarding.assigned' (actor = signed-in admin). :id ParseUUIDPipe; 404 if case missing.
+
+#### `POST` /admin/safeguarding-cases/:id/resolve
+
+Resolves a case with an outcome, either reinstating the teacher or cancelling their frozen contracts.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ outcome: 'reinstated'|'suspended'|'legally_referred', note?: string /* max 2000 */ }
+```
+
+**Response:**
+
+```ts
+SafeguardingCaseDto — { id, teacherId, trigger, severity, status:'resolved', outcome, assignedTo, createdAt, resolvedAt }
+```
+
+**Notes:** Returns HTTP 200. Side effects: outcome='reinstated' sets users.status='active', restores 'suspended' contracts to 'trial' (if within trial window) or 'active', notifies 'account_reinstated'; 'suspended'/'legally_referred' cancels frozen contracts (cancelledBy='admin') and notifies 'account_safeguarding_action'. Writes audit_log 'safeguarding.resolved'. 400 'Case already resolved' if status already 'resolved'; 404 if missing. :id ParseUUIDPipe.
+
+#### `GET` /admin/complaints
+
+Lists conduct complaints for a given teacher, newest-first.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+query: { teacherId?: string /* UUID */ }
+```
+
+**Response:**
+
+```ts
+ConductComplaintDto[] — { id: string, teacherId: string, complainantId: string|null, category: string, detail: string|null, isWelfare: boolean, createdAt: string }[]
+```
+
+**Notes:** Returns an empty array [] when teacherId is omitted (no global list). teacherId validated by @IsUUID. Ordered createdAt DESC.
+
+### Communications
+
+#### `GET` /admin/conversations/:contractId/messages
+
+Admin read-only access to a contract's message thread for dispute/safeguarding review, writing an audit-log entry on every read.
+
+**Auth:** JWT (admin/super_admin) — @Roles('admin','super_admin')
+
+**Request:** `— (path: contractId: string (UUID))`
+
+**Response:**
+
+```ts
+MessagesResponse — { conversation: ConversationDto { id: string, contractId: string, createdAt: string }, messages: MessageDto[] { id: string, conversationId: string, senderId: string, body: string, readAt: string | null, createdAt: string } }
+```
+
+**Notes:** Side effect: records an audit_log row (action 'conversation.read', entityType 'conversations', changes { contractId, messageCount }) with the admin as actor. No party check (admins are not contract parties); 404 if the contract does not exist. Conversation auto-created; messages ordered createdAt ASC.
+
+### Compliance (Act 843)
+
+#### `GET` /admin/compliance/consent-coverage
+
+Reports every parent/teacher still missing a required Act 843 consent — terms + privacy for all, kyc_processing for teachers, and child_data for parents who have at least one ward.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ConsentCoverageDto = { totalChecked: number, gaps: ConsentGapDto[] } where ConsentGapDto = { userId: string, role: UserRole, missing: ConsentType[] }
+```
+
+**Notes:** Only parent/teacher roles are checked (totalChecked counts them). A consent counts as held only if granted && !withdrawnAt. No pagination — full scan of users/consents/wards.
+
+#### `POST` /admin/compliance/users/:id/erase
+
+Right-to-erasure — anonymizes the user's PII (user, teacher/parent profiles, wards, referees), deletes KYC document rows + their storage objects, withdraws all live consents, and deactivates the account, while preserving ledger/session/payment rows for financial audit.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+path: { id: string (UUID, ParseUUIDPipe) }; no body
+```
+
+**Response:**
+
+```ts
+EraseUserResponse = { userId: string, erased: true, anonymized: string[], anonymizedAt: string }
+```
+
+**Notes:** Returns HTTP 200 (explicit @HttpCode). 400 if :id is not a valid UUID (ParseUUIDPipe); 404 if user not found. All DB scrubbing runs in one transaction (user tombstoned to phoneE164=`erased:<id>`, status='deactivated'); KYC storage objects deleted best-effort AFTER commit (failures only warn-logged). `anonymized` lists which tables were scrubbed. Writes a `compliance.user_erased` audit_log row (actor = the admin). Ledger/session/payment rows are intentionally retained so books still reconcile.
+
+### Admin
+
+#### `GET` /admin/verifications
+
+Lists the teacher-verification queue, optionally filtered to one verification status (defaults to the active review statuses).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+query: { status?: TeacherVerifStatus }  // 'registered'|'documents_submitted'|'under_review'|'more_info_required'|'approved'|'rejected'
+```
+
+**Response:**
+
+```ts
+VerificationQueueItemDto[]  // { teacherId: string, fullName: string|null, phoneE164: string|null, verificationStatus: TeacherVerifStatus, subjectCount: number, documentCount: number, referenceCount: number, submittedAt: string|null, createdAt: string }[]
+```
+
+**Notes:** No status filter => defaults to active queue statuses (documents_submitted, under_review, more_info_required). Ordered by profile updatedAt ASC. Not paginated. submittedAt is the latest 'documents_submitted' review timestamp.
+
+#### `GET` /admin/verifications/kpi/approval-time
+
+Returns the average and max admin review turnaround (submission to approval) across all approved teachers.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ApprovalTimeKpiDto  // { sampleSize: number, averageSeconds: number, maxSeconds: number }
+```
+
+**Notes:** Route declared before ':teacherId' so the KPI path is never shadowed. Computed from verification_reviews (submission->approval deltas); returns zeros when sampleSize is 0.
+
+#### `GET` /admin/verifications/:teacherId
+
+Returns the full verification detail for one teacher (profile, subjects, documents, references, badges, and review history).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** `—  // path: teacherId (UUID, ParseUUIDPipe)`
+
+**Response:**
+
+```ts
+VerificationDetailDto = TeacherProfileDto & { reviews: VerificationReviewDto[] }  // TeacherProfileDto: { userId, fullName: string|null, phoneE164: string|null, capability: TeachingCapability, languages: string[], bio: string|null, yearsExperience: number|null, serviceGeohash5: string|null, serviceRadiusKm: number, photoUrl: string|null, acceptingBookings: boolean, verificationStatus: TeacherVerifStatus, approvedAt: string|null, rejectedReason: string|null, ratingAvg: number, completedSessions: number, hasGhanaCard: boolean, safetyDeclarationSigned: boolean, kycConsentGranted: boolean, subjects: TeacherSubjectDto[], documents: TeacherDocumentDto[], references: TeacherReferenceDto[], badges: TeacherBadgeDto[] }; VerificationReviewDto: { id, reviewerId, fromStatus: TeacherVerifStatus, toStatus: TeacherVerifStatus, note: string|null, createdAt: string }
+```
+
+**Notes:** Delegates to TeachersService.getVerificationDetail — this admin view is the only place short-lived signed KYC document downloadUrl values are minted (each TeacherDocumentDto.downloadUrl). Raw Ghana Card number is never returned. 404 if the teacher profile does not exist.
+
+#### `POST` /admin/verifications/:teacherId/claim
+
+Claims a submitted application for review, transitioning it from documents_submitted to under_review.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** `—  // path: teacherId (UUID); no body`
+
+**Response:** `VerificationDetailDto  // same shape as GET /admin/verifications/:teacherId`
+
+**Notes:** HTTP 200. Only allowed when verificationStatus is 'documents_submitted' (else 400). Writes a verification_reviews row and an audit_log 'admin.teacher_review_claimed'.
+
+#### `POST` /admin/verifications/:teacherId/documents/:documentId/review
+
+Accepts or rejects a single uploaded teacher document, recording the reviewer, note, and timestamp.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ status: 'accepted'|'rejected', note?: string }  // ReviewDocumentDto; note maxLength 1000
+```
+
+**Response:**
+
+```ts
+TeacherDocumentDto  // { id: string, docType: DocumentType, status: DocumentStatus, reviewNote: string|null, uploadedAt: string, reviewedAt: string|null, downloadUrl?: string }
+```
+
+**Notes:** HTTP 200. Only permitted while the application is 'documents_submitted' or 'under_review' (else 400); 404 if the document doesn't belong to the teacher. Sets reviewedBy/reviewNote/reviewedAt; audit_log 'admin.document_reviewed'.
+
+#### `POST` /admin/verifications/:teacherId/references/:referenceId/contact
+
+Records the outcome of contacting a teacher's referee, stamping the contact time.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ outcome: string }  // LogReferenceContactDto; required, maxLength 1000
+```
+
+**Response:**
+
+```ts
+TeacherReferenceDto  // { id: string, refName: string, refPhone: string, relationship: string, contactedAt: string|null, outcome: string|null }
+```
+
+**Notes:** HTTP 200. Sets contactedAt=now and outcome. 404 if the reference doesn't belong to the teacher. Audit_log 'admin.reference_contacted'.
+
+#### `POST` /admin/verifications/:teacherId/decision
+
+Records the verification decision (approve, request more info, or reject) and runs the approval side effects when approved.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ decision: 'approved'|'more_info_required'|'rejected', note?: string }  // VerificationDecisionDto; note maxLength 1000, required (service-enforced 400) for more_info_required/rejected
+```
+
+**Response:** `VerificationDetailDto  // same shape as GET /admin/verifications/:teacherId`
+
+**Notes:** HTTP 200. Requires current status 'under_review' (else 400). On 'approved': enforces all REQUIRED_TEACHER_DOCUMENTS (ghana_card_front, ghana_card_back, academic_certificate) are accepted (else 400), sets approvedAt, provisions a zero-balance teacher_wallet ledger account, grants the 'verified' badge (+ 'ges_licensed' when an accepted ges_licence exists), and emits the approval-time KPI log. On 'rejected': stores rejectedReason. Every path writes a verification_reviews row + an audit_log ('admin.teacher_approved'/'admin.teacher_rejected'/'admin.teacher_more_info_required').
+
+#### `POST` /admin/verifications/:teacherId/badges
+
+Grants (or un-revokes) a trust badge on a teacher and returns the teacher's active badges.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ badge: BadgeType, detail?: string }  // GrantBadgeDto; badge in 'verified'|'school_verified'|'community_referred'|'ges_licensed'; detail maxLength 160
+```
+
+**Response:**
+
+```ts
+TeacherBadgeDto[]  // { badge: BadgeType, detail: string|null, grantedAt: string }[]
+```
+
+**Notes:** HTTP 200. Idempotent upsert — an existing badge is un-revoked (revokedAt cleared) and its grantedBy/detail updated rather than duplicated. 404 if the teacher profile doesn't exist. Returns only non-revoked badges; audit_log 'admin.badge_granted'.
+
+#### `GET` /admin/bookings
+
+Lists the booking-match queue (paid bookings awaiting an admin match), oldest first, with parent/teacher names resolved server-side.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+query: { status?: 'draft'|'payment_pending'|'paid'|'matching'|'matched'|'contract_created'|'cancelled'|'refunded' }
+```
+
+**Response:**
+
+```ts
+AdminBookingQueueItemDto[] — { bookingId: string, parentName: string|null, teacherName: string|null, status: BookingStatus, estimatedTotalMinor: number, bookingFeeMinor: number, currency: string, createdAt: string }[]
+```
+
+**Notes:** Money fields are integer minor units (pesewas). When status is omitted the queue defaults to statuses ['matching','matched']; a status filter narrows to that single status. Ordered by createdAt ASC. Returns [] when empty.
+
+#### `GET` /admin/bookings/:id
+
+Returns the full admin detail for one booking (plan lines, multi-ward discounts, and estimated totals) via BookingService.getDetailForAdmin.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+BookingDetailDto — extends BookingDto { id: string, parentId: string, teacherId: string, status: BookingStatus, currency: string, durationMonths: number, estimatedTotalMinor: number, bookingFeeMinor: number, contractId: string|null, contractStatus: ContractStatus|null, createdAt: string } plus { lines: BookingLineDto[] {wardId,subjectId,subjectName,mode,hourlyRateMinor,hoursPerSession,sessionsPerWeek}, wardDiscounts: WardDiscountPreview[] {wardId,wardIndex,discountBps}, projectedDiscountMinor: number }
+```
+
+**Notes:** :id is validated as a UUID (ParseUUIDPipe). estimatedTotalMinor is the whole-term total; money in minor units. projectedDiscountMinor is indicative only (money applied at settlement, Phase 4).
+
+#### `POST` /admin/bookings/:id/confirm
+
+Confirms the match: sets commission bps + start/trial/end dates on the scaffolded pending contract and flips the booking to contract_created.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ commissionBps?: number (int 0–10000), startDate?: string (YYYY-MM-DD) }
+```
+
+**Response:** `BookingDetailDto — same shape as GET /admin/bookings/:id (refetched after confirm)`
+
+**Notes:** Returns HTTP 200 (not 201). :id is a UUID. Requires booking status 'matching' or 'matched' (else 400) and an existing contract scaffold (else 404). commissionBps defaults to the active fee_rules.commission_bps for the booking currency; startDate defaults to today; trialEndsOn = startDate + feeRule.trialDays; endDate = startDate + booking.durationMonths. Contract stays 'pending' (trial begins when sessions start in Phase 3). Sets contract.confirmedBy = admin. Writes audit_log 'admin.match_confirmed'.
+
+#### `POST` /admin/bookings/:id/reject
+
+Rejects the match (no suitable teacher): sets booking to refunded, cancels the scaffold contract, and reverses the booking-fee revenue into refund_clearing.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ reason?: string (max 500 chars) }
+```
+
+**Response:** `BookingDetailDto — same shape as GET /admin/bookings/:id (refetched after reject)`
+
+**Notes:** Returns HTTP 200 (not 201). :id is a UUID. Requires booking status 'matching' or 'matched' (else 400); 404 if booking missing. Booking → 'refunded'; any linked contract → 'cancelled' (cancelledBy='admin', cancelReason = reason ?? 'No suitable teacher match'). If a successful booking_fee payment exists, posts a balanced double-entry ledger reversal (platform_revenue −amount / refund_clearing +amount, reference 'booking:refund:<paymentId>') and marks the payment 'reversed' — MoMo reversal to the parent is a separate manual ops step. Writes audit_log 'admin.match_rejected'.
+
+#### `GET` /admin/dashboards/live-ops
+
+Returns a live-ops snapshot for the operations dashboard: current open sessions plus 24h counts of late/no-show/no-access events and open disputes/safeguarding cases.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+LiveOpsDto: { openSessions: number, recentLate: number, recentNoShow: number, recentNoAccess: number, openDisputes: number, openSafeguardingCases: number, generatedAt: string }
+```
+
+**Notes:** recentLate/recentNoShow/recentNoAccess are counts of session_events (teacher_late / teacher_no_show / parent_not_available) in the last 24h; openDisputes counts status in open|evidence_gathering|under_review; openSafeguardingCases counts status in open|investigating.
+
+#### `GET` /admin/metrics
+
+Single Phase-8 observability snapshot combining the four KPIs, the live-ops view, and alert counters (failed payouts, stuck open sessions) computed in parallel.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+OpsMetricsDto: { generatedAt: string, completionRate: number, disputeResolutionHours: number|null, payoutSuccessRate: number, teacherRetention: number, failedPayouts: number, stuckSessions: number, liveOps: LiveOpsDto }
+```
+
+**Notes:** Aggregates AdminKpiService.completionRate/disputeResolutionTime/payoutSuccessRate/teacherRetention + liveOps and MonitoringService.countStuck (open sessions whose scheduledEnd is older than STUCK_SESSION_HOURS). failedPayouts is taken from the payout-success KPI's failed count. disputeResolutionHours is null when no disputes are resolved.
+
+#### `GET` /admin/kpi/completion-rate
+
+Computes the session completion-rate KPI: verified sessions divided by all scheduled sessions.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+CompletionRateKpiDto: { metric: 'session_completion_rate', value: number, unit: 'ratio'|'hours'|'count', sampleSize: number, computedAt: string, scheduled: number, completed: number }
+```
+
+**Notes:** value = completed/scheduled (0 when none); completed counts sessions with verifiedAt set; sampleSize equals scheduled. Also emits a structured kpi.session_completion_rate log line.
+
+#### `GET` /admin/kpi/dispute-resolution-time
+
+Computes the mean hours from dispute creation to resolution over resolved disputes.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+DisputeResolutionKpiDto: { metric: 'dispute_resolution_time', value: number, unit: 'ratio'|'hours'|'count', sampleSize: number, computedAt: string, resolvedCount: number, averageHours: number|null }
+```
+
+**Notes:** Only disputes with status='resolved' and a resolvedAt are averaged; averageHours (and value falls back to 0) is null when none resolved; sampleSize = resolvedCount. Emits a kpi.dispute_resolution_time log line.
+
+#### `GET` /admin/kpi/payout-success-rate
+
+Computes the payout success-rate KPI: paid payouts divided by (paid + failed).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+PayoutSuccessKpiDto: { metric: 'payout_success_rate', value: number, unit: 'ratio'|'hours'|'count', sampleSize: number, computedAt: string, paid: number, failed: number }
+```
+
+**Notes:** value = paid/(paid+failed) (0 when total is 0); sampleSize = paid+failed. Emits a kpi.payout_success_rate log line.
+
+#### `GET` /admin/kpi/teacher-retention
+
+Computes teacher retention: approved teachers with at least one verified session divided by all approved teachers.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+TeacherRetentionKpiDto: { metric: 'teacher_retention', value: number, unit: 'ratio'|'hours'|'count', sampleSize: number, computedAt: string, approved: number, retained: number }
+```
+
+**Notes:** retained = distinct teacherId across sessions with verifiedAt set; approved counts teacher_profiles with verificationStatus='approved'; value = retained/approved (0 when none); sampleSize = approved. Emits a kpi.teacher_retention log line.
+
+### Scheduler
+
+#### `POST` /admin/scheduler/generate
+
+Materialises sessions from contract_schedules for confirmed pending/trial/active contracts over a rolling 28-day window (SessionSchedulingService.generateForActiveContracts).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ generated: number }
+```
+
+**Notes:** HttpCode 200. Same logic as the BullMQ generate job. Horizon = now..now+28d; only contracts with confirmedBy set; skips calendar_exceptions; idempotent (no money moves).
+
+#### `POST` /admin/scheduler/reminders
+
+Transitions scheduled sessions falling inside the SESSION_REMINDER_LEAD_HOURS window to 'reminded' and records reminder notifications (SessionSchedulingService.runDueReminders).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ reminded: number }
+```
+
+**Notes:** HttpCode 200. Mirrors the BullMQ reminders job; writes a session_events 'reminder_sent' row per session.
+
+#### `POST` /admin/scheduler/timeouts
+
+Sweeps scheduled/reminded sessions past the late and no-show thresholds, flagging late arrivals and teacher no-shows (SessionSchedulingService.sweepTimeouts).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+SweepResult { late: number, noShow: number }
+```
+
+**Notes:** HttpCode 200. Uses SESSION_LATE_MINUTES and SESSION_NO_SHOW_MINUTES; mirrors the BullMQ timeouts job.
+
+#### `POST` /admin/scheduler/settle
+
+Two-window settlement: verifies logged sessions past the dispute window then settles verified sessions past the escrow auto-release window (SettlementService.verifyDueSessions + settleDueSessions).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ verified: number, settled: number }
+```
+
+**Notes:** HttpCode 200. Windows from fee_rules (disputeWindowHours, escrowAutoreleaseHours). Settlement posts one balanced double-entry ledger txn (escrow_holding -gross / teacher_wallet +net / platform_revenue +commission); idempotent on ledger reference with a FOR UPDATE session lock; disputed sessions are skipped.
+
+#### `POST` /admin/scheduler/auto-payouts
+
+Runs auto-withdrawals for wallets whose payout_preferences.autoWithdraw is on (with a MoMo number) and retries payouts stuck in 'processing' (PayoutService.autoWithdrawDue + retryDue).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ auto: number, retried: number }
+```
+
+**Notes:** HttpCode 200. Payouts via Paystack Transfers behind PayoutProvider; success posts teacher_wallet -X / momo_clearing +X; exhausted retries fall to the manual failed-payout queue.
+
+#### `POST` /admin/scheduler/dispatch-notifications
+
+Drains queued notifications — FCM push primary, Hubtel SMS fallback for critical templates, in-app delivered otherwise (NotificationsService.dispatchQueued).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+DispatchReport { processed: number, pushed: number, smsFallback: number, delivered: number, failed: number }
+```
+
+**Notes:** HttpCode 200. Batch size = NOTIFICATION_DISPATCH_BATCH_SIZE; mirrors the ~60s BullMQ notifications job.
+
+#### `POST` /admin/scheduler/progress
+
+Generates due monthly per-ward progress summaries by rolling up the just-ended month's verified sessions and logs (ProgressSummaryService.generateDue).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ generated: number }
+```
+
+**Notes:** HttpCode 200. Idempotent on (contract, ward, period_start); notifies the parent (progress_summary_ready); mirrors the ~24h BullMQ progress job.
+
+#### `POST` /admin/scheduler/monitor
+
+Detects stuck 'open' sessions (past STUCK_SESSION_HOURS) and failed payouts, emitting Redis-deduped admin alerts (MonitoringService.runAll).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ stuckSessions: number, failedPayouts: number }
+```
+
+**Notes:** HttpCode 200. Raises ops_stuck_session alerts; counts surface in GET /admin/metrics; mirrors the BullMQ monitor job.
+
+#### `POST` /admin/scheduler/retention
+
+Scrubs transient check-in GPS (sessions.open_lat/open_lng) from settled sessions older than the retention window (RetentionService.purgeDue).
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ purged: number }
+```
+
+**Notes:** HttpCode 200. Cutoff = now - RETENTION_SESSION_GEO_DAYS (Act 843 retention); mirrors the BullMQ retention job.
+
+---
+
+_Generated 129 endpoints across 28 controllers. Keep this file in sync when routes change._
