@@ -10,6 +10,7 @@ import type {
   DisputeStatus,
   GrantBadgeRequest,
   LogReferenceContactRequest,
+  PayoutDto,
   ResolveDisputeRequest,
   ResolveSafeguardingRequest,
   ReviewDocumentRequest,
@@ -205,6 +206,15 @@ export class SuaAdminApi {
 
   resolveCase(caseId: string, body: ResolveSafeguardingRequest): Promise<SafeguardingCaseDto> {
     return this.request('POST', `/admin/safeguarding-cases/${caseId}/resolve`, body);
+  }
+
+  // --- payouts (failed-payout fallback queue) ---
+  listFailedPayouts(): Promise<PayoutDto[]> {
+    return this.request('GET', '/admin/payouts/failed');
+  }
+
+  retryPayout(payoutId: string): Promise<PayoutDto> {
+    return this.request('POST', `/admin/payouts/${payoutId}/retry`);
   }
 }
 

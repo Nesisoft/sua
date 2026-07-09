@@ -172,4 +172,14 @@ describe('SuaAdminApi', () => {
       body: { outcome: 'reinstated', note: 'Cleared' },
     });
   });
+
+  it('lists failed payouts and retries one', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listFailedPayouts();
+    await api.retryPayout('p1');
+    expect(calls[0].url).toBe('http://api/admin/payouts/failed');
+    expect(calls[1]).toMatchObject({ url: 'http://api/admin/payouts/p1/retry', method: 'POST' });
+    expect(calls[1].body).toBeUndefined();
+  });
 });
