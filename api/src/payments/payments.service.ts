@@ -16,6 +16,7 @@ import { AppConfigService } from '../config/app-config.service';
 import { Booking, Contract, Payment, User } from '../database/entities';
 import { EscrowService } from '../wallet/escrow.service';
 import { LedgerService } from '../wallet/ledger.service';
+import { paymentEmail } from './payment-email';
 import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider';
 import { mapPaystackChannel, verifyPaystackSignature } from './paystack-signature';
 
@@ -35,8 +36,9 @@ export class PaymentsService {
     private readonly audit: AuditService,
   ) {}
 
+  /** A Paystack-valid customer email (phone-first users get a placeholder). See paymentEmail. */
   private emailFor(parent: User): string {
-    return parent.email ?? `${(parent.phoneE164 ?? 'unknown').replace(/[^0-9]/g, '')}@momo.sua`;
+    return paymentEmail(parent.email, parent.phoneE164, parent.id);
   }
 
   /** Initialize the monthly escrow prepayment for a contract (parent-initiated). */
@@ -93,7 +95,7 @@ export class PaymentsService {
   /** Initialize a booking-fee charge: create the payment row + a gateway transaction. */
   async initializeBookingFee(booking: Booking, parent: User): Promise<PayBookingResponse> {
     const reference = `sua_${randomUUID()}`;
-    const email = parent.email ?? `${(parent.phoneE164 ?? 'unknown').replace(/[^0-9]/g, '')}@momo.sua`;
+    const email = this.emailFor(parent);
 
     const payment = await this.payments.save(
       this.payments.create({
