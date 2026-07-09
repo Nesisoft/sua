@@ -33,6 +33,11 @@ export function verifVariant(status: TeacherVerifStatus): BadgeVariant {
   return VERIF_VARIANT[status] ?? 'secondary';
 }
 
+/** Safeguarding severity → badge variant. */
+export function severityVariant(severity: string): BadgeVariant {
+  return severity === 'senior_escalation' ? 'destructive' : 'warning';
+}
+
 /** Generic status → badge variant, for money/dispute/case statuses. */
 export function statusVariant(status: string): BadgeVariant {
   if (/approved|paid|settled|resolved|success|active|contract_created|matched/.test(status)) return 'success';

@@ -4,13 +4,18 @@ import type {
   BookingDetailDto,
   BookingStatus,
   ConfirmMatchRequest,
+  AssignCaseRequest,
   DisputeDetailDto,
   DisputeDto,
   DisputeStatus,
   GrantBadgeRequest,
   LogReferenceContactRequest,
   ResolveDisputeRequest,
+  ResolveSafeguardingRequest,
   ReviewDocumentRequest,
+  SafeguardingCaseDetailDto,
+  SafeguardingCaseDto,
+  SafeguardingStatus,
   TeacherBadgeDto,
   TeacherDocumentDto,
   TeacherReferenceDto,
@@ -182,6 +187,24 @@ export class SuaAdminApi {
 
   resolveDispute(disputeId: string, body: ResolveDisputeRequest): Promise<DisputeDetailDto> {
     return this.request('POST', `/admin/disputes/${disputeId}/resolve`, body);
+  }
+
+  // --- safeguarding ---
+  listSafeguardingCases(status?: SafeguardingStatus): Promise<SafeguardingCaseDto[]> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request('GET', `/admin/safeguarding-cases${qs}`);
+  }
+
+  getSafeguardingCase(caseId: string): Promise<SafeguardingCaseDetailDto> {
+    return this.request('GET', `/admin/safeguarding-cases/${caseId}`);
+  }
+
+  assignCase(caseId: string, body: AssignCaseRequest): Promise<SafeguardingCaseDto> {
+    return this.request('POST', `/admin/safeguarding-cases/${caseId}/assign`, body);
+  }
+
+  resolveCase(caseId: string, body: ResolveSafeguardingRequest): Promise<SafeguardingCaseDto> {
+    return this.request('POST', `/admin/safeguarding-cases/${caseId}/resolve`, body);
   }
 }
 
