@@ -12,6 +12,7 @@ import type {
   EraseUserResponse,
   GrantBadgeRequest,
   LogReferenceContactRequest,
+  MessagesResponse,
   OpsMetricsDto,
   PayoutDto,
   ReconciliationReportDto,
@@ -294,6 +295,11 @@ export class SuaAdminApi {
   // --- scheduler / ops jobs ---
   runSchedulerJob(job: SchedulerJob): Promise<Record<string, number>> {
     return this.request('POST', `/admin/scheduler/${job}`);
+  }
+
+  // --- audited conversation read ---
+  readConversation(contractId: string): Promise<MessagesResponse> {
+    return this.request('GET', `/admin/conversations/${contractId}/messages`);
   }
 
   // --- compliance (Act 843) ---

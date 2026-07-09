@@ -199,6 +199,13 @@ describe('SuaAdminApi', () => {
     expect(calls[0].headers.authorization).toBe('Bearer tok');
   });
 
+  it('reads a contract conversation (audited)', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { conversation: {}, messages: [] } }, calls), 'tok');
+    await api.readConversation('c-7');
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/conversations/c-7/messages', method: 'GET' });
+  });
+
   it('gets consent coverage and erases a user', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { totalChecked: 0, gaps: [] } }, calls), 'tok');

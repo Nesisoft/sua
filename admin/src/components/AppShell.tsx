@@ -10,6 +10,7 @@ import {
   Library,
   Clock,
   FileLock2,
+  MessagesSquare,
   LogOut,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -27,6 +28,7 @@ const NAV = [
   { to: '/catalog', label: 'Catalog', icon: Library },
   { to: '/scheduler', label: 'Scheduler', icon: Clock },
   { to: '/compliance', label: 'Compliance', icon: FileLock2 },
+  { to: '/conversations', label: 'Conversations', icon: MessagesSquare },
 ];
 
 export function AppShell() {
