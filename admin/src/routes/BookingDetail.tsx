@@ -53,6 +53,26 @@ export function BookingDetail() {
     }
   }
 
+  function submitConfirm() {
+    // Validate the optional commission client-side: a malformed entry (e.g. a
+    // thousands separator "1,500") would otherwise become NaN → JSON null, which
+    // the backend's @IsOptional skips — silently applying the fee-rule default
+    // instead of the intended override, with a misleading success toast.
+    const raw = commissionBps.trim();
+    let bps: number | undefined;
+    if (raw) {
+      bps = Number(raw);
+      if (!Number.isInteger(bps) || bps < 0 || bps > 10000) {
+        toast.error('Commission must be a whole number of basis points (0–10000).');
+        return;
+      }
+    }
+    void run(
+      () => api.confirmMatch(bookingId, { commissionBps: bps, startDate: startDate.trim() ? startDate : undefined }),
+      'Match confirmed — contract created',
+    );
+  }
+
   if (detailQ.isLoading || !detailQ.data) {
     return (
       <>
@@ -209,19 +229,7 @@ export function BookingDetail() {
             <Button variant="outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button
-              disabled={busy}
-              onClick={() =>
-                run(
-                  () =>
-                    api.confirmMatch(bookingId, {
-                      commissionBps: commissionBps.trim() ? Number(commissionBps) : undefined,
-                      startDate: startDate.trim() ? startDate : undefined,
-                    }),
-                  'Match confirmed — contract created',
-                )
-              }
-            >
+            <Button disabled={busy} onClick={submitConfirm}>
               Confirm match
             </Button>
           </DialogFooter>
