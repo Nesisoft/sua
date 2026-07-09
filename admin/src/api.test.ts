@@ -191,6 +191,14 @@ describe('SuaAdminApi', () => {
     expect(calls[0].body).toBeUndefined();
   });
 
+  it('refunds remaining escrow for a contract', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { refundedMinor: 5000 } }, calls), 'tok');
+    await api.escrowRefund('ctr-3');
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/contracts/ctr-3/escrow-refund', method: 'POST' });
+    expect(calls[0].body).toBeUndefined();
+  });
+
   it('fetches the ops metrics snapshot', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { completionRate: 0.9 } }, calls), 'tok');
