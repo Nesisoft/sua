@@ -7,6 +7,8 @@ import { Verifications } from '@/routes/Verifications';
 import { TeacherDetail } from '@/routes/TeacherDetail';
 import { Bookings } from '@/routes/Bookings';
 import { BookingDetail } from '@/routes/BookingDetail';
+import { Disputes } from '@/routes/Disputes';
+import { DisputeDetail } from '@/routes/DisputeDetail';
 
 export function App() {
   const { session } = useAuth();
@@ -20,7 +22,8 @@ export function App() {
         <Route path="/verifications/:teacherId" element={<TeacherDetail />} />
         <Route path="/bookings" element={<Bookings />} />
         <Route path="/bookings/:bookingId" element={<BookingDetail />} />
-        <Route path="/disputes" element={<Placeholder title="Disputes" />} />
+        <Route path="/disputes" element={<Disputes />} />
+        <Route path="/disputes/:disputeId" element={<DisputeDetail />} />
         <Route path="/safeguarding" element={<Placeholder title="Safeguarding" />} />
         <Route path="/payouts" element={<Placeholder title="Payouts" />} />
         <Route path="/reconciliation" element={<Placeholder title="Reconciliation" />} />

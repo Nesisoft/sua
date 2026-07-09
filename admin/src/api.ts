@@ -4,8 +4,12 @@ import type {
   BookingDetailDto,
   BookingStatus,
   ConfirmMatchRequest,
+  DisputeDetailDto,
+  DisputeDto,
+  DisputeStatus,
   GrantBadgeRequest,
   LogReferenceContactRequest,
+  ResolveDisputeRequest,
   ReviewDocumentRequest,
   TeacherBadgeDto,
   TeacherDocumentDto,
@@ -164,6 +168,20 @@ export class SuaAdminApi {
 
   rejectMatch(bookingId: string, body: { reason?: string }): Promise<BookingDetailDto> {
     return this.request('POST', `/admin/bookings/${bookingId}/reject`, body);
+  }
+
+  // --- disputes ---
+  listDisputes(status?: DisputeStatus): Promise<DisputeDto[]> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request('GET', `/admin/disputes${qs}`);
+  }
+
+  getDispute(disputeId: string): Promise<DisputeDetailDto> {
+    return this.request('GET', `/admin/disputes/${disputeId}`);
+  }
+
+  resolveDispute(disputeId: string, body: ResolveDisputeRequest): Promise<DisputeDetailDto> {
+    return this.request('POST', `/admin/disputes/${disputeId}/resolve`, body);
   }
 }
 
