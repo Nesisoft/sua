@@ -190,4 +190,12 @@ describe('SuaAdminApi', () => {
     expect(calls[0]).toMatchObject({ url: 'http://api/admin/reconciliation', method: 'GET' });
     expect(calls[0].body).toBeUndefined();
   });
+
+  it('fetches the ops metrics snapshot', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { completionRate: 0.9 } }, calls), 'tok');
+    await api.getMetrics();
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/metrics', method: 'GET' });
+    expect(calls[0].headers.authorization).toBe('Bearer tok');
+  });
 });

@@ -1,7 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
 import { AppShell } from '@/components/AppShell';
-import { Placeholder } from '@/components/common';
 import { Login } from '@/routes/Login';
 import { Verifications } from '@/routes/Verifications';
 import { TeacherDetail } from '@/routes/TeacherDetail';
@@ -13,6 +12,7 @@ import { Safeguarding } from '@/routes/Safeguarding';
 import { SafeguardingDetail } from '@/routes/SafeguardingDetail';
 import { Payouts } from '@/routes/Payouts';
 import { Reconciliation } from '@/routes/Reconciliation';
+import { Metrics } from '@/routes/Metrics';
 
 export function App() {
   const { session } = useAuth();
@@ -32,7 +32,7 @@ export function App() {
         <Route path="/safeguarding/:caseId" element={<SafeguardingDetail />} />
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/reconciliation" element={<Reconciliation />} />
-        <Route path="/metrics" element={<Placeholder title="Metrics" />} />
+        <Route path="/metrics" element={<Metrics />} />
         <Route path="*" element={<Navigate to="/verifications" replace />} />
       </Route>
     </Routes>
