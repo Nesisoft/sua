@@ -18,6 +18,19 @@ export function humanize(value: string): string {
   return value.replace(/_/g, ' ');
 }
 
+/** Human-readable duration from a number of seconds (s / m / h / d). */
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
+  if (seconds < 86400) return `${(seconds / 3600).toFixed(1)}h`;
+  return `${(seconds / 86400).toFixed(1)}d`;
+}
+
+/** A 0..1 ratio as a percentage string. */
+export function percent(ratio: number, digits = 1): string {
+  return `${(ratio * 100).toFixed(digits)}%`;
+}
+
 type BadgeVariant = 'default' | 'secondary' | 'success' | 'warning' | 'destructive' | 'gold' | 'outline';
 
 const VERIF_VARIANT: Record<TeacherVerifStatus, BadgeVariant> = {

@@ -66,11 +66,3 @@ export function IdTag({ id, className }: { id: string | null | undefined; classN
   );
 }
 
-export function Placeholder({ title }: { title: string }) {
-  return (
-    <>
-      <PageHeader title={title} />
-      <EmptyState>This ops surface is coming in the next slice.</EmptyState>
-    </>
-  );
-}

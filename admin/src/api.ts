@@ -10,6 +10,7 @@ import type {
   DisputeStatus,
   GrantBadgeRequest,
   LogReferenceContactRequest,
+  OpsMetricsDto,
   PayoutDto,
   ReconciliationReportDto,
   ResolveDisputeRequest,
@@ -221,6 +222,11 @@ export class SuaAdminApi {
   // --- reconciliation ---
   getReconciliation(): Promise<ReconciliationReportDto> {
     return this.request('GET', '/admin/reconciliation');
+  }
+
+  // --- metrics / live-ops ---
+  getMetrics(): Promise<OpsMetricsDto> {
+    return this.request('GET', '/admin/metrics');
   }
 }
 

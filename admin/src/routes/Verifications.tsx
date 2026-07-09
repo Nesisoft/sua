@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { TEACHER_VERIF_STATUSES, type TeacherVerifStatus } from '@sua/shared';
 import { useApi } from '@/lib/auth';
-import { dateTime, humanize, verifVariant } from '@/lib/format';
+import { dateTime, formatDuration, humanize, verifVariant } from '@/lib/format';
 import { EmptyState, ErrorState, Loading, PageHeader, Stat } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -102,11 +102,4 @@ export function Verifications() {
       )}
     </>
   );
-}
-
-export function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  if (seconds < 86400) return `${(seconds / 3600).toFixed(1)}h`;
-  return `${(seconds / 86400).toFixed(1)}d`;
 }

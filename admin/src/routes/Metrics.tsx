@@ -1,0 +1,87 @@
+import { useQuery } from '@tanstack/react-query';
+import { RefreshCw } from 'lucide-react';
+import { useApi } from '@/lib/auth';
+import { dateTime, formatDuration, percent } from '@/lib/format';
+import { ErrorState, Loading, PageHeader, Stat } from '@/components/common';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+
+export function Metrics() {
+  const api = useApi();
+  const metricsQ = useQuery({ queryKey: ['admin', 'metrics'], queryFn: () => api.getMetrics() });
+  const approvalQ = useQuery({ queryKey: ['admin', 'approval-kpi'], queryFn: () => api.approvalTimeKpi() });
+
+  const m = metricsQ.data;
+  const live = m?.liveOps;
+  const fetching = metricsQ.isFetching || approvalQ.isFetching;
+
+  return (
+    <>
+      <PageHeader
+        title="Metrics"
+        description="Operational KPIs + live-ops snapshot. Computed over the transactional tables (architecture §9)."
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={fetching}
+            onClick={() => {
+              void metricsQ.refetch();
+              void approvalQ.refetch();
+            }}
+          >
+            <RefreshCw className={cn('size-4', fetching && 'animate-spin')} /> Refresh
+          </Button>
+        }
+      />
+
+      {metricsQ.isLoading ? (
+        <Loading label="Loading metrics…" />
+      ) : metricsQ.isError ? (
+        <ErrorState>Couldn’t load metrics.</ErrorState>
+      ) : m ? (
+        <>
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Key performance</h2>
+          <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <Stat label="Session completion" value={percent(m.completionRate)} hint="Verified ÷ scheduled" />
+            <Stat
+              label="Dispute resolution"
+              value={m.disputeResolutionHours === null ? '—' : `${m.disputeResolutionHours.toFixed(1)}h`}
+              hint="Mean time to rule"
+            />
+            <Stat label="Payout success" value={percent(m.payoutSuccessRate)} hint="Paid ÷ (paid + failed)" />
+            <Stat label="Teacher retention" value={percent(m.teacherRetention)} hint="≥1 verified session" />
+            <Stat
+              label="Approval time"
+              value={approvalQ.data ? formatDuration(approvalQ.data.averageSeconds) : '—'}
+              hint={approvalQ.data ? `${approvalQ.data.sampleSize} approved` : 'verification'}
+            />
+          </div>
+
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Alerts</h2>
+          <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <Stat label="Failed payouts" value={m.failedPayouts} hint="Manual fallback queue" />
+            <Stat label="Stuck sessions" value={m.stuckSessions} hint="Open beyond the threshold" />
+          </div>
+
+          {live && (
+            <>
+              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                Live ops · last 24h
+              </h2>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Stat label="Open sessions" value={live.openSessions} />
+                <Stat label="Teacher late" value={live.recentLate} />
+                <Stat label="Teacher no-show" value={live.recentNoShow} />
+                <Stat label="Parent not available" value={live.recentNoAccess} />
+                <Stat label="Open disputes" value={live.openDisputes} />
+                <Stat label="Open safeguarding" value={live.openSafeguardingCases} />
+              </div>
+              <p className="mt-4 text-xs text-muted-foreground">Snapshot generated {dateTime(m.generatedAt)}.</p>
+            </>
+          )}
+        </>
+      ) : null}
+    </>
+  );
+}
