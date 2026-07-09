@@ -198,4 +198,21 @@ describe('SuaAdminApi', () => {
     expect(calls[0]).toMatchObject({ url: 'http://api/admin/metrics', method: 'GET' });
     expect(calls[0].headers.authorization).toBe('Bearer tok');
   });
+
+  it('fetches catalog reference sections', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listCurrencies();
+    await api.listLevels();
+    await api.listSubjects();
+    await api.listPricingBands();
+    await api.listFeeRules();
+    expect(calls.map((c) => c.url)).toEqual([
+      'http://api/catalog/currencies',
+      'http://api/catalog/levels',
+      'http://api/catalog/subjects',
+      'http://api/catalog/pricing-bands',
+      'http://api/catalog/fee-rules',
+    ]);
+  });
 });

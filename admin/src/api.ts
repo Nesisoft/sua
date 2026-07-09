@@ -36,6 +36,54 @@ export interface AuthSession {
   fullName: string | null;
 }
 
+// --- catalog reference (public read endpoints; shapes mirror the ORM entities) ---
+export interface CatalogCurrency {
+  code: string;
+  name: string;
+  symbol: string;
+  minorUnit: number;
+  isActive: boolean;
+}
+export interface CatalogLevel {
+  id: number;
+  code: string;
+  name: string;
+  examContext: string | null;
+  sortOrder: number;
+}
+export interface CatalogSubject {
+  id: string;
+  name: string;
+  levelId: number;
+  isActive: boolean;
+}
+export interface CatalogPricingBand {
+  id: string;
+  levelId: number;
+  currency: string;
+  minRateMinor: number;
+  maxRateMinor: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+}
+export interface CatalogFeeRule {
+  id: string;
+  currency: string;
+  bookingFeeMinMinor: number;
+  bookingFeeMaxMinor: number;
+  bookingFeePctBps: number;
+  commissionBps: number;
+  ward2DiscountBps: number;
+  ward3plusDiscountBps: number;
+  noAccessFeeBps: number;
+  trialDays: number;
+  minContractMonths: number;
+  escrowAutoreleaseHours: number;
+  disputeWindowHours: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+}
+
 interface VerifyOtpResponse {
   accessToken: string;
   refreshToken: string;
@@ -227,6 +275,27 @@ export class SuaAdminApi {
   // --- metrics / live-ops ---
   getMetrics(): Promise<OpsMetricsDto> {
     return this.request('GET', '/admin/metrics');
+  }
+
+  // --- catalog reference (read-only) ---
+  listCurrencies(): Promise<CatalogCurrency[]> {
+    return this.request('GET', '/catalog/currencies');
+  }
+
+  listLevels(): Promise<CatalogLevel[]> {
+    return this.request('GET', '/catalog/levels');
+  }
+
+  listSubjects(): Promise<CatalogSubject[]> {
+    return this.request('GET', '/catalog/subjects');
+  }
+
+  listPricingBands(): Promise<CatalogPricingBand[]> {
+    return this.request('GET', '/catalog/pricing-bands');
+  }
+
+  listFeeRules(): Promise<CatalogFeeRule[]> {
+    return this.request('GET', '/catalog/fee-rules');
   }
 }
 
