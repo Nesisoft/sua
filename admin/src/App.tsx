@@ -15,6 +15,7 @@ import { Reconciliation } from '@/routes/Reconciliation';
 import { Metrics } from '@/routes/Metrics';
 import { Catalog } from '@/routes/Catalog';
 import { SchedulerOps } from '@/routes/SchedulerOps';
+import { Compliance } from '@/routes/Compliance';
 
 export function App() {
   const { session } = useAuth();
@@ -37,6 +38,7 @@ export function App() {
         <Route path="/metrics" element={<Metrics />} />
         <Route path="/catalog" element={<Catalog />} />
         <Route path="/scheduler" element={<SchedulerOps />} />
+        <Route path="/compliance" element={<Compliance />} />
         <Route path="*" element={<Navigate to="/verifications" replace />} />
       </Route>
     </Routes>
