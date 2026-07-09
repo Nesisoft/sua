@@ -7,6 +7,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   BookOpenCheck,
+  Library,
   LogOut,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -21,6 +22,7 @@ const NAV = [
   { to: '/payouts', label: 'Payouts', icon: Banknote },
   { to: '/reconciliation', label: 'Reconciliation', icon: BookOpenCheck },
   { to: '/metrics', label: 'Metrics', icon: BarChart3 },
+  { to: '/catalog', label: 'Catalog', icon: Library },
 ];
 
 export function AppShell() {

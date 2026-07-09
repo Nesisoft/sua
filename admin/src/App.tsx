@@ -13,6 +13,7 @@ import { SafeguardingDetail } from '@/routes/SafeguardingDetail';
 import { Payouts } from '@/routes/Payouts';
 import { Reconciliation } from '@/routes/Reconciliation';
 import { Metrics } from '@/routes/Metrics';
+import { Catalog } from '@/routes/Catalog';
 
 export function App() {
   const { session } = useAuth();
@@ -33,6 +34,7 @@ export function App() {
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/reconciliation" element={<Reconciliation />} />
         <Route path="/metrics" element={<Metrics />} />
+        <Route path="/catalog" element={<Catalog />} />
         <Route path="*" element={<Navigate to="/verifications" replace />} />
       </Route>
     </Routes>
