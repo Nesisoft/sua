@@ -11,6 +11,7 @@ import type {
   GrantBadgeRequest,
   LogReferenceContactRequest,
   PayoutDto,
+  ReconciliationReportDto,
   ResolveDisputeRequest,
   ResolveSafeguardingRequest,
   ReviewDocumentRequest,
@@ -215,6 +216,11 @@ export class SuaAdminApi {
 
   retryPayout(payoutId: string): Promise<PayoutDto> {
     return this.request('POST', `/admin/payouts/${payoutId}/retry`);
+  }
+
+  // --- reconciliation ---
+  getReconciliation(): Promise<ReconciliationReportDto> {
+    return this.request('GET', '/admin/reconciliation');
   }
 }
 
