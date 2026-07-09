@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, MessagesSquare } from 'lucide-react';
 import {
   DISPUTE_RESOLUTIONS,
   type DisputeEvidenceDto,
@@ -133,6 +133,14 @@ export function DisputeDetail() {
                   <p className="mt-0.5">{d.rulingNote}</p>
                 </div>
               )}
+              <div className="pt-1">
+                <Link
+                  to={`/conversations?contractId=${d.contractId}`}
+                  className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
+                >
+                  <MessagesSquare className="size-3.5" /> View conversation (audited)
+                </Link>
+              </div>
             </CardContent>
           </Card>
 
