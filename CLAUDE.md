@@ -635,3 +635,24 @@ sua/
     multi-agent adversarial review cross-checked each new screen against its controller/DTO/service and
     found them **sound — 0 defects** (the hand-defined `Catalog*` client types were confirmed to match the
     ORM entity property names exactly, incl. `bigint`-transformer money columns serialising as numbers).
+
+- **Completeness gap-fills (missing CRUD / lifecycle actions) — planned across admin/parent/teacher.**
+  A studying pass found capabilities the UI exposes as read-only that logically need write actions, plus a
+  few lifecycle gaps (cancel a booking, check/reconcile a stuck payment). Tackled in phases; each is a real
+  backend+frontend addition (with tests), not just UI.
+  - **Phase A — Admin catalog CRUD (DONE):** the catalog admin screen was read-only. New **`admin` catalog
+    controller** (`api/src/catalog/admin-catalog.controller.ts`, `@Roles('admin','super_admin')`) with
+    **create/update + soft-deactivate** for **subjects, levels, pricing bands**, and **edit** for **fee rules**
+    and **currencies** (fee rules/currencies aren't created/deleted from the UI — only edited, as agreed).
+    **Soft-delete, never hard-delete** (preserve referential integrity for existing teacher_subjects /
+    contracts): `subjects.is_active`/`pricing_bands.effective_to` already exist; migration **`0006`** adds
+    `curriculum_levels.is_active` (the only table lacking a deactivation flag). Pricing-band create validates
+    `min_rate ≤ max_rate` + currency exists. Shared `catalog.ts` DTOs (create/update requests) replace the
+    admin's hand-defined `Catalog*` types. Admin `SuaAdminApi` gains the mutations; `Catalog.tsx` gets
+    per-tab create/edit `Dialog`s + row deactivate. e2e `catalog-admin.e2e-spec` (subject/level/band CRUD +
+    fee-rule/currency edit + non-admin 403 → 5/5). Verified: full `typecheck`+`lint`+`build` green, api unit
+    49, shared 21.
+  - **Next phases (planned):** **B** — payment **status visibility + manual reconcile** (a parent/teacher can
+    see a payment's real status; admin can re-verify a `pending`-but-actually-paid charge against Paystack and
+    settle it). **C** — parent **cancel a booking** before match (+ refund path). **D** — **contract
+    end/cancel** + admin session cancel where the state machine allows. Each gets its own PR + tests.
