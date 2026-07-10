@@ -6,6 +6,16 @@ import type {
   ConfirmMatchRequest,
   AssignCaseRequest,
   ConsentCoverageDto,
+  CreateCurrencyRequest,
+  CreateFeeRuleRequest,
+  CreateLevelRequest,
+  CreatePricingBandRequest,
+  CreateSubjectRequest,
+  UpdateCurrencyRequest,
+  UpdateFeeRuleRequest,
+  UpdateLevelRequest,
+  UpdatePricingBandRequest,
+  UpdateSubjectRequest,
   DisputeDetailDto,
   DisputeDto,
   DisputeStatus,
@@ -65,6 +75,7 @@ export interface CatalogLevel {
   name: string;
   examContext: string | null;
   sortOrder: number;
+  isActive: boolean;
 }
 export interface CatalogSubject {
   id: string;
@@ -334,6 +345,38 @@ export class SuaAdminApi {
 
   listFeeRules(): Promise<CatalogFeeRule[]> {
     return this.request('GET', '/catalog/fee-rules');
+  }
+
+  // --- catalog management (admin-only; soft-delete) ---
+  createSubject(body: CreateSubjectRequest): Promise<CatalogSubject> {
+    return this.request('POST', '/admin/catalog/subjects', body);
+  }
+  updateSubject(id: string, body: UpdateSubjectRequest): Promise<CatalogSubject> {
+    return this.request('PUT', `/admin/catalog/subjects/${id}`, body);
+  }
+  createLevel(body: CreateLevelRequest): Promise<CatalogLevel> {
+    return this.request('POST', '/admin/catalog/levels', body);
+  }
+  updateLevel(id: number, body: UpdateLevelRequest): Promise<CatalogLevel> {
+    return this.request('PUT', `/admin/catalog/levels/${id}`, body);
+  }
+  createPricingBand(body: CreatePricingBandRequest): Promise<CatalogPricingBand> {
+    return this.request('POST', '/admin/catalog/pricing-bands', body);
+  }
+  updatePricingBand(id: string, body: UpdatePricingBandRequest): Promise<CatalogPricingBand> {
+    return this.request('PUT', `/admin/catalog/pricing-bands/${id}`, body);
+  }
+  createFeeRule(body: CreateFeeRuleRequest): Promise<CatalogFeeRule> {
+    return this.request('POST', '/admin/catalog/fee-rules', body);
+  }
+  updateFeeRule(id: string, body: UpdateFeeRuleRequest): Promise<CatalogFeeRule> {
+    return this.request('PUT', `/admin/catalog/fee-rules/${id}`, body);
+  }
+  createCurrency(body: CreateCurrencyRequest): Promise<CatalogCurrency> {
+    return this.request('POST', '/admin/catalog/currencies', body);
+  }
+  updateCurrency(code: string, body: UpdateCurrencyRequest): Promise<CatalogCurrency> {
+    return this.request('PUT', `/admin/catalog/currencies/${code}`, body);
   }
 }
 

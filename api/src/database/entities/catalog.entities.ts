@@ -35,6 +35,10 @@ export class CurriculumLevel {
 
   @Column({ name: 'sort_order', type: 'smallint' })
   sortOrder!: number;
+
+  /** Soft-deactivation for admin catalog management (migration 0006). */
+  @Column({ name: 'is_active', type: 'boolean', default: true })
+  isActive!: boolean;
 }
 
 @Entity({ name: 'subjects' })

@@ -8,6 +8,7 @@ import {
   PricingBand,
   Subject,
 } from '../database/entities';
+import { AdminCatalogController } from './admin-catalog.controller';
 import { CatalogController } from './catalog.controller';
 import { CatalogService } from './catalog.service';
 
@@ -22,7 +23,7 @@ import { CatalogService } from './catalog.service';
       CalendarException,
     ]),
   ],
-  controllers: [CatalogController],
+  controllers: [CatalogController, AdminCatalogController],
   providers: [CatalogService],
 })
 export class CatalogModule {}
