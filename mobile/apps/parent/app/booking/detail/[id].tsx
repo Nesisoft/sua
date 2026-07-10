@@ -1,5 +1,5 @@
 import { Linking, Text, View } from 'react-native';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   AlertNote,
@@ -18,9 +18,11 @@ import {
   fonts,
   humanize,
   money,
+  qk,
   styles,
   useApi,
   useBooking,
+  usePayments,
   useTeacher,
   useToast,
 } from '@sua/mobile-core';
@@ -32,17 +34,34 @@ const ACTIVE = ['trial', 'active'];
 export default function BookingDetail() {
   const id = String(useLocalSearchParams<{ id: string }>().id ?? '');
   const api = useApi();
+  const qc = useQueryClient();
   const toast = useToast();
 
   const booking = useBooking(id);
   const contractId = booking.data?.contractId ?? undefined;
   const teacher = useTeacher(booking.data?.teacherId);
+  const payments = usePayments();
 
   const fund = useMutation({
     mutationFn: () => api.fundEscrow(contractId as string),
     onSuccess: async (res) => {
       toast.success(`Funding ${money(res.amountMinor)} — opening checkout…`);
       await Linking.openURL(res.authorizationUrl).catch(() => toast.error('Could not open the payment page.'));
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
+  // Re-verify a charge left `pending` by a missed/late webhook (money really taken).
+  const recheck = useMutation({
+    mutationFn: (paymentId: string) => api.reconcilePayment(paymentId),
+    onSuccess: async (res) => {
+      if (res.settled) toast.success('Payment confirmed — thank you!');
+      else toast.show(`Payment is ${humanize(res.status)}`);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.payments }),
+        qc.invalidateQueries({ queryKey: qk.booking(id) }),
+        qc.invalidateQueries({ queryKey: qk.bookings }),
+      ]);
     },
     onError: (err) => toast.error(messageOf(err)),
   });
@@ -100,6 +119,51 @@ export default function BookingDetail() {
           </View>
         ))}
       </Card>
+
+      {/* payments — status + re-verify a stuck (webhook-missed) charge */}
+      {(() => {
+        const mine = (payments.data ?? []).filter(
+          (p) => p.bookingId === id || (contractId && p.contractId === contractId),
+        );
+        if (mine.length === 0) return null;
+        return (
+          <>
+            <SectionTitle>Payments</SectionTitle>
+            {mine.map((p) => {
+              const pending = p.status === 'pending' || p.status === 'initiated';
+              return (
+                <Card key={p.id} style={{ gap: 10 }}>
+                  <View style={styles.row}>
+                    <IconTile icon={p.paymentType === 'booking_fee' ? 'receipt-text-outline' : 'shield-check'} tone="brandSoft" />
+                    <View style={{ flex: 1, gap: 1 }}>
+                      <Text style={styles.h3}>{p.paymentType === 'booking_fee' ? 'Booking fee' : 'Escrow funding'}</Text>
+                      <Muted>
+                        {money(p.amountMinor, p.currency)} ·{' '}
+                        {new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+                      </Muted>
+                    </View>
+                    <StatusBadge status={p.status} />
+                  </View>
+                  {pending && (
+                    <>
+                      <AlertNote tone="info" icon="information-outline">
+                        Paid but still showing pending? Tap re-check — we’ll confirm it with the gateway.
+                      </AlertNote>
+                      <Button
+                        title="I’ve paid — re-check"
+                        tone="ghost"
+                        icon="refresh"
+                        loading={recheck.isPending && recheck.variables === p.id}
+                        onPress={() => recheck.mutate(p.id)}
+                      />
+                    </>
+                  )}
+                </Card>
+              );
+            })}
+          </>
+        );
+      })()}
 
       {isActive && contractId ? (
         <>

@@ -141,3 +141,8 @@ export function useBooking(id: string | undefined) {
   const api = useApi();
   return useQuery({ queryKey: qk.booking(id ?? ''), queryFn: () => api.getBooking(id as string), enabled: !!id });
 }
+
+export function usePayments() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.payments, queryFn: () => api.listMyPayments() });
+}

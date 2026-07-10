@@ -652,7 +652,17 @@ sua/
     per-tab create/edit `Dialog`s + row deactivate. e2e `catalog-admin.e2e-spec` (subject/level/band CRUD +
     fee-rule/currency edit + non-admin 403 → 5/5). Verified: full `typecheck`+`lint`+`build` green, api unit
     49, shared 21.
-  - **Next phases (planned):** **B** — payment **status visibility + manual reconcile** (a parent/teacher can
-    see a payment's real status; admin can re-verify a `pending`-but-actually-paid charge against Paystack and
-    settle it). **C** — parent **cancel a booking** before match (+ refund path). **D** — **contract
-    end/cancel** + admin session cancel where the state machine allows. Each gets its own PR + tests.
+  - **Phase B — Payment status visibility + manual reconcile (DONE):** answers "payment says pending but
+    was actually paid — can I check?". `PaymentsService.reconcile` re-verifies a charge against Paystack
+    (`provider.verify`) and **settles idempotently** if it succeeded — the fix for a missed/late webhook. The
+    webhook's settlement was extracted into a shared `settleSucceeded` (webhook + reconcile both call it; the
+    `status==='success'` guard + ledger-reference idempotency prevent double-posts). New endpoints:
+    payer **`GET /me/payments`** + **`POST /me/payments/:id/reconcile`** (restricted to the payer), ops
+    **`GET /admin/payments?status=`** + **`POST /admin/payments/:id/reconcile`**. Shared `PaymentDto`
+    (+`updatedAt`) + `ReconcilePaymentResponse{settled}`. **Parent UI:** booking detail gains a **Payments**
+    section — status per charge + an "I've paid — re-check" button (reconcile). **Admin UI:** new **Payments**
+    route/nav (list, status filter default `pending`, per-row **Re-verify**). e2e `payments-reconcile.e2e-spec`
+    (webhook-missed → reconcile settles once + idempotent; payer-restricted 403; admin reconcile + list) 2/2.
+    Verified: full `typecheck`+`lint`+admin `build` green.
+  - **Next phases (planned):** **C** — parent **cancel a booking** before match (+ refund path). **D** —
+    **contract end/cancel** + admin session cancel where the state machine allows. Each gets its own PR + tests.

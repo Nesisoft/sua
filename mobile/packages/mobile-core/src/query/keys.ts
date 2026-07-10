@@ -26,4 +26,5 @@ export const qk = {
   teacher: (id: string) => ['teachers', id] as const,
   bookings: ['bookings'] as const,
   booking: (id: string) => ['bookings', id] as const,
+  payments: ['payments'] as const,
 };

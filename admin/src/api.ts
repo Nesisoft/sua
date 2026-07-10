@@ -24,8 +24,11 @@ import type {
   LogReferenceContactRequest,
   MessagesResponse,
   OpsMetricsDto,
+  PaymentDto,
+  PaymentStatus,
   PayoutDto,
   ReconciliationReportDto,
+  ReconcilePaymentResponse,
   ResolveDisputeRequest,
   ResolveSafeguardingRequest,
   ReviewDocumentRequest,
@@ -300,6 +303,16 @@ export class SuaAdminApi {
 
   escrowRefund(contractId: string): Promise<{ refundedMinor: number }> {
     return this.request('POST', `/admin/contracts/${contractId}/escrow-refund`);
+  }
+
+  // --- payments (status + reconcile a stuck/webhook-missed charge) ---
+  listPayments(status?: PaymentStatus): Promise<PaymentDto[]> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request('GET', `/admin/payments${qs}`);
+  }
+
+  reconcilePayment(paymentId: string): Promise<ReconcilePaymentResponse> {
+    return this.request('POST', `/admin/payments/${paymentId}/reconcile`);
   }
 
   // --- metrics / live-ops ---
