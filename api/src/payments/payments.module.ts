@@ -2,15 +2,17 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Booking, Contract, Payment, User } from '../database/entities';
 import { WalletModule } from '../wallet/wallet.module';
+import { AdminPaymentsController } from './admin-payments.controller';
 import { EscrowController } from './escrow.controller';
 import { PAYMENT_PROVIDER } from './payment-provider';
 import { PaystackClient } from './paystack.client';
 import { PaystackWebhookController } from './paystack-webhook.controller';
+import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Payment, Booking, Contract, User]), WalletModule],
-  controllers: [PaystackWebhookController, EscrowController],
+  controllers: [PaystackWebhookController, EscrowController, PaymentsController, AdminPaymentsController],
   providers: [PaymentsService, PaystackClient, { provide: PAYMENT_PROVIDER, useExisting: PaystackClient }],
   exports: [PaymentsService],
 })

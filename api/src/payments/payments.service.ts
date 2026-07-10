@@ -10,7 +10,13 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
-import type { FundEscrowResponse, PayBookingResponse } from '@sua/shared';
+import type {
+  FundEscrowResponse,
+  PayBookingResponse,
+  PaymentDto,
+  PaymentStatus,
+  ReconcilePaymentResponse,
+} from '@sua/shared';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
 import { Booking, Contract, Payment, User } from '../database/entities';
@@ -157,10 +163,24 @@ export class PaymentsService {
       return; // do not settle a mismatched amount
     }
 
+    await this.settleSucceeded(payment, { channel: event.data.channel, charge: event.data });
+  }
+
+  /**
+   * Apply a confirmed-success charge to the ledger + booking/escrow. Shared by the
+   * webhook and the manual reconcile path. Idempotent via the ledger reference and
+   * the caller's `status === 'success'` guard.
+   */
+  private async settleSucceeded(
+    payment: Payment,
+    opts: { channel?: string; charge?: Record<string, unknown> },
+  ): Promise<void> {
     payment.status = 'success';
-    payment.channel = (mapPaystackChannel(event.data.channel) as Payment['channel']) ?? payment.channel;
+    if (opts.channel) {
+      payment.channel = (mapPaystackChannel(opts.channel) as Payment['channel']) ?? payment.channel;
+    }
     // Merge so the escrow period captured at init survives.
-    payment.rawResponse = { ...(payment.rawResponse ?? {}), charge: event.data };
+    payment.rawResponse = { ...(payment.rawResponse ?? {}), charge: opts.charge ?? {} };
     await this.payments.save(payment);
 
     if (payment.paymentType === 'booking_fee' && payment.bookingId) {
@@ -189,5 +209,81 @@ export class PaymentsService {
       entityId: payment.id,
       changes: { type: payment.paymentType },
     });
+  }
+
+  /**
+   * Re-verify a payment against the gateway and settle it if it actually
+   * succeeded — the fix for a missed/late webhook leaving a charge stuck
+   * `pending` while the money was really taken. Idempotent: a settled payment is
+   * returned unchanged. `requesterParentId` restricts a payer to their own.
+   */
+  async reconcile(paymentId: string, requesterParentId?: string): Promise<ReconcilePaymentResponse> {
+    const payment = await this.payments.findOne({ where: { id: paymentId } });
+    if (!payment) throw new NotFoundException('Payment not found');
+    if (requesterParentId && payment.parentId !== requesterParentId) {
+      throw new ForbiddenException('Not your payment');
+    }
+    if (payment.status === 'success') return { ...this.toDto(payment), settled: false };
+    if (!payment.provider || !payment.providerRef) return { ...this.toDto(payment), settled: false };
+
+    const result = await this.provider.verify(payment.providerRef);
+    if (result.status === 'success') {
+      if (result.amountMinor > 0 && result.amountMinor !== payment.amountMinor) {
+        this.logger.warn(
+          `reconcile amount mismatch for ${payment.id}: gateway ${result.amountMinor} vs ${payment.amountMinor}`,
+        );
+        return { ...this.toDto(payment), settled: false };
+      }
+      await this.settleSucceeded(payment, { channel: result.channel, charge: result.raw });
+      await this.audit.record({
+        actorId: requesterParentId ?? payment.parentId,
+        action: 'payment.reconciled',
+        entityType: 'payments',
+        entityId: payment.id,
+      });
+      return { ...this.toDto(payment), settled: true };
+    }
+    if (result.status === 'failed' && payment.status !== 'failed') {
+      payment.status = 'failed';
+      await this.payments.save(payment);
+    }
+    return { ...this.toDto(payment), settled: false };
+  }
+
+  /** A payer's own payments, newest first. */
+  async listForParent(parentId: string): Promise<PaymentDto[]> {
+    const rows = await this.payments.find({
+      where: { parentId },
+      order: { createdAt: 'DESC' },
+      take: 100,
+    });
+    return rows.map((p) => this.toDto(p));
+  }
+
+  /** All payments (admin), optionally filtered by status. */
+  async listAll(status?: PaymentStatus): Promise<PaymentDto[]> {
+    const rows = await this.payments.find({
+      where: status ? { status } : {},
+      order: { createdAt: 'DESC' },
+      take: 200,
+    });
+    return rows.map((p) => this.toDto(p));
+  }
+
+  private toDto(p: Payment): PaymentDto {
+    return {
+      id: p.id,
+      bookingId: p.bookingId,
+      contractId: p.contractId,
+      paymentType: p.paymentType,
+      channel: p.channel,
+      amountMinor: p.amountMinor,
+      currency: p.currency,
+      status: p.status,
+      provider: p.provider,
+      providerRef: p.providerRef,
+      createdAt: p.createdAt.toISOString(),
+      updatedAt: p.updatedAt.toISOString(),
+    };
   }
 }

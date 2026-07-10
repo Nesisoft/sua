@@ -21,11 +21,13 @@ import type {
   NotificationDto,
   ParentProfileDto,
   PayBookingResponse,
+  PaymentDto,
   ProgressSummaryDto,
   PayoutDto,
   PayoutPreferenceDto,
   ProposeAmendmentRequest,
   PublicTeacherDto,
+  ReconcilePaymentResponse,
   RegisterDeviceRequest,
   RequestPayoutRequest,
   SessionDetailDto,
@@ -346,6 +348,14 @@ export class SuaApi {
   // --- escrow (monthly funding) ---
   fundEscrow(contractId: string, body: FundEscrowRequest = {}): Promise<FundEscrowResponse> {
     return this.request('POST', `/contracts/${contractId}/escrow/fund`, body);
+  }
+
+  // --- payments (status + reconcile a stuck/webhook-missed charge) ---
+  listMyPayments(): Promise<PaymentDto[]> {
+    return this.request('GET', '/me/payments');
+  }
+  reconcilePayment(id: string): Promise<ReconcilePaymentResponse> {
+    return this.request('POST', `/me/payments/${id}/reconcile`);
   }
 
   // --- wallet ---

@@ -16,4 +16,15 @@ export interface PaymentDto {
   provider: string | null;
   providerRef: string | null;
   createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Result of re-verifying a payment against the gateway. Covers the "webhook
+ * missed / delayed → payment stuck `pending` but actually paid" case: reconcile
+ * calls the gateway's verify and settles idempotently if it succeeded.
+ * `settled` is true only when this call flipped it to `success`.
+ */
+export interface ReconcilePaymentResponse extends PaymentDto {
+  settled: boolean;
 }

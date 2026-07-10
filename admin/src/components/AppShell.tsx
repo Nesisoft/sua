@@ -2,6 +2,7 @@ import { NavLink, Outlet } from 'react-router-dom';
 import {
   BarChart3,
   Banknote,
+  CreditCard,
   Handshake,
   Scale,
   ShieldAlert,
@@ -23,6 +24,7 @@ const NAV = [
   { to: '/disputes', label: 'Disputes', icon: Scale },
   { to: '/safeguarding', label: 'Safeguarding', icon: ShieldAlert },
   { to: '/payouts', label: 'Payouts', icon: Banknote },
+  { to: '/payments', label: 'Payments', icon: CreditCard },
   { to: '/reconciliation', label: 'Reconciliation', icon: BookOpenCheck },
   { to: '/metrics', label: 'Metrics', icon: BarChart3 },
   { to: '/catalog', label: 'Catalog', icon: Library },
