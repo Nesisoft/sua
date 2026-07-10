@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   Avatar,
@@ -62,7 +62,11 @@ export default function Home() {
         <GreenHeader
           subtitle="Akwaaba 👋"
           title={familyTitle(profile.data?.fullName)}
-          right={<Avatar name={profile.data?.fullName} size={52} onDark />}
+          right={
+            <Pressable onPress={() => router.push('/(tabs)/profile')} accessibilityRole="button" accessibilityLabel="Open profile">
+              <Avatar name={profile.data?.fullName} size={52} onDark />
+            </Pressable>
+          }
         >
           <Badge label="Family account" icon="account-group" onDark />
           <Badge label="Escrow protected" icon="shield-check" onDark />

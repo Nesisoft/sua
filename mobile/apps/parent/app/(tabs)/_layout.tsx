@@ -29,6 +29,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="sessions" options={{ title: 'Sessions', tabBarIcon: tab('calendar-clock', 'calendar-clock-outline') }} />
       <Tabs.Screen name="wallet" options={{ title: 'Wallet', tabBarIcon: tab('shield-check', 'shield-check-outline') }} />
       <Tabs.Screen name="chat" options={{ title: 'Chat', tabBarIcon: tab('message-text', 'message-text-outline') }} />
+      <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tab('account-circle', 'account-circle-outline') }} />
     </Tabs>
   );
 }
