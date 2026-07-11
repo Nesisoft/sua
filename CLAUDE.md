@@ -762,3 +762,14 @@ sua/
     active→completed past-term, stays-active, unconfirmed skipped, idempotent re-run); `booking.e2e` updated
     (confirm → `trial`). `pnpm -r typecheck` + api build green; api unit 49, shared 21; regression e2e
     (booking/booking-cancel/contract-cancel/virtual-amendments/wallet/sessions/trust) green; lint clean.
+
+- **Migration checksum — line-ending-insensitive (DONE):** the migrator hashed **raw file bytes**, so git
+  `core.autocrlf=true` (Windows default) rewriting `\n`↔`\r\n` in the working copy made an unchanged migration
+  look modified — `db:migrate` then refused with "checksum changed on disk … applied migrations are immutable",
+  blocking newer migrations from applying (symptom: dev-DB 500s like `column parent_profiles.booking_fee_credit_minor
+  does not exist` / `curriculum_levels.is_active` because 0006/0007 never ran). Fix (`api/src/database/migrator.ts`):
+  `checksum()` now hashes **CRLF→LF-normalised** content, and the already-applied guard **self-heals** legacy rows —
+  if a stored checksum equals the *raw* hash of the current file (unchanged content, only line endings differ) it is
+  **re-baselined** to the normalised value instead of throwing (a genuine content edit still fails). Idempotent;
+  fresh DBs (CI/e2e) hash normalised from the start. Unit test `migrator.spec.ts` (CRLF==LF, content-change differs,
+  `stripOuterTransaction`). Applied to the dev DB: re-baselined 0002–0004, 0005 matched, 0006+0007 applied.
