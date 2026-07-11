@@ -372,7 +372,7 @@ Require a valid JWT. Several are shared by parents **and** teachers (messaging, 
 | `GET` | `/sessions/me` | Lists the caller's sessions ordered by scheduled start (teacher: sessions they teach; parent: sessions across their contracts). |
 | `GET` | `/sessions/:id` | Returns one session with its full event timeline and log; caller must be the session's teacher, the contract's parent, or an admin. |
 | `POST` | `/sessions/:id/join` | Virtual dual-tap: the caller marks their side joined; the session opens once both teacher and parent sides have joined within the window. |
-| `POST` | `/contracts/:contractId/amendments` | Proposes a mutual contract amendment (mode_change \| schedule_change \| rate_change) on a trial/active contract, pending counter-party approval. |
+| `POST` | `/contracts/:contractId/amendments` | Proposes a mutual contract amendment (mode_change \| schedule_change \| rate_change \| contract_cancellation) pending counter-party approval. `contract_cancellation` ends the whole contract (Phase D) with the money settlement below. |
 | `GET` | `/contracts/:contractId/amendments` | Lists all amendments for a contract, newest first. |
 | `GET` | `/amendments/:id` | Fetches a single contract amendment by id. |
 | `POST` | `/amendments/:id/respond` | Counter-party approves or rejects a proposed amendment; approval applies the change to the contract. |
@@ -509,7 +509,7 @@ Proposes a mutual contract amendment (mode_change | schedule_change | rate_chang
 **Request:**
 
 ```ts
-{ amendmentType: 'mode_change'|'schedule_change'|'rate_change', changePayload: { contractSubjectId: string, mode?: 'in_person'|'virtual', hourlyRateMinor?: number (pesewas, >=0), schedules?: { weekday: number (0-6), startTime: string 'HH:MM' (24h), durationMinutes: number (15-480) }[] } }
+{ amendmentType: 'mode_change'|'schedule_change'|'rate_change'|'contract_cancellation', changePayload: { contractSubjectId?: string, reason?: string, mode?: 'in_person'|'virtual', hourlyRateMinor?: number (pesewas, >=0), schedules?: { weekday: number (0-6), startTime: string 'HH:MM' (24h), durationMinutes: number (15-480) }[] } }
 ```
 
 **Response:**
@@ -518,7 +518,7 @@ Proposes a mutual contract amendment (mode_change | schedule_change | rate_chang
 ContractAmendmentDto { id: string, contractId: string, contractSubjectId: string|null, requestedBy: string, amendmentType: 'mode_change'|'schedule_change'|'rate_change'|'ward_add', changePayload: Record<string,unknown>, status: 'proposed'|'approved'|'rejected'|'applied'|'cancelled', respondedBy: string|null, respondedAt: string|null (ISO), appliedAt: string|null (ISO), createdAt: string (ISO) }
 ```
 
-**Notes:** 201 Created. Contract must be 'trial' or 'active' (else 400); caller must be a party (else 403). ward_add is rejected at validation (deferred). Per-type required fields: mode_change→mode (and must differ from current), rate_change→hourlyRateMinor (validated against the active pricing_bands row for the subject's level/currency), schedule_change→>=1 slot. Records an 'amendment_proposed' notification to the counter-party and an 'amendment.proposed' audit_log entry. Amendment is created with status='proposed'.
+**Notes:** 201 Created. Subject-level changes require the contract to be 'trial' or 'active' (else 400); caller must be a party (else 403). ward_add is rejected at validation (deferred). Per-type required fields: mode_change→mode (and must differ from current), rate_change→hourlyRateMinor (validated against the active pricing_bands row for the subject's level/currency), schedule_change→>=1 slot. **contract_cancellation** (Phase D) takes no contractSubjectId (optional `reason`); allowed on a **confirmed** contract in 'pending'|'trial'|'active' (rejects a second open cancellation). On the counter-party's approval the contract is cancelled: future scheduled/reminded sessions are cancelled and their escrow refunded to refund_clearing — **minus a 1-session penalty** (Σ rate×hours across subject lines, split teacher_wallet net + platform_revenue commission) **only when the parent cancels after `trial_ends_on`**; a teacher-initiated or within-trial cancel carries no penalty. Delivered (settled/verified/logged) sessions are untouched. Records an 'amendment_proposed' notification to the counter-party and an 'amendment.proposed' audit_log entry. Amendment is created with status='proposed'.
 
 #### `GET` /contracts/:contractId/amendments
 
@@ -1731,6 +1731,8 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `GET` | `/admin/payouts/failed` | Lists payouts stuck in the manual fallback queue (status='failed'), oldest first. |
 | `POST` | `/admin/payouts/:id/retry` | Admin re-triggers a stuck/failed payout: resets the attempt counter and re-attempts the transfer once. |
 | `POST` | `/admin/contracts/:id/escrow-refund` | Refunds all unreleased escrow for a contract into refund_clearing (e.g |
+| `POST` | `/admin/contracts/:id/cancel` | Admin force-cancels a contract (bypasses counter-party approval). Body `{ initiatedBy: 'parent'\|'teacher', reason? }` drives the penalty rule; runs the same settlement as an approved contract_cancellation. Returns the recorded (applied) ContractAmendmentDto. |
+| `POST` | `/admin/sessions/:id/cancel` | Admin cancels a single `scheduled`/`reminded` session (`→ cancelled`); a delivered/in-progress/settled session is rejected (400). No escrow move. Body `{ reason? }`. Returns the updated SessionDto. |
 | `GET` | `/admin/disputes` | Lists the dispute queue (optionally filtered by status), newest first. |
 | `GET` | `/admin/disputes/:id` | Returns a single dispute with its auto-snapshotted evidence. |
 | `POST` | `/admin/disputes/:id/resolve` | Rules on a dispute: applies the resolution to the ledger, closes the dispute, and notifies both parties. |

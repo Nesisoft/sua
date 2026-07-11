@@ -6,7 +6,12 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
-import type { ContractAmendmentDto } from '@sua/shared';
+import {
+  estimateLineMinor,
+  type CancellationInitiator,
+  type ContractAmendmentDto,
+  type ContractParty,
+} from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
 import {
@@ -19,12 +24,21 @@ import {
   Subject,
 } from '../database/entities';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
+import { SettlementService } from '../wallet/settlement.service';
+import { AdminCancelContractDto } from './dto/admin-cancel-contract.dto';
 import { ProposeAmendmentDto } from './dto/propose-amendment.dto';
 import { RespondAmendmentDto } from './dto/respond-amendment.dto';
 
 const GENERATION_HORIZON_DAYS = 28;
-/** Contract states in which an amendment may be proposed. */
+/** Contract states in which a subject-level amendment may be proposed. */
 const AMENDABLE_CONTRACT_STATUSES = ['trial', 'active'];
+/**
+ * Contract states from which a cancellation may be requested. A confirmed
+ * contract normally sits at `pending` (nothing advances it in the happy path),
+ * so cancellation must be allowed from there too — but only once confirmed
+ * (an unconfirmed `pending` scaffold is cancelled via the booking-cancel flow).
+ */
+const CANCELLABLE_CONTRACT_STATUSES = ['pending', 'trial', 'active'];
 
 /**
  * Mutual contract amendments (Phase 7). One party proposes a change to a live
@@ -46,6 +60,7 @@ export class AmendmentsService {
     @InjectRepository(Subject) private readonly subjects: Repository<Subject>,
     @InjectRepository(PricingBand) private readonly pricingBands: Repository<PricingBand>,
     private readonly scheduling: SessionSchedulingService,
+    private readonly settlement: SettlementService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
   ) {}
@@ -57,18 +72,29 @@ export class AmendmentsService {
   ): Promise<ContractAmendmentDto> {
     const contract = await this.mustContract(contractId);
     this.assertParty(contract, userId);
-    if (!AMENDABLE_CONTRACT_STATUSES.includes(contract.status)) {
-      throw new BadRequestException(
-        `A contract can only be amended while trial or active (status '${contract.status}')`,
-      );
+
+    // Contract-level cancellation has no contract_subject; validate separately.
+    let contractSubjectId: string | null = null;
+    if (dto.amendmentType === 'contract_cancellation') {
+      await this.assertCancellable(contract);
+    } else {
+      if (!AMENDABLE_CONTRACT_STATUSES.includes(contract.status)) {
+        throw new BadRequestException(
+          `A contract can only be amended while trial or active (status '${contract.status}')`,
+        );
+      }
+      if (!dto.changePayload.contractSubjectId) {
+        throw new BadRequestException(`${dto.amendmentType} requires a contractSubjectId`);
+      }
+      const cs = await this.mustContractSubject(contractId, dto.changePayload.contractSubjectId);
+      await this.validatePayload(contract, cs, dto);
+      contractSubjectId = cs.id;
     }
-    const cs = await this.mustContractSubject(contractId, dto.changePayload.contractSubjectId);
-    await this.validatePayload(contract, cs, dto);
 
     const amendment = await this.amendments.save(
       this.amendments.create({
         contractId,
-        contractSubjectId: cs.id,
+        contractSubjectId,
         requestedBy: userId,
         amendmentType: dto.amendmentType,
         changePayload: { ...dto.changePayload },
@@ -167,9 +193,119 @@ export class AmendmentsService {
     return toAmendmentDto(amendment);
   }
 
+  // --- contract cancellation (Phase D) ---
+
+  /**
+   * Admin-forced contract cancellation (bypasses counter-party approval). Records
+   * an `applied` amendment row for the audit trail and runs the same settlement,
+   * attributing the penalty rule to `initiatedBy`.
+   */
+  async adminCancel(
+    adminId: string,
+    contractId: string,
+    dto: AdminCancelContractDto,
+  ): Promise<ContractAmendmentDto> {
+    const contract = await this.mustContract(contractId);
+    await this.assertCancellable(contract);
+
+    await this.applyCancellation(contract, dto.initiatedBy, dto.reason);
+
+    const amendment = await this.amendments.save(
+      this.amendments.create({
+        contractId,
+        contractSubjectId: null,
+        requestedBy: adminId,
+        amendmentType: 'contract_cancellation',
+        changePayload: { reason: dto.reason ?? null, initiatedBy: dto.initiatedBy, adminForced: true },
+        status: 'applied',
+        respondedBy: adminId,
+        respondedAt: new Date(),
+        appliedAt: new Date(),
+      }),
+    );
+    for (const userId of [contract.parentId, contract.teacherId]) {
+      await this.notifications.record({
+        userId,
+        template: 'contract_cancelled',
+        payload: { contractId, by: 'admin', initiatedBy: dto.initiatedBy },
+      });
+    }
+    await this.audit.record({
+      actorId: adminId,
+      action: 'contract.cancelled_by_admin',
+      entityType: 'contracts',
+      entityId: contractId,
+      changes: { initiatedBy: dto.initiatedBy, reason: dto.reason ?? null },
+    });
+    return toAmendmentDto(amendment);
+  }
+
+  /** Compute the penalty + settle the cancellation (shared by approve + admin force). */
+  private async applyCancellation(
+    contract: Contract,
+    initiatedBy: ContractParty,
+    reason?: string,
+  ): Promise<void> {
+    const penaltyMinor = await this.cancellationPenalty(contract, initiatedBy);
+    await this.settlement.settleContractCancellation(contract, {
+      cancelledBy: initiatedBy,
+      penaltyMinor,
+      reason,
+    });
+  }
+
+  /**
+   * Raw 1-session penalty: only when the PARENT cancels AFTER the trial window.
+   * A teacher-initiated cancel, or a parent cancel within `trial_ends_on`
+   * (free trial), carries no penalty. Penalty = Σ (rate × hours) across the
+   * contract's subject lines. SettlementService caps it at the refundable escrow.
+   */
+  private async cancellationPenalty(
+    contract: Contract,
+    initiatedBy: CancellationInitiator | ContractParty,
+  ): Promise<number> {
+    const today = new Date().toISOString().slice(0, 10);
+    const withinTrial = !contract.trialEndsOn || today <= contract.trialEndsOn;
+    if (initiatedBy !== 'parent' || withinTrial) {
+      return 0;
+    }
+    const subjects = await this.contractSubjects.find({ where: { contractId: contract.id } });
+    return subjects.reduce(
+      (sum, cs) => sum + estimateLineMinor(cs.hourlyRateMinor, cs.hoursPerSession, 1, 1),
+      0,
+    );
+  }
+
+  private async assertCancellable(contract: Contract): Promise<void> {
+    if (!contract.confirmedBy || !CANCELLABLE_CONTRACT_STATUSES.includes(contract.status)) {
+      throw new BadRequestException(
+        `This contract can't be cancelled (status '${contract.status}')`,
+      );
+    }
+    const openCancellation = await this.amendments.existsBy({
+      contractId: contract.id,
+      amendmentType: 'contract_cancellation',
+      status: 'proposed',
+    });
+    if (openCancellation) {
+      throw new BadRequestException('A cancellation request is already open for this contract');
+    }
+  }
+
+  private reasonOf(amendment: ContractAmendment): string | undefined {
+    const payload = amendment.changePayload as { reason?: string | null };
+    return payload?.reason ?? undefined;
+  }
+
   // --- apply (post-approval) ---
 
   private async apply(amendment: ContractAmendment, contract: Contract): Promise<void> {
+    if (amendment.amendmentType === 'contract_cancellation') {
+      const initiator: ContractParty = amendment.requestedBy === contract.parentId ? 'parent' : 'teacher';
+      await this.applyCancellation(contract, initiator, this.reasonOf(amendment));
+      return;
+    }
+
     const cs = await this.mustContractSubject(contract.id, amendment.contractSubjectId ?? '');
     const payload = amendment.changePayload as Record<string, unknown>;
     const now = new Date();

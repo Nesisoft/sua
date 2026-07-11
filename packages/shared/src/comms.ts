@@ -87,6 +87,8 @@ export const NOTIFICATION_TEMPLATES = [
   'progress_summary_ready',
   'amendment_proposed',
   'amendment_responded',
+  'contract_cancelled',
+  'session_cancelled',
   'ward_joined_session',
   'ops_stuck_session',
 ] as const;

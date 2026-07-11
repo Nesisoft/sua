@@ -12,6 +12,7 @@ import {
   SessionLog,
 } from '../database/entities';
 import { ParentsModule } from '../parents/parents.module';
+import { AdminSessionsController } from './admin-sessions.controller';
 import { SessionEventsService } from './session-events.service';
 import { SessionLifecycleService } from './session-lifecycle.service';
 import { SessionSchedulingService } from './session-scheduling.service';
@@ -32,7 +33,7 @@ import { SessionsController, WardSessionController } from './sessions.controller
     CommsModule,
     ParentsModule, // WardDeviceService for ward-device scans
   ],
-  controllers: [SessionsController, WardSessionController],
+  controllers: [SessionsController, WardSessionController, AdminSessionsController],
   providers: [SessionEventsService, SessionSchedulingService, SessionLifecycleService],
   exports: [SessionSchedulingService, SessionEventsService],
 })
