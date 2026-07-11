@@ -22,6 +22,7 @@ import {
   styles,
   useApi,
   useBooking,
+  useConfirm,
   usePayments,
   useTeacher,
   useToast,
@@ -30,12 +31,15 @@ import { estimateLineMinor, weeksForMonths } from '@sua/shared';
 import { messageOf } from '../../../src/errors';
 
 const ACTIVE = ['trial', 'active'];
+// A parent can cancel up to (not including) admin match confirmation.
+const CANCELLABLE = ['draft', 'payment_pending', 'paid', 'matching'];
 
 export default function BookingDetail() {
   const id = String(useLocalSearchParams<{ id: string }>().id ?? '');
   const api = useApi();
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
 
   const booking = useBooking(id);
   const contractId = booking.data?.contractId ?? undefined;
@@ -66,6 +70,25 @@ export default function BookingDetail() {
     onError: (err) => toast.error(messageOf(err)),
   });
 
+  // Cancel before match — fee is non-refundable but credited to the next booking.
+  const cancel = useMutation({
+    mutationFn: () => api.cancelBooking(id),
+    onSuccess: async (res) => {
+      toast.success(
+        res.creditedMinor > 0
+          ? `Booking cancelled · ${money(res.creditedMinor)} credited to your next booking`
+          : 'Booking cancelled',
+      );
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.bookings }),
+        qc.invalidateQueries({ queryKey: qk.booking(id) }),
+        qc.invalidateQueries({ queryKey: qk.parentProfile }),
+      ]);
+      router.back();
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
   if (booking.isLoading || !booking.data) {
     return (
       <Screen header={<GreenHeader title="Booking" onBack={() => router.back()} compact />}>
@@ -75,11 +98,29 @@ export default function BookingDetail() {
   }
   const b = booking.data;
   const isActive = b.contractStatus != null && ACTIVE.includes(b.contractStatus);
+  const canCancel = CANCELLABLE.includes(b.status);
   // Escrow is billed monthly; estimatedTotalMinor is the whole-term total.
   const monthEscrow = b.lines.reduce(
     (sum, l) => sum + estimateLineMinor(l.hourlyRateMinor, l.hoursPerSession, l.sessionsPerWeek, weeksForMonths(1)),
     0,
   );
+  const mine = (payments.data ?? []).filter(
+    (p) => p.bookingId === id || (contractId && p.contractId === contractId),
+  );
+  const feePaid = mine.some((p) => p.paymentType === 'booking_fee' && p.status === 'success');
+
+  const onCancel = async () => {
+    const ok = await confirm({
+      title: 'Cancel this booking?',
+      message: feePaid
+        ? `Your ${money(b.bookingFeeMinor, b.currency)} booking fee isn’t refunded, but it’s credited to your next booking. This can’t be undone.`
+        : 'This booking will be cancelled. This can’t be undone.',
+      confirmLabel: 'Cancel booking',
+      cancelLabel: 'Keep booking',
+      danger: true,
+    });
+    if (ok) cancel.mutate();
+  };
 
   return (
     <Screen header={<GreenHeader title={teacher.data?.fullName ?? 'Your booking'} subtitle="Tutoring plan" onBack={() => router.back()} compact />}>
@@ -122,9 +163,6 @@ export default function BookingDetail() {
 
       {/* payments — status + re-verify a stuck (webhook-missed) charge */}
       {(() => {
-        const mine = (payments.data ?? []).filter(
-          (p) => p.bookingId === id || (contractId && p.contractId === contractId),
-        );
         if (mine.length === 0) return null;
         return (
           <>
@@ -187,6 +225,26 @@ export default function BookingDetail() {
         <AlertNote tone="info" icon="information-outline">
           Escrow funding and changes unlock once your tutor is matched and the plan goes active.
         </AlertNote>
+      )}
+
+      {canCancel && (
+        <>
+          <SectionTitle>Cancel booking</SectionTitle>
+          <Card style={{ gap: 10 }}>
+            <Muted>
+              {feePaid
+                ? `You can cancel before your tutor is matched. Your ${money(b.bookingFeeMinor, b.currency)} booking fee isn’t refunded — it’s kept as credit toward your next booking.`
+                : 'You can cancel this booking before your tutor is matched.'}
+            </Muted>
+            <Button
+              title="Cancel booking"
+              tone="danger"
+              icon="close-circle-outline"
+              loading={cancel.isPending}
+              onPress={onCancel}
+            />
+          </Card>
+        </>
       )}
     </Screen>
   );

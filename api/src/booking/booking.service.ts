@@ -11,6 +11,8 @@ import {
   type BookingDetailDto,
   type BookingDto,
   type BookingLineDto,
+  type BookingStatus,
+  type CancelBookingResponse,
   type PayBookingResponse,
   type WardDiscountPreview,
 } from '@sua/shared';
@@ -290,6 +292,50 @@ export class BookingService {
     }
     const parent = await this.users.findOneOrFail({ where: { id: parentId } });
     return this.payments.initializeBookingFee(booking, parent);
+  }
+
+  /**
+   * Cancel a booking before it becomes a contract. Allowed up to (but not
+   * including) admin match confirmation. The booking fee is NOT refunded to cash
+   * — if it was already paid, it is credited to the parent's next booking
+   * (§ 0007). The scaffolded pending contract is cancelled alongside.
+   */
+  async cancel(parentId: string, bookingId: string, reason?: string): Promise<CancelBookingResponse> {
+    const booking = await this.bookings.findOne({ where: { id: bookingId, parentId } });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    const cancellable: BookingStatus[] = ['draft', 'payment_pending', 'paid', 'matching'];
+    if (!cancellable.includes(booking.status)) {
+      throw new BadRequestException(
+        `A booking can't be cancelled once it is '${booking.status}'`,
+      );
+    }
+
+    // Any fee already paid becomes non-refundable credit toward the next booking.
+    const creditedMinor = await this.payments.creditSucceededBookingFee(booking.id);
+
+    booking.status = 'cancelled';
+    await this.bookings.save(booking);
+
+    const contract = await this.contracts.findOne({ where: { bookingId: booking.id } });
+    if (contract && contract.status === 'pending') {
+      contract.status = 'cancelled';
+      contract.cancelledBy = 'parent';
+      contract.cancelledAt = new Date();
+      contract.cancelReason = reason ?? 'Cancelled by parent before match';
+      await this.contracts.save(contract);
+    }
+
+    await this.audit.record({
+      actorId: parentId,
+      action: 'booking.cancelled_by_parent',
+      entityType: 'bookings',
+      entityId: booking.id,
+      changes: { creditedMinor, reason: reason ?? null },
+    });
+
+    return { booking: await this.buildDetail(booking), creditedMinor };
   }
 
   // --- internals ---

@@ -110,7 +110,26 @@ export interface BookingDetailDto extends BookingDto {
 export interface PayBookingResponse {
   paymentId: string;
   reference: string;
+  /** Empty when the fee was settled internally from credit (no gateway checkout). */
   authorizationUrl: string;
+  /**
+   * True when the booking fee was covered entirely by the parent's accrued
+   * credit and settled without a gateway charge — the client should skip
+   * checkout and treat the booking as awaiting match.
+   */
+  settled?: boolean;
+  /** Booking-fee credit applied to this charge (integer minor units). */
+  creditAppliedMinor?: number;
+}
+
+/** Result of a parent cancelling a booking before it becomes a contract. */
+export interface CancelBookingResponse {
+  booking: BookingDetailDto;
+  /**
+   * Booking-fee credit accrued from this cancellation (integer minor units).
+   * The fee is non-refundable but carries to the parent's next booking.
+   */
+  creditedMinor: number;
 }
 
 // --- admin match ---

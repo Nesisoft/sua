@@ -664,5 +664,31 @@ sua/
     route/nav (list, status filter default `pending`, per-row **Re-verify**). e2e `payments-reconcile.e2e-spec`
     (webhook-missed → reconcile settles once + idempotent; payer-restricted 403; admin reconcile + list) 2/2.
     Verified: full `typecheck`+`lint`+admin `build` green.
-  - **Next phases (planned):** **C** — parent **cancel a booking** before match (+ refund path). **D** —
-    **contract end/cancel** + admin session cancel where the state machine allows. Each gets its own PR + tests.
+  - **Phase C — Parent cancel a booking + non-refundable fee credit (DONE):** answers "after initiating a
+    booking, how does a parent cancel?". **Policy (user decision):** the booking fee is **non-refundable** —
+    on cancel it is **not** reversed to cash but **kept as platform revenue and credited to the parent** for
+    their **next** booking. Migration **`0007`** adds `parent_profiles.booking_fee_credit_minor BIGINT NOT
+    NULL DEFAULT 0` (+ entity + `ParentProfileDto.bookingFeeCreditMinor`, surfaced by `GET /parents/me`). New
+    **`POST /bookings/:id/cancel`** (`BookingService.cancel`, `@Roles('parent')`): cancellable from
+    `draft|payment_pending|paid|matching` (**not** once `contract_created`); sets booking→`cancelled` +
+    pending contract→`cancelled` (`cancelledBy='parent'`); any **successful** booking-fee payment accrues its
+    amount to the parent's credit (fee stays `platform_revenue`, **no ledger reversal**). `CancelBookingResponse
+    {booking, creditedMinor}`. **Credit application** (`PaymentsService.trySettleFromCredit`, called from
+    `initializeBookingFee`): **whole-fee model** — when `credit >= fee` the fee is settled **internally**
+    (payment `channel='wallet'`, `status='success'`, no Paystack, **no new ledger post** — revenue was already
+    booked when the credit's source booking paid), booking→`matching`, `PayBookingResponse.settled=true`;
+    otherwise the full fee is charged via Paystack (a smaller balance is kept for a booking it can fully cover).
+    Atomic + double-spend-safe (`manager.transaction` + `pessimistic_write` lock on the profile row).
+    **Late-success safety:** `settleSucceeded` credits the parent if a gateway charge lands **after** the
+    booking was cancelled (never strands a real payment); runs at most once per payment (caller's
+    `status==='success'` guard). **No cash ever leaves via credit** — cancel restores exactly what was
+    consumed/paid, so credit ∈ {0, fee, …} and never exceeds real money in. **Parent UI:** booking configurator
+    shows credit ("Booking credit applied − GHS 80" / "Due now") + handles `settled` (skip checkout →
+    `/booking/detail`); booking detail gains a **Cancel booking** section (confirm dialog spells out the
+    non-refundable→credit policy) on cancellable bookings. mobile-core `SuaApi.cancelBooking`. e2e
+    `booking-cancel.e2e-spec` (paid→cancel credits + contract cancelled + fee not reversed; credit fully covers
+    next fee, no gateway; credit-covered cancel restores credit; can't cancel after `contract_created`;
+    cross-parent 404) 4/4. Verified: `typecheck` green across all 7 packages; api unit 49, shared 21, e2e
+    booking/booking-cancel/payments-reconcile/wallet/migrations/schema-drift green; lint clean.
+  - **Next phase (planned):** **D** — **contract end/cancel** + admin session cancel where the state machine
+    allows (a real refund/settlement path, distinct from the pre-contract cancel above). Its own PR + tests.

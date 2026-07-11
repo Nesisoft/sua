@@ -19,7 +19,7 @@ import type {
 } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
-import { Booking, Contract, Payment, User } from '../database/entities';
+import { Booking, Contract, ParentProfile, Payment, User } from '../database/entities';
 import { EscrowService } from '../wallet/escrow.service';
 import { LedgerService } from '../wallet/ledger.service';
 import { paymentEmail } from './payment-email';
@@ -35,6 +35,7 @@ export class PaymentsService {
     @InjectRepository(Payment) private readonly payments: Repository<Payment>,
     @InjectRepository(Booking) private readonly bookings: Repository<Booking>,
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
+    @InjectRepository(ParentProfile) private readonly parentProfiles: Repository<ParentProfile>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly escrow: EscrowService,
     private readonly ledger: LedgerService,
@@ -98,8 +99,18 @@ export class PaymentsService {
     };
   }
 
-  /** Initialize a booking-fee charge: create the payment row + a gateway transaction. */
+  /**
+   * Initialize a booking-fee charge. If the parent's accrued credit fully covers
+   * the fee, settle it internally (no gateway, no new ledger post — the revenue
+   * was booked when the credit's source booking was paid). Otherwise create the
+   * payment row + a gateway transaction as usual.
+   */
   async initializeBookingFee(booking: Booking, parent: User): Promise<PayBookingResponse> {
+    const settledFromCredit = await this.trySettleFromCredit(booking, parent.id);
+    if (settledFromCredit) {
+      return settledFromCredit;
+    }
+
     const reference = `sua_${randomUUID()}`;
     const email = this.emailFor(parent);
 
@@ -130,7 +141,71 @@ export class PaymentsService {
     booking.status = 'payment_pending';
     await this.bookings.save(booking);
 
-    return { paymentId: payment.id, reference: init.reference, authorizationUrl: init.authorizationUrl };
+    return {
+      paymentId: payment.id,
+      reference: init.reference,
+      authorizationUrl: init.authorizationUrl,
+      settled: false,
+      creditAppliedMinor: 0,
+    };
+  }
+
+  /**
+   * If the parent's booking-fee credit fully covers the fee, atomically consume
+   * it and settle the booking without a gateway charge. Returns the settled
+   * response, or null when there isn't enough credit (charge normally instead).
+   * Credit is applied whole-fee only (flat-fee model) — a partial balance is
+   * kept for a later booking it can fully cover.
+   */
+  private async trySettleFromCredit(
+    booking: Booking,
+    parentId: string,
+  ): Promise<PayBookingResponse | null> {
+    const fee = booking.bookingFeeMinor;
+    if (fee <= 0) return null;
+
+    return this.payments.manager.transaction(async (mgr) => {
+      const profile = await mgr.findOne(ParentProfile, {
+        where: { userId: parentId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const credit = profile?.bookingFeeCreditMinor ?? 0;
+      if (credit < fee) return null;
+
+      await mgr.decrement(ParentProfile, { userId: parentId }, 'bookingFeeCreditMinor', fee);
+      const payment = await mgr.save(
+        mgr.create(Payment, {
+          parentId,
+          bookingId: booking.id,
+          paymentType: 'booking_fee',
+          channel: 'wallet',
+          amountMinor: fee,
+          currency: booking.currency,
+          status: 'success',
+          provider: null,
+          providerRef: `credit_${randomUUID()}`,
+          rawResponse: { creditCovered: true },
+        }),
+      );
+      // Fee paid → booking enters matching (awaiting admin match confirmation).
+      await mgr.update(Booking, { id: booking.id }, { status: 'matching' });
+      booking.status = 'matching';
+
+      await this.audit.record({
+        actorId: parentId,
+        action: 'payment.succeeded',
+        entityType: 'payments',
+        entityId: payment.id,
+        changes: { type: 'booking_fee', creditCovered: true, amountMinor: fee },
+      });
+      return {
+        paymentId: payment.id,
+        reference: payment.providerRef as string,
+        authorizationUrl: '',
+        settled: true,
+        creditAppliedMinor: fee,
+      };
+    });
   }
 
   /** Handle a Paystack webhook. Verifies the signature; settles on charge.success. */
@@ -198,6 +273,10 @@ export class PaymentsService {
       if (booking && ['draft', 'payment_pending', 'paid'].includes(booking.status)) {
         booking.status = 'matching';
         await this.bookings.save(booking);
+      } else if (booking && booking.status === 'cancelled') {
+        // Charge landed after the parent cancelled — non-refundable, so carry the
+        // fee to their next booking as credit (never strand a real payment).
+        await this.accrueBookingCredit(booking.parentId, payment.amountMinor);
       }
     } else if (payment.paymentType === 'escrow_funding') {
       await this.escrow.recordFunded(payment); // posts momo → escrow + creates the hold
@@ -268,6 +347,42 @@ export class PaymentsService {
       take: 200,
     });
     return rows.map((p) => this.toDto(p));
+  }
+
+  /**
+   * Accrue any already-successful booking-fee payments for a cancelled booking to
+   * the parent's credit (the fee is non-refundable but carries over). Returns the
+   * total credited (0 if the fee was never paid). Called by the cancel flow.
+   */
+  async creditSucceededBookingFee(bookingId: string): Promise<number> {
+    const paid = await this.payments.find({
+      where: { bookingId, paymentType: 'booking_fee', status: 'success' },
+    });
+    const total = paid.reduce((sum, p) => sum + p.amountMinor, 0);
+    if (total > 0) {
+      await this.accrueBookingCredit(paid[0].parentId, total);
+    }
+    return total;
+  }
+
+  /** Add booking-fee credit to a parent (creating the profile row if absent). */
+  private async accrueBookingCredit(parentId: string, minor: number): Promise<void> {
+    if (minor <= 0) return;
+    await this.parentProfiles
+      .createQueryBuilder()
+      .insert()
+      .into(ParentProfile)
+      .values({ userId: parentId })
+      .orIgnore()
+      .execute();
+    await this.parentProfiles.increment({ userId: parentId }, 'bookingFeeCreditMinor', minor);
+    await this.audit.record({
+      actorId: parentId,
+      action: 'parent.booking_credit_accrued',
+      entityType: 'parent_profiles',
+      entityId: parentId,
+      changes: { minor },
+    });
   }
 
   private toDto(p: Payment): PaymentDto {

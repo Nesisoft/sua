@@ -3,6 +3,7 @@ import type {
   AddTeacherSubjectRequest,
   BookingDetailDto,
   BookingDto,
+  CancelBookingResponse,
   CheckinTokenResponse,
   ConductComplaintDto,
   ContractAmendmentDto,
@@ -343,6 +344,9 @@ export class SuaApi {
   }
   payBooking(id: string): Promise<PayBookingResponse> {
     return this.request('POST', `/bookings/${id}/pay`);
+  }
+  cancelBooking(id: string, reason?: string): Promise<CancelBookingResponse> {
+    return this.request('POST', `/bookings/${id}/cancel`, reason ? { reason } : {});
   }
 
   // --- escrow (monthly funding) ---
