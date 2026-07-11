@@ -33,6 +33,18 @@ import { messageOf } from '../../src/errors';
 /** Fallback if fee-rules haven't loaded (fee_rules default: pct 0 ⇒ the GHS 80 minimum). */
 const FALLBACK_FEE_MINOR = 8000;
 
+/** weekday index 0=Sun … 6=Sat (matches sessions + the schedule slot's `weekday`). */
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** Bookable start times (on the hour, 7am–7pm), stored as 'HH:MM'. */
+const TIME_SLOTS = Array.from({ length: 13 }, (_, i) => `${String(7 + i).padStart(2, '0')}:00`);
+function fmtTime(hhmm: string): string {
+  const h = Number(hhmm.slice(0, 2));
+  return `${((h + 11) % 12) + 1}${h < 12 ? 'am' : 'pm'}`;
+}
+function fmtDays(days: number[]): string {
+  return days.length ? [...days].sort((a, b) => a - b).map((d) => WEEKDAYS[d]).join(', ') : '—';
+}
+
 export default function Booking() {
   const teacherId = String(useLocalSearchParams<{ teacherId: string }>().teacherId ?? '');
   const api = useApi();
@@ -46,9 +58,14 @@ export default function Booking() {
   const [wardId, setWardId] = useState<string | null>(null);
   const [subjectId, setSubjectId] = useState<string | null>(null);
   const [mode, setMode] = useState<DeliveryMode>('in_person');
-  const [days, setDays] = useState(3);
+  const [weekdays, setWeekdays] = useState<number[]>([1, 3, 5]); // Mon/Wed/Fri default
+  const [startTime, setStartTime] = useState('16:00'); // 4pm default
   const [hours, setHours] = useState(2);
   const [months, setMonths] = useState(3);
+
+  const days = weekdays.length; // sessions per week = number of chosen weekdays
+  const toggleWeekday = (d: number) =>
+    setWeekdays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]));
 
   const t = teacher.data;
 
@@ -88,10 +105,24 @@ export default function Booking() {
 
   const book = useMutation({
     mutationFn: async () => {
+      // Concrete weekly slots so sessions can be generated (one per chosen weekday
+      // at the chosen time; durationMinutes mirrors hours/session).
+      const schedule = [...weekdays]
+        .sort((a, b) => a - b)
+        .map((weekday) => ({ weekday, startTime, durationMinutes: hours * 60 }));
       const booking = await api.createBooking({
         teacherId,
         durationMonths: months,
-        lines: [{ wardId: wardId as string, subjectId: subjectId as string, mode, hoursPerSession: hours, sessionsPerWeek: days }],
+        lines: [
+          {
+            wardId: wardId as string,
+            subjectId: subjectId as string,
+            mode,
+            hoursPerSession: hours,
+            sessionsPerWeek: days,
+            schedule,
+          },
+        ],
       });
       const pay = await api.payBooking(booking.id);
       return { booking, pay };
@@ -122,7 +153,7 @@ export default function Booking() {
   }
 
   const noWards = (wards.data?.length ?? 0) === 0;
-  const canPay = !!wardId && !!subjectId && rate != null && !book.isPending;
+  const canPay = !!wardId && !!subjectId && rate != null && weekdays.length > 0 && !book.isPending;
 
   return (
     <Screen header={<GreenHeader title="Configure booking" subtitle={`with ${t.fullName ?? 'your tutor'}`} onBack={() => router.back()} compact />}>
@@ -160,7 +191,24 @@ export default function Booking() {
             </View>
           </View>
 
-          <Stepper label="Days / week" value={days} min={1} max={7} onChange={setDays} />
+          <View style={{ gap: 8 }}>
+            <Label>Which days? (each is one session/week)</Label>
+            <View style={styles.row}>
+              {WEEKDAYS.map((label, d) => (
+                <Chip key={d} label={label} active={weekdays.includes(d)} onPress={() => toggleWeekday(d)} />
+              ))}
+            </View>
+          </View>
+
+          <View style={{ gap: 8 }}>
+            <Label>Start time</Label>
+            <View style={styles.row}>
+              {TIME_SLOTS.map((tSlot) => (
+                <Chip key={tSlot} label={fmtTime(tSlot)} active={startTime === tSlot} onPress={() => setStartTime(tSlot)} />
+              ))}
+            </View>
+          </View>
+
           <Stepper label="Hours / session" value={hours} min={1} max={4} onChange={setHours} />
 
           <View style={{ gap: 8 }}>
@@ -174,6 +222,7 @@ export default function Booking() {
 
           {/* summary */}
           <Card style={{ gap: 10 }}>
+            <SummaryRow label="When" value={weekdays.length ? `${fmtDays(weekdays)} · ${fmtTime(startTime)}` : 'Pick at least one day'} />
             <SummaryRow label={`Per session (${hours} hr${hours > 1 ? 's' : ''}${rate != null ? ` × ${money(rate)}` : ''})`} value={rate != null ? money(perSession) : '—'} />
             <Divider />
             <SummaryRow label="First month — escrow" value={rate != null ? money(firstMonth) : '—'} />

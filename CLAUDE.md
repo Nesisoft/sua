@@ -776,3 +776,17 @@ sua/
   **re-baselined** to the normalised value instead of throwing (a genuine content edit still fails). Idempotent;
   fresh DBs (CI/e2e) hash normalised from the start. Unit test `migrator.spec.ts` (CRLF==LF, content-change differs,
   `stripOuterTransaction`). Applied to the dev DB: re-baselined 0002–0004, 0005 matched, 0006+0007 applied.
+
+- **Parent booking captures a weekly schedule (DONE):** the parent booking configurator collected only a
+  *count* of sessions/week (`sessionsPerWeek`) and hours/session — never **which** weekdays or **what** time — so
+  `createBooking` stored **zero `contract_schedules`**, the session-generator (which materialises sessions from
+  those weekday+time slots) produced 0 sessions, and escrow funding failed with *"No sessions scheduled for that
+  month to fund"* (symptom: a confirmed `trial` contract that could never be funded). **Decision (user, Option A):**
+  capture the timetable **in the booking** (before payment), not after. The configurator now has a **weekday
+  multi-select** (Sun–Sat; count = `sessionsPerWeek`) + a **start-time picker** (hourly 7am–7pm chips) and sends
+  `schedule: [{ weekday, startTime, durationMinutes: hours*60 }]` per line (one slot per chosen weekday, same time);
+  `canPay` requires ≥1 weekday; the summary shows "When: Mon, Wed, Fri · 4pm". No API/DTO change — `CreateBookingDto`
+  already validated `schedule`. A later teacher clash is handled by the existing `schedule_change` amendment (no
+  teacher-availability calendar exists yet, so times are picked blind under any option). e2e `booking.e2e` adds
+  book-with-schedule → `POST /admin/scheduler/generate` → sessions>0 → `escrow/fund` amountMinor>0. Verified:
+  parent `typecheck`/`lint` + booking e2e (6) green.

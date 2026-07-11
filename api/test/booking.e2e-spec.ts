@@ -6,6 +6,7 @@ import {
   Booking,
   Contract,
   Payment,
+  Session,
   Subject,
   TeacherProfile,
   TeacherSubject,
@@ -246,6 +247,62 @@ describe('discovery & booking (Phase 2)', () => {
     expect(contract.startDate).toEqual(expect.any(String));
     expect(contract.trialEndsOn).toEqual(expect.any(String));
     expect(contract.endDate).toEqual(expect.any(String));
+  });
+
+  it('books with a weekly schedule → sessions generate → escrow is fundable', async () => {
+    const parent = await login('+233271000050', {
+      role: 'parent',
+      fullName: 'Schedule Parent',
+      acceptTerms: true,
+      acceptPrivacy: true,
+    });
+    const ptoken = parent.accessToken;
+    const ward = await http
+      .post('/parents/me/wards')
+      .set(auth(ptoken))
+      .send({ fullName: 'Kwame', age: 15, levelId: 3, acceptChildDataConsent: true })
+      .expect(201);
+
+    // A concrete weekly timetable (every weekday @ 16:00) — what the parent app now sends.
+    const schedule = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startTime: '16:00', durationMinutes: 60 }));
+    const booking = await http
+      .post('/bookings')
+      .set(auth(ptoken))
+      .send({
+        teacherId,
+        durationMonths: 3,
+        lines: [{ wardId: ward.body.id, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 7, schedule }],
+      })
+      .expect(201);
+    const bookingId = booking.body.id;
+
+    const pay = await http.post(`/bookings/${bookingId}/pay`).set(auth(ptoken)).expect(200);
+    const webhookBody = JSON.stringify({ event: 'charge.success', data: { reference: pay.body.reference, amount: 8000 } });
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(webhookBody))
+      .send(webhookBody)
+      .expect(200);
+    await http.post(`/admin/bookings/${bookingId}/confirm`).set(auth(adminToken)).send({}).expect(200);
+
+    // sessions materialise from the schedule (was 0 before — the funding blocker)
+    const gen = await http.post('/admin/scheduler/generate').set(auth(adminToken)).expect(200);
+    expect(gen.body.generated).toBeGreaterThan(0);
+
+    const contract = await ds.getRepository(Contract).findOneByOrFail({ bookingId });
+    const sessions = await ds.getRepository(Session).find({ where: { contractId: contract.id } });
+    expect(sessions.length).toBeGreaterThan(0);
+
+    // escrow is now fundable for a month that has sessions (previously threw
+    // "No sessions scheduled for that month to fund")
+    const period = sessions.map((s) => s.scheduledStart.toISOString().slice(0, 7)).sort()[0];
+    const fund = await http
+      .post(`/contracts/${contract.id}/escrow/fund`)
+      .set(auth(ptoken))
+      .send({ period })
+      .expect(200);
+    expect(fund.body.amountMinor).toBeGreaterThan(0);
   });
 
   it('enforces role-based access on booking routes', async () => {
