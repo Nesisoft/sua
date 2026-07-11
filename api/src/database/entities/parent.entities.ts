@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { bigintTransformer } from './transformers';
 
 /** Parent profile (Phase 2). Coarse geohash only — never precise home coords (§2.4). */
 @Entity({ name: 'parent_profiles' })
@@ -27,6 +28,14 @@ export class ParentProfile {
 
   @Column({ name: 'address_verified_at', type: 'timestamptz', nullable: true })
   addressVerifiedAt!: Date | null;
+
+  /**
+   * Available booking-fee credit (integer minor units). Accrued when a parent
+   * cancels a paid booking (fee is non-refundable → kept as revenue, credited
+   * here) and consumed when a later booking fee is fully covered by it (§ 0007).
+   */
+  @Column({ name: 'booking_fee_credit_minor', type: 'bigint', default: 0, transformer: bigintTransformer })
+  bookingFeeCreditMinor!: number;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

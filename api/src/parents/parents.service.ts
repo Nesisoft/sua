@@ -57,6 +57,7 @@ export class ParentsService {
       region: profile.region,
       addressGeohash5: profile.addressGeohash5,
       addressVerifiedAt: profile.addressVerifiedAt ? profile.addressVerifiedAt.toISOString() : null,
+      bookingFeeCreditMinor: profile.bookingFeeCreditMinor ?? 0,
     };
   }
 

@@ -15,6 +15,12 @@ export interface ParentProfileDto {
   /** Coarse ~5km geohash only — never precise home coordinates (privacy, §2.4). */
   addressGeohash5: string | null;
   addressVerifiedAt: string | null;
+  /**
+   * Available booking-fee credit (integer minor units). Accrued when the parent
+   * cancels a paid booking (the fee is non-refundable but carries over) and
+   * applied against the next booking fee it fully covers.
+   */
+  bookingFeeCreditMinor: number;
 }
 
 export interface WardDto {

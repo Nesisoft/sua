@@ -1260,7 +1260,8 @@ Require a JWT with the `parent` role. Parent profile, wards (minors) + their sca
 | `POST` | `/bookings` | Creates a draft booking and scaffolds a pending contract that persists the parent's per-(ward,subject) selections and schedules, snapshotting the teacher's current per-subject rates and computing the estimated total and booking fee. |
 | `GET` | `/bookings` | Lists the authenticated parent's bookings, newest first, each with its linked contract id/status if scaffolded. |
 | `GET` | `/bookings/:id` | Returns full detail for one of the parent's own bookings, including the scaffolded contract's lines, per-ward discounts, and an indicative projected multi-ward discount. |
-| `POST` | `/bookings/:id/pay` | Initializes a Paystack hosted-checkout payment for the booking fee and returns the authorization URL. |
+| `POST` | `/bookings/:id/pay` | Initializes a Paystack hosted-checkout payment for the booking fee and returns the authorization URL. If the parent's accrued booking-fee credit fully covers the fee, it is settled internally (no checkout) and `settled: true` is returned. |
+| `POST` | `/bookings/:id/cancel` | Cancels a booking before admin match confirmation. Any fee already paid is non-refundable but accrues to the parent's booking-fee credit for their next booking; the scaffolded pending contract is cancelled. |
 | `POST` | `/sessions/:id/scan-open` | Parent scans the teacher's open QR nonce to open an in-person session, capturing GPS. |
 | `POST` | `/sessions/:id/close-code` | Parent mints a single-use HMAC close token (nonce) for the teacher to scan to close the session. |
 | `POST` | `/sessions/:id/student-join-code` | Parent issues a one-time, TTL'd code/link so an account-free student can join a virtual session. |
@@ -1282,7 +1283,7 @@ Returns the current parent's profile, lazily creating an empty profile row if no
 **Response:**
 
 ```ts
-ParentProfileDto { userId: string, fullName: string|null, phoneE164: string|null, addressLine: string|null, city: string|null, region: string|null, addressGeohash5: string|null, addressVerifiedAt: string|null (ISO) }
+ParentProfileDto { userId: string, fullName: string|null, phoneE164: string|null, addressLine: string|null, city: string|null, region: string|null, addressGeohash5: string|null, addressVerifiedAt: string|null (ISO), bookingFeeCreditMinor: number }
 ```
 
 **Notes:** fullName/phoneE164 are read from the users row; the rest from parent_profiles. addressGeohash5 is a coarse ~5km geohash only (never precise coordinates, privacy §2.4). Auto-creates a blank profile on first access.
@@ -1302,7 +1303,7 @@ Partially updates the parent's profile (address fields + geohash on parent_profi
 **Response:**
 
 ```ts
-ParentProfileDto { userId: string, fullName: string|null, phoneE164: string|null, addressLine: string|null, city: string|null, region: string|null, addressGeohash5: string|null, addressVerifiedAt: string|null (ISO) }
+ParentProfileDto { userId: string, fullName: string|null, phoneE164: string|null, addressLine: string|null, city: string|null, region: string|null, addressGeohash5: string|null, addressVerifiedAt: string|null (ISO), bookingFeeCreditMinor: number }
 ```
 
 **Notes:** All fields optional; only provided (!== undefined) fields are written. fullName updates the users table. Writes an audit_log 'parent.profile_updated' entry. No precise coordinates accepted — coarse geohash only.
@@ -1488,10 +1489,34 @@ Initializes a Paystack hosted-checkout payment for the booking fee and returns t
 **Response:**
 
 ```ts
-PayBookingResponse { paymentId: string; reference: string; authorizationUrl: string }
+PayBookingResponse {
+  paymentId: string; reference: string; authorizationUrl: string;
+  // authorizationUrl is '' and settled is true when the fee was covered by credit
+  settled?: boolean; creditAppliedMinor?: number;
+}
 ```
 
-**Notes:** 200 OK (explicit @HttpCode). Path param id is a UUID. 404 if not the parent's booking; 400 if status is not 'draft'|'payment_pending' or bookingFeeMinor <= 0. Delegates to PaymentsService.initializeBookingFee (real Paystack, hosted checkout). Settlement of the payment happens idempotently via the Paystack webhook, not this call.
+**Notes:** 200 OK (explicit @HttpCode). Path param id is a UUID. 404 if not the parent's booking; 400 if status is not 'draft'|'payment_pending' or bookingFeeMinor <= 0. Delegates to PaymentsService.initializeBookingFee (real Paystack, hosted checkout). Booking-fee credit is applied whole-fee only: when the parent's credit >= the fee it is consumed and the booking settles internally (payment channel `wallet`, status `success`, no gateway, no new ledger post) → `settled: true`; otherwise the full fee is charged via Paystack. Gateway settlement happens idempotently via the Paystack webhook, not this call.
+
+#### `POST` /bookings/:id/cancel
+
+Cancels a booking before admin match confirmation. The booking fee is never refunded to cash — a fee already paid accrues to the parent's booking-fee credit for their next booking.
+
+**Auth:** JWT (parent role)
+
+**Request:**
+
+```ts
+CancelBookingDto { reason?: string }
+```
+
+**Response:**
+
+```ts
+CancelBookingResponse { booking: BookingDetailDto; creditedMinor: number }
+```
+
+**Notes:** 200 OK (explicit @HttpCode). Path param id is a UUID. 404 if not the parent's booking; 400 if the booking is past the cancellable window (allowed from `draft`|`payment_pending`|`paid`|`matching`, i.e. before `contract_created`). The scaffolded pending contract is cancelled (`cancelledBy: 'parent'`). `creditedMinor` is the fee carried to credit (0 if the fee was never paid). A late gateway success for a cancelled booking is also credited (never stranded).
 
 ### Sessions
 

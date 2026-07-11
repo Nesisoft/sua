@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AlertNote,
   Button,
@@ -18,9 +18,11 @@ import {
   fonts,
   humanize,
   money,
+  qk,
   styles,
   useApi,
   useFeeRules,
+  useParentProfile,
   useTeacher,
   useToast,
   useWards,
@@ -34,10 +36,12 @@ const FALLBACK_FEE_MINOR = 8000;
 export default function Booking() {
   const teacherId = String(useLocalSearchParams<{ teacherId: string }>().teacherId ?? '');
   const api = useApi();
+  const qc = useQueryClient();
   const toast = useToast();
   const teacher = useTeacher(teacherId);
   const wards = useWards();
   const feeRules = useFeeRules();
+  const parentProfile = useParentProfile();
 
   const [wardId, setWardId] = useState<string | null>(null);
   const [subjectId, setSubjectId] = useState<string | null>(null);
@@ -76,6 +80,12 @@ export default function Booking() {
     return clampMinor(applyBps(total, rule.bookingFeePctBps), rule.bookingFeeMinMinor, rule.bookingFeeMaxMinor);
   }, [rate, hours, days, months, feeRules.data]);
 
+  // Whole-fee credit model (mirrors the backend): credit applies only when it
+  // fully covers the fee; a smaller balance is kept for a booking it can cover.
+  const credit = parentProfile.data?.bookingFeeCreditMinor ?? 0;
+  const creditApplied = credit >= bookingFee ? bookingFee : 0;
+  const dueNow = bookingFee - creditApplied;
+
   const book = useMutation({
     mutationFn: async () => {
       const booking = await api.createBooking({
@@ -84,9 +94,19 @@ export default function Booking() {
         lines: [{ wardId: wardId as string, subjectId: subjectId as string, mode, hoursPerSession: hours, sessionsPerWeek: days }],
       });
       const pay = await api.payBooking(booking.id);
-      return pay;
+      return { booking, pay };
     },
-    onSuccess: async (pay) => {
+    onSuccess: async ({ booking, pay }) => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.bookings }),
+        qc.invalidateQueries({ queryKey: qk.parentProfile }),
+      ]);
+      if (pay.settled) {
+        // Fee covered by credit — no checkout, straight to the booking.
+        toast.success('Booking placed — we’ll match your tutor shortly.');
+        router.replace(`/booking/detail/${booking.id}`);
+        return;
+      }
       toast.success('Opening secure checkout…');
       await Linking.openURL(pay.authorizationUrl).catch(() => toast.error('Could not open the payment page.'));
     },
@@ -157,15 +177,23 @@ export default function Booking() {
             <SummaryRow label={`Per session (${hours} hr${hours > 1 ? 's' : ''}${rate != null ? ` × ${money(rate)}` : ''})`} value={rate != null ? money(perSession) : '—'} />
             <Divider />
             <SummaryRow label="First month — escrow" value={rate != null ? money(firstMonth) : '—'} />
-            <SummaryRow label="Booking fee (due now)" value={money(bookingFee)} strong />
+            <SummaryRow label="Booking fee" value={money(bookingFee)} />
+            {creditApplied > 0 && <SummaryRow label="Booking credit applied" value={`− ${money(creditApplied)}`} />}
+            <SummaryRow label="Due now" value={money(dueNow)} strong />
           </Card>
+
+          {credit > 0 && creditApplied === 0 && (
+            <AlertNote tone="info" icon="wallet-outline">
+              You have {money(credit)} booking credit — it’ll apply to a booking whose fee it fully covers.
+            </AlertNote>
+          )}
 
           <AlertNote tone="info" icon="shield-check">
             You pay one month at a time — not the whole term. Escrow releases to the teacher per verified session.
           </AlertNote>
 
           <Button
-            title={`Pay booking fee · ${money(bookingFee)}`}
+            title={dueNow > 0 ? `Pay booking fee · ${money(dueNow)}` : 'Confirm booking · fee covered by credit'}
             primary
             icon="lock"
             loading={book.isPending}
