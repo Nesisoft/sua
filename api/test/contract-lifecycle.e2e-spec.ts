@@ -79,17 +79,23 @@ describe('contract lifecycle advance (§5.2)', () => {
 
   const statusOf = async (id: string) => (await ds.getRepository(Contract).findOneByOrFail({ id })).status;
 
-  it('advances trial→active (past trial) and active→completed (past term); leaves others', async () => {
+  it('advances pending→trial (confirmed), trial→active, active→completed; leaves others', async () => {
+    // a confirmed contract stuck at pending self-heals to trial
+    const pendingConfirmed = await makeContract({ status: 'pending', confirmedBy: teacherId, startDate: day(-1), trialEndsOn: day(6), endDate: day(90) });
+    // an unconfirmed pending scaffold (no match yet) is left alone
+    const pendingScaffold = await makeContract({ status: 'pending', confirmedBy: null, trialEndsOn: null, endDate: null });
     const activeDue = await makeContract({ status: 'trial', confirmedBy: teacherId, startDate: day(-30), trialEndsOn: day(-1), endDate: day(60) });
     const stillTrial = await makeContract({ status: 'trial', confirmedBy: teacherId, startDate: day(-2), trialEndsOn: day(3), endDate: day(90) });
     const completedDue = await makeContract({ status: 'active', confirmedBy: teacherId, startDate: day(-120), trialEndsOn: day(-100), endDate: day(-1) });
     const stillActive = await makeContract({ status: 'active', confirmedBy: teacherId, startDate: day(-30), trialEndsOn: day(-16), endDate: day(30) });
-    // a trial whose trial_ends_on has NO confirmedBy is skipped (defensive guard)
+    // a trial whose trial_ends_on passed but with NO confirmedBy is skipped (defensive guard)
     const unconfirmed = await makeContract({ status: 'trial', confirmedBy: null, trialEndsOn: day(-1), endDate: day(60) });
 
     const res = await http.post('/admin/scheduler/advance-contracts').set(auth(adminToken)).expect(200);
-    expect(res.body).toEqual({ toActive: 1, toCompleted: 1 });
+    expect(res.body).toEqual({ toTrial: 1, toActive: 1, toCompleted: 1 });
 
+    expect(await statusOf(pendingConfirmed)).toBe('trial');
+    expect(await statusOf(pendingScaffold)).toBe('pending');
     expect(await statusOf(activeDue)).toBe('active');
     expect(await statusOf(stillTrial)).toBe('trial');
     expect(await statusOf(completedDue)).toBe('completed');
@@ -98,6 +104,6 @@ describe('contract lifecycle advance (§5.2)', () => {
 
     // Idempotent: a second sweep advances nothing new.
     const again = await http.post('/admin/scheduler/advance-contracts').set(auth(adminToken)).expect(200);
-    expect(again.body).toEqual({ toActive: 0, toCompleted: 0 });
+    expect(again.body).toEqual({ toTrial: 0, toActive: 0, toCompleted: 0 });
   });
 });

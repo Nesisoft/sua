@@ -93,7 +93,7 @@ export class AdminSchedulerController {
 
   @Post('advance-contracts')
   @HttpCode(HttpStatus.OK)
-  advanceContracts(): Promise<{ toActive: number; toCompleted: number }> {
+  advanceContracts(): Promise<{ toTrial: number; toActive: number; toCompleted: number }> {
     return this.contractLifecycle.advanceDue(new Date());
   }
 }

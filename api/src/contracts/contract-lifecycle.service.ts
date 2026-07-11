@@ -5,6 +5,7 @@ import { Contract } from '../database/entities';
 
 /** Result of one contract-lifecycle advance sweep. */
 export interface ContractAdvanceReport {
+  toTrial: number;
   toActive: number;
   toCompleted: number;
 }
@@ -24,6 +25,18 @@ export class ContractLifecycleService {
   async advanceDue(now: Date = new Date()): Promise<ContractAdvanceReport> {
     const today = now.toISOString().slice(0, 10);
 
+    // pending → trial: self-heal a *confirmed* contract that never entered its
+    // trial window (e.g. confirmed before confirm() set 'trial' directly). An
+    // unconfirmed `pending` scaffold (confirmed_by IS NULL) is a pre-match
+    // booking artefact and is deliberately left untouched.
+    const toTrial =
+      (
+        await this.contracts.update(
+          { status: 'pending', confirmedBy: Not(IsNull()) },
+          { status: 'trial' },
+        )
+      ).affected ?? 0;
+
     // trial → active once the trial window has elapsed.
     const toActive =
       (
@@ -42,9 +55,11 @@ export class ContractLifecycleService {
         )
       ).affected ?? 0;
 
-    if (toActive || toCompleted) {
-      this.logger.log(`advanced ${toActive} trial→active, ${toCompleted} active→completed`);
+    if (toTrial || toActive || toCompleted) {
+      this.logger.log(
+        `advanced ${toTrial} pending→trial, ${toActive} trial→active, ${toCompleted} active→completed`,
+      );
     }
-    return { toActive, toCompleted };
+    return { toTrial, toActive, toCompleted };
   }
 }
