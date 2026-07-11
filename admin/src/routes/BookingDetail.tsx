@@ -30,9 +30,12 @@ export function BookingDetail() {
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [commissionBps, setCommissionBps] = useState('');
   const [startDate, setStartDate] = useState('');
   const [reason, setReason] = useState('');
+  const [cancelReason, setCancelReason] = useState('');
+  const [initiatedBy, setInitiatedBy] = useState<'parent' | 'teacher'>('parent');
 
   const key = ['admin', 'booking-detail', bookingId];
   const detailQ = useQuery({ queryKey: key, queryFn: () => api.getBookingDetail(bookingId), enabled: !!bookingId });
@@ -46,6 +49,7 @@ export function BookingDetail() {
       toast.success(done);
       setConfirmOpen(false);
       setRejectOpen(false);
+      setCancelOpen(false);
     } catch (err) {
       toast.error(messageOf(err));
     } finally {
@@ -85,6 +89,8 @@ export function BookingDetail() {
   }
   const b = detailQ.data;
   const canMatch = b.status === 'matching' || b.status === 'matched';
+  const canCancelContract =
+    !!b.contractId && ['pending', 'trial', 'active'].includes(b.contractStatus ?? '');
 
   return (
     <>
@@ -197,6 +203,23 @@ export function BookingDetail() {
               {!canMatch && <p className="pt-1 text-xs text-muted-foreground">No match action in the current status.</p>}
             </CardContent>
           </Card>
+
+          {canCancelContract && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Cancel contract</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2 pt-0">
+                <p className="text-xs text-muted-foreground">
+                  Force-cancels this contract (bypasses counter-party approval). Future sessions stop; unused escrow is
+                  refunded, minus a one-session penalty only when attributed to the parent after the trial window.
+                </p>
+                <Button variant="ghost" className="w-full text-destructive" disabled={busy} onClick={() => setCancelOpen(true)}>
+                  Cancel contract
+                </Button>
+              </CardContent>
+            </Card>
+          )}
         </div>
       </div>
 
@@ -259,6 +282,60 @@ export function BookingDetail() {
               onClick={() => run(() => api.rejectMatch(bookingId, { reason: reason.trim() || undefined }), 'Booking rejected & refunded')}
             >
               Reject & refund
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* cancel-contract dialog */}
+      <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel contract</DialogTitle>
+            <DialogDescription>
+              Force-cancels the contract. “On behalf of” drives the money rule: a parent-attributed cancel after the
+              trial window carries a one-session penalty (paid to the teacher); teacher-attributed or within-trial
+              carries none. Delivered sessions stay settled.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>On behalf of</Label>
+              <div className="flex gap-2">
+                {(['parent', 'teacher'] as const).map((who) => (
+                  <Button
+                    key={who}
+                    type="button"
+                    variant={initiatedBy === who ? 'default' : 'outline'}
+                    size="sm"
+                    className="flex-1 capitalize"
+                    onClick={() => setInitiatedBy(who)}
+                  >
+                    {who}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cancelReason">Reason (optional)</Label>
+              <Input id="cancelReason" placeholder="e.g. Parent requested by phone" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCancelOpen(false)} disabled={busy}>
+              Keep contract
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={busy}
+              onClick={() =>
+                run(
+                  () => api.cancelContract(b.contractId as string, { initiatedBy, reason: cancelReason.trim() || undefined }),
+                  'Contract cancelled',
+                )
+              }
+            >
+              Cancel contract
             </Button>
           </DialogFooter>
         </DialogContent>

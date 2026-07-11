@@ -1,9 +1,13 @@
 import type {
   AdminBookingQueueItemDto,
+  AdminCancelContractRequest,
+  AdminCancelSessionRequest,
   ApprovalTimeKpiDto,
   BookingDetailDto,
   BookingStatus,
   ConfirmMatchRequest,
+  ContractAmendmentDto,
+  SessionDto,
   AssignCaseRequest,
   ConsentCoverageDto,
   CreateCurrencyRequest,
@@ -303,6 +307,15 @@ export class SuaAdminApi {
 
   escrowRefund(contractId: string): Promise<{ refundedMinor: number }> {
     return this.request('POST', `/admin/contracts/${contractId}/escrow-refund`);
+  }
+
+  // --- cancellation (Phase D) ---
+  cancelContract(contractId: string, body: AdminCancelContractRequest): Promise<ContractAmendmentDto> {
+    return this.request('POST', `/admin/contracts/${contractId}/cancel`, body);
+  }
+
+  cancelSession(sessionId: string, body: AdminCancelSessionRequest = {}): Promise<SessionDto> {
+    return this.request('POST', `/admin/sessions/${sessionId}/cancel`, body);
   }
 
   // --- payments (status + reconcile a stuck/webhook-missed charge) ---
