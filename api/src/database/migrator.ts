@@ -58,7 +58,18 @@ export function stripOuterTransaction(sql: string): string {
     .join('\n');
 }
 
-function checksum(content: string): string {
+/**
+ * Checksum of a migration's content, **insensitive to line endings**. Git's
+ * `core.autocrlf` (Windows default) rewrites `\n`↔`\r\n` in the working copy, so
+ * hashing raw bytes made an unchanged migration look modified. Normalising CRLF→LF
+ * before hashing keeps the checksum stable across platforms/checkouts.
+ */
+export function checksum(content: string): string {
+  return createHash('sha256').update(content.replace(/\r\n/g, '\n')).digest('hex');
+}
+
+/** Legacy raw-byte checksum (pre-normalisation), used only to re-baseline old rows. */
+function rawChecksum(content: string): string {
   return createHash('sha256').update(content).digest('hex');
 }
 
@@ -155,7 +166,21 @@ export async function runMigrations(opts: RunMigrationsOptions): Promise<RunMigr
       const tag = `${String(migration.version).padStart(4, '0')}_${migration.name}`;
 
       if (applied.has(migration.version)) {
-        if (applied.get(migration.version) !== sum) {
+        const stored = applied.get(migration.version);
+        if (stored !== sum) {
+          // Legacy rows were hashed on raw bytes (CRLF/LF-sensitive). If the
+          // stored value is the raw hash of the *current* file, the content is
+          // unchanged — only line endings differ under git autocrlf — so
+          // re-baseline the record to the normalised checksum instead of failing.
+          if (stored === rawChecksum(sql)) {
+            await client.query('UPDATE schema_migrations SET checksum = $1 WHERE version = $2', [
+              sum,
+              migration.version,
+            ]);
+            log(`re-baselined checksum for ${tag} (line-ending normalisation)`);
+            result.alreadyApplied.push(migration.version);
+            continue;
+          }
           throw new Error(
             `Migration ${tag} has already been applied but its checksum changed on disk. ` +
               'Applied migrations are immutable — create a new migration instead.',
