@@ -1732,6 +1732,7 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `POST` | `/admin/payouts/:id/retry` | Admin re-triggers a stuck/failed payout: resets the attempt counter and re-attempts the transfer once. |
 | `POST` | `/admin/contracts/:id/escrow-refund` | Refunds all unreleased escrow for a contract into refund_clearing (e.g |
 | `POST` | `/admin/contracts/:id/cancel` | Admin force-cancels a contract (bypasses counter-party approval). Body `{ initiatedBy: 'parent'\|'teacher', reason? }` drives the penalty rule; runs the same settlement as an approved contract_cancellation. Returns the recorded (applied) ContractAmendmentDto. |
+| `GET` | `/admin/sessions` | Lists sessions (newest-scheduled first, max 200) with optional `?status=` + `?contractId=` filters. Returns SessionDto[]. |
 | `POST` | `/admin/sessions/:id/cancel` | Admin cancels a single `scheduled`/`reminded` session (`→ cancelled`); a delivered/in-progress/settled session is rejected (400). No escrow move. Body `{ reason? }`. Returns the updated SessionDto. |
 | `GET` | `/admin/disputes` | Lists the dispute queue (optionally filtered by status), newest first. |
 | `GET` | `/admin/disputes/:id` | Returns a single dispute with its auto-snapshotted evidence. |

@@ -1,13 +1,16 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
+import { SESSION_STATUSES, type SessionStatus } from '@sua/shared';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -16,12 +19,20 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { AdminCancelSessionDto } from './dto/admin-cancel-session.dto';
 import { SessionLifecycleService } from './session-lifecycle.service';
 
-/** Admin-only session operations (Phase D): cancel a single scheduled session. */
+/** Admin-only session operations (Phase D): list + cancel a single scheduled session. */
 @Controller('admin/sessions')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('admin', 'super_admin')
 export class AdminSessionsController {
   constructor(private readonly lifecycle: SessionLifecycleService) {}
+
+  @Get()
+  list(@Query('status') status?: string, @Query('contractId') contractId?: string) {
+    const validStatus = status && (SESSION_STATUSES as readonly string[]).includes(status)
+      ? (status as SessionStatus)
+      : undefined;
+    return this.lifecycle.listForAdmin({ status: validStatus, contractId: contractId || undefined });
+  }
 
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)

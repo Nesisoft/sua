@@ -329,6 +329,15 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
     const { contractId, futureIds } = await setupContract({ trialEndsOn: day(-1), delivered: 1, future: 1 });
     const scheduledId = futureIds[0];
 
+    // admin can list sessions filtered by status + contract
+    const list = await http
+      .get('/admin/sessions')
+      .query({ status: 'scheduled', contractId })
+      .set(auth(adminToken))
+      .expect(200);
+    expect(list.body.some((s: { id: string }) => s.id === scheduledId)).toBe(true);
+    await http.get('/admin/sessions').set(auth(parentToken)).expect(403); // admin-only
+
     const cancelled = await http.post(`/admin/sessions/${scheduledId}/cancel`).set(auth(adminToken)).send({ reason: 'Duplicate' }).expect(200);
     expect(cancelled.body.status).toBe('cancelled');
 

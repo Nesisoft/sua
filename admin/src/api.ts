@@ -39,6 +39,7 @@ import type {
   SafeguardingCaseDetailDto,
   SafeguardingCaseDto,
   SafeguardingStatus,
+  SessionStatus,
   TeacherBadgeDto,
   TeacherDocumentDto,
   TeacherReferenceDto,
@@ -316,6 +317,14 @@ export class SuaAdminApi {
 
   cancelSession(sessionId: string, body: AdminCancelSessionRequest = {}): Promise<SessionDto> {
     return this.request('POST', `/admin/sessions/${sessionId}/cancel`, body);
+  }
+
+  listSessions(filter: { status?: SessionStatus; contractId?: string } = {}): Promise<SessionDto[]> {
+    const qs = new URLSearchParams();
+    if (filter.status) qs.set('status', filter.status);
+    if (filter.contractId) qs.set('contractId', filter.contractId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request('GET', `/admin/sessions${suffix}`);
   }
 
   // --- payments (status + reconcile a stuck/webhook-missed charge) ---
