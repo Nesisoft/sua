@@ -3,6 +3,7 @@ import type { DispatchReport } from '../comms/notifications.service';
 import { NotificationsService } from '../comms/notifications.service';
 import { ProgressSummaryService } from '../comms/progress-summary.service';
 import { RetentionService } from '../compliance/retention.service';
+import { ContractLifecycleService } from '../contracts/contract-lifecycle.service';
 import { MonitoringService } from '../observability/monitoring.service';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -26,6 +27,7 @@ export class AdminSchedulerController {
     private readonly progress: ProgressSummaryService,
     private readonly monitoring: MonitoringService,
     private readonly retention: RetentionService,
+    private readonly contractLifecycle: ContractLifecycleService,
   ) {}
 
   @Post('generate')
@@ -87,5 +89,11 @@ export class AdminSchedulerController {
   @HttpCode(HttpStatus.OK)
   async retentionPurge(): Promise<{ purged: number }> {
     return { purged: await this.retention.purgeDue(new Date()) };
+  }
+
+  @Post('advance-contracts')
+  @HttpCode(HttpStatus.OK)
+  advanceContracts(): Promise<{ toActive: number; toCompleted: number }> {
+    return this.contractLifecycle.advanceDue(new Date());
   }
 }

@@ -4,6 +4,7 @@ import { Job } from 'bullmq';
 import { NotificationsService } from '../comms/notifications.service';
 import { ProgressSummaryService } from '../comms/progress-summary.service';
 import { RetentionService } from '../compliance/retention.service';
+import { ContractLifecycleService } from '../contracts/contract-lifecycle.service';
 import { MonitoringService } from '../observability/monitoring.service';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
 import { PayoutService } from '../wallet/payout.service';
@@ -26,6 +27,7 @@ export class SessionQueueProcessor extends WorkerHost {
     private readonly progress: ProgressSummaryService,
     private readonly monitoring: MonitoringService,
     private readonly retention: RetentionService,
+    private readonly contractLifecycle: ContractLifecycleService,
   ) {
     super();
   }
@@ -69,6 +71,9 @@ export class SessionQueueProcessor extends WorkerHost {
         break;
       case 'retention':
         await this.retention.purgeDue(now);
+        break;
+      case 'advance-contracts':
+        await this.contractLifecycle.advanceDue(now);
         break;
       default:
         this.logger.warn(`unknown job ${job.name}`);
