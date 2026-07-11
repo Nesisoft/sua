@@ -1754,7 +1754,7 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `POST` | `/admin/verifications/:teacherId/badges` | Grants (or un-revokes) a trust badge on a teacher and returns the teacher's active badges. |
 | `GET` | `/admin/bookings` | Lists the booking-match queue (paid bookings awaiting an admin match), oldest first, with parent/teacher names resolved server-side. |
 | `GET` | `/admin/bookings/:id` | Returns the full admin detail for one booking (plan lines, multi-ward discounts, and estimated totals) via BookingService.getDetailForAdmin. |
-| `POST` | `/admin/bookings/:id/confirm` | Confirms the match: sets commission bps + start/trial/end dates on the scaffolded pending contract and flips the booking to contract_created. |
+| `POST` | `/admin/bookings/:id/confirm` | Confirms the match: sets commission bps + start/trial/end dates on the scaffolded contract, moves it into its trial window (status `trial`, §5.2), and flips the booking to contract_created. |
 | `POST` | `/admin/bookings/:id/reject` | Rejects the match (no suitable teacher): sets booking to refunded, cancels the scaffold contract, and reverses the booking-fee revenue into refund_clearing. |
 | `GET` | `/admin/dashboards/live-ops` | Returns a live-ops snapshot for the operations dashboard: current open sessions plus 24h counts of late/no-show/no-access events and open disputes/safeguarding cases. |
 | `GET` | `/admin/metrics` | Single Phase-8 observability snapshot combining the four KPIs, the live-ops view, and alert counters (failed payouts, stuck open sessions) computed in parallel. |
@@ -1771,6 +1771,7 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `POST` | `/admin/scheduler/progress` | Generates due monthly per-ward progress summaries by rolling up the just-ended month's verified sessions and logs (ProgressSummaryService.generateDue). |
 | `POST` | `/admin/scheduler/monitor` | Detects stuck 'open' sessions (past STUCK_SESSION_HOURS) and failed payouts, emitting Redis-deduped admin alerts (MonitoringService.runAll). |
 | `POST` | `/admin/scheduler/retention` | Scrubs transient check-in GPS (sessions.open_lat/open_lng) from settled sessions older than the retention window (RetentionService.purgeDue). |
+| `POST` | `/admin/scheduler/advance-contracts` | Advances the contract lifecycle (§5.2): `trial → active` once trial_ends_on passes, `active → completed` once end_date passes. Returns `{ toActive, toCompleted }` (ContractLifecycleService.advanceDue). |
 
 ### Identity & auth
 
@@ -2246,7 +2247,7 @@ BookingDetailDto — extends BookingDto { id: string, parentId: string, teacherI
 
 #### `POST` /admin/bookings/:id/confirm
 
-Confirms the match: sets commission bps + start/trial/end dates on the scaffolded pending contract and flips the booking to contract_created.
+Confirms the match: sets commission bps + start/trial/end dates on the scaffolded contract, moves it into its trial window (status `trial`, §5.2), and flips the booking to contract_created.
 
 **Auth:** JWT (admin/super_admin)
 

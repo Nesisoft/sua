@@ -733,3 +733,25 @@ sua/
       reason → `POST /admin/contracts/:id/cancel`). Admin **session**-cancel has a client method but no UI yet
       (the admin has no sessions-list screen — deferred until one exists). Verified: `pnpm -r typecheck` + admin
       `test`(24)/`lint`/`build` + mobile-core `test`(11)/`lint` + teacher/parent `typecheck`/`lint` all green.
+
+- **Contract lifecycle advance (pending→trial→active→completed) — DONE.** Fixed the latent gap where a confirmed
+  contract stayed `pending` forever (only safeguarding ever set `trial`/`active`), which also meant Phase-7
+  subject-level amendments (gated on `trial`/`active`) never opened in the happy path. Implements architecture
+  **§5.2** with **no schema migration**. Decisions:
+  - **`confirm` now enters `trial`:** `BookingMatchService.confirm` sets `contract.status='trial'` (was left
+    `pending`) alongside `confirmedBy`/`start_date`/`trial_ends_on`/`end_date`. So a confirmed contract is
+    `trial`, not `pending` — which auto-fixes the amendments gap (`AMENDABLE_CONTRACT_STATUSES=['trial','active']`
+    now matches a live contract) and the parent booking-detail escrow/amendments gating.
+  - **Time-driven sweep:** new **`ContractLifecycleService.advanceDue`** (contracts module) bulk-advances
+    `trial → active` once `trial_ends_on < today` (and `confirmed_by` set) and `active → completed` once
+    `end_date < today` — idempotent, returns `{ toActive, toCompleted }`. Driven by a repeatable daily BullMQ
+    `advance-contracts` job + admin trigger `POST /admin/scheduler/advance-contracts` (same direct-service
+    pattern as `settle`). `SchedulerModule` imports `ContractsModule` (which now exports the service; cycle-free).
+  - **Phase-D compatibility:** the free-trial/penalty rule already keys off the `trial_ends_on` **date** (not the
+    status), so it's unaffected; `assertCancellable` still accepts `pending|trial|active` (a real confirmed
+    contract is now `trial`). The D2 parent booking-detail `pending && contract_created` live-clause is now
+    redundant but harmless.
+  - **Verified:** new e2e `contract-lifecycle.e2e-spec` (trial→active past-trial, stays-trial within-trial,
+    active→completed past-term, stays-active, unconfirmed skipped, idempotent re-run); `booking.e2e` updated
+    (confirm → `trial`). `pnpm -r typecheck` + api build green; api unit 49, shared 21; regression e2e
+    (booking/booking-cancel/contract-cancel/virtual-amendments/wallet/sessions/trust) green; lint clean.

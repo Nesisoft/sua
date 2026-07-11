@@ -234,12 +234,13 @@ describe('discovery & booking (Phase 2)', () => {
       .send({})
       .expect(200);
     expect(confirmed.body.status).toBe('contract_created');
-    expect(confirmed.body.contractStatus).toBe('pending');
+    // Match confirmation enters the contract into its trial window (§5.2).
+    expect(confirmed.body.contractStatus).toBe('trial');
 
     const contract = await ds
       .getRepository(Contract)
       .findOneByOrFail({ bookingId });
-    expect(contract.status).toBe('pending');
+    expect(contract.status).toBe('trial');
     expect(contract.confirmedBy).toEqual(expect.any(String)); // the admin who confirmed
     expect(contract.commissionBps).toBe(1500);
     expect(contract.startDate).toEqual(expect.any(String));

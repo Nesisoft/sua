@@ -3,6 +3,7 @@ import { DynamicModule, Module } from '@nestjs/common';
 import { CommsModule } from '../comms/comms.module';
 import { ComplianceModule } from '../compliance/compliance.module';
 import { AppConfigService } from '../config/app-config.service';
+import { ContractsModule } from '../contracts/contracts.module';
 import { ObservabilityModule } from '../observability/observability.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { WalletModule } from '../wallet/wallet.module';
@@ -38,6 +39,7 @@ export class SchedulerModule {
         WalletModule,
         CommsModule,
         ComplianceModule,
+        ContractsModule,
         ObservabilityModule,
         ...(enabled
           ? [

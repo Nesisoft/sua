@@ -77,8 +77,10 @@ export class BookingMatchService {
     contract.startDate = startDate;
     contract.trialEndsOn = addDays(startDate, feeRule.trialDays);
     contract.endDate = addMonths(startDate, booking.durationMonths);
-    // Contract remains 'pending' (a confirmed-but-not-yet-started match); the
-    // trial begins when sessions start in Phase 3.
+    // Match confirmed → the contract enters its trial window (architecture §5.2).
+    // The scheduler advances trial→active once trial_ends_on passes, and
+    // active→completed once end_date passes (ContractLifecycleService).
+    contract.status = 'trial';
     await this.contracts.save(contract);
 
     booking.status = 'contract_created';
