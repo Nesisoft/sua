@@ -722,5 +722,14 @@ sua/
       + reconciles-to-zero; within-trial free refund; teacher-cancel free refund; non-party 403 + admin force;
       admin session cancel ok + settled-session 400. `pnpm -r typecheck` + api build green; api unit 49, shared
       21; regression e2e (virtual-amendments/sessions/wallet/trust/migrations/schema-drift) green; lint clean.
-    - **Next (D2, client):** surface cancellation in the shared `AmendmentsPanel` (parent/teacher "Request to end
-      contract" + approve/reject) and admin **Cancel contract**/**Cancel session** actions.
+    - **D2 (client) DONE:** the shared `AmendmentsPanel` (`@sua/mobile-core/contracts`) gains a **"Request to end
+      this contract"** action (Paper `Dialog` + optional reason → `proposeAmendment` with
+      `contract_cancellation`) and renders cancellation amendments via the existing approve/reject/withdraw card —
+      so **both** parent (booking detail) and teacher (`/amendments/[contractId]`) get it for free. **Fixed a
+      related gating gap:** the parent booking detail showed escrow funding + amendments only for `trial`/`active`
+      contracts, but confirmed contracts sit at `pending` — now a `contract_created` booking counts as live
+      (escrow + cancellation surface correctly). **Admin:** `SuaAdminApi.cancelContract`/`cancelSession` (+
+      `api.test`), and a **Cancel contract** dialog on the admin `BookingDetail` (`initiatedBy` parent/teacher +
+      reason → `POST /admin/contracts/:id/cancel`). Admin **session**-cancel has a client method but no UI yet
+      (the admin has no sessions-list screen — deferred until one exists). Verified: `pnpm -r typecheck` + admin
+      `test`(24)/`lint`/`build` + mobile-core `test`(11)/`lint` + teacher/parent `typecheck`/`lint` all green.

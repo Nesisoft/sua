@@ -7,7 +7,7 @@ import { useApi, useAuth } from '../provider';
 import { useToast } from '../ui/toast';
 import { qk } from '../query/keys';
 import { useAmendments, useSessions, useSubjects } from '../query/hooks';
-import { AlertNote, Button, Card, Chip, IconTile, Label, Muted, SectionTitle, StatusBadge } from '../ui';
+import { AlertNote, Button, Card, Chip, Field, IconTile, Label, Muted, SectionTitle, StatusBadge } from '../ui';
 import { colors, fonts, styles } from '../theme';
 import { money } from '../utils/format';
 
@@ -24,6 +24,7 @@ function summary(a: ContractAmendmentDto): string {
   if (a.amendmentType === 'mode_change') return `Switch to ${humanize(String(p.mode ?? ''))}`;
   if (a.amendmentType === 'rate_change') return `New rate ${money(Number(p.hourlyRateMinor ?? 0))}/hr`;
   if (a.amendmentType === 'schedule_change') return 'New weekly schedule';
+  if (a.amendmentType === 'contract_cancellation') return 'End this contract';
   return humanize(a.amendmentType);
 }
 
@@ -46,6 +47,8 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
   const [open, setOpen] = useState(false);
   const [lineIdx, setLineIdx] = useState(0);
   const [newMode, setNewMode] = useState<DeliveryMode>('virtual');
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
 
   const amendable = useMemo(() => {
     const names = new Map((subjects.data ?? []).map((s) => [s.id, s.name]));
@@ -88,8 +91,22 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
     },
     onError: (err) => toast.error(messageOf(err)),
   });
+  const proposeCancel = useMutation({
+    mutationFn: () =>
+      api.proposeAmendment(contractId, {
+        amendmentType: 'contract_cancellation',
+        changePayload: cancelReason.trim() ? { reason: cancelReason.trim() } : {},
+      }),
+    onSuccess: () => {
+      setCancelOpen(false);
+      setCancelReason('');
+      void run(async () => {}, 'Cancellation requested');
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
 
   const list = amendments.data ?? [];
+  const cancellationOpen = list.some((a) => a.amendmentType === 'contract_cancellation' && a.status === 'proposed');
 
   return (
     <>
@@ -113,6 +130,10 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
         <Button title="Propose a change" tone="ghost" icon="swap-horizontal" onPress={() => setOpen(true)} />
       ) : (
         <AlertNote tone="info" icon="information-outline">Changes can be proposed once sessions are scheduled.</AlertNote>
+      )}
+
+      {!cancellationOpen && (
+        <Button title="Request to end this contract" tone="danger" icon="close-circle-outline" onPress={() => setCancelOpen(true)} />
       )}
 
       <Portal>
@@ -140,6 +161,23 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
           <Dialog.Actions>
             <Button title="Cancel" tone="ghost" compact full={false} onPress={() => setOpen(false)} />
             <Button title="Send request" primary compact full={false} loading={propose.isPending} onPress={() => propose.mutate()} />
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+
+      <Portal>
+        <Dialog visible={cancelOpen} onDismiss={() => setCancelOpen(false)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
+          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>End this contract?</Dialog.Title>
+          <Dialog.Content style={{ gap: 14 }}>
+            <Muted>
+              The other party must approve before it takes effect. Future sessions stop and any unused escrow is
+              refunded per Sua’s cancellation policy — a late cancellation may carry a one-session fee.
+            </Muted>
+            <Field label="Reason (optional)" value={cancelReason} onChangeText={setCancelReason} placeholder="Tell them why" />
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button title="Keep contract" tone="ghost" compact full={false} onPress={() => setCancelOpen(false)} />
+            <Button title="Request cancellation" tone="danger" compact full={false} loading={proposeCancel.isPending} onPress={() => proposeCancel.mutate()} />
           </Dialog.Actions>
         </Dialog>
       </Portal>

@@ -199,6 +199,28 @@ describe('SuaAdminApi', () => {
     expect(calls[0].body).toBeUndefined();
   });
 
+  it('force-cancels a contract with the initiator + reason', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { id: 'a1', status: 'applied' } }, calls), 'tok');
+    await api.cancelContract('ctr-9', { initiatedBy: 'parent', reason: 'Requested by phone' });
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/contracts/ctr-9/cancel',
+      method: 'POST',
+      body: { initiatedBy: 'parent', reason: 'Requested by phone' },
+    });
+  });
+
+  it('cancels a scheduled session', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { id: 's1', status: 'cancelled' } }, calls), 'tok');
+    await api.cancelSession('s1', { reason: 'Duplicate' });
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/sessions/s1/cancel',
+      method: 'POST',
+      body: { reason: 'Duplicate' },
+    });
+  });
+
   it('fetches the ops metrics snapshot', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { completionRate: 0.9 } }, calls), 'tok');

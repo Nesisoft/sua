@@ -97,7 +97,12 @@ export default function BookingDetail() {
     );
   }
   const b = booking.data;
-  const isActive = b.contractStatus != null && ACTIVE.includes(b.contractStatus);
+  // A confirmed contract runs at `pending` in the happy path (only safeguarding
+  // sets trial/active), so treat a contract_created booking as live too — that's
+  // when escrow funding + amendments/cancellation apply.
+  const isActive =
+    b.contractStatus != null &&
+    (ACTIVE.includes(b.contractStatus) || (b.contractStatus === 'pending' && b.status === 'contract_created'));
   const canCancel = CANCELLABLE.includes(b.status);
   // Escrow is billed monthly; estimatedTotalMinor is the whole-term total.
   const monthEscrow = b.lines.reduce(
