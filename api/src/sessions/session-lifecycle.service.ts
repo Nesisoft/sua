@@ -7,12 +7,13 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
-import { In, IsNull, Repository } from 'typeorm';
+import { In, IsNull, Repository, type FindOptionsWhere } from 'typeorm';
 import type {
   CheckinTokenResponse,
   SessionDetailDto,
   SessionDto,
   SessionLogDto,
+  SessionStatus,
   StudentJoinCodeResponse,
   VirtualJoinResponse,
 } from '@sua/shared';
@@ -364,6 +365,16 @@ export class SessionLifecycleService {
     } else {
       return [];
     }
+    const subjectIds = await this.subjectIdMap(rows.map((r) => r.contractSubjectId));
+    return rows.map((r) => this.events.toSessionDto(r, subjectIds.get(r.contractSubjectId) ?? ''));
+  }
+
+  /** Admin session list (Phase D UI): optional status + contract filters, newest-scheduled first. */
+  async listForAdmin(filter: { status?: SessionStatus; contractId?: string }): Promise<SessionDto[]> {
+    const where: FindOptionsWhere<Session> = {};
+    if (filter.status) where.status = filter.status;
+    if (filter.contractId) where.contractId = filter.contractId;
+    const rows = await this.sessions.find({ where, order: { scheduledStart: 'DESC' }, take: 200 });
     const subjectIds = await this.subjectIdMap(rows.map((r) => r.contractSubjectId));
     return rows.map((r) => this.events.toSessionDto(r, subjectIds.get(r.contractSubjectId) ?? ''));
   }

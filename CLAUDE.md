@@ -733,6 +733,13 @@ sua/
       reason → `POST /admin/contracts/:id/cancel`). Admin **session**-cancel has a client method but no UI yet
       (the admin has no sessions-list screen — deferred until one exists). Verified: `pnpm -r typecheck` + admin
       `test`(24)/`lint`/`build` + mobile-core `test`(11)/`lint` + teacher/parent `typecheck`/`lint` all green.
+    - **D3 (admin Sessions screen) DONE:** the deferred admin session-cancel now has a home. New
+      **`GET /admin/sessions`** (`AdminSessionsController.list` → `SessionLifecycleService.listForAdmin`, optional
+      `?status=`/`?contractId=`, newest-scheduled first, max 200) + admin **Sessions** route/nav (`Sessions.tsx`):
+      status-filtered table (scheduled time, status, mode, teacher/contract `IdTag`, amount) with a per-row
+      **Cancel** dialog on `scheduled`/`reminded` rows (`SuaApi.listSessions`/`cancelSession`). e2e extends
+      `contract-cancel` (admin list filter + parent 403). Verified: admin `test`(25)/`typecheck`/`lint`/`build` +
+      api `typecheck` + `contract-cancel` e2e green.
 
 - **Contract lifecycle advance (pending→trial→active→completed) — DONE.** Fixed the latent gap where a confirmed
   contract stayed `pending` forever (only safeguarding ever set `trial`/`active`), which also meant Phase-7

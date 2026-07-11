@@ -221,6 +221,14 @@ describe('SuaAdminApi', () => {
     });
   });
 
+  it('lists sessions with the status filter', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listSessions({ status: 'scheduled' });
+    expect(calls[0].url).toBe('http://api/admin/sessions?status=scheduled');
+    expect(calls[0].method).toBe('GET');
+  });
+
   it('fetches the ops metrics snapshot', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { completionRate: 0.9 } }, calls), 'tok');

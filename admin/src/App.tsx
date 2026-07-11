@@ -6,6 +6,7 @@ import { Verifications } from '@/routes/Verifications';
 import { TeacherDetail } from '@/routes/TeacherDetail';
 import { Bookings } from '@/routes/Bookings';
 import { BookingDetail } from '@/routes/BookingDetail';
+import { Sessions } from '@/routes/Sessions';
 import { Disputes } from '@/routes/Disputes';
 import { DisputeDetail } from '@/routes/DisputeDetail';
 import { Safeguarding } from '@/routes/Safeguarding';
@@ -31,6 +32,7 @@ export function App() {
         <Route path="/verifications/:teacherId" element={<TeacherDetail />} />
         <Route path="/bookings" element={<Bookings />} />
         <Route path="/bookings/:bookingId" element={<BookingDetail />} />
+        <Route path="/sessions" element={<Sessions />} />
         <Route path="/disputes" element={<Disputes />} />
         <Route path="/disputes/:disputeId" element={<DisputeDetail />} />
         <Route path="/safeguarding" element={<Safeguarding />} />
