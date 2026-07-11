@@ -53,7 +53,7 @@ export function severityVariant(severity: string): BadgeVariant {
 
 /** Generic status → badge variant, for money/dispute/case statuses. */
 export function statusVariant(status: string): BadgeVariant {
-  if (/approved|paid|settled|resolved|success|active|contract_created|matched/.test(status)) return 'success';
+  if (/approved|paid|settled|resolved|success|active|trial|completed|contract_created|matched/.test(status)) return 'success';
   if (/pending|processing|matching|open|under_review|investigating|proposed|requested|documents_submitted|evidence_gathering/.test(status)) return 'warning';
   if (/rejected|failed|cancelled|refunded|reversed|disputed|suspended|deactivated/.test(status)) return 'destructive';
   return 'secondary';

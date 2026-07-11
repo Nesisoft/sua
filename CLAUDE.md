@@ -750,10 +750,13 @@ sua/
     `trial`, not `pending` — which auto-fixes the amendments gap (`AMENDABLE_CONTRACT_STATUSES=['trial','active']`
     now matches a live contract) and the parent booking-detail escrow/amendments gating.
   - **Time-driven sweep:** new **`ContractLifecycleService.advanceDue`** (contracts module) bulk-advances
-    `trial → active` once `trial_ends_on < today` (and `confirmed_by` set) and `active → completed` once
-    `end_date < today` — idempotent, returns `{ toActive, toCompleted }`. Driven by a repeatable daily BullMQ
-    `advance-contracts` job + admin trigger `POST /admin/scheduler/advance-contracts` (same direct-service
-    pattern as `settle`). `SchedulerModule` imports `ContractsModule` (which now exports the service; cycle-free).
+    `pending → trial` (self-heals a **confirmed** contract still stuck at `pending` — an unconfirmed scaffold,
+    `confirmed_by IS NULL`, is left alone), `trial → active` once `trial_ends_on < today`, and
+    `active → completed` once `end_date < today` — idempotent, returns `{ toTrial, toActive, toCompleted }`.
+    Driven by a repeatable daily BullMQ `advance-contracts` job + admin trigger
+    `POST /admin/scheduler/advance-contracts` (same direct-service pattern as `settle`). `SchedulerModule`
+    imports `ContractsModule` (which now exports the service; cycle-free). The `pending → trial` step is the
+    safety net for contracts confirmed before `confirm()` set `trial` directly.
   - **Phase-D compatibility:** the free-trial/penalty rule already keys off the `trial_ends_on` **date** (not the
     status), so it's unaffected; `assertCancellable` still accepts `pending|trial|active` (a real confirmed
     contract is now `trial`). The D2 parent booking-detail `pending && contract_created` live-clause is now
