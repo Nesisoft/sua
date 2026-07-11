@@ -1,11 +1,24 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, Repository } from 'typeorm';
-import { applyBps, splitCommission, type DisputeResolution, type SessionStatus } from '@sua/shared';
-import { Contract, FeeRule, Session, SessionLog, TeacherProfile } from '../database/entities';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import {
+  applyBps,
+  splitCommission,
+  type ContractParty,
+  type DisputeResolution,
+  type SessionStatus,
+} from '@sua/shared';
+import { Contract, EscrowHold, FeeRule, Session, SessionLog, TeacherProfile } from '../database/entities';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { EscrowService } from './escrow.service';
-import { LedgerService } from './ledger.service';
+import { LedgerService, type LedgerLeg } from './ledger.service';
+
+/** Outcome of a contract cancellation settlement. */
+export interface ContractCancellationResult {
+  refundedMinor: number;
+  penaltyMinor: number;
+  cancelledSessions: number;
+}
 
 @Injectable()
 export class SettlementService {
@@ -238,6 +251,110 @@ export class SettlementService {
       session.netToTeacherMinor = comp;
       session.settledAt = new Date();
       await this.events.transition(session, 'settled', { eventType: 'settled', manager: m });
+    });
+  }
+
+  /**
+   * Settle a contract cancellation (Phase D). Cancels the contract's future
+   * `scheduled`/`reminded` sessions and refunds *their* escrow — delivered
+   * (settled/verified/logged) sessions are untouched and keep settling via the
+   * status-based sweeps. A parent-after-trial cancellation carries a penalty
+   * (already computed by the caller); it is paid to the teacher (net) with the
+   * platform commission, capped at the refundable base. One balanced ledger
+   * transaction, idempotent on the `contract:cancel:<id>` reference; a no-op if
+   * the contract is already terminal.
+   */
+  async settleContractCancellation(
+    contract: Contract,
+    opts: { cancelledBy: ContractParty; penaltyMinor: number; reason?: string },
+  ): Promise<ContractCancellationResult> {
+    return this.dataSource.transaction(async (m) => {
+      const locked = await m.findOne(Contract, {
+        where: { id: contract.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new NotFoundException('Contract not found');
+      if (locked.status === 'cancelled' || locked.status === 'completed') {
+        return { refundedMinor: 0, penaltyMinor: 0, cancelledSessions: 0 }; // idempotent
+      }
+
+      // 1. Cancel future (not-yet-delivered) sessions; sum their gross.
+      const future = await m.find(Session, {
+        where: { contractId: locked.id, status: In(['scheduled', 'reminded'] as SessionStatus[]) },
+      });
+      let futureGross = 0;
+      for (const s of future) {
+        futureGross += s.amountMinor;
+        await this.events.transition(s, 'cancelled', {
+          eventType: 'cancelled',
+          manager: m,
+          payload: opts.reason ? { reason: opts.reason } : undefined,
+        });
+      }
+
+      // 2. Refundable escrow = unreleased/unrefunded across the contract's holds,
+      //    capped to what the cancelled future sessions represent.
+      const holds = await m.getRepository(EscrowHold).find({
+        where: { contractId: locked.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const totalRemaining = holds.reduce(
+        (sum, h) => sum + Math.max(0, h.amountMinor - h.releasedMinor - h.refundedMinor),
+        0,
+      );
+      const refundBase = Math.min(futureGross, totalRemaining);
+
+      // 3. Penalty (capped) → teacher (net) + platform (commission); rest refunded.
+      const penaltyEff = Math.min(Math.max(0, opts.penaltyMinor), refundBase);
+      const { commissionMinor, netMinor } = splitCommission(penaltyEff, locked.commissionBps);
+      const refundToParent = refundBase - penaltyEff;
+
+      if (refundBase > 0) {
+        const legs: LedgerLeg[] = [{ account: { type: 'escrow_holding' }, amountMinor: -refundBase }];
+        if (netMinor > 0) {
+          legs.push({ account: { type: 'teacher_wallet', ownerId: locked.teacherId }, amountMinor: netMinor });
+        }
+        if (commissionMinor > 0) {
+          legs.push({ account: { type: 'platform_revenue' }, amountMinor: commissionMinor });
+        }
+        if (refundToParent > 0) {
+          legs.push({ account: { type: 'refund_clearing' }, amountMinor: refundToParent });
+        }
+        await this.ledger.post(`contract:cancel:${locked.id}`, legs, {
+          description: 'Contract cancellation',
+          currency: locked.currency,
+          manager: m,
+        });
+
+        // 4. Allocate the release (penalty) + refund across holds greedily.
+        let release = penaltyEff;
+        let refund = refundToParent;
+        for (const h of holds) {
+          let avail = Math.max(0, h.amountMinor - h.releasedMinor - h.refundedMinor);
+          if (avail <= 0) continue;
+          const rel = Math.min(release, avail);
+          if (rel > 0) {
+            await this.escrow.markReleased(h.id, rel, m);
+            release -= rel;
+            avail -= rel;
+          }
+          const ref = Math.min(refund, avail);
+          if (ref > 0) {
+            await this.escrow.markRefunded(h.id, ref, m);
+            refund -= ref;
+          }
+          if (release <= 0 && refund <= 0) break;
+        }
+      }
+
+      // 5. Cancel the contract.
+      locked.status = 'cancelled';
+      locked.cancelledBy = opts.cancelledBy;
+      locked.cancelledAt = new Date();
+      locked.cancelReason = opts.reason ?? `Cancelled by ${opts.cancelledBy}`;
+      await m.save(Contract, locked);
+
+      return { refundedMinor: refundToParent, penaltyMinor: penaltyEff, cancelledSessions: future.length };
     });
   }
 

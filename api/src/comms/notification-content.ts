@@ -28,6 +28,8 @@ const TEMPLATES: Record<string, RenderedNotification> = {
   progress_summary_ready: { title: 'Progress summary', body: 'This month’s progress summary is ready.' },
   amendment_proposed: { title: 'Contract change proposed', body: 'The other party proposed a change to your contract.' },
   amendment_responded: { title: 'Contract change update', body: 'Your proposed contract change was reviewed.' },
+  contract_cancelled: { title: 'Contract cancelled', body: 'A tutoring contract has been cancelled.' },
+  session_cancelled: { title: 'Session cancelled', body: 'A scheduled session has been cancelled.' },
   ward_joined_session: { title: 'Student joined', body: 'Your ward joined the virtual session.' },
   ops_stuck_session: { title: 'Stuck session', body: 'A session has been open well past its end time.' },
 };

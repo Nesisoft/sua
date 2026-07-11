@@ -312,6 +312,42 @@ export class SessionLifecycleService {
     return this.events.toLogDto(log);
   }
 
+  /**
+   * Admin cancels a single not-yet-started session (Phase D). Only `scheduled`/
+   * `reminded` sessions may be cancelled — a delivered/in-progress/settled session
+   * is rejected (its money is in flight). No escrow move here; any funded escrow
+   * for the cancelled session stays in the hold (recoverable via admin escrow-refund).
+   */
+  async adminCancel(adminId: string, sessionId: string, reason?: string): Promise<SessionDto> {
+    const session = await this.mustSession(sessionId);
+    if (!['scheduled', 'reminded'].includes(session.status)) {
+      throw new BadRequestException(`Cannot cancel a session from status '${session.status}'`);
+    }
+    await this.events.transition(session, 'cancelled', {
+      eventType: 'cancelled',
+      actorId: adminId,
+      payload: reason ? { reason } : undefined,
+    });
+    const contract = await this.contracts.findOne({ where: { id: session.contractId } });
+    if (contract) {
+      for (const userId of [contract.parentId, contract.teacherId]) {
+        await this.notifications.record({
+          userId,
+          template: 'session_cancelled',
+          payload: { sessionId, by: 'admin' },
+        });
+      }
+    }
+    await this.audit.record({
+      actorId: adminId,
+      action: 'session.cancelled_by_admin',
+      entityType: 'sessions',
+      entityId: sessionId,
+      changes: { reason: reason ?? null },
+    });
+    return this.buildDto(session);
+  }
+
   // --- reads ---
 
   async getMine(userId: string, role: string): Promise<SessionDto[]> {

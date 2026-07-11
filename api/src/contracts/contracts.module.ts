@@ -11,6 +11,8 @@ import {
   Subject,
 } from '../database/entities';
 import { SessionsModule } from '../sessions/sessions.module';
+import { WalletModule } from '../wallet/wallet.module';
+import { AdminContractsController } from './admin-contracts.controller';
 import { AmendmentsController } from './amendments.controller';
 import { AmendmentsService } from './amendments.service';
 
@@ -31,9 +33,10 @@ import { AmendmentsService } from './amendments.service';
       PricingBand,
     ]),
     SessionsModule,
+    WalletModule,
     CommsModule,
   ],
-  controllers: [AmendmentsController],
+  controllers: [AmendmentsController, AdminContractsController],
   providers: [AmendmentsService],
 })
 export class ContractsModule {}

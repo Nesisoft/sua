@@ -13,8 +13,13 @@ export const AMENDMENT_TYPES = [
   'schedule_change',
   'rate_change',
   'ward_add',
+  'contract_cancellation',
 ] as const;
 export type AmendmentType = (typeof AMENDMENT_TYPES)[number];
+
+/** Which party a contract cancellation is attributed to (drives the penalty rule). */
+export const CANCELLATION_INITIATORS = ['parent', 'teacher'] as const;
+export type CancellationInitiator = (typeof CANCELLATION_INITIATORS)[number];
 
 export const AMENDMENT_STATUSES = [
   'proposed',
@@ -45,7 +50,15 @@ export interface RateChangePayload {
   contractSubjectId: string;
   hourlyRateMinor: number;
 }
-export type AmendmentPayload = ModeChangePayload | ScheduleChangePayload | RateChangePayload;
+/** Contract-level cancellation — no contract_subject; an optional free-text reason. */
+export interface ContractCancellationPayload {
+  reason?: string;
+}
+export type AmendmentPayload =
+  | ModeChangePayload
+  | ScheduleChangePayload
+  | RateChangePayload
+  | ContractCancellationPayload;
 
 export interface ContractAmendmentDto {
   id: string;
@@ -70,4 +83,16 @@ export interface ProposeAmendmentRequest {
 
 export interface RespondAmendmentRequest {
   decision: 'approve' | 'reject';
+}
+
+/** Admin-forced contract cancellation (bypasses counter-party approval). */
+export interface AdminCancelContractRequest {
+  /** Which party the cancellation is on behalf of — drives the penalty rule. */
+  initiatedBy: CancellationInitiator;
+  reason?: string;
+}
+
+/** Admin cancellation of a single scheduled/reminded session. */
+export interface AdminCancelSessionRequest {
+  reason?: string;
 }

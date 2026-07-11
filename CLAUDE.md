@@ -690,5 +690,37 @@ sua/
     next fee, no gateway; credit-covered cancel restores credit; can't cancel after `contract_created`;
     cross-parent 404) 4/4. Verified: `typecheck` green across all 7 packages; api unit 49, shared 21, e2e
     booking/booking-cancel/payments-reconcile/wallet/migrations/schema-drift green; lint clean.
-  - **Next phase (planned):** **D** — **contract end/cancel** + admin session cancel where the state machine
-    allows (a real refund/settlement path, distinct from the pre-contract cancel above). Its own PR + tests.
+  - **Phase D — Contract cancellation + admin session cancel (backend DONE; client next):** the last gap-fill —
+    once a booking becomes a contract there was no way to end it. **No schema migration** (reuses
+    `contract_amendments` free-TEXT type, the already-allowed `scheduled→cancelled` transition, and the existing
+    `contracts.cancelled_*` fields). **Money policy (user-confirmed):** delivered sessions stay settled;
+    undelivered escrow is refunded **minus a 1-session penalty** (= Σ `rate×hours` per subject line, commission
+    applies) **only when the parent cancels after `trial_ends_on`** — a **within-trial** parent cancel (free
+    trial) or a **teacher**-initiated cancel carries **no penalty**.
+    - **`SettlementService.settleContractCancellation`** (wallet) mirrors `settleDispute`'s partial-refund
+      ledger shape in one balanced, `contract:cancel:<id>`-idempotent txn under a `FOR UPDATE` contract lock:
+      cancels the contract's future `scheduled`/`reminded` sessions, computes `refundBase = min(Σ future gross,
+      Σ hold remaining)`, posts `escrow_holding −refundBase / teacher_wallet +net(penalty) / platform_revenue
+      +commission(penalty) / refund_clearing +rest`, allocates release/refund across holds. **Delivered-but-
+      unsettled sessions keep settling via the status-based sweeps** (they query session status, not contract
+      status), so cancellation deliberately does **not** touch them.
+    - **Request + counter-party approval** reuses the amendments lifecycle: new `contract_cancellation`
+      amendment type (added to `AMENDMENT_TYPES` + `SUPPORTED_AMENDMENT_TYPES`; `changePayload.contractSubjectId`
+      made optional + `reason?`). `AmendmentsService.propose/apply` branch on it; penalty keyed off the
+      **proposer's role** + the **`trial_ends_on` date** (contracts stay `pending` in the happy path — only
+      safeguarding sets `trial`/`active` — so the date, not `contract.status`, decides free-trial). Cancellable
+      from `pending|trial|active` **and** `confirmedBy != null` (an unconfirmed scaffold is the Phase-C
+      booking-cancel's job). `ContractsModule` now imports `WalletModule` (cycle-free: Wallet→Sessions→
+      Comms/Parents, no path back).
+    - **Admin force:** `POST /admin/contracts/:id/cancel` (`{ initiatedBy, reason? }`, new
+      `AdminContractsController`) → `AmendmentsService.adminCancel` records an `applied` amendment row + runs the
+      same settlement. **Admin session cancel:** `POST /admin/sessions/:id/cancel` (new `AdminSessionsController`
+      → `SessionLifecycleService.adminCancel`) transitions a `scheduled`/`reminded` session to `cancelled`
+      (rejects anything delivered/in-progress/settled with 400); no escrow move. New notification templates
+      `contract_cancelled`/`session_cancelled` (+ render copy).
+    - **Verified:** e2e `contract-cancel.e2e-spec` (5): parent-after-trial penalty split + delivered-stay-settled
+      + reconciles-to-zero; within-trial free refund; teacher-cancel free refund; non-party 403 + admin force;
+      admin session cancel ok + settled-session 400. `pnpm -r typecheck` + api build green; api unit 49, shared
+      21; regression e2e (virtual-amendments/sessions/wallet/trust/migrations/schema-drift) green; lint clean.
+    - **Next (D2, client):** surface cancellation in the shared `AmendmentsPanel` (parent/teacher "Request to end
+      contract" + approve/reject) and admin **Cancel contract**/**Cancel session** actions.
