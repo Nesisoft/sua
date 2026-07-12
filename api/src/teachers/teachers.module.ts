@@ -6,6 +6,7 @@ import {
   PricingBand,
   SafetyDeclaration,
   Subject,
+  TeacherAvailability,
   TeacherBadge,
   TeacherDocument,
   TeacherProfile,
@@ -25,6 +26,7 @@ import { TeachersService } from './teachers.service';
     TypeOrmModule.forFeature([
       TeacherProfile,
       TeacherSubject,
+      TeacherAvailability,
       TeacherDocument,
       TeacherReference,
       SafetyDeclaration,

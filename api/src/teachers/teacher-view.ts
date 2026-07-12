@@ -1,5 +1,6 @@
 import type {
   PublicTeacherDto,
+  TeacherAvailabilityWindow,
   TeacherBadgeDto,
   TeacherDocumentDto,
   TeacherProfileDto,
@@ -9,6 +10,7 @@ import type {
 } from '@sua/shared';
 import type {
   SafetyDeclaration,
+  TeacherAvailability,
   TeacherBadge,
   TeacherDocument,
   TeacherProfile,
@@ -17,6 +19,11 @@ import type {
   User,
   VerificationReview,
 } from '../database/entities';
+
+/** Map a stored availability row to the 'HH:MM' window shape used by the DTOs. */
+export function toAvailabilityWindow(av: TeacherAvailability): TeacherAvailabilityWindow {
+  return { weekday: av.weekday, startTime: av.startTime.slice(0, 5), endTime: av.endTime.slice(0, 5) };
+}
 
 /** Subject display metadata, keyed by subject id, for enriching teacher_subjects. */
 export interface SubjectMeta {
@@ -97,6 +104,7 @@ export interface ProfileParts {
   badges: TeacherBadgeDto[];
   safetyDeclaration: SafetyDeclaration | null;
   kycConsentGranted: boolean;
+  availabilityWindows: TeacherAvailabilityWindow[];
 }
 
 export function buildTeacherProfileDto(parts: ProfileParts): TeacherProfileDto {
@@ -125,6 +133,7 @@ export function buildTeacherProfileDto(parts: ProfileParts): TeacherProfileDto {
     documents: parts.documents,
     references: parts.references,
     badges: parts.badges,
+    availabilityWindows: parts.availabilityWindows,
   };
 }
 
@@ -133,6 +142,7 @@ export function buildPublicTeacherDto(
   user: User | null,
   subjects: TeacherSubjectDto[],
   badges: TeacherBadgeDto[],
+  availabilityWindows: TeacherAvailabilityWindow[] = [],
 ): PublicTeacherDto {
   return {
     id: profile.userId,
@@ -148,5 +158,6 @@ export function buildPublicTeacherDto(
     completedSessions: profile.completedSessions,
     subjects,
     badges,
+    availabilityWindows,
   };
 }

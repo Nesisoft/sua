@@ -23,6 +23,7 @@ import { AddTeacherReferenceDto } from './dto/add-teacher-reference.dto';
 import { AddTeacherSubjectDto } from './dto/add-teacher-subject.dto';
 import { ListTeachersQueryDto } from './dto/list-teachers.query.dto';
 import { SetAvailabilityDto } from './dto/set-availability.dto';
+import { SetAvailabilityWindowsDto } from './dto/set-availability-windows.dto';
 import { SetGhanaCardDto } from './dto/set-ghana-card.dto';
 import { SignSafetyDeclarationDto } from './dto/sign-safety-declaration.dto';
 import { UpdateTeacherProfileDto } from './dto/update-teacher-profile.dto';
@@ -53,6 +54,16 @@ export class TeacherSelfController {
   @Put('availability')
   setAvailability(@CurrentUser() user: AuthUser, @Body() dto: SetAvailabilityDto) {
     return this.teachers.setAvailability(user.userId, dto.acceptingBookings);
+  }
+
+  @Get('availability/windows')
+  getAvailabilityWindows(@CurrentUser() user: AuthUser) {
+    return this.teachers.getAvailabilityWindows(user.userId);
+  }
+
+  @Put('availability/windows')
+  setAvailabilityWindows(@CurrentUser() user: AuthUser, @Body() dto: SetAvailabilityWindowsDto) {
+    return this.teachers.setAvailabilityWindows(user.userId, dto);
   }
 
   @Post('subjects')

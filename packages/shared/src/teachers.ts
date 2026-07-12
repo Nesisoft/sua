@@ -12,6 +12,7 @@ import type {
   TeacherVerifStatus,
   TeachingCapability,
 } from './enums';
+import type { TeacherAvailabilityWindow } from './availability';
 
 // --- Onboarding business rules (Phase 1 defaults) --------------------------
 
@@ -102,6 +103,8 @@ export interface TeacherProfileDto {
   documents: TeacherDocumentDto[];
   references: TeacherReferenceDto[];
   badges: TeacherBadgeDto[];
+  /** Recurring weekly availability windows (Phase: availability). */
+  availabilityWindows: TeacherAvailabilityWindow[];
 }
 
 /** Compact onboarding progress used by the mobile status screen. */
@@ -139,6 +142,8 @@ export interface PublicTeacherDto {
   completedSessions: number;
   subjects: TeacherSubjectDto[];
   badges: TeacherBadgeDto[];
+  /** Recurring weekly availability windows — constrains the parent's schedule picker. */
+  availabilityWindows: TeacherAvailabilityWindow[];
   /** Approximate distance from the search location, when `near` was supplied (Phase 2 discovery). */
   distanceKm?: number;
 }
@@ -202,6 +207,11 @@ export interface AddTeacherSubjectRequest {
 /** Teacher pauses/resumes new bookings (PUT /teachers/me/availability). */
 export interface SetAvailabilityRequest {
   acceptingBookings: boolean;
+}
+
+/** Teacher replaces their weekly availability windows (PUT /teachers/me/availability/windows). */
+export interface SetAvailabilityWindowsRequest {
+  windows: TeacherAvailabilityWindow[];
 }
 
 export interface SetGhanaCardRequest {

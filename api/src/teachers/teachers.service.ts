@@ -12,7 +12,10 @@ import {
   REQUIRED_TEACHER_DOCUMENTS,
   SYSTEM_SENTINEL_USER_ID,
   TEACHER_REAPPLY_AFTER_DAYS,
+  validateAvailabilityWindows,
   type PublicTeacherDto,
+  type SetAvailabilityWindowsRequest,
+  type TeacherAvailabilityWindow,
   type TeacherDocumentDto,
   type TeacherProfileDto,
   type TeacherSort,
@@ -29,6 +32,7 @@ import {
   SafetyDeclaration,
   Subject,
   PricingBand,
+  TeacherAvailability,
   TeacherBadge,
   TeacherDocument,
   TeacherProfile,
@@ -48,6 +52,7 @@ import { UpdateTeacherProfileDto } from './dto/update-teacher-profile.dto';
 import {
   buildPublicTeacherDto,
   buildTeacherProfileDto,
+  toAvailabilityWindow,
   toTeacherBadgeDto,
   toTeacherDocumentDto,
   toTeacherReferenceDto,
@@ -69,6 +74,8 @@ export class TeachersService {
     @InjectRepository(SafetyDeclaration)
     private readonly safetyDeclarations: Repository<SafetyDeclaration>,
     @InjectRepository(TeacherBadge) private readonly badges: Repository<TeacherBadge>,
+    @InjectRepository(TeacherAvailability)
+    private readonly availability: Repository<TeacherAvailability>,
     @InjectRepository(VerificationReview)
     private readonly reviews: Repository<VerificationReview>,
     @InjectRepository(Subject) private readonly catalogSubjects: Repository<Subject>,
@@ -150,6 +157,54 @@ export class TeachersService {
       entityId: userId,
     });
     return this.getProfileDto(userId);
+  }
+
+  /** The teacher's recurring weekly availability windows. */
+  async getAvailabilityWindows(userId: string): Promise<TeacherAvailabilityWindow[]> {
+    const rows = await this.availability.find({
+      where: { teacherId: userId },
+      order: { weekday: 'ASC', startTime: 'ASC' },
+    });
+    return rows.map(toAvailabilityWindow);
+  }
+
+  /**
+   * Replace the teacher's weekly availability windows (validated: HH:MM, end>start,
+   * no same-day overlap). Setting ≥1 window is what makes an approved teacher
+   * bookable — with none they stay out of discovery.
+   */
+  async setAvailabilityWindows(
+    userId: string,
+    req: SetAvailabilityWindowsRequest,
+  ): Promise<TeacherAvailabilityWindow[]> {
+    await this.ensureProfile(userId);
+    const windows = req.windows ?? [];
+    const error = validateAvailabilityWindows(windows);
+    if (error) {
+      throw new BadRequestException(error);
+    }
+    await this.availability.manager.transaction(async (m) => {
+      await m.delete(TeacherAvailability, { teacherId: userId });
+      if (windows.length) {
+        await m.insert(
+          TeacherAvailability,
+          windows.map((w) => ({
+            teacherId: userId,
+            weekday: w.weekday,
+            startTime: w.startTime,
+            endTime: w.endTime,
+          })),
+        );
+      }
+    });
+    await this.audit.record({
+      actorId: userId,
+      action: 'teacher.availability_set',
+      entityType: 'teacher_availability',
+      entityId: userId,
+      changes: { count: windows.length },
+    });
+    return this.getAvailabilityWindows(userId);
   }
 
   async addSubject(userId: string, dto: AddTeacherSubjectDto): Promise<TeacherProfileDto> {
@@ -538,7 +593,7 @@ export class TeachersService {
     withDownloadUrls: boolean,
   ): Promise<ProfileParts> {
     const userId = profile.userId;
-    const [subjectsRaw, docs, refs, badges, safety, kyc, user] = await Promise.all([
+    const [subjectsRaw, docs, refs, badges, safety, kyc, user, windows] = await Promise.all([
       this.subjects.find({ where: { teacherId: userId } }),
       this.documents.find({ where: { teacherId: userId }, order: { uploadedAt: 'ASC' } }),
       this.references.find({ where: { teacherId: userId }, order: { createdAt: 'ASC' } }),
@@ -546,6 +601,7 @@ export class TeachersService {
       this.currentSafetyDeclaration(userId),
       this.hasKycConsent(userId),
       this.users.findOne({ where: { id: userId } }),
+      this.availability.find({ where: { teacherId: userId }, order: { weekday: 'ASC', startTime: 'ASC' } }),
     ]);
 
     const meta = await this.loadSubjectMeta(subjectsRaw.map((s) => s.subjectId));
@@ -571,6 +627,7 @@ export class TeachersService {
       badges: badges.map(toTeacherBadgeDto),
       safetyDeclaration: safety,
       kycConsentGranted: kyc,
+      availabilityWindows: windows.map(toAvailabilityWindow),
     };
   }
 
@@ -579,15 +636,17 @@ export class TeachersService {
       return [];
     }
     const ids = profiles.map((p) => p.userId);
-    const [allSubjects, allBadges, users] = await Promise.all([
+    const [allSubjects, allBadges, users, allWindows] = await Promise.all([
       this.subjects.find({ where: { teacherId: In(ids) } }),
       this.badges.find({ where: { teacherId: In(ids), revokedAt: IsNull() } }),
       this.users.find({ where: { id: In(ids) } }),
+      this.availability.find({ where: { teacherId: In(ids) }, order: { weekday: 'ASC', startTime: 'ASC' } }),
     ]);
     const meta = await this.loadSubjectMeta(allSubjects.map((s) => s.subjectId));
     const userMap = new Map(users.map((u) => [u.id, u]));
     const subjectsByTeacher = groupBy(allSubjects, (s) => s.teacherId);
     const badgesByTeacher = groupBy(allBadges, (b) => b.teacherId);
+    const windowsByTeacher = groupBy(allWindows, (w) => w.teacherId);
 
     const result: PublicTeacherDto[] = [];
     for (const profile of profiles) {
@@ -596,11 +655,16 @@ export class TeachersService {
       if (!user || user.status !== 'active') {
         continue;
       }
+      // Not bookable until the teacher has set at least one availability window.
+      const windows = (windowsByTeacher.get(profile.userId) ?? []).map(toAvailabilityWindow);
+      if (windows.length === 0) {
+        continue;
+      }
       const subjects = (subjectsByTeacher.get(profile.userId) ?? []).map((s) =>
         toTeacherSubjectDto(s, meta.get(s.subjectId)),
       );
       const badges = (badgesByTeacher.get(profile.userId) ?? []).map(toTeacherBadgeDto);
-      result.push(buildPublicTeacherDto(profile, user, subjects, badges));
+      result.push(buildPublicTeacherDto(profile, user, subjects, badges, windows));
     }
     return result;
   }

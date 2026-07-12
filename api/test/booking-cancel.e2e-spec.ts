@@ -7,6 +7,7 @@ import {
   Contract,
   Payment,
   Subject,
+  TeacherAvailability,
   TeacherProfile,
   TeacherSubject,
   User,
@@ -93,6 +94,11 @@ describe('booking cancel & fee credit (Phase C)', () => {
         currency: 'GHS',
       }),
     );
+    await ds.getRepository(TeacherAvailability).save(
+      [0, 1, 2, 3, 4, 5, 6].map((weekday) =>
+        ds.getRepository(TeacherAvailability).create({ teacherId, weekday, startTime: '08:00', endTime: '20:00' }),
+      ),
+    );
 
     await app.get(UsersService).provisionStaff('+233200000998', 'admin', 'Ops Admin');
     adminToken = (await login('+233200000998')).accessToken;
@@ -125,14 +131,29 @@ describe('booking cancel & fee credit (Phase C)', () => {
     return ward.body.id as string;
   }
 
+  // A distinct start time per booking so slots never double-book the shared teacher.
+  let nextSlotHour = 8;
   async function createBooking(token: string, wardId: string) {
+    const startTime = `${String(nextSlotHour++).padStart(2, '0')}:00`;
     const booking = await http
       .post('/bookings')
       .set(auth(token))
       .send({
         teacherId,
         durationMonths: 3,
-        lines: [{ wardId, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 2 }],
+        lines: [
+          {
+            wardId,
+            subjectId,
+            mode: 'in_person',
+            hoursPerSession: 1,
+            sessionsPerWeek: 2,
+            schedule: [
+              { weekday: 1, startTime, durationMinutes: 60 },
+              { weekday: 3, startTime, durationMinutes: 60 },
+            ],
+          },
+        ],
       })
       .expect(201);
     return booking.body;

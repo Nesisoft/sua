@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { Booking, Subject, TeacherProfile, TeacherSubject, User } from '../src/database/entities';
+import { Booking, Subject, TeacherAvailability, TeacherProfile, TeacherSubject, User } from '../src/database/entities';
 import { UsersService } from '../src/identity/users/users.service';
 import {
   PAYMENT_PROVIDER,
@@ -69,6 +69,11 @@ describe('payment status + reconcile (webhook-missed recovery)', () => {
     await ds.getRepository(TeacherSubject).save(
       ds.getRepository(TeacherSubject).create({ teacherId, subjectId, mode: 'in_person', hourlyRateMinor: 9000, currency: 'GHS' }),
     );
+    await ds.getRepository(TeacherAvailability).save(
+      [0, 1, 2, 3, 4, 5, 6].map((weekday) =>
+        ds.getRepository(TeacherAvailability).create({ teacherId, weekday, startTime: '08:00', endTime: '20:00' }),
+      ),
+    );
 
     await app.get(UsersService).provisionStaff('+233200000050', 'admin', 'Ops');
     adminToken = (await login('+233200000050')).accessToken;
@@ -85,6 +90,7 @@ describe('payment status + reconcile (webhook-missed recovery)', () => {
     return res.body;
   }
 
+  let nextSlotHour = 8;
   async function bookAndInit(phone: string) {
     const parent = await login(phone, { role: 'parent', fullName: 'Payer', acceptTerms: true, acceptPrivacy: true });
     const ward = await http
@@ -92,10 +98,27 @@ describe('payment status + reconcile (webhook-missed recovery)', () => {
       .set(auth(parent.accessToken))
       .send({ fullName: 'Kid', age: 15, levelId: 3, acceptChildDataConsent: true })
       .expect(201);
+    const startTime = `${String(nextSlotHour++).padStart(2, '0')}:00`;
     const booking = await http
       .post('/bookings')
       .set(auth(parent.accessToken))
-      .send({ teacherId, durationMonths: 3, lines: [{ wardId: ward.body.id, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 2 }] })
+      .send({
+        teacherId,
+        durationMonths: 3,
+        lines: [
+          {
+            wardId: ward.body.id,
+            subjectId,
+            mode: 'in_person',
+            hoursPerSession: 1,
+            sessionsPerWeek: 2,
+            schedule: [
+              { weekday: 1, startTime, durationMinutes: 60 },
+              { weekday: 3, startTime, durationMinutes: 60 },
+            ],
+          },
+        ],
+      })
       .expect(201);
     const pay = await http.post(`/bookings/${booking.body.id}/pay`).set(auth(parent.accessToken)).expect(200);
     return { token: parent.accessToken as string, bookingId: booking.body.id as string, paymentId: pay.body.paymentId as string };

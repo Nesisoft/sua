@@ -172,6 +172,14 @@ describe('teacher onboarding & verification (Phase 1)', () => {
       'verified',
     ]);
 
+    // Post-approval: the teacher sets availability to become bookable/discoverable.
+    await http.get(`/teachers/${teacher.userId}`).expect(404); // not yet (no windows)
+    await http
+      .put('/teachers/me/availability/windows')
+      .set(auth(teacher.token))
+      .send({ windows: [{ weekday: 1, startTime: '15:00', endTime: '18:00' }] })
+      .expect(200);
+
     // Now discoverable by a search query.
     const one = await http.get(`/teachers/${teacher.userId}`).expect(200);
     expect(one.body.id).toBe(teacher.userId);

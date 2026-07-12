@@ -162,7 +162,7 @@ query: ListTeachersQueryDto { subjectId?: string(uuid), levelId?: number(int 1�
 PublicTeacherDto[] — each { id: string, fullName: string|null, capability: 'in_person'|'virtual'|'both', languages: string[], bio: string|null, yearsExperience: number|null, serviceGeohash5: string|null, serviceRadiusKm: number, photoUrl: string|null, ratingAvg: number, completedSessions: number, subjects: TeacherSubjectDto[], badges: TeacherBadgeDto[], distanceKm?: number }
 ```
 
-**Notes:** Safe fields only — no PII (no phone/email/Ghana Card). Only approved + acceptingBookings + users.status='active' teachers appear. Loads up to 500 profiles then filters in-app (no dedicated search index at pilot). distanceKm (haversine over geohash5 centroids, 0.1km rounding) added only when `near` supplied; radiusKm filters by it. Default sort is 'rating' desc. No pagination.
+**Notes:** Safe fields only — no PII (no phone/email/Ghana Card). Only approved + acceptingBookings + users.status='active' teachers **that have set ≥1 availability window** appear (an approved teacher with no availability is not yet bookable). The DTO includes `availabilityWindows: TeacherAvailabilityWindow[]` to drive the parent's schedule picker. Loads up to 500 profiles then filters in-app (no dedicated search index at pilot). distanceKm (haversine over geohash5 centroids, 0.1km rounding) added only when `near` supplied; radiusKm filters by it. Default sort is 'rating' desc. No pagination.
 
 #### `GET` /teachers/:id
 
@@ -860,6 +860,8 @@ Require a JWT with the `teacher` role. Onboarding/verification, profile, availab
 | `GET` | `/teachers/me/status` | Returns a compact Gate-2 completeness checklist driving the 'what's left to submit' onboarding UI. |
 | `PUT` | `/teachers/me/profile` | Partial-updates the teacher's Gate-1 profile fields (and fullName on the user row), writing an audit record. |
 | `PUT` | `/teachers/me/availability` | Teacher self-pause/resume: toggles accepting_bookings to hide from discovery and block new bookings without touching existing contracts. |
+| `GET` | `/teachers/me/availability/windows` | The teacher's recurring weekly availability windows: `TeacherAvailabilityWindow[]` ({ weekday 0–6, startTime 'HH:MM', endTime 'HH:MM' }). |
+| `PUT` | `/teachers/me/availability/windows` | Replace the teacher's weekly availability windows. Body `{ windows: TeacherAvailabilityWindow[] }` (validated: HH:MM, end>start, no same-day overlap). Setting ≥1 window is what makes an approved teacher bookable — with none they stay out of discovery. |
 | `POST` | `/teachers/me/subjects` | Adds or updates (upsert on subjectId) a subject the teacher offers with a per-subject hourly rate validated against the level's active pricing band. |
 | `DELETE` | `/teachers/me/subjects/:id` | Removes a subject from the teacher's profile by its teacher_subjects row id. |
 | `PUT` | `/teachers/me/ghana-card` | Captures the teacher's Ghana Card PIN (AES-256-GCM encrypted + HMAC blind index), enforcing one-card-per-teacher and recording KYC-processing consent. |
@@ -891,7 +893,7 @@ Returns the authenticated teacher's own onboarding profile, lazily creating a fr
 **Response:**
 
 ```ts
-TeacherProfileDto { userId: string, fullName: string|null, phoneE164: string|null, capability: 'in_person'|'virtual'|'both', languages: string[], bio: string|null, yearsExperience: number|null, serviceGeohash5: string|null, serviceRadiusKm: number, photoUrl: string|null, acceptingBookings: boolean, verificationStatus: TeacherVerifStatus, approvedAt: string|null, rejectedReason: string|null, ratingAvg: number, completedSessions: number, hasGhanaCard: boolean, safetyDeclarationSigned: boolean, kycConsentGranted: boolean, subjects: TeacherSubjectDto[], documents: TeacherDocumentDto[], references: TeacherReferenceDto[], badges: TeacherBadgeDto[] }
+TeacherProfileDto { userId: string, fullName: string|null, phoneE164: string|null, capability: 'in_person'|'virtual'|'both', languages: string[], bio: string|null, yearsExperience: number|null, serviceGeohash5: string|null, serviceRadiusKm: number, photoUrl: string|null, acceptingBookings: boolean, verificationStatus: TeacherVerifStatus, approvedAt: string|null, rejectedReason: string|null, ratingAvg: number, completedSessions: number, hasGhanaCard: boolean, safetyDeclarationSigned: boolean, kycConsentGranted: boolean, subjects: TeacherSubjectDto[], documents: TeacherDocumentDto[], references: TeacherReferenceDto[], badges: TeacherBadgeDto[], availabilityWindows: TeacherAvailabilityWindow[] }
 ```
 
 **Notes:** Self view only — document downloadUrl is NOT included (admin-only); Ghana Card number is never returned (hasGhanaCard boolean only). Side effect: auto-provisions the profile row if absent.
@@ -1444,7 +1446,7 @@ Creates a draft booking and scaffolds a pending contract that persists the paren
 BookingDetailDto { id, parentId, teacherId: string; status: BookingStatus; currency: string; durationMonths: number; estimatedTotalMinor: number; bookingFeeMinor: number; contractId: string|null; contractStatus: ContractStatus|null; createdAt: string(ISO); lines: BookingLineDto[] { wardId, subjectId, subjectName, mode: DeliveryMode, hourlyRateMinor, hoursPerSession, sessionsPerWeek }; wardDiscounts: WardDiscountPreview[] { wardId, wardIndex, discountBps }; projectedDiscountMinor: number }
 ```
 
-**Notes:** 201 Created. Money in integer pesewas. Validates: teacher approved + acceptingBookings + user status 'active'; durationMonths >= fee_rules.min_contract_months; no duplicate (ward,subject) lines; all wards belong to the parent; teacher offers each subject in the requested mode. estimated_total = Sigma rate*hours*sessions/wk*weeks (weeks=round(months*52/12)); booking_fee=clamp(applyBps(total, bookingFeePctBps), min, max). Creates a 'draft' Booking + 'pending' Contract with contract_wards/subjects/schedules; multi-ward discount_bps snapshotted (10%/15% by ward index). Writes a 'booking.created' audit_log. No ledger postings here (Phase 4).
+**Notes:** 201 Created. Money in integer pesewas. Validates: teacher approved + acceptingBookings + user status 'active'; durationMonths >= fee_rules.min_contract_months; no duplicate (ward,subject) lines; all wards belong to the parent; teacher offers each subject in the requested mode. **Availability:** the teacher must have set availability windows; each line's `schedule` slots (≥1) must fit inside a window and must not double-book the teacher (an existing overlapping slot on any of the teacher's live contracts, or another slot within the same booking) → 400 otherwise. estimated_total = Sigma rate*hours*sessions/wk*weeks (weeks=round(months*52/12)); booking_fee=clamp(applyBps(total, bookingFeePctBps), min, max). Creates a 'draft' Booking + 'pending' Contract with contract_wards/subjects/schedules; multi-ward discount_bps snapshotted (10%/15% by ward index). Writes a 'booking.created' audit_log. No ledger postings here (Phase 4).
 
 #### `GET` /bookings
 

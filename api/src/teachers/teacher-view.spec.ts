@@ -83,6 +83,7 @@ describe('teacher-view mappers', () => {
       badges: [],
       safetyDeclaration: { id: 'sd1' } as SafetyDeclaration,
       kycConsentGranted: true,
+      availabilityWindows: [],
     };
     const dto = buildTeacherProfileDto(parts);
     expect(dto.hasGhanaCard).toBe(true);

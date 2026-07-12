@@ -31,6 +31,7 @@ import {
 } from './session.entities';
 import {
   SafetyDeclaration,
+  TeacherAvailability,
   TeacherBadge,
   TeacherDocument,
   TeacherProfile,
@@ -82,6 +83,7 @@ export const ALL_ENTITIES = [
   LedgerAccount,
   TeacherProfile,
   TeacherSubject,
+  TeacherAvailability,
   TeacherDocument,
   TeacherReference,
   VerificationReview,
