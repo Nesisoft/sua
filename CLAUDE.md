@@ -816,6 +816,12 @@ sua/
     double-book 400). Existing e2e updated to give test teachers windows + schedule (booking/booking-cancel/
     payments-reconcile/trust/teachers). `pnpm -r typecheck` + api unit 52 + shared 27 + lint green; full
     regression e2e green; migration 0008 applied to dev.
-  - **Next (Part 2, clients):** teacher **Availability** editor screen (+ a post-approval prompt to set it), and
-    the parent booking picker **constrained to the teacher's windows** (only available weekdays/times selectable
-    for the chosen session length).
+  - **Part 2 (clients) DONE:** mobile-core `SuaApi.get/setAvailabilityWindows` + `useAvailabilityWindows`.
+    **Teacher app:** new **`/availability`** editor (weekday + from/to time chips → add/remove windows,
+    replace-all save; client-validates via `validateAvailabilityWindows`) linked from **Profile**, plus a
+    **post-approval prompt** (gold call-out + a "Weekly availability" row) shown when approved with 0 windows.
+    **Parent app:** the booking configurator's pickers are **constrained to `teacher.availabilityWindows`** —
+    hours is chosen first, then only the tutor's valid **start times** (that fit the session length on some day)
+    and only the **weekdays** open at the chosen time are shown; the chosen time/days auto-correct when they fall
+    out of range, and a note appears if the tutor has no window fitting the length. Verified: `pnpm -r typecheck`
+    + mobile-core `test`(11)/`lint` + teacher/parent `typecheck`/`lint` green.

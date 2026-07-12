@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -27,7 +27,7 @@ import {
   useToast,
   useWards,
 } from '@sua/mobile-core';
-import { applyBps, clampMinor, estimateLineMinor, weeksForMonths, type DeliveryMode } from '@sua/shared';
+import { applyBps, clampMinor, estimateLineMinor, slotWithinWindows, weeksForMonths, type DeliveryMode } from '@sua/shared';
 import { messageOf } from '../../src/errors';
 
 /** Fallback if fee-rules haven't loaded (fee_rules default: pct 0 ⇒ the GHS 80 minimum). */
@@ -68,6 +68,28 @@ export default function Booking() {
     setWeekdays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]));
 
   const t = teacher.data;
+
+  // Constrain the picker to the teacher's availability windows for the chosen length.
+  const availWindows = useMemo(() => t?.availabilityWindows ?? [], [t]);
+  const durationMin = hours * 60;
+  const availTimes = useMemo(
+    () => TIME_SLOTS.filter((time) => [0, 1, 2, 3, 4, 5, 6].some((d) => slotWithinWindows(d, time, durationMin, availWindows))),
+    [availWindows, durationMin],
+  );
+  const availWeekdays = useMemo(
+    () => [0, 1, 2, 3, 4, 5, 6].filter((d) => slotWithinWindows(d, startTime, durationMin, availWindows)),
+    [availWindows, startTime, durationMin],
+  );
+  // Keep the chosen time valid, and drop selected days no longer available.
+  useEffect(() => {
+    if (availTimes.length && !availTimes.includes(startTime)) setStartTime(availTimes[0]);
+  }, [availTimes, startTime]);
+  useEffect(() => {
+    setWeekdays((cur) => {
+      const next = cur.filter((d) => availWeekdays.includes(d));
+      return next.length === cur.length ? cur : next;
+    });
+  }, [availWeekdays]);
 
   const subjects = useMemo(() => {
     const map = new Map<string, { subjectId: string; subjectName: string }>();
@@ -191,25 +213,34 @@ export default function Booking() {
             </View>
           </View>
 
-          <View style={{ gap: 8 }}>
-            <Label>Which days? (each is one session/week)</Label>
-            <View style={styles.row}>
-              {WEEKDAYS.map((label, d) => (
-                <Chip key={d} label={label} active={weekdays.includes(d)} onPress={() => toggleWeekday(d)} />
-              ))}
-            </View>
-          </View>
-
-          <View style={{ gap: 8 }}>
-            <Label>Start time</Label>
-            <View style={styles.row}>
-              {TIME_SLOTS.map((tSlot) => (
-                <Chip key={tSlot} label={fmtTime(tSlot)} active={startTime === tSlot} onPress={() => setStartTime(tSlot)} />
-              ))}
-            </View>
-          </View>
-
           <Stepper label="Hours / session" value={hours} min={1} max={4} onChange={setHours} />
+
+          {availTimes.length === 0 ? (
+            <AlertNote tone="info" icon="calendar-alert">
+              This tutor has no availability that fits a {hours}-hour session. Try a shorter session or another tutor.
+            </AlertNote>
+          ) : (
+            <>
+              <View style={{ gap: 8 }}>
+                <Label>Start time</Label>
+                <View style={styles.row}>
+                  {availTimes.map((tSlot) => (
+                    <Chip key={tSlot} label={fmtTime(tSlot)} active={startTime === tSlot} onPress={() => setStartTime(tSlot)} />
+                  ))}
+                </View>
+              </View>
+
+              <View style={{ gap: 8 }}>
+                <Label>Which days? (each is one session/week)</Label>
+                <View style={styles.row}>
+                  {availWeekdays.map((d) => (
+                    <Chip key={d} label={WEEKDAYS[d]} active={weekdays.includes(d)} onPress={() => toggleWeekday(d)} />
+                  ))}
+                </View>
+                <Muted>Only the tutor’s available days at {fmtTime(startTime)} are shown.</Muted>
+              </View>
+            </>
+          )}
 
           <View style={{ gap: 8 }}>
             <Label>Duration (min. 3 months)</Label>

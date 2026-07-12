@@ -37,6 +37,7 @@ import type {
   WardDeviceDto,
   SubmitReviewRequest,
   SubmitSessionLogRequest,
+  TeacherAvailabilityWindow,
   TeacherProfileDto,
   TeacherReviewsResponse,
   TeacherSearchQuery,
@@ -202,6 +203,12 @@ export class SuaApi {
   }
   setAvailability(acceptingBookings: boolean): Promise<TeacherProfileDto> {
     return this.request('PUT', '/teachers/me/availability', { acceptingBookings });
+  }
+  getAvailabilityWindows(): Promise<TeacherAvailabilityWindow[]> {
+    return this.request('GET', '/teachers/me/availability/windows');
+  }
+  setAvailabilityWindows(windows: TeacherAvailabilityWindow[]): Promise<TeacherAvailabilityWindow[]> {
+    return this.request('PUT', '/teachers/me/availability/windows', { windows });
   }
   addSubject(body: AddTeacherSubjectRequest): Promise<TeacherProfileDto> {
     return this.request('POST', '/teachers/me/subjects', body);

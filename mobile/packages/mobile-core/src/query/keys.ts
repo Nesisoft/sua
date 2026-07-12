@@ -2,6 +2,7 @@
 export const qk = {
   profile: ['teacher', 'profile'] as const,
   status: ['teacher', 'status'] as const,
+  availabilityWindows: ['teacher', 'availability-windows'] as const,
   subjects: ['catalog', 'subjects'] as const,
   feeRules: ['catalog', 'fee-rules'] as const,
   levels: ['catalog', 'levels'] as const,
