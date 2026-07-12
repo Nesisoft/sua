@@ -21,6 +21,7 @@ import {
   styles,
   useApi,
   useAuth,
+  useAvailabilityWindows,
   useConfirm,
   usePayoutPreference,
   useProfile,
@@ -44,6 +45,7 @@ export default function Profile() {
   const logout = useAuth((s) => s.logout);
   const profile = useProfile();
   const pref = usePayoutPreference();
+  const windows = useAvailabilityWindows();
   const [busy, setBusy] = useState(false);
 
   const availability = useMutation({
@@ -60,6 +62,8 @@ export default function Profile() {
   const approved = p?.verificationStatus === 'approved';
   const subjects = (p?.subjects ?? []).map((s) => s.subjectName).join(' · ');
   const momo = pref.data?.momoNumber;
+  const windowCount = windows.data?.length ?? 0;
+  const needsAvailability = approved && !windows.isLoading && windowCount === 0;
 
   async function exportData() {
     setBusy(true);
@@ -98,6 +102,18 @@ export default function Profile() {
         </View>
       )}
 
+      {needsAvailability && (
+        <Card onPress={() => router.push('/availability')} style={{ borderColor: colors.accent, borderWidth: 1 }}>
+          <ListRow
+            icon="calendar-alert"
+            iconTone="accent"
+            title="Set your availability"
+            subtitle="You’re verified — add your weekly times to start receiving bookings"
+            onPress={() => router.push('/availability')}
+          />
+        </Card>
+      )}
+
       {/* settings */}
       <Card style={{ gap: 0, paddingVertical: 4 }}>
         <View style={{ paddingVertical: 12 }}>
@@ -119,6 +135,18 @@ export default function Profile() {
             }
           />
         </View>
+        {approved && (
+          <>
+            <Divider />
+            <View style={{ paddingVertical: 12 }}>
+              <ListRow
+                title="Weekly availability"
+                subtitle={windowCount === 0 ? 'Not set — required to receive bookings' : `${windowCount} window${windowCount > 1 ? 's' : ''} set`}
+                onPress={() => router.push('/availability')}
+              />
+            </View>
+          </>
+        )}
         <Divider />
         <View style={{ paddingVertical: 12 }}>
           <ListRow

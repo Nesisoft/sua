@@ -14,6 +14,11 @@ export function useStatus() {
   return useQuery({ queryKey: qk.status, queryFn: () => api.getStatus() });
 }
 
+export function useAvailabilityWindows() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.availabilityWindows, queryFn: () => api.getAvailabilityWindows() });
+}
+
 export function useSubjects() {
   const api = useApi();
   return useQuery({ queryKey: qk.subjects, queryFn: () => api.listSubjects(), staleTime: 3_600_000 });
