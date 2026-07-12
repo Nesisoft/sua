@@ -15,7 +15,10 @@ export function createRuntime(baseUrl: string, storage: TokenStorage): Runtime {
   const useAuth = createAuthStore(api, storage);
   const queryClient = new QueryClient({
     defaultOptions: {
-      queries: { retry: 1, staleTime: 30_000, refetchOnWindowFocus: false },
+      // refetchOnWindowFocus/Reconnect are driven by the RN bridges in
+      // installRnQueryBridges() (AppState → focus, NetInfo → online); without
+      // those they are inert in React Native. See query/rn-bridges.ts.
+      queries: { retry: 1, staleTime: 30_000, refetchOnWindowFocus: true, refetchOnReconnect: true },
     },
   });
   return { api, useAuth, queryClient };

@@ -41,8 +41,9 @@ export function ReportProblemButton({ sessionId }: { sessionId: string }) {
       setReason('');
       await Promise.all([
         qc.invalidateQueries({ queryKey: qk.disputes }),
-        qc.invalidateQueries({ queryKey: qk.session(sessionId) }),
         qc.invalidateQueries({ queryKey: qk.sessions }),
+        // Opening a dispute freezes settlement, which the wallet reflects.
+        qc.invalidateQueries({ queryKey: qk.wallet }),
       ]);
     },
     onError: (err) => toast.error(messageOf(err)),

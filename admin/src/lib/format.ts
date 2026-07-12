@@ -31,6 +31,16 @@ export function percent(ratio: number, digits = 1): string {
   return `${(ratio * 100).toFixed(digits)}%`;
 }
 
+/** Percent string (e.g. "15" or "15.5") → basis points (1500 / 1550). */
+export function pctToBps(pct: string): number {
+  return Math.round(Number(pct || '0') * 100);
+}
+
+/** Basis points (1500) → percent string ("15"). */
+export function bpsToPct(bps: number): string {
+  return String(bps / 100);
+}
+
 type BadgeVariant = 'default' | 'secondary' | 'success' | 'warning' | 'destructive' | 'gold' | 'outline';
 
 const VERIF_VARIANT: Record<TeacherVerifStatus, BadgeVariant> = {

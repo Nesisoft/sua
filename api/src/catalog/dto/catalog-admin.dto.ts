@@ -76,8 +76,8 @@ export class CreateFeeRuleDto implements CreateFeeRuleRequest {
   @IsOptional() @IsInt() @Bps() @BpsMax() noAccessFeeBps?: number;
   @IsOptional() @IsInt() @Min(0) trialDays?: number;
   @IsOptional() @IsInt() @Min(1) minContractMonths?: number;
-  @IsOptional() @IsInt() @Min(1) escrowAutoreleaseHours?: number;
-  @IsOptional() @IsInt() @Min(1) disputeWindowHours?: number;
+  @IsOptional() @IsInt() @Min(0) escrowAutoreleaseHours?: number;
+  @IsOptional() @IsInt() @Min(0) disputeWindowHours?: number;
   @IsOptional() @IsDateString() effectiveFrom?: string;
 }
 export class UpdateFeeRuleDto implements UpdateFeeRuleRequest {
@@ -91,8 +91,8 @@ export class UpdateFeeRuleDto implements UpdateFeeRuleRequest {
   @IsOptional() @IsInt() @Bps() @BpsMax() noAccessFeeBps?: number;
   @IsOptional() @IsInt() @Min(0) trialDays?: number;
   @IsOptional() @IsInt() @Min(1) minContractMonths?: number;
-  @IsOptional() @IsInt() @Min(1) escrowAutoreleaseHours?: number;
-  @IsOptional() @IsInt() @Min(1) disputeWindowHours?: number;
+  @IsOptional() @IsInt() @Min(0) escrowAutoreleaseHours?: number;
+  @IsOptional() @IsInt() @Min(0) disputeWindowHours?: number;
   @IsOptional() @IsDateString() effectiveFrom?: string;
   @IsOptional() @IsDateString() effectiveTo?: string | null;
 }

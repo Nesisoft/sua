@@ -65,6 +65,8 @@ export default function BookingDetail() {
         qc.invalidateQueries({ queryKey: qk.payments }),
         qc.invalidateQueries({ queryKey: qk.booking(id) }),
         qc.invalidateQueries({ queryKey: qk.bookings }),
+        // A settled charge materialises sessions/escrow.
+        qc.invalidateQueries({ queryKey: qk.sessions }),
       ]);
     },
     onError: (err) => toast.error(messageOf(err)),
@@ -83,6 +85,8 @@ export default function BookingDetail() {
         qc.invalidateQueries({ queryKey: qk.bookings }),
         qc.invalidateQueries({ queryKey: qk.booking(id) }),
         qc.invalidateQueries({ queryKey: qk.parentProfile }),
+        // Cancelling voids the pending contract's scheduled sessions.
+        qc.invalidateQueries({ queryKey: qk.sessions }),
       ]);
       router.back();
     },

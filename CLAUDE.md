@@ -825,3 +825,59 @@ sua/
     and only the **weekdays** open at the chosen time are shown; the chosen time/days auto-correct when they fall
     out of range, and a note appears if the tutor has no window fitting the length. Verified: `pnpm -r typecheck`
     + mobile-core `test`(11)/`lint` + teacher/parent `typecheck`/`lint` green.
+
+- **Real-time data freshness — Phase 1 (client-only; DONE):** fixed the reported "check-in status takes too long to
+  update" and "logged sessions stay in 'up next' until reload" bugs. **Mobile-only, no backend change**, works in Expo
+  Go (decision 2026-07: a few-seconds latency is acceptable for the pilot, so Phase 2 WebSocket / Phase 3 FCM-data are
+  deferred, not built). Root causes were client-side, not a missing transport:
+  - **Prefix-match invalidation bug (the primary defect behind BOTH complaints):** both `session/[id].tsx` screens'
+    `refresh()` invalidated `qk.session(id)` = `['sessions', id]`, which does NOT prefix-match the list key
+    `qk.sessions` = `['sessions']` — so the Sessions/"up next" list was never refetched after close/log. Fixed by
+    invalidating `qk.sessions` (the shorter key prefix-matches the detail too, so one call covers both).
+  - **Dead auto-advance poll:** the only liveness was a screen-local `setInterval(refresh,4000)` gated on a local
+    nonce; worse, the 1s countdown `setNow` re-render + `refresh` in the effect deps tore down and reset the 4s
+    interval every second so it often never fired. Replaced with a **`refetchInterval` on `useSession`** that polls
+    (4s) only while status ∈ `{scheduled,reminded,teacher_arrived,open,closed}` — covers every check-in state
+    (incl. virtual first-joiner and "teacher arrived"), auto-stops at terminal states, and is paused in the
+    background (TanStack `refetchIntervalInBackground` default false) → data/battery-frugal.
+  - **RN focus/online bridges (were entirely absent):** `mobile-core/src/query/rn-bridges.ts` wires
+    `focusManager`←`AppState` and `onlineManager`←NetInfo (installed once from `SuaProvider`; no-ops on web to keep
+    TanStack's browser defaults), and `runtime.ts` flips `refetchOnWindowFocus`/`refetchOnReconnect` to `true`. So
+    the whole app now re-syncs on app foreground and on regained connectivity (was: never). New dep
+    **`@react-native-community/netinfo@12.0.1`** — Expo Go SDK 57's bundled version, pinned in root `pnpm.overrides`
+    per the [native-module rule].
+  - **Broadened narrow invalidations** (same class as the primary bug): review submit → `+qk.teacher`/`+qk.reviews`;
+    AmendmentsPanel apply → `+qk.sessions`; dispute raise → `+qk.wallet`; chat send → `+qk.conversations`; booking
+    reconcile/cancel → `+qk.sessions`; plus an 8s `refetchInterval` on `useMessages` so a chat thread shows the other
+    party's replies while open.
+  - **Verified:** `pnpm -r typecheck` + mobile-core `test`(11)/`lint` + teacher/parent `typecheck`/`lint` green;
+    Parent web bundle boots clean (login renders, zero console errors) with the new provider/bridge wiring. Full
+    two-device check-in real-time behavior needs on-device Expo Go against the live API (manual).
+
+- **Instant settlement for testing (fee-rule windows accept 0; DONE):** relaxed `@Min(1)` → `@Min(0)` on
+  `escrowAutoreleaseHours` + `disputeWindowHours` in **both** `CreateFeeRuleDto` and `UpdateFeeRuleDto`
+  (`api/src/catalog/dto/catalog-admin.dto.ts`) so an admin can set either settlement window to **0**. With both at 0,
+  a single `settle` sweep runs `verifyDueSessions` → `settleDueSessions` in one pass (`logged→verified→settled`
+  immediately) — the fastest way to exercise the money flow without waiting the default 48h+72h. The
+  `PUT /admin/catalog/fee-rules/:id` endpoint + `catalog.service.updateFeeRule` already applied both fields, and the
+  admin **Catalog → Fee rules → Edit** dialog already had both inputs — this batch only removed the min-1 floor and
+  added an admin-UI hint that **0 = no dispute buffer** (parent can't contest before the teacher is paid; intended for
+  testing, a product decision for prod). The SQL columns are plain `INT NOT NULL` (no CHECK), so 0 is valid.
+  **Reminder:** the settle sweep runs *in-process* (hourly BullMQ job / `POST /admin/scheduler/settle`), so the API
+  must be running for any settlement to occur. Verified: api `typecheck`/`lint`, admin `typecheck`/`lint`, and
+  `catalog-admin.e2e-spec` (extended to assert `disputeWindowHours:0`/`escrowAutoreleaseHours:0` → 200) all green.
+
+- **Commission entered as % in the admin match dialog (bug fix; DONE):** the admin **Booking match → Confirm**
+  dialog asked for commission in **basis points** (`Commission (bps)`), while every other commission field (the
+  Catalog fee-rule editor) uses **percent** — so an operator who typed `15` (meaning 15%) silently created a
+  contract at **15 bps = 0.15%**, under-charging platform commission 100×. Fix: the match dialog now takes
+  **`Commission (%)`** and converts to bps on submit, keeping the NaN-guard that stops a malformed entry from
+  becoming `null`→fee-rule-default. Shared `%`↔bps helpers **`pctToBps`/`bpsToPct`** were added to
+  `admin/src/lib/format.ts` (unit-tested, `format.test.ts`), used by `BookingDetail.tsx`, and the Catalog dialog's
+  local `toBps`/`toPct` now alias them (single source of truth). Verified: admin `typecheck`/`lint`/`test`(29)/`build`
+  green. **Dev-data correction (one-off, not committed):** an existing `trial` contract had `commission_bps=15`; its
+  8 already-settled sessions were corrected to 1500 bps via a temp Nest-context script that posted one balanced
+  `teacher_wallet −Δ / platform_revenue +Δ` ledger txn per session (idempotent `commission:correct:<sessionId>`,
+  through `LedgerService` so double-entry holds), fixed each session's `commission_minor`/`net_to_teacher_minor`, and
+  set the contract to 1500 bps for future settlements — teacher wallet GHS 1,437.84 → 1,224.00, platform revenue
+  +GHS 213.84, ledger still reconciles to zero (drift 0 on every account). Script removed after running.

@@ -50,7 +50,10 @@ export default function SessionDetail() {
   const [homework, setHomework] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const refresh = () => qc.invalidateQueries({ queryKey: qk.session(id) });
+  // Invalidate the LIST key: ['sessions'] prefix-matches ['sessions', id], so
+  // this refreshes both this detail AND the Sessions/"up next" list in one call
+  // (invalidating the longer per-session key would NOT match the shorter list key).
+  const refresh = () => qc.invalidateQueries({ queryKey: qk.sessions });
   const back = () => router.back();
 
   async function act(fn: () => Promise<unknown>, done?: string) {
@@ -66,12 +69,8 @@ export default function SessionDetail() {
     }
   }
 
-  // Poll while waiting for the parent to scan, so the screen auto-advances to "open".
-  useEffect(() => {
-    if (!nonce || session?.status === 'open') return;
-    const t = setInterval(refresh, 4000);
-    return () => clearInterval(t);
-  }, [nonce, session?.status, refresh]);
+  // Auto-advance while waiting for the parent to scan is handled by useSession's
+  // refetchInterval (polls the live check-in states), so no screen-local poll here.
 
   // Live countdown on the check-in token.
   const [now, setNow] = useState(Date.now());

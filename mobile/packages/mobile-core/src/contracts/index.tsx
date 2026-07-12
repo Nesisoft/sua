@@ -63,7 +63,13 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
   async function run(fn: () => Promise<unknown>, done: string) {
     try {
       await fn();
-      await qc.invalidateQueries({ queryKey: qk.amendments(contractId) });
+      // Applying a mode/schedule/rate/cancellation change regenerates or flips
+      // future sessions server-side, so refresh the sessions list too, not just
+      // the amendments panel.
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.amendments(contractId) }),
+        qc.invalidateQueries({ queryKey: qk.sessions }),
+      ]);
       toast.success(done);
     } catch (err) {
       toast.error(messageOf(err));

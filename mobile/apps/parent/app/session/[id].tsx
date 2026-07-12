@@ -48,7 +48,10 @@ export default function ParentSession() {
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const refresh = () => qc.invalidateQueries({ queryKey: qk.session(id) });
+  // Invalidate the LIST key: ['sessions'] prefix-matches ['sessions', id], so
+  // this refreshes both this detail AND the Sessions/"up next" list in one call
+  // (invalidating the longer per-session key would NOT match the shorter list key).
+  const refresh = () => qc.invalidateQueries({ queryKey: qk.sessions });
   const back = () => router.back();
 
   async function act(fn: () => Promise<unknown>, done?: string) {
@@ -64,12 +67,8 @@ export default function ParentSession() {
     }
   }
 
-  // Poll while showing the close code, so the screen advances when the teacher scans.
-  useEffect(() => {
-    if (!closeNonce || session?.status !== 'open') return;
-    const t = setInterval(refresh, 4000);
-    return () => clearInterval(t);
-  }, [closeNonce, session?.status, refresh]);
+  // Advancing when the tutor scans the close code is handled by useSession's
+  // refetchInterval (polls the live check-in states), so no screen-local poll here.
 
   // Live countdown on the close token.
   const [now, setNow] = useState(Date.now());
@@ -287,6 +286,12 @@ export default function ParentSession() {
               onPress={() =>
                 act(async () => {
                   await api.submitReview(session.contractId, { rating, comment: comment || undefined });
+                  // A published review recomputes the tutor's rating server-side —
+                  // refresh their profile + reviews so both reflect it.
+                  await Promise.all([
+                    qc.invalidateQueries({ queryKey: qk.teacher(session.teacherId) }),
+                    qc.invalidateQueries({ queryKey: qk.reviews(session.teacherId) }),
+                  ]);
                   setReviewOpen(false);
                   setComment('');
                 }, 'Review published — thank you!')

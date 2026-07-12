@@ -104,6 +104,14 @@ describe('admin catalog CRUD (soft-delete)', () => {
       .expect(200);
     expect(updated.body).toMatchObject({ commissionBps: 1200, bookingFeeMinMinor: 9000 });
 
+    // Settlement windows accept 0 → instant release for testing (was @Min(1)).
+    const instant = await http
+      .put(`/admin/catalog/fee-rules/${ruleId}`)
+      .set(auth(adminToken))
+      .send({ disputeWindowHours: 0, escrowAutoreleaseHours: 0 })
+      .expect(200);
+    expect(instant.body).toMatchObject({ disputeWindowHours: 0, escrowAutoreleaseHours: 0 });
+
     const cur = await http.put('/admin/catalog/currencies/GHS').set(auth(adminToken)).send({ symbol: 'GH₵' }).expect(200);
     expect(cur.body.symbol).toBe('GH₵');
   });
