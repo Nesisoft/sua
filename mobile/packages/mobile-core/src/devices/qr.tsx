@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import QRCode from 'react-native-qrcode-svg';
 import { Button, Muted } from '../ui';
@@ -20,6 +20,11 @@ export function QrView({ value, size = 220 }: { value: string; size?: number }) 
 export function CheckinScanner({ onScan }: { onScan: (data: string) => void }) {
   const [permission, requestPermission] = useCameraPermissions();
   const [done, setDone] = useState(false);
+  const { width } = useWindowDimensions();
+  // A concrete square so the camera fills a real area — a parent that centre-aligns
+  // its children would otherwise collapse a width-less camera view to a thin sliver.
+  // width − 96 leaves room for the green screen padding (~48) + the qr card padding (~36).
+  const size = Math.min(width - 96, 300);
 
   if (!permission) {
     return <Muted>Preparing camera…</Muted>;
@@ -33,9 +38,10 @@ export function CheckinScanner({ onScan }: { onScan: (data: string) => void }) {
     );
   }
   return (
-    <View style={{ height: 300, borderRadius: 12, overflow: 'hidden' }}>
+    <View style={{ width: size, height: size, alignSelf: 'center', borderRadius: 16, overflow: 'hidden', backgroundColor: '#000' }}>
       <CameraView
         style={{ flex: 1 }}
+        facing="back"
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={({ data }) => {
           if (done) return;
