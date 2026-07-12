@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
-import { humanize, money, statusVariant } from '@/lib/format';
+import { humanize, money, pctToBps, statusVariant } from '@/lib/format';
 import { IdTag, Loading, PageHeader } from '@/components/common';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
@@ -31,7 +31,7 @@ export function BookingDetail() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [commissionBps, setCommissionBps] = useState('');
+  const [commissionPct, setCommissionPct] = useState('');
   const [startDate, setStartDate] = useState('');
   const [reason, setReason] = useState('');
   const [cancelReason, setCancelReason] = useState('');
@@ -58,18 +58,21 @@ export function BookingDetail() {
   }
 
   function submitConfirm() {
-    // Validate the optional commission client-side: a malformed entry (e.g. a
-    // thousands separator "1,500") would otherwise become NaN → JSON null, which
-    // the backend's @IsOptional skips — silently applying the fee-rule default
+    // Commission is entered as a PERCENT (e.g. 15 = 15%) and converted to basis
+    // points for the API — matching the fee-rule editor, so an operator can't
+    // mistake "15" for 0.15%. Validate client-side: a malformed entry (e.g. a
+    // thousands separator) would otherwise become NaN → JSON null, which the
+    // backend's @IsOptional skips — silently applying the fee-rule default
     // instead of the intended override, with a misleading success toast.
-    const raw = commissionBps.trim();
+    const raw = commissionPct.trim();
     let bps: number | undefined;
     if (raw) {
-      bps = Number(raw);
-      if (!Number.isInteger(bps) || bps < 0 || bps > 10000) {
-        toast.error('Commission must be a whole number of basis points (0–10000).');
+      const pct = Number(raw);
+      if (Number.isNaN(pct) || pct < 0 || pct > 100) {
+        toast.error('Commission must be a percentage between 0 and 100.');
         return;
       }
+      bps = pctToBps(raw); // "15" → 1500
     }
     void run(
       () => api.confirmMatch(bookingId, { commissionBps: bps, startDate: startDate.trim() ? startDate : undefined }),
@@ -234,13 +237,13 @@ export function BookingDetail() {
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <Label htmlFor="commissionBps">Commission (bps)</Label>
+              <Label htmlFor="commissionPct">Commission (%)</Label>
               <Input
-                id="commissionBps"
-                inputMode="numeric"
-                placeholder="e.g. 1500 = 15% (default)"
-                value={commissionBps}
-                onChange={(e) => setCommissionBps(e.target.value)}
+                id="commissionPct"
+                inputMode="decimal"
+                placeholder="e.g. 15 = 15% (default)"
+                value={commissionPct}
+                onChange={(e) => setCommissionPct(e.target.value)}
               />
             </div>
             <div className="space-y-1.5">

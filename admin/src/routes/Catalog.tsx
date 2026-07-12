@@ -4,7 +4,7 @@ import { Pencil, Plus } from 'lucide-react';
 import type { CatalogCurrency, CatalogFeeRule, CatalogLevel, CatalogPricingBand, CatalogSubject } from '@/api';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
-import { money, shortDate } from '@/lib/format';
+import { bpsToPct as toPct, money, pctToBps as toBps, shortDate } from '@/lib/format';
 import { ErrorState, Loading, PageHeader } from '@/components/common';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
@@ -19,8 +19,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 const bpsPct = (v: number) => `${(v / 100).toFixed(v % 100 ? 2 : 0)}%`;
 const toMinor = (s: string) => Math.round(Number(s || '0') * 100);
 const toMajor = (n: number) => (n / 100).toFixed(2);
-const toBps = (s: string) => Math.round(Number(s || '0') * 100);
-const toPct = (n: number) => String(n / 100);
 
 type DialogState =
   | { kind: 'subject'; entity?: CatalogSubject }
@@ -429,6 +427,9 @@ function FeeRuleDialog({ entity, currencies, onClose }: { entity?: CatalogFeeRul
         <Row label="Escrow auto-release (h)"><Input value={escrowH} onChange={(e) => setEscrowH(e.target.value)} inputMode="numeric" /></Row>
         <Row label="Dispute window (h)"><Input value={disputeH} onChange={(e) => setDisputeH(e.target.value)} inputMode="numeric" /></Row>
       </div>
+      <p className="text-xs text-muted-foreground">
+        Set either window to <span className="font-medium">0</span> to release funds on the next settlement sweep with no wait — the dispute window is the parent&apos;s buffer to contest before the teacher is paid, so <span className="font-medium">0</span> means no buffer (intended for testing).
+      </p>
       {entity && <Row label="Close on (effective_to, blank = open)"><Input type="date" value={close} onChange={(e) => setClose(e.target.value)} /></Row>}
     </FormDialog>
   );
