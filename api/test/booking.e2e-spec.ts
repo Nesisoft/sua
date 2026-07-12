@@ -8,6 +8,7 @@ import {
   Payment,
   Session,
   Subject,
+  TeacherAvailability,
   TeacherProfile,
   TeacherSubject,
   User,
@@ -89,6 +90,12 @@ describe('discovery & booking (Phase 2)', () => {
         hourlyRateMinor: 9000,
         currency: 'GHS',
       }),
+    );
+    // Availability (every day 08:00–20:00) so the teacher is bookable + slots validate.
+    await ds.getRepository(TeacherAvailability).save(
+      [0, 1, 2, 3, 4, 5, 6].map((weekday) =>
+        ds.getRepository(TeacherAvailability).create({ teacherId, weekday, startTime: '08:00', endTime: '20:00' }),
+      ),
     );
 
     await app.get(UsersService).provisionStaff('+233200000999', 'admin', 'Ops Admin');
@@ -179,7 +186,19 @@ describe('discovery & booking (Phase 2)', () => {
       .send({
         teacherId,
         durationMonths: 3,
-        lines: [{ wardId: ward.body.id, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 2 }],
+        lines: [
+          {
+            wardId: ward.body.id,
+            subjectId,
+            mode: 'in_person',
+            hoursPerSession: 1,
+            sessionsPerWeek: 2,
+            schedule: [
+              { weekday: 1, startTime: '16:00', durationMinutes: 60 },
+              { weekday: 3, startTime: '16:00', durationMinutes: 60 },
+            ],
+          },
+        ],
       })
       .expect(201);
     // 9000 × 1h × 2/wk × 13 weeks = 234000; fee clamps to the GHS 80 minimum (pct_bps=0)
@@ -263,8 +282,8 @@ describe('discovery & booking (Phase 2)', () => {
       .send({ fullName: 'Kwame', age: 15, levelId: 3, acceptChildDataConsent: true })
       .expect(201);
 
-    // A concrete weekly timetable (every weekday @ 16:00) — what the parent app now sends.
-    const schedule = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startTime: '16:00', durationMinutes: 60 }));
+    // A concrete weekly timetable (every weekday @ 10:00) — what the parent app now sends.
+    const schedule = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startTime: '10:00', durationMinutes: 60 }));
     const booking = await http
       .post('/bookings')
       .set(auth(ptoken))

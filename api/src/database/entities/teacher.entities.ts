@@ -132,6 +132,28 @@ export class TeacherSubject {
   createdAt!: Date;
 }
 
+/** A recurring weekly availability window for a teacher (§ migration 0008). */
+@Entity({ name: 'teacher_availability' })
+export class TeacherAvailability {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'teacher_id', type: 'uuid' })
+  teacherId!: string;
+
+  @Column({ type: 'smallint' })
+  weekday!: number; // 0=Sun … 6=Sat
+
+  @Column({ name: 'start_time', type: 'time' })
+  startTime!: string; // 'HH:MM:SS'
+
+  @Column({ name: 'end_time', type: 'time' })
+  endTime!: string;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
 @Entity({ name: 'teacher_documents' })
 export class TeacherDocument {
   @PrimaryGeneratedColumn('uuid')

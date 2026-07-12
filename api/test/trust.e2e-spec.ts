@@ -10,6 +10,7 @@ import {
   SafeguardingCase,
   Session,
   Subject,
+  TeacherAvailability,
   TeacherProfile,
   User,
   Ward,
@@ -113,6 +114,12 @@ describe('trust & operations (Phase 5)', () => {
         serviceRadiusKm: 10,
         languages: ['English'],
       }),
+    );
+    // Availability so the approved teacher is discoverable (bookability gate).
+    await ds.getRepository(TeacherAvailability).save(
+      [1, 3].map((weekday) =>
+        ds.getRepository(TeacherAvailability).create({ teacherId: userId, weekday, startTime: '08:00', endTime: '20:00' }),
+      ),
     );
   };
 

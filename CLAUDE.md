@@ -790,3 +790,32 @@ sua/
   teacher-availability calendar exists yet, so times are picked blind under any option). e2e `booking.e2e` adds
   book-with-schedule → `POST /admin/scheduler/generate` → sessions>0 → `escrow/fund` amountMinor>0. Verified:
   parent `typecheck`/`lint` + booking e2e (6) green.
+
+- **Teacher availability + double-booking prevention (backend DONE; clients next):** parents were picking
+  session times blind (no teacher availability), and nothing stopped two families booking the same teacher at
+  the same time. **Decisions (user):** (1) a **teacher availability calendar** constrains the parent's picker
+  (chosen over a teacher propose/approve step — keeps the schedule-at-booking flow, no teacher-acceptance);
+  (2) **prevent double-booking now**; (3) an approved teacher must **set availability to become bookable** —
+  with none they stay hidden from discovery (a post-approval "complete your setup" step), which avoids
+  stranding existing teachers. New migration **`0008`** (`teacher_availability`: recurring weekly windows
+  `teacher_id, weekday 0–6, start_time, end_time`, unique per (teacher, weekday, start), `end>start`).
+  - **Shared `availability.ts`** (single source of truth for the slot math, reused by the parent picker + API):
+    `TeacherAvailabilityWindow`, `slotWithinWindows`, `slotsOverlap`, `validateAvailabilityWindows`
+    (line-ending-insensitive `timeToMinutes` handles both 'HH:MM' and DB 'HH:MM:SS').
+  - **Backend:** `TeacherAvailability` entity; `TeachersService.getAvailabilityWindows`/`setAvailabilityWindows`
+    (replace-all, validated, in a txn) via **`GET|PUT /teachers/me/availability/windows`** (distinct from the
+    existing `PUT /teachers/me/availability` accepting-bookings toggle). `availabilityWindows` added to
+    `TeacherProfileDto` + `PublicTeacherDto`. **Discovery gate:** `enrichPublic` skips a teacher with 0 windows
+    (so `listPublic`/`getPublic` hide them → 404), on top of the approved+accepting+active checks.
+    **Booking validation:** `BookingService.assertSchedulable` (called in `createBooking`) requires the teacher
+    to have windows, each line's `schedule` slots (≥1) to fit a window (`slotWithinWindows`), and no overlap
+    with the teacher's existing live-contract slots or another slot in the same booking (`slotsOverlap`) — 400
+    otherwise. `TeacherAvailability` wired into TeachersModule + BookingModule forFeature.
+  - **Verified:** shared unit `availability.test` (6) + e2e `teacher-availability.e2e-spec` (no-availability →
+    hidden+404+unbookable; invalid windows 400; set→discoverable; outside-window 400; valid book then
+    double-book 400). Existing e2e updated to give test teachers windows + schedule (booking/booking-cancel/
+    payments-reconcile/trust/teachers). `pnpm -r typecheck` + api unit 52 + shared 27 + lint green; full
+    regression e2e green; migration 0008 applied to dev.
+  - **Next (Part 2, clients):** teacher **Availability** editor screen (+ a post-approval prompt to set it), and
+    the parent booking picker **constrained to the teacher's windows** (only available weekdays/times selectable
+    for the chosen session length).

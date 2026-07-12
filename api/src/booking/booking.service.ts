@@ -6,6 +6,8 @@ import {
   applyBps,
   clampMinor,
   estimateLineMinor,
+  slotsOverlap,
+  slotWithinWindows,
   wardDiscountBps,
   weeksForMonths,
   type BookingDetailDto,
@@ -14,6 +16,7 @@ import {
   type BookingStatus,
   type CancelBookingResponse,
   type PayBookingResponse,
+  type TeacherAvailabilityWindow,
   type WardDiscountPreview,
 } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
@@ -25,6 +28,7 @@ import {
   ContractWard,
   FeeRule,
   Subject,
+  TeacherAvailability,
   TeacherProfile,
   TeacherSubject,
   User,
@@ -45,6 +49,8 @@ export class BookingService {
     private readonly contractSchedules: Repository<ContractSchedule>,
     @InjectRepository(Ward) private readonly wards: Repository<Ward>,
     @InjectRepository(TeacherProfile) private readonly teachers: Repository<TeacherProfile>,
+    @InjectRepository(TeacherAvailability)
+    private readonly availability: Repository<TeacherAvailability>,
     @InjectRepository(TeacherSubject) private readonly teacherSubjects: Repository<TeacherSubject>,
     @InjectRepository(Subject) private readonly subjects: Repository<Subject>,
     @InjectRepository(FeeRule) private readonly feeRules: Repository<FeeRule>,
@@ -106,6 +112,9 @@ export class BookingService {
       }
       return { line, rateMinor: ts.hourlyRateMinor };
     });
+
+    // Each session slot must fit the teacher's availability + not double-book them.
+    await this.assertSchedulable(dto.teacherId, dto.lines);
 
     const estimatedTotal = resolved.reduce(
       (sum, r) =>
@@ -339,6 +348,64 @@ export class BookingService {
   }
 
   // --- internals ---
+
+  /**
+   * Validate every requested session slot against the teacher's availability and
+   * existing bookings: the teacher must have set availability; each slot must fit
+   * inside a window; and no slot may overlap another booked slot for that teacher
+   * (double-booking) or another slot within the same booking.
+   */
+  private async assertSchedulable(teacherId: string, lines: CreateBookingDto['lines']): Promise<void> {
+    const windows: TeacherAvailabilityWindow[] = (
+      await this.availability.find({ where: { teacherId } })
+    ).map((w) => ({ weekday: w.weekday, startTime: w.startTime, endTime: w.endTime }));
+    if (windows.length === 0) {
+      throw new BadRequestException('This teacher has not set their availability yet');
+    }
+    const existing = await this.existingTeacherSlots(teacherId);
+    const requested: { weekday: number; startTime: string; durationMinutes: number }[] = [];
+
+    for (const line of lines) {
+      const slots = line.schedule ?? [];
+      if (slots.length === 0) {
+        throw new BadRequestException('Pick at least one weekly session time for each subject');
+      }
+      for (const slot of slots) {
+        if (!slotWithinWindows(slot.weekday, slot.startTime, slot.durationMinutes, windows)) {
+          throw new BadRequestException("A chosen time is outside the teacher's availability");
+        }
+        for (const ex of existing) {
+          if (slotsOverlap(slot.weekday, slot.startTime, slot.durationMinutes, ex.weekday, ex.startTime, ex.durationMinutes)) {
+            throw new BadRequestException('That time is already booked with this teacher — pick another');
+          }
+        }
+        for (const r of requested) {
+          if (slotsOverlap(slot.weekday, slot.startTime, slot.durationMinutes, r.weekday, r.startTime, r.durationMinutes)) {
+            throw new BadRequestException("Two sessions can't be scheduled at the same time");
+          }
+        }
+        requested.push({ weekday: slot.weekday, startTime: slot.startTime, durationMinutes: slot.durationMinutes });
+      }
+    }
+  }
+
+  /** Weekly slots already booked with a teacher across their live contracts. */
+  private async existingTeacherSlots(
+    teacherId: string,
+  ): Promise<{ weekday: number; startTime: string; durationMinutes: number }[]> {
+    const contracts = await this.contracts.find({
+      where: { teacherId, status: In(['pending', 'trial', 'active']) },
+    });
+    if (contracts.length === 0) return [];
+    const subjects = await this.contractSubjects.find({
+      where: { contractId: In(contracts.map((c) => c.id)) },
+    });
+    if (subjects.length === 0) return [];
+    const scheds = await this.contractSchedules.find({
+      where: { contractSubjectId: In(subjects.map((s) => s.id)) },
+    });
+    return scheds.map((s) => ({ weekday: s.weekday, startTime: s.startTime, durationMinutes: s.durationMinutes }));
+  }
 
   private toBookingDto(booking: Booking, contract: Contract | null): BookingDto {
     return {
