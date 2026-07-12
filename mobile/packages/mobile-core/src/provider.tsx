@@ -1,7 +1,8 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { SuaApi } from './api/client';
 import type { AuthStore } from './auth/store';
+import { installRnQueryBridges } from './query/rn-bridges';
 import type { Runtime } from './runtime';
 
 interface CoreContextValue {
@@ -13,6 +14,10 @@ const CoreContext = createContext<CoreContextValue | null>(null);
 
 /** Wrap the app root: provides the API client, auth store, and the query cache. */
 export function SuaProvider({ runtime, children }: { runtime: Runtime; children: ReactNode }) {
+  // Feed AppState/NetInfo into TanStack Query so foreground + reconnect refetch.
+  useEffect(() => {
+    installRnQueryBridges();
+  }, []);
   return (
     <CoreContext.Provider value={{ api: runtime.api, useAuth: runtime.useAuth }}>
       <QueryClientProvider client={runtime.queryClient}>{children}</QueryClientProvider>

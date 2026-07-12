@@ -39,9 +39,25 @@ export function useSessions() {
   return useQuery({ queryKey: qk.sessions, queryFn: () => api.listSessions() });
 }
 
+/**
+ * Statuses where a counterparty action can move the session at any moment
+ * (arrive → scan-open → scan-close, or virtual dual-tap). While the detail
+ * screen sits in one of these, we poll so the *other* party's action shows up
+ * without a manual reload. Polling auto-stops once the session leaves this set,
+ * and TanStack pauses it while the app is backgrounded (refetchIntervalInBackground
+ * defaults to false) — so it stays data/battery-frugal.
+ */
+const LIVE_SESSION_STATUSES = ['scheduled', 'reminded', 'teacher_arrived', 'open', 'closed'];
+
 export function useSession(id: string) {
   const api = useApi();
-  return useQuery({ queryKey: qk.session(id), queryFn: () => api.getSession(id), enabled: !!id });
+  return useQuery({
+    queryKey: qk.session(id),
+    queryFn: () => api.getSession(id),
+    enabled: !!id,
+    refetchInterval: (query) =>
+      LIVE_SESSION_STATUSES.includes(query.state.data?.status ?? '') ? 4000 : false,
+  });
 }
 
 export function useWallet() {
@@ -79,6 +95,9 @@ export function useMessages(contractId: string) {
     queryKey: qk.messages(contractId),
     queryFn: () => api.listMessages(contractId),
     enabled: !!contractId,
+    // Surface the other party's replies while the thread is open (paused in the
+    // background). The masked server-side thread is the source of truth.
+    refetchInterval: 8000,
   });
 }
 

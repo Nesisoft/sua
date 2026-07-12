@@ -17,6 +17,7 @@
   },
   "peerDependencies": {
     "@expo/vector-icons": "*",
+    "@react-native-community/netinfo": "*",
     "expo-camera": "*",
     "expo-constants": "*",
     "expo-image-picker": "*",
@@ -30,6 +31,7 @@
   },
   "devDependencies": {
     "@expo/vector-icons": "^15.0.2",
+    "@react-native-community/netinfo": "12.0.1",
     "@types/jest": "^29.5.12",
     "@types/react": "^19.2.0",
     "expo-camera": "~57.0.0",

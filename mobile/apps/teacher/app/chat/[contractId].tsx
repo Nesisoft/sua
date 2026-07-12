@@ -30,7 +30,10 @@ export default function Chat() {
     mutationFn: () => api.sendMessage(contractId, text),
     onSuccess: async () => {
       setText('');
-      await qc.invalidateQueries({ queryKey: qk.messages(contractId) });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.messages(contractId) }),
+        qc.invalidateQueries({ queryKey: qk.conversations }),
+      ]);
     },
   });
 
