@@ -1059,3 +1059,17 @@ sua/
     to zero — the endpoint is read-only). `pnpm -r typecheck` (7) + mobile `lint` (3) + mobile-core unit (11)
     green; teacher web bundle compiles + boots clean (zero console errors). Authenticated Wallet/Home
     walkthrough needs a live API / on-device Expo Go.
+
+- **Escrow funding after a match — "No sessions scheduled for that month to fund" (bug fix; DONE):** a parent
+  couldn't fund escrow right after admin matched their booking — funding computed the amount from
+  already-materialised `sessions`, but those are only created when the rolling `generate` scheduler sweep runs
+  (hourly / `POST /admin/scheduler/generate`), which may not have fired yet after the match (or the in-process
+  scheduler wasn't running). Fix: `PaymentsService.initializeEscrowFunding` now **generates the target month's
+  sessions on demand** (`SessionSchedulingService.generate(contractId, bounds.start, bounds.end)` — idempotent, and
+  a no-op for an unconfirmed contract) BEFORE `computeMonthAmount`, so a freshly-confirmed contract with a weekly
+  schedule is immediately fundable. `PaymentsModule` now imports `SessionsModule` (which already exports
+  `SessionSchedulingService`; no cycle — Sessions doesn't import Payments). Error copy clarified to point at a
+  missing weekly schedule. Client unchanged (`fundEscrow` still defaults to the current month, which now has
+  sessions). e2e `booking.e2e` adds "funds escrow right after a match with NO prior generate sweep" (0 sessions →
+  fund → amountMinor>0 + sessions now exist). Verified: api `typecheck`/`lint`, `booking.e2e` (8) +
+  `payments-reconcile.e2e` (2) green.
