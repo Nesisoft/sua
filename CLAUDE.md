@@ -913,3 +913,28 @@ sua/
   - **Verified:** `pnpm -r typecheck` (all 7 pkgs) + mobile `lint` (3) + mobile-core `test`(11) + api `sessions.e2e`
     (enrichment assertion) green; parent web bundle boots clean (login renders, zero console errors). Authenticated
     screens (5-tab bar, re-composed home, SessionCard, alignment) need an on-device Expo Go pass (manual).
+
+- **UX pass — P2: auth split + first-run carousel (both apps; DONE, client-only):** replaces the single fused
+  login screen with a proper first-run → login/register flow, and closes the **teacher hardcoded-consent Act-843
+  gap**. No backend change (the API already distinguishes new vs returning + returns `created`). Decisions:
+  - **mobile-core:** `AuthSession` gains `created` (mapped from the verify response); `AuthState.login` now returns
+    `{ created }`; new `welcomeSeen` flag + `markWelcomeSeen()` in the auth store, backed by new
+    `TokenStorage.getFlag/setFlag` (secure-store/localStorage on web; a Set in `memoryTokenStorage`). New shared
+    **`Carousel`** primitive (paged slides + progress dots, `CarouselSlide` type).
+  - **First-run gate:** `app/index.tsx` (both apps) routes an unauthenticated user to **`(auth)/welcome`** when
+    `welcomeSeen` is false, else `(auth)/login`. `welcome.tsx` shows a 3-slide value carousel (the old "Why families
+    trust Sua" content for parent; "Teach · Verified · Get paid" for teacher) + Create-account / Log-in CTAs, and
+    marks the flag on either choice.
+  - **Login simplified:** phone → code only (no name, no consent). A phone with no account 400s
+    ("Registration requires a role"); the screen catches it and offers **Create an account** (routes to register
+    with the phone prefilled).
+  - **Register (new):** phone → code → name + **real Act-843 Terms/Privacy CheckCards** → `login(phone, code,
+    {role, fullName, acceptTerms, acceptPrivacy})` with the ACTUAL box values (teacher no longer hardcodes `true`).
+    Role fixed per app; a new teacher (`created`) routes to `(onboarding)`, parent to `(tabs)`. When reached from the
+    login fallback it re-requests a fresh OTP (the prior code was spent verifying — the backend consumes the OTP
+    before the new-user check, and it must NOT be reordered: that would enable account enumeration).
+  - **Verified:** `pnpm -r typecheck` + mobile `lint` (3) + mobile-core `test`(11) green; parent web bundle:
+    first-run shows the welcome carousel (3 slides + CTAs), and welcome→login→register navigate with zero console
+    errors. OTP-gated steps (code/consent/create) need a live API + real SMS (manual/on-device).
+  - **Still open (later phases):** P3 (shared 5-tab `RoleTabs` + unified Inbox + state-driven Home); P4
+    (conversation-name enrichment, icon legend, notification deep-links); big bets (booking wizard, earnings pipeline).
