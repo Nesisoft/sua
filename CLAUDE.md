@@ -1026,3 +1026,36 @@ sua/
     case) green; parent web bundle boots clean (welcome renders, zero console errors). The authenticated
     wizard walkthrough (step gating on-screen, Paystack) needs a live API / on-device Expo Go.
   - **Next:** Big Bet 2 — teacher earnings pipeline (`GET /wallet/me/earnings` backend endpoint approach).
+
+- **UX Big Bet 2 — teacher earnings pipeline (`GET /wallet/me/earnings`): DONE.** The teacher wallet showed
+  only the settled/withdrawable balance; this adds the **pipeline** — what's coming in — so the core gig
+  motivator (seeing what you're about to earn) is visible. **Read-only additive endpoint + new shared DTO +
+  client hook + teacher UI; no migration, no ledger writes.** Decisions:
+  - **Backend endpoint (not client-derived):** net earnings need each contract's `commissionBps`, which the
+    client never has, so a client-only derivation would be inaccurate. New **`EarningsService`**
+    (`api/src/wallet/earnings.service.ts`, added to `WalletModule` providers — the module already registers
+    `Session`/`Contract`/`EscrowHold` + `LedgerService`, so no new wiring) → `GET /wallet/me/earnings` on the
+    existing `@Roles('teacher')` `WalletController`. New shared **`TeacherEarningsDto`** (`packages/shared/src/wallet.ts`).
+  - **Buckets (all net, integer pesewas):** `availableMinor` = `LedgerService.balanceOf('teacher_wallet', …)`
+    (settled, withdrawable); `inFlightMinor` = net of delivered-but-unsettled sessions (`closed`/`logged`/
+    `verified`); `upcomingMinor` = net of `scheduled`/`reminded`/`teacher_arrived`/`open`; `thisMonthProjectedMinor`
+    = net of every earning session this calendar month (incl. already-settled, via their `netToTeacherMinor`);
+    `escrowSecuredMinor` = net share of funded-but-unreleased `escrow_holds`, **capped at the pipeline it backs**
+    (parent over-funding can't inflate it). Net of an un-settled session = `splitCommission(amountMinor,
+    commissionBps).netMinor` (the same fn the settlement engine uses); a settled session carries its actual
+    `netToTeacherMinor`. `no_access` + terminal non-earning statuses (`cancelled`/`expired`/`teacher_no_show`/
+    `disputed`) are excluded. **Two bounded session queries + batched contract/hold lookups (no N+1).**
+  - **Client + UI:** `SuaApi.getEarnings` + `useEarnings` + `qk.earnings = ['wallet','earnings']` (under the
+    `['wallet']` prefix so a payout/settle `qk.wallet` invalidation refreshes it too). Teacher **Wallet** keeps
+    the green "Available to withdraw" hero (unchanged, still the withdrawable ledger balance) and adds a
+    **"Coming in"** card — In progress (`inFlightMinor`) · Upcoming (`upcomingMinor`) · a strong **This month**
+    (`thisMonthProjectedMinor`) + an "≈ X already secured in escrow" note (empty-state when the pipeline is 0);
+    teacher **Home** adds a compact "+ X coming in" teaser under the balance. Clear **"Available now" vs "Coming
+    in"** labelling so settled money is never conflated with the projection (the buckets are distinct views,
+    never summed in the UI).
+  - **Verified:** new e2e `earnings.e2e-spec` (seed A `logged`→settled / B `scheduled` / C `closed`, fund the
+    month's escrow, settle only A → asserts availableMinor 8500 · inFlight 8500 · upcoming 8500 · thisMonth
+    25500 · escrowSecured 17000, + 401/403 guards) — 2/2; `wallet.e2e` regression 7/7 (ledger still reconciles
+    to zero — the endpoint is read-only). `pnpm -r typecheck` (7) + mobile `lint` (3) + mobile-core unit (11)
+    green; teacher web bundle compiles + boots clean (zero console errors). Authenticated Wallet/Home
+    walkthrough needs a live API / on-device Expo Go.

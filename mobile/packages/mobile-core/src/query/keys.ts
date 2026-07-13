@@ -9,6 +9,7 @@ export const qk = {
   sessions: ['sessions'] as const,
   session: (id: string) => ['sessions', id] as const,
   wallet: ['wallet'] as const,
+  earnings: ['wallet', 'earnings'] as const,
   payouts: ['wallet', 'payouts'] as const,
   payoutPreference: ['wallet', 'payout-preference'] as const,
   conversations: ['conversations'] as const,

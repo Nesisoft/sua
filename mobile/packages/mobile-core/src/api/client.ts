@@ -41,6 +41,7 @@ import type {
   TeacherProfileDto,
   TeacherReviewsResponse,
   TeacherSearchQuery,
+  TeacherEarningsDto,
   TeacherVerificationStatusDto,
   UpdateParentProfileRequest,
   UpdatePayoutPreferenceRequest,
@@ -376,6 +377,9 @@ export class SuaApi {
   // --- wallet ---
   getWallet(): Promise<WalletDto> {
     return this.request('GET', '/wallet/me');
+  }
+  getEarnings(): Promise<TeacherEarningsDto> {
+    return this.request('GET', '/wallet/me/earnings');
   }
   listPayouts(): Promise<PayoutDto[]> {
     return this.request('GET', '/wallet/me/payouts');
