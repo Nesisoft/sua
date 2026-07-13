@@ -8,7 +8,6 @@ import {
   Card,
   GreenHeader,
   IconTile,
-  ListRow,
   Muted,
   Screen,
   SectionTitle,
@@ -22,6 +21,7 @@ import {
   useSessions,
   useWards,
 } from '@sua/mobile-core';
+import type { ComponentProps } from 'react';
 
 const STARTABLE = ['scheduled', 'reminded', 'teacher_arrived', 'open'];
 
@@ -66,7 +66,18 @@ export default function Home() {
         </GreenHeader>
       }
     >
-      {next && (
+      {/* Primary, state-driven block: onboard → upcoming session → find a tutor */}
+      {wardCount === 0 ? (
+        <Card tone="accent" onPress={() => router.push('/wards')}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={[styles.h2, { color: colors.warn }]}>Add your first child</Text>
+              <Muted style={{ color: colors.inkSoft }}>Add a child, then book a verified tutor for them.</Muted>
+            </View>
+            <IconTile icon="account-child" tone="accent" />
+          </View>
+        </Card>
+      ) : next ? (
         <>
           <SectionTitle>Upcoming session</SectionTitle>
           <SessionCard
@@ -84,51 +95,58 @@ export default function Home() {
             }
           />
         </>
+      ) : (
+        <Card tone="brand" onPress={() => router.push('/(tabs)/find')}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={[styles.h2, { color: colors.brandDark }]}>Find a verified tutor</Text>
+              <Muted style={{ color: colors.inkSoft }}>No sessions coming up — book a tutor for your family.</Muted>
+            </View>
+            <IconTile icon="card-search" tone="brand" />
+          </View>
+        </Card>
       )}
 
-      {/* Primary action — Find is no longer a tab, so it leads here as a hero. */}
-      <Card tone="brand" onPress={() => router.push('/(tabs)/find')}>
-        <View style={styles.rowBetween}>
-          <View style={{ flex: 1, gap: 3 }}>
-            <Text style={[styles.h2, { color: colors.brandDark }]}>
-              {wardCount > 0 ? 'Find another tutor' : 'Find a verified tutor'}
-            </Text>
-            <Muted style={{ color: colors.inkSoft }}>Search by subject, level & distance — every teacher identity-checked.</Muted>
-          </View>
-          <IconTile icon="card-search" tone="brand" />
-        </View>
-      </Card>
-
-      <Card onPress={() => router.push('/wards')}>
-        <ListRow
+      {/* Quick actions */}
+      <SectionTitle>Quick actions</SectionTitle>
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <QuickTile icon="card-search" label="Find a tutor" onPress={() => router.push('/(tabs)/find')} />
+        <QuickTile
           icon="account-child-outline"
-          iconTone="brandSoft"
-          title="Your children"
-          subtitle={wardCount > 0 ? `${wardCount} added · tap to manage or add another` : 'Add a child to start booking'}
+          label="Children"
+          sublabel={wardCount > 0 ? `${wardCount} added` : 'Add a child'}
           onPress={() => router.push('/wards')}
         />
-      </Card>
-
-      <Card onPress={() => router.push('/progress')}>
-        <ListRow
-          icon="file-chart-outline"
-          iconTone="brandSoft"
-          title="Progress reports"
-          subtitle="Monthly summaries for each child"
-          onPress={() => router.push('/progress')}
-        />
-      </Card>
-
-      <Card onPress={() => router.push('/(tabs)/inbox')}>
-        <ListRow
-          icon="inbox"
-          iconTone="brandSoft"
-          title="Inbox"
-          subtitle={unread > 0 ? `${unread} new` : 'Messages & alerts'}
-          right={unread > 0 ? <Badge label={String(unread)} tone="brand" /> : undefined}
-          onPress={() => router.push('/(tabs)/inbox')}
-        />
-      </Card>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <QuickTile icon="file-chart-outline" label="Progress" sublabel="Monthly reports" onPress={() => router.push('/progress')} />
+        <QuickTile icon="inbox" label="Inbox" sublabel="Messages & alerts" badge={unread} onPress={() => router.push('/(tabs)/inbox')} />
+      </View>
     </Screen>
+  );
+}
+
+function QuickTile({
+  icon,
+  label,
+  sublabel,
+  badge,
+  onPress,
+}: {
+  icon: ComponentProps<typeof IconTile>['icon'];
+  label: string;
+  sublabel?: string;
+  badge?: number;
+  onPress: () => void;
+}) {
+  return (
+    <Card onPress={onPress} style={{ flex: 1 }}>
+      <View style={styles.rowBetween}>
+        <IconTile icon={icon} tone="brandSoft" />
+        {badge && badge > 0 ? <Badge label={String(badge)} tone="brand" /> : null}
+      </View>
+      <Text style={styles.h3}>{label}</Text>
+      {sublabel ? <Muted style={{ fontSize: 12 }}>{sublabel}</Muted> : null}
+    </Card>
   );
 }

@@ -86,6 +86,7 @@ export default function Home() {
         </GreenHeader>
       }
     >
+      {/* 1. Get-live nudge (unverified) */}
       {!approved && (
         <Card tone="accent" onPress={() => router.push('/(onboarding)')}>
           <View style={styles.rowBetween}>
@@ -98,25 +99,7 @@ export default function Home() {
         </Card>
       )}
 
-      {/* wallet summary */}
-      <Card>
-        <View style={styles.rowBetween}>
-          <View style={{ gap: 2 }}>
-            <Muted>Available to withdraw</Muted>
-            <Text style={{ fontFamily: fonts.display, fontSize: 30, color: colors.brand, letterSpacing: -0.6 }}>
-              {wallet.data ? money(wallet.data.balanceMinor, wallet.data.currency) : '—'}
-            </Text>
-          </View>
-          <Button title="Withdraw" primary compact full={false} onPress={() => router.push('/(tabs)/wallet')} />
-        </View>
-        <Divider />
-        <View style={styles.rowBetween}>
-          <Stat label="Sessions" value={String(profile.data?.completedSessions ?? 0)} />
-          <Stat label="Rating" value={rating > 0 ? rating.toFixed(1) : '—'} />
-          <Stat label="Subjects" value={String(profile.data?.subjects?.length ?? 0)} />
-        </View>
-      </Card>
-
+      {/* 2. Anything needing a response, up top */}
       {action && (
         <Card tone="accent" onPress={() => router.push('/(tabs)/inbox')}>
           <View style={styles.row}>
@@ -132,18 +115,7 @@ export default function Home() {
         </Card>
       )}
 
-      {/* subjects & rates */}
-      <Card onPress={() => router.push('/(tabs)/profile')}>
-        <ListRow
-          icon="book-open-variant"
-          iconTone="brandSoft"
-          title="Your subjects & rates"
-          subtitle={subjectNames ? `${subjectNames} · tap to manage` : 'Add the subjects you teach'}
-          onPress={() => router.push('/(tabs)/profile')}
-        />
-      </Card>
-
-      {/* today's sessions */}
+      {/* 3. The daily job: what's happening today */}
       <SectionTitle>{today.length > 0 ? "Today's sessions" : 'Next up'}</SectionTitle>
       {shown.length > 0 ? (
         shown.map((s) => (
@@ -170,7 +142,36 @@ export default function Home() {
         </Card>
       )}
 
-      {/* inbox */}
+      {/* 4. Earnings */}
+      <Card>
+        <View style={styles.rowBetween}>
+          <View style={{ gap: 2 }}>
+            <Muted>Available to withdraw</Muted>
+            <Text style={{ fontFamily: fonts.display, fontSize: 30, color: colors.brand, letterSpacing: -0.6 }}>
+              {wallet.data ? money(wallet.data.balanceMinor, wallet.data.currency) : '—'}
+            </Text>
+          </View>
+          <Button title="Withdraw" primary compact full={false} onPress={() => router.push('/(tabs)/wallet')} />
+        </View>
+        <Divider />
+        <View style={styles.rowBetween}>
+          <Stat label="Sessions" value={String(profile.data?.completedSessions ?? 0)} />
+          <Stat label="Rating" value={rating > 0 ? rating.toFixed(1) : '—'} />
+          <Stat label="Subjects" value={String(profile.data?.subjects?.length ?? 0)} />
+        </View>
+      </Card>
+
+      {/* 5. Management, down bottom */}
+      <Card onPress={() => router.push('/(tabs)/profile')}>
+        <ListRow
+          icon="book-open-variant"
+          iconTone="brandSoft"
+          title="Your subjects & rates"
+          subtitle={subjectNames ? `${subjectNames} · tap to manage` : 'Add the subjects you teach'}
+          onPress={() => router.push('/(tabs)/profile')}
+        />
+      </Card>
+
       <Card onPress={() => router.push('/(tabs)/inbox')}>
         <ListRow
           icon="inbox"
