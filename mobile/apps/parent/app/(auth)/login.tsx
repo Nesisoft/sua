@@ -53,10 +53,10 @@ export default function Login() {
   }
 
   async function verify() {
-    if (!terms || !privacy) {
-      setError('Please accept both to continue.');
-      return;
-    }
+    // Consent is only required to REGISTER a new account (the backend enforces
+    // it there and ignores it for returning users). So don't block a returning
+    // parent on the consent boxes — a genuinely new account that skips them gets
+    // a clear error from the backend below. (Full Login/Register split is next.)
     setBusy(true);
     setError(null);
     try {
@@ -70,7 +70,7 @@ export default function Login() {
   }
 
   return (
-    <Screen contentStyle={{ paddingTop: 48, gap: 20 }}>
+    <Screen contentStyle={{ gap: 20 }}>
       <Logo size={48} wordmark />
 
       {!stepCode ? (

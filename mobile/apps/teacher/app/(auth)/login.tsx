@@ -67,7 +67,7 @@ export default function Login() {
   }
 
   return (
-    <Screen contentStyle={{ paddingTop: 48, gap: 20 }}>
+    <Screen contentStyle={{ gap: 20 }}>
       <Logo size={48} wordmark />
 
       {!stepCode ? (

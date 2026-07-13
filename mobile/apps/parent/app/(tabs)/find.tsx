@@ -4,10 +4,10 @@ import { useRouter } from 'expo-router';
 import {
   Button,
   Chip,
-  H1,
   Label,
   Muted,
   Screen,
+  ScreenTitle,
   Segmented,
   colors,
   fonts,
@@ -45,11 +45,11 @@ export default function Find() {
   }
 
   return (
-    <Screen contentStyle={{ paddingTop: 24, gap: 18 }}>
-      <View style={{ gap: 4 }}>
-        <H1>Find a tutor</H1>
-        <Muted>{geohash ? 'Filter by subject, mode & distance.' : 'Filter by subject and mode.'}</Muted>
-      </View>
+    <Screen contentStyle={{ gap: 18 }}>
+      <ScreenTitle
+        title="Find a tutor"
+        subtitle={geohash ? 'Filter by subject, mode & distance.' : 'Filter by subject and mode.'}
+      />
 
       <View style={{ gap: 8 }}>
         <Label>Subject</Label>

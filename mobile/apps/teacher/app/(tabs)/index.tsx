@@ -6,7 +6,6 @@ import {
   Badge,
   Button,
   Card,
-  DayTile,
   Divider,
   GreenHeader,
   IconTile,
@@ -14,7 +13,7 @@ import {
   Muted,
   Screen,
   SectionTitle,
-  StatusBadge,
+  SessionCard,
   colors,
   fonts,
   money,
@@ -28,7 +27,6 @@ import {
   useStatus,
   useWallet,
 } from '@sua/mobile-core';
-import type { SessionDto } from '@sua/shared';
 
 const STARTABLE = ['scheduled', 'reminded', 'teacher_arrived', 'open'];
 
@@ -36,13 +34,6 @@ function isToday(iso: string) {
   const d = new Date(iso);
   const n = new Date();
   return d.toDateString() === n.toDateString();
-}
-
-function timeTile(iso: string) {
-  const d = new Date(iso);
-  const h = d.getHours();
-  const hour12 = ((h + 11) % 12) + 1;
-  return { top: String(hour12), bottom: h < 12 ? 'AM' : 'PM' };
 }
 
 export default function Home() {
@@ -155,7 +146,24 @@ export default function Home() {
       {/* today's sessions */}
       <SectionTitle>{today.length > 0 ? "Today's sessions" : 'Next up'}</SectionTitle>
       {shown.length > 0 ? (
-        shown.map((s) => <SessionRow key={s.id} s={s} onPress={() => router.push(`/session/${s.id}`)} />)
+        shown.map((s) => (
+          <SessionCard
+            key={s.id}
+            session={s}
+            onPress={() => router.push(`/session/${s.id}`)}
+            action={
+              STARTABLE.includes(s.status) ? (
+                <Button
+                  title={s.status === 'open' ? 'Open' : 'Start'}
+                  primary
+                  compact
+                  full={false}
+                  onPress={() => router.push(`/session/${s.id}`)}
+                />
+              ) : undefined
+            }
+          />
+        ))
       ) : (
         <Card>
           <Muted>{sessions.isError ? 'Couldn’t load your sessions.' : 'No upcoming sessions yet.'}</Muted>
@@ -186,26 +194,3 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function SessionRow({ s, onPress }: { s: SessionDto; onPress: () => void }) {
-  const t = timeTile(s.scheduledStart);
-  const startable = STARTABLE.includes(s.status);
-  return (
-    <Card onPress={onPress}>
-      <View style={styles.row}>
-        <DayTile top={t.top} bottom={t.bottom} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.h3}>{s.mode === 'virtual' ? 'Virtual session' : 'In-person session'}</Text>
-          <Muted>
-            {s.durationMinutes ? `${Math.round(s.durationMinutes / 60)} hr · ` : ''}
-            {new Date(s.scheduledStart).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
-          </Muted>
-        </View>
-        {startable ? (
-          <Button title={s.status === 'open' ? 'Open' : 'Start'} primary compact full={false} onPress={onPress} />
-        ) : (
-          <StatusBadge status={s.status} />
-        )}
-      </View>
-    </Card>
-  );
-}

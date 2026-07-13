@@ -85,7 +85,7 @@ export default function Profile() {
   }
 
   return (
-    <Screen contentStyle={{ paddingTop: 24 }}>
+    <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <Avatar name={p?.fullName} size={68} />
         <View style={{ flex: 1, gap: 2 }}>

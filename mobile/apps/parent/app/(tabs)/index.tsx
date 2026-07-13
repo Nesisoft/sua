@@ -6,15 +6,14 @@ import {
   Badge,
   Button,
   Card,
-  DayTile,
   GreenHeader,
   IconTile,
   ListRow,
   Muted,
   Screen,
   SectionTitle,
+  SessionCard,
   colors,
-  fonts,
   registerForPush,
   styles,
   useApi,
@@ -30,12 +29,6 @@ function familyTitle(fullName?: string | null) {
   if (!fullName) return 'Your family';
   const last = fullName.trim().split(/\s+/).pop();
   return last ? `The ${last} home` : 'Your family';
-}
-
-function timeTile(iso: string) {
-  const d = new Date(iso);
-  const h = d.getHours();
-  return { top: String(((h + 11) % 12) + 1), bottom: h < 12 ? 'AM' : 'PM' };
 }
 
 export default function Home() {
@@ -76,30 +69,34 @@ export default function Home() {
       {next && (
         <>
           <SectionTitle>Upcoming session</SectionTitle>
-          <Card onPress={() => router.push(`/session/${next.id}`)}>
-            <View style={styles.row}>
-              <DayTile {...timeTile(next.scheduledStart)} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.h3}>{next.mode === 'virtual' ? 'Virtual session' : 'In-person session'}</Text>
-                <Muted>
-                  {new Date(next.scheduledStart).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} ·{' '}
-                  {new Date(next.scheduledStart).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
-                </Muted>
-              </View>
-              <Button title={next.status === 'teacher_arrived' ? 'Check in' : 'View'} primary compact full={false} onPress={() => router.push(`/session/${next.id}`)} />
-            </View>
-          </Card>
+          <SessionCard
+            session={next}
+            showTutor
+            onPress={() => router.push(`/session/${next.id}`)}
+            action={
+              <Button
+                title={next.status === 'teacher_arrived' ? 'Check in' : 'View'}
+                primary
+                compact
+                full={false}
+                onPress={() => router.push(`/session/${next.id}`)}
+              />
+            }
+          />
         </>
       )}
 
-      <Card onPress={() => router.push('/(tabs)/find')}>
-        <ListRow
-          icon="card-search-outline"
-          iconTone="brandSoft"
-          title="Find a verified tutor"
-          subtitle="Search by subject, level & distance"
-          onPress={() => router.push('/(tabs)/find')}
-        />
+      {/* Primary action — Find is no longer a tab, so it leads here as a hero. */}
+      <Card tone="brand" onPress={() => router.push('/(tabs)/find')}>
+        <View style={styles.rowBetween}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={[styles.h2, { color: colors.brandDark }]}>
+              {wardCount > 0 ? 'Find another tutor' : 'Find a verified tutor'}
+            </Text>
+            <Muted style={{ color: colors.inkSoft }}>Search by subject, level & distance — every teacher identity-checked.</Muted>
+          </View>
+          <IconTile icon="card-search" tone="brand" />
+        </View>
       </Card>
 
       <Card onPress={() => router.push('/wards')}>
@@ -132,25 +129,6 @@ export default function Home() {
           onPress={() => router.push('/notifications')}
         />
       </Card>
-
-      <SectionTitle>Why families trust Sua</SectionTitle>
-      <Trust icon="shield-check" title="Three-gate vetting" body="ID, certificates & references checked before any teacher goes live." />
-      <Trust icon="credit-card-lock" title="Escrow billing" body="Pay one month at a time — released to the teacher per verified session." />
-      <Trust icon="map-marker-check" title="Mutual check-in" body="Both devices scan to confirm every session actually happened." />
     </Screen>
-  );
-}
-
-function Trust({ icon, title, body }: { icon: React.ComponentProps<typeof IconTile>['icon']; title: string; body: string }) {
-  return (
-    <Card>
-      <View style={styles.row}>
-        <IconTile icon={icon} tone="brandSoft" />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={[styles.h3, { fontFamily: fonts.semibold }]}>{title}</Text>
-          <Muted style={{ color: colors.inkSoft }}>{body}</Muted>
-        </View>
-      </View>
-    </Card>
   );
 }
