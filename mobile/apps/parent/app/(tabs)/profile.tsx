@@ -137,7 +137,7 @@ export default function Profile() {
       <Card style={{ gap: 0, paddingVertical: 4 }}>
         <ListRow icon="account-child" iconTone="brandSoft" title="Children" subtitle="Manage your wards + devices" onPress={() => router.push('/wards')} />
         <ListRow icon="chart-line" iconTone="brandSoft" title="Progress reports" subtitle="Monthly summaries per child" onPress={() => router.push('/progress')} />
-        <ListRow icon="bell-outline" iconTone="brandSoft" title="Notifications" onPress={() => router.push('/notifications')} />
+        <ListRow icon="inbox" iconTone="brandSoft" title="Inbox" subtitle="Messages & alerts" onPress={() => router.push('/(tabs)/inbox')} />
       </Card>
 
       <SectionTitle>Privacy (Act 843)</SectionTitle>

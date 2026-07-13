@@ -168,6 +168,10 @@ export default function Profile() {
         </View>
       </Card>
 
+      <Card onPress={() => router.push('/reviews')}>
+        <ListRow icon="star-outline" iconTone="brandSoft" title="Reviews" subtitle="Ratings & feedback from parents" onPress={() => router.push('/reviews')} />
+      </Card>
+
       <Card onPress={() => router.push('/disputes')}>
         <ListRow icon="scale-balance" iconTone="brandSoft" title="Disputes" subtitle="Report or track a session issue" onPress={() => router.push('/disputes')} />
       </Card>

@@ -27,9 +27,9 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: tab('home-variant', 'home-variant-outline') }} />
       <Tabs.Screen name="sessions" options={{ title: 'Sessions', tabBarIcon: tab('calendar-clock', 'calendar-clock-outline') }} />
       <Tabs.Screen name="wallet" options={{ title: 'Wallet', tabBarIcon: tab('shield-check', 'shield-check-outline') }} />
-      <Tabs.Screen name="chat" options={{ title: 'Chat', tabBarIcon: tab('message-text', 'message-text-outline') }} />
+      <Tabs.Screen name="inbox" options={{ title: 'Inbox', tabBarIcon: tab('inbox', 'inbox-outline') }} />
       <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tab('account-circle', 'account-circle-outline') }} />
-      {/* Find is now a Home hero action, not a permanent tab (acquisition-phase). Hidden from the bar. */}
+      {/* Find is a Home hero action, not a permanent tab (acquisition-phase). Hidden from the bar. */}
       <Tabs.Screen name="find" options={{ href: null, title: 'Find' }} />
     </Tabs>
   );

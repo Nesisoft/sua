@@ -119,14 +119,14 @@ export default function Home() {
         />
       </Card>
 
-      <Card onPress={() => router.push('/notifications')}>
+      <Card onPress={() => router.push('/(tabs)/inbox')}>
         <ListRow
-          icon="bell-outline"
+          icon="inbox"
           iconTone="brandSoft"
-          title="Notifications"
-          subtitle={unread > 0 ? `${unread} new` : 'Reminders & updates'}
+          title="Inbox"
+          subtitle={unread > 0 ? `${unread} new` : 'Messages & alerts'}
           right={unread > 0 ? <Badge label={String(unread)} tone="brand" /> : undefined}
-          onPress={() => router.push('/notifications')}
+          onPress={() => router.push('/(tabs)/inbox')}
         />
       </Card>
     </Screen>

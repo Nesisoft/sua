@@ -118,7 +118,7 @@ export default function Home() {
       </Card>
 
       {action && (
-        <Card tone="accent" onPress={() => router.push('/notifications')}>
+        <Card tone="accent" onPress={() => router.push('/(tabs)/inbox')}>
           <View style={styles.row}>
             <IconTile icon={action.template === 'dispute_opened' ? 'alert' : 'swap-horizontal'} tone="accent" />
             <View style={{ flex: 1, gap: 2 }}>
@@ -170,15 +170,15 @@ export default function Home() {
         </Card>
       )}
 
-      {/* messages */}
-      <Card onPress={() => router.push('/messages')}>
+      {/* inbox */}
+      <Card onPress={() => router.push('/(tabs)/inbox')}>
         <ListRow
-          icon="message-text-outline"
+          icon="inbox"
           iconTone="brandSoft"
-          title="Messages"
-          subtitle={unread > 0 ? `${unread} unread` : 'Chat with parents'}
+          title="Inbox"
+          subtitle={unread > 0 ? `${unread} unread` : 'Messages & alerts'}
           right={unread > 0 ? <Badge label={String(unread)} tone="brand" /> : undefined}
-          onPress={() => router.push('/messages')}
+          onPress={() => router.push('/(tabs)/inbox')}
         />
       </Card>
     </Screen>
