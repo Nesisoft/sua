@@ -101,7 +101,7 @@ export default function Home() {
 
       {/* 2. Anything needing a response, up top */}
       {action && (
-        <Card tone="accent" onPress={() => router.push('/(tabs)/inbox')}>
+        <Card tone="accent" onPress={() => router.push('/(tabs)/inbox?tab=alerts')}>
           <View style={styles.row}>
             <IconTile icon={action.template === 'dispute_opened' ? 'alert' : 'swap-horizontal'} tone="accent" />
             <View style={{ flex: 1, gap: 2 }}>

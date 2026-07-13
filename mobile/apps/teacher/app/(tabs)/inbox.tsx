@@ -1,11 +1,13 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { GreenHeader, InboxView, Screen } from '@sua/mobile-core';
 
 export default function Inbox() {
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
   return (
     <Screen header={<GreenHeader title="Inbox" subtitle="Messages & alerts" />}>
       <InboxView
         counterpartLabel="Parent"
+        initialTab={tab === 'alerts' ? 'alerts' : 'messages'}
         onOpenConversation={(contractId) => router.push(`/chat/${contractId}`)}
         onOpenNotification={(n) => {
           if (n.template === 'review_received') router.push('/reviews');

@@ -45,16 +45,18 @@ function templateMeta(t: string) {
  */
 export function InboxView({
   counterpartLabel = 'Conversation',
+  initialTab = 'messages',
   onOpenConversation,
   onOpenNotification,
 }: {
   counterpartLabel?: string;
+  initialTab?: 'messages' | 'alerts';
   onOpenConversation: (contractId: string) => void;
   onOpenNotification: (n: NotificationDto) => void;
 }) {
   const api = useApi();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'messages' | 'alerts'>('messages');
+  const [tab, setTab] = useState<'messages' | 'alerts'>(initialTab);
   const conversations = useConversations();
   const notifications = useNotifications();
 
