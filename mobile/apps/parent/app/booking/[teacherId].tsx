@@ -10,10 +10,13 @@ import {
   Divider,
   EmptyState,
   GreenHeader,
+  IconTile,
   Label,
   Loading,
   Muted,
+  ProgressSteps,
   Screen,
+  SectionTitle,
   colors,
   fonts,
   humanize,
@@ -21,6 +24,7 @@ import {
   qk,
   styles,
   useApi,
+  useBookings,
   useFeeRules,
   useParentProfile,
   useTeacher,
@@ -45,6 +49,12 @@ function fmtDays(days: number[]): string {
   return days.length ? [...days].sort((a, b) => a - b).map((d) => WEEKDAYS[d]).join(', ') : '—';
 }
 
+/** Guided steps: pick child → subject/mode → schedule → review (first money action). */
+const STEPS = ['Child', 'Subject', 'Schedule', 'Review'] as const;
+const REVIEW = 3;
+/** A booking the parent can still finish paying for. */
+const RESUMABLE = ['draft', 'payment_pending'];
+
 export default function Booking() {
   const teacherId = String(useLocalSearchParams<{ teacherId: string }>().teacherId ?? '');
   const api = useApi();
@@ -54,7 +64,9 @@ export default function Booking() {
   const wards = useWards();
   const feeRules = useFeeRules();
   const parentProfile = useParentProfile();
+  const bookings = useBookings();
 
+  const [step, setStep] = useState(0);
   const [wardId, setWardId] = useState<string | null>(null);
   const [subjectId, setSubjectId] = useState<string | null>(null);
   const [mode, setMode] = useState<DeliveryMode>('in_person');
@@ -62,6 +74,11 @@ export default function Booking() {
   const [startTime, setStartTime] = useState('16:00'); // 4pm default
   const [hours, setHours] = useState(2);
   const [months, setMonths] = useState(3);
+  // After Paystack opens, the created booking is `payment_pending`; hold enough to
+  // resume it (re-check the charge, or re-open the same checkout URL).
+  const [pending, setPending] = useState<{ bookingId: string; paymentId: string; authorizationUrl: string } | null>(null);
+  // Dismiss the "unfinished booking with this tutor" banner to start fresh.
+  const [startFresh, setStartFresh] = useState(false);
 
   const days = weekdays.length; // sessions per week = number of chosen weekdays
   const toggleWeekday = (d: number) =>
@@ -125,6 +142,15 @@ export default function Booking() {
   const creditApplied = credit >= bookingFee ? bookingFee : 0;
   const dueNow = bookingFee - creditApplied;
 
+  const wardName = wards.data?.find((w) => w.id === wardId)?.fullName ?? 'your child';
+  const subjectName = subjects.find((s) => s.subjectId === subjectId)?.subjectName ?? '—';
+
+  // Resume an unfinished booking with THIS tutor instead of stacking duplicates.
+  const resumable = useMemo(
+    () => (bookings.data ?? []).find((b) => b.teacherId === teacherId && RESUMABLE.includes(b.status)),
+    [bookings.data, teacherId],
+  );
+
   const book = useMutation({
     mutationFn: async () => {
       // Concrete weekly slots so sessions can be generated (one per chosen weekday
@@ -160,8 +186,35 @@ export default function Booking() {
         router.replace(`/booking/detail/${booking.id}`);
         return;
       }
+      // Enter the resumable "finish payment" view and open secure checkout.
+      setPending({ bookingId: booking.id, paymentId: pay.paymentId, authorizationUrl: pay.authorizationUrl });
       toast.success('Opening secure checkout…');
       await Linking.openURL(pay.authorizationUrl).catch(() => toast.error('Could not open the payment page.'));
+    },
+    onError: (err) => {
+      // The one thing the client can't pre-check is a clash with the tutor's OTHER
+      // contracts (double-booking) — surface it and send them back to Schedule.
+      toast.error(messageOf(err));
+      setStep(2);
+    },
+  });
+
+  // Re-verify a charge left `pending` by a missed/late webhook (money really taken).
+  const recheck = useMutation({
+    mutationFn: (paymentId: string) => api.reconcilePayment(paymentId),
+    onSuccess: async (res) => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.payments }),
+        qc.invalidateQueries({ queryKey: qk.bookings }),
+        qc.invalidateQueries({ queryKey: qk.parentProfile }),
+        qc.invalidateQueries({ queryKey: qk.sessions }),
+      ]);
+      if (res.settled) {
+        toast.success('Payment confirmed — thank you!');
+        if (pending) router.replace(`/booking/detail/${pending.bookingId}`);
+      } else {
+        toast.show(`Payment is ${humanize(res.status)} — finish it, then re-check.`);
+      }
     },
     onError: (err) => toast.error(messageOf(err)),
   });
@@ -175,26 +228,104 @@ export default function Booking() {
   }
 
   const noWards = (wards.data?.length ?? 0) === 0;
-  const canPay = !!wardId && !!subjectId && rate != null && weekdays.length > 0 && !book.isPending;
 
-  return (
-    <Screen header={<GreenHeader title="Configure booking" subtitle={`with ${t.fullName ?? 'your tutor'}`} onBack={() => router.back()} compact />}>
-      {noWards ? (
-        <>
-          <EmptyState icon="account-child-outline" text="Add a child first — you’ll pick who this booking is for." />
-          <Button title="Add a child" primary icon="plus" onPress={() => router.push('/wards')} />
-        </>
-      ) : (
-        <>
-          <View style={{ gap: 8 }}>
-            <Label>For which child?</Label>
-            <View style={styles.row}>
-              {wards.data?.map((w) => (
-                <Chip key={w.id} label={w.fullName} active={wardId === w.id} onPress={() => setWardId(w.id)} />
-              ))}
+  // --- Finish-payment view (after checkout opened; booking is payment_pending) ---
+  if (pending) {
+    return (
+      <Screen header={<GreenHeader title="Finish payment" subtitle={`with ${t.fullName ?? 'your tutor'}`} onBack={() => router.replace(`/booking/detail/${pending.bookingId}`)} compact />}>
+        <Card tone="brand" style={{ gap: 12 }}>
+          <View style={styles.row}>
+            <IconTile icon="lock" tone="brand" />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.h3}>Complete your booking fee</Text>
+              <Muted>{money(dueNow)} · pay securely with MoMo or card.</Muted>
             </View>
           </View>
+          <Button
+            title="I’ve paid — re-check"
+            primary
+            icon="refresh"
+            loading={recheck.isPending}
+            onPress={() => recheck.mutate(pending.paymentId)}
+          />
+          <Button title="Re-open payment page" tone="ghost" icon="open-in-new" onPress={() => Linking.openURL(pending.authorizationUrl).catch(() => toast.error('Could not open the payment page.'))} />
+        </Card>
+        <AlertNote tone="info" icon="information-outline">
+          Left the payment page without finishing? Complete it above, then tap “re-check” — we’ll
+          confirm it with the gateway. You can also finish later from the booking.
+        </AlertNote>
+        <Button title="See booking details" tone="ghost" icon="chevron-right" onPress={() => router.replace(`/booking/detail/${pending.bookingId}`)} />
+      </Screen>
+    );
+  }
 
+  // --- No children yet: the whole wizard is gated on adding a child first ---
+  if (noWards) {
+    return (
+      <Screen header={<GreenHeader title="Book a tutor" subtitle={`with ${t.fullName ?? 'your tutor'}`} onBack={() => router.back()} compact />}>
+        <EmptyState icon="account-child-outline" text="Add a child first — you’ll pick who this booking is for." />
+        <Button title="Add a child" primary icon="plus" onPress={() => router.push('/wards')} />
+      </Screen>
+    );
+  }
+
+  const stepValid =
+    step === 0
+      ? !!wardId
+      : step === 1
+        ? !!subjectId && rate != null
+        : step === 2
+          ? weekdays.length > 0 && availTimes.includes(startTime)
+          : true;
+  const canPay = !!wardId && !!subjectId && rate != null && weekdays.length > 0 && !book.isPending;
+
+  const goBack = () => (step > 0 ? setStep(step - 1) : router.back());
+
+  return (
+    <Screen
+      header={
+        <GreenHeader title={`${STEPS[step]}`} subtitle={`Step ${step + 1} of ${STEPS.length} · ${t.fullName ?? 'your tutor'}`} onBack={goBack} compact>
+          <View style={{ paddingTop: 6 }}>
+            <ProgressSteps total={STEPS.length} current={step + 1} onDark />
+          </View>
+        </GreenHeader>
+      }
+    >
+      {/* Resume an unfinished booking with this tutor rather than duplicating it. */}
+      {step === 0 && resumable && !startFresh && (
+        <Card tone="accent" style={{ gap: 10 }}>
+          <View style={styles.row}>
+            <IconTile icon="progress-clock" tone="accent" />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.h3}>Unfinished booking with this tutor</Text>
+              <Muted>Pick up where you left off, or start a new plan.</Muted>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 12 }}>
+            <View style={{ flex: 1 }}>
+              <Button title="Resume" primary icon="arrow-right" onPress={() => router.replace(`/booking/detail/${resumable.id}`)} />
+            </View>
+            <Button title="Start new" tone="ghost" full={false} onPress={() => setStartFresh(true)} />
+          </View>
+        </Card>
+      )}
+
+      {/* Step 1 — Child */}
+      {step === 0 && (
+        <View style={{ gap: 8 }}>
+          <Label>For which child?</Label>
+          <View style={styles.row}>
+            {wards.data?.map((w) => (
+              <Chip key={w.id} label={w.fullName} active={wardId === w.id} onPress={() => setWardId(w.id)} />
+            ))}
+          </View>
+          <Muted>Each booking is for one child. You can book again for another.</Muted>
+        </View>
+      )}
+
+      {/* Step 2 — Subject & mode */}
+      {step === 1 && (
+        <>
           <View style={{ gap: 8 }}>
             <Label>Subject</Label>
             <View style={styles.row}>
@@ -203,7 +334,6 @@ export default function Booking() {
               ))}
             </View>
           </View>
-
           <View style={{ gap: 8 }}>
             <Label>Mode</Label>
             <View style={styles.row}>
@@ -212,7 +342,17 @@ export default function Booking() {
               ))}
             </View>
           </View>
+          {subjectId && rate != null && (
+            <AlertNote tone="info" icon="cash">
+              {money(rate)}/hour for {subjectName} · {humanize(mode)}.
+            </AlertNote>
+          )}
+        </>
+      )}
 
+      {/* Step 3 — Schedule */}
+      {step === 2 && (
+        <>
           <Stepper label="Hours / session" value={hours} min={1} max={4} onChange={setHours} />
 
           {availTimes.length === 0 ? (
@@ -250,13 +390,26 @@ export default function Booking() {
               ))}
             </View>
           </View>
+        </>
+      )}
 
-          {/* summary */}
+      {/* Step 4 — Review (first money action) */}
+      {step === REVIEW && (
+        <>
+          <SectionTitle>Review your plan</SectionTitle>
           <Card style={{ gap: 10 }}>
-            <SummaryRow label="When" value={weekdays.length ? `${fmtDays(weekdays)} · ${fmtTime(startTime)}` : 'Pick at least one day'} />
+            <SummaryRow label="Child" value={wardName} />
+            <SummaryRow label="Subject" value={subjectName} />
+            <SummaryRow label="Mode" value={humanize(mode)} />
+            <SummaryRow label="When" value={`${fmtDays(weekdays)} · ${fmtTime(startTime)}`} />
+            <SummaryRow label="Sessions / week" value={`${days} · ${hours} hr each`} />
+            <SummaryRow label="Term" value={`${months} months`} />
+          </Card>
+
+          <Card style={{ gap: 10 }}>
             <SummaryRow label={`Per session (${hours} hr${hours > 1 ? 's' : ''}${rate != null ? ` × ${money(rate)}` : ''})`} value={rate != null ? money(perSession) : '—'} />
-            <Divider />
             <SummaryRow label="First month — escrow" value={rate != null ? money(firstMonth) : '—'} />
+            <Divider />
             <SummaryRow label="Booking fee" value={money(bookingFee)} />
             {creditApplied > 0 && <SummaryRow label="Booking credit applied" value={`− ${money(creditApplied)}`} />}
             <SummaryRow label="Due now" value={money(dueNow)} strong />
@@ -271,17 +424,27 @@ export default function Booking() {
           <AlertNote tone="info" icon="shield-check">
             You pay one month at a time — not the whole term. Escrow releases to the teacher per verified session.
           </AlertNote>
-
-          <Button
-            title={dueNow > 0 ? `Pay booking fee · ${money(dueNow)}` : 'Confirm booking · fee covered by credit'}
-            primary
-            icon="lock"
-            loading={book.isPending}
-            disabled={!canPay}
-            onPress={() => book.mutate()}
-          />
         </>
       )}
+
+      {/* Footer nav */}
+      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', marginTop: 4 }}>
+        {step > 0 && <Button title="Back" tone="ghost" icon="chevron-left" full={false} onPress={goBack} />}
+        <View style={{ flex: 1 }}>
+          {step < REVIEW ? (
+            <Button title="Next" primary icon="arrow-right" disabled={!stepValid} onPress={() => setStep(step + 1)} />
+          ) : (
+            <Button
+              title={dueNow > 0 ? `Confirm & pay · ${money(dueNow)}` : 'Confirm booking · fee covered by credit'}
+              primary
+              icon="lock"
+              loading={book.isPending}
+              disabled={!canPay}
+              onPress={() => book.mutate()}
+            />
+          )}
+        </View>
+      </View>
     </Screen>
   );
 }

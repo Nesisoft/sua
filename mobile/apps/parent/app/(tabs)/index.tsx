@@ -16,6 +16,7 @@ import {
   registerForPush,
   styles,
   useApi,
+  useBookings,
   useNotifications,
   useParentProfile,
   useSessions,
@@ -24,6 +25,8 @@ import {
 import type { ComponentProps } from 'react';
 
 const STARTABLE = ['scheduled', 'reminded', 'teacher_arrived', 'open'];
+/** A booking the parent still needs to finish paying for. */
+const RESUMABLE = ['draft', 'payment_pending'];
 
 function familyTitle(fullName?: string | null) {
   if (!fullName) return 'Your family';
@@ -37,8 +40,11 @@ export default function Home() {
   const profile = useParentProfile();
   const wards = useWards();
   const sessions = useSessions();
+  const bookings = useBookings();
   const notifications = useNotifications();
   const unread = (notifications.data ?? []).filter((n) => n.status !== 'read').length;
+  // Surface an unfinished booking so an abandoned checkout is never stranded.
+  const resumable = (bookings.data ?? []).find((b) => RESUMABLE.includes(b.status));
 
   useEffect(() => {
     void registerForPush(api);
@@ -66,6 +72,19 @@ export default function Home() {
         </GreenHeader>
       }
     >
+      {/* Resumable booking: an abandoned checkout left a booking to finish paying. */}
+      {resumable && (
+        <Card tone="accent" onPress={() => router.push(`/booking/detail/${resumable.id}`)}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={[styles.h3, { color: colors.warn }]}>Finish your booking setup</Text>
+              <Muted style={{ color: colors.inkSoft }}>You have a booking that still needs payment. Tap to finish.</Muted>
+            </View>
+            <IconTile icon="progress-clock" tone="accent" />
+          </View>
+        </Card>
+      )}
+
       {/* Primary, state-driven block: onboard → upcoming session → find a tutor */}
       {wardCount === 0 ? (
         <Card tone="accent" onPress={() => router.push('/wards')}>

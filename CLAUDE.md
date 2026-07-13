@@ -986,3 +986,43 @@ sua/
     parent web bundle boots clean (zero console errors). All authenticated screens still need an on-device Expo Go pass.
   - **Remaining:** big bets only (booking wizard with review-step/resilient checkout; teacher earnings pipeline) +
     the optional shared `RoleTabs` scaffold. The full UX roadmap (P1–P4) is otherwise complete.
+
+- **UX Big Bet 1 — booking wizard (guided steps · review-before-money · resumable checkout): DONE.**
+  Client-only (parent app + a light touch to two other parent screens); **no API/DTO/schema change**.
+  Decisions:
+  - **Single-screen step machine** (not nested routes): a `step` index on the existing
+    `mobile/apps/parent/app/booking/[teacherId].tsx` with `ProgressSteps` as the indicator and per-step
+    Back/Next — all wizard state (ward/subject/mode/schedule/computed fee) is shared, so nested routes
+    would just thread state through params for no gain. Steps: **Child → Subject & mode → Schedule
+    (reuses the existing availability-constrained start-time/weekday pickers verbatim) → Review**. The
+    Review step restates everything read-only (child, subject, mode, weekly schedule, per-session rate,
+    first-month escrow, booking fee, credit applied, **due now**); its **"Confirm & pay" is the first
+    money action**. `Next` is disabled until the step validates (ward set / subject+rate / ≥1 weekday +
+    a time that fits `availabilityWindows`). The fee/escrow/credit math is unchanged (same shared
+    `applyBps`/`clampMinor`/`estimateLineMinor` + active-fee-rule selection as the backend
+    `createBooking`), just moved into the Review step.
+  - **No `booking.service` change to re-pay a `payment_pending` booking:** `BookingService.pay()` already
+    accepts `['draft','payment_pending']` and `initializeBookingFee` mints a **fresh Paystack init** (new
+    payment row + reference) each call — so `payBooking(existingId)` is the "new payment link" path for
+    free. Confirmed + locked by a new e2e case (`booking.e2e-spec`: pay → re-pay returns a different
+    reference/200 → settle the SECOND reference via signed webhook → booking `matching`, exactly one
+    successful `booking_fee` payment; the first, abandoned, reference stays `pending`).
+  - **Resumable / duplicate-safe checkout:** after opening Paystack the screen holds
+    `{bookingId, paymentId, authorizationUrl}` and shows a **Finish-payment** view — **"I've paid —
+    re-check"** (`reconcilePayment`, the reliable no-new-row path, preferred) + **"Re-open payment
+    page"**. On wizard entry, an existing `draft`/`payment_pending` booking **for the same tutor**
+    surfaces a **Resume vs Start-new** banner (prevents silently stacking duplicates). The one error the
+    client can't pre-check — a double-booking clash with the tutor's OTHER contracts — is caught at
+    confirm and bounces back to the Schedule step (`assertSchedulable` throws before the booking row is
+    persisted, so no orphan draft). Resumable bookings are also surfaced on parent **Home** (a "Finish
+    your booking setup" card) + the **Wallet** bookings list (accent row + "tap to complete payment"),
+    and **booking detail** now hoists a prominent **Finish-payment** card (reconcile + a `payBooking`
+    re-init "Get a new payment link") to the top when `status==='payment_pending'`.
+  - **Out of scope (unchanged):** deep-link return from Paystack (reconcile is the reliable fallback);
+    the benign stale-`pending`-payment-row accumulation on repeated re-init (only one reference ever
+    completes; ledger post is idempotent per `booking:fee:<paymentId>`) — mitigated by preferring
+    reconcile-first.
+  - **Verified:** `pnpm -r typecheck` (7) + mobile `lint` (3) + `booking.e2e` (7, incl. the new re-pay
+    case) green; parent web bundle boots clean (welcome renders, zero console errors). The authenticated
+    wizard walkthrough (step gating on-screen, Paystack) needs a live API / on-device Expo Go.
+  - **Next:** Big Bet 2 — teacher earnings pipeline (`GET /wallet/me/earnings` backend endpoint approach).

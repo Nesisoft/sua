@@ -324,6 +324,82 @@ describe('discovery & booking (Phase 2)', () => {
     expect(fund.body.amountMinor).toBeGreaterThan(0);
   });
 
+  it('re-pays a payment_pending booking with a fresh Paystack init (resume)', async () => {
+    const parent = await login('+233271000077', {
+      role: 'parent',
+      fullName: 'Resume Parent',
+      acceptTerms: true,
+      acceptPrivacy: true,
+    });
+    const ptoken = parent.accessToken;
+    const ward = await http
+      .post('/parents/me/wards')
+      .set(auth(ptoken))
+      .send({ fullName: 'Ama', age: 15, levelId: 3, acceptChildDataConsent: true })
+      .expect(201);
+
+    // Tue/Thu @ 18:00 — a slot not already booked with this shared test teacher.
+    const booking = await http
+      .post('/bookings')
+      .set(auth(ptoken))
+      .send({
+        teacherId,
+        durationMonths: 3,
+        lines: [
+          {
+            wardId: ward.body.id,
+            subjectId,
+            mode: 'in_person',
+            hoursPerSession: 1,
+            sessionsPerWeek: 2,
+            schedule: [
+              { weekday: 2, startTime: '18:00', durationMinutes: 60 },
+              { weekday: 4, startTime: '18:00', durationMinutes: 60 },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+    const bookingId = booking.body.id;
+
+    // First pay → payment_pending + reference #1.
+    const pay1 = await http.post(`/bookings/${bookingId}/pay`).set(auth(ptoken)).expect(200);
+    expect(pay1.body.authorizationUrl).toContain('paystack.test');
+    expect((await ds.getRepository(Booking).findOneByOrFail({ id: bookingId })).status).toBe(
+      'payment_pending',
+    );
+
+    // Abandoned checkout → re-pay returns a DIFFERENT reference (fresh init), still 200.
+    const pay2 = await http.post(`/bookings/${bookingId}/pay`).set(auth(ptoken)).expect(200);
+    expect(pay2.body.reference).not.toEqual(pay1.body.reference);
+    expect(pay2.body.authorizationUrl).toContain('paystack.test');
+    expect((await ds.getRepository(Booking).findOneByOrFail({ id: bookingId })).status).toBe(
+      'payment_pending',
+    );
+
+    // Settle the SECOND reference → booking matching.
+    const webhookBody = JSON.stringify({
+      event: 'charge.success',
+      data: { reference: pay2.body.reference, amount: 8000 },
+    });
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(webhookBody))
+      .send(webhookBody)
+      .expect(200);
+
+    expect((await ds.getRepository(Booking).findOneByOrFail({ id: bookingId })).status).toBe(
+      'matching',
+    );
+    // Exactly one successful booking_fee payment; the first (abandoned) reference stays pending.
+    const feePayments = await ds
+      .getRepository(Payment)
+      .find({ where: { bookingId, paymentType: 'booking_fee' } });
+    expect(feePayments.filter((p) => p.status === 'success')).toHaveLength(1);
+    expect(feePayments.length).toBeGreaterThanOrEqual(2);
+  });
+
   it('enforces role-based access on booking routes', async () => {
     await http.post('/bookings').expect(401);
     // a teacher cannot create a booking
