@@ -4,10 +4,8 @@ import { router } from 'expo-router';
 import {
   AlertNote,
   Button,
-  CheckCard,
   Field,
   H1,
-  Label,
   Logo,
   Muted,
   PhoneField,
@@ -28,10 +26,8 @@ export default function Login() {
   const [stepCode, setStepCode] = useState(false);
   const [phone, setPhone] = useState('+233');
   const [code, setCode] = useState('');
-  const [name, setName] = useState('');
-  const [terms, setTerms] = useState(false);
-  const [privacy, setPrivacy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsRegister, setNeedsRegister] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function send() {
@@ -53,17 +49,21 @@ export default function Login() {
   }
 
   async function verify() {
-    // Consent is only required to REGISTER a new account (the backend enforces
-    // it there and ignores it for returning users). So don't block a returning
-    // parent on the consent boxes — a genuinely new account that skips them gets
-    // a clear error from the backend below. (Full Login/Register split is next.)
     setBusy(true);
     setError(null);
+    setNeedsRegister(false);
     try {
-      await login(phone, code, { role: 'parent', fullName: name || undefined, acceptTerms: terms, acceptPrivacy: privacy });
+      await login(phone, code); // no registration payload — existing users only
       router.replace('/(tabs)');
     } catch (err) {
-      setError(messageOf(err));
+      const msg = messageOf(err);
+      // A phone with no account can't log in — send them to Register instead.
+      if (/registration requires/i.test(msg)) {
+        setNeedsRegister(true);
+        setError('We couldn’t find an account for this number.');
+      } else {
+        setError(msg);
+      }
     } finally {
       setBusy(false);
     }
@@ -76,16 +76,14 @@ export default function Login() {
       {!stepCode ? (
         <>
           <View style={{ gap: 8 }}>
-            <H1 style={{ fontSize: 34, lineHeight: 38 }}>Verified tutors,{'\n'}at your door.</H1>
+            <H1 style={{ fontSize: 32, lineHeight: 36 }}>Welcome back</H1>
             <Muted style={{ fontSize: 15, lineHeight: 22 }}>
-              Every teacher on Sua is identity-checked, GES-mapped, and paid only for verified sessions.
+              Log in with your phone number — we’ll text you a one-time code.
             </Muted>
           </View>
           <PhoneField label="Phone number" value={phone} onChangeText={setPhone} error={error} />
           <Button title="Send code" primary loading={busy} onPress={send} icon="arrow-right" />
-          <Muted style={{ textAlign: 'center', fontSize: 12.5, lineHeight: 18 }}>
-            We’ll text a one-time code. By continuing you agree to Sua’s Terms & Privacy Policy.
-          </Muted>
+          <Button title="New to Sua? Create an account" tone="ghost" onPress={() => router.push('/(auth)/register')} />
         </>
       ) : (
         <>
@@ -96,27 +94,31 @@ export default function Login() {
             </Muted>
           </View>
           <Field label="Verification code" value={code} onChangeText={setCode} keyboardType="number-pad" placeholder="123456" maxLength={8} />
-          <Field label="Your name (new accounts)" value={name} onChangeText={setName} placeholder="e.g. Mr. Mensah" />
-
-          <Label>A quick consent (Act 843)</Label>
-          <CheckCard
-            title="Terms of Service"
-            description="I agree to the platform terms governing bookings, payments and conduct."
-            value={terms}
-            onToggle={() => setTerms((v) => !v)}
+          {error ? (
+            <AlertNote tone={needsRegister ? 'info' : 'danger'} icon={needsRegister ? 'account-plus' : 'alert-circle'}>
+              {error}
+            </AlertNote>
+          ) : null}
+          {needsRegister ? (
+            <Button
+              title="Create an account"
+              primary
+              icon="arrow-right"
+              onPress={() => router.replace({ pathname: '/(auth)/register', params: { phone } })}
+            />
+          ) : (
+            <Button title="Log in" primary loading={busy} disabled={!code} onPress={verify} />
+          )}
+          <Button
+            title="Change number"
+            tone="ghost"
+            disabled={busy}
+            onPress={() => {
+              setStepCode(false);
+              setNeedsRegister(false);
+              setError(null);
+            }}
           />
-          <CheckCard
-            title="Privacy Policy"
-            description="I understand how my data is stored, encrypted and retained."
-            value={privacy}
-            onToggle={() => setPrivacy((v) => !v)}
-          />
-          <AlertNote tone="info" icon="lock">
-            Ghana Card numbers and documents are encrypted. We store only a coarse area — never your home address.
-          </AlertNote>
-          {error ? <AlertNote tone="danger">{error}</AlertNote> : null}
-          <Button title="Agree & continue" primary loading={busy} disabled={!code} onPress={verify} />
-          <Button title="Change number" tone="ghost" disabled={busy} onPress={() => setStepCode(false)} />
         </>
       )}
     </Screen>
