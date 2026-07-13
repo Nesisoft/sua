@@ -28,7 +28,12 @@ export class AuthService {
   }
 
   async verifyOtp(dto: VerifyOtpDto, sourceIp?: string | null): Promise<AuthResult> {
-    await this.otp.verifyOtp(dto.phoneE164, dto.code);
+    // Verify the code but DON'T consume it yet. A new user who logged in without
+    // a role/consent gets bounced to registration and must reuse this same code
+    // there — so consuming here would strand them behind the request cooldown.
+    // Verifying before the user lookup preserves anti-enumeration: an invalid
+    // code fails identically for known and unknown numbers.
+    await this.otp.verifyOtp(dto.phoneE164, dto.code, { consume: false });
 
     // Registering a NEW account requires a role and explicit Act 843 consent.
     // An existing user (any role) simply logs in — no role/consent re-prompt.
@@ -43,6 +48,9 @@ export class AuthService {
         );
       }
     }
+
+    // Committed to logging in / registering — consume the single-use code now.
+    await this.otp.consume(dto.phoneE164);
 
     const { user, created } = await this.users.registerOrVerify(
       dto.phoneE164,

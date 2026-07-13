@@ -88,8 +88,17 @@ export class OtpService {
     await this.sender.send(phone, code);
   }
 
-  /** Verify a submitted code. Single-use; bounded attempts; constant-time compare. */
-  async verifyOtp(phone: string, code: string): Promise<void> {
+  /**
+   * Verify a submitted code. Single-use; bounded attempts; constant-time compare.
+   *
+   * Pass `{ consume: false }` to verify WITHOUT consuming the challenge — used
+   * when a new user must be bounced to registration and reuse the same code
+   * there. Verification still happens before any caller-side user lookup, so an
+   * invalid code fails identically for known and unknown numbers (no account
+   * enumeration); the caller consumes the code with `consume()` once it commits
+   * to logging in / registering.
+   */
+  async verifyOtp(phone: string, code: string, opts: { consume?: boolean } = {}): Promise<void> {
     const stored = await this.redis.client.get(this.challengeKey(phone));
     if (!stored) {
       throw new UnauthorizedException('Code expired or not requested');
@@ -110,7 +119,14 @@ export class OtpService {
       throw new UnauthorizedException('Invalid code');
     }
 
-    // Single-use: consume the challenge on success.
+    // Single-use: consume the challenge on success, unless the caller defers it.
+    if (opts.consume !== false) {
+      await this.clear(phone);
+    }
+  }
+
+  /** Consume a challenge that was verified with `{ consume: false }`. */
+  async consume(phone: string): Promise<void> {
     await this.clear(phone);
   }
 

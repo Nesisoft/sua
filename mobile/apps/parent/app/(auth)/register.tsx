@@ -35,15 +35,12 @@ export default function Register() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Arrived from Login with a phone that has no account: the previous code was
-  // already spent on the failed login verify, so request a fresh one and jump
-  // straight to the code step.
+  // Arrived from Login with a phone that has no account. The code we already
+  // texted is still valid (the failed login verify does not consume it), so jump
+  // straight to the code step and reuse it — no second OTP request, which would
+  // otherwise hit the per-phone cooldown and strand the user.
   useEffect(() => {
-    if (!params.phone) return;
-    setStepCode(true);
-    void requestOtp(String(params.phone))
-      .then(() => toast.show('We sent a fresh code by SMS.'))
-      .catch((err) => setError(messageOf(err)));
+    if (params.phone) setStepCode(true);
   }, []);
 
   async function send() {
