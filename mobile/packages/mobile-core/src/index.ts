@@ -34,6 +34,9 @@ export * from './trust';
 // Contract amendments (shared panel)
 export * from './contracts';
 
+// Unified inbox (messages + alerts)
+export * from './inbox';
+
 // Device adapters
 export * from './devices/uploader';
 export { QrView, CheckinScanner } from './devices/qr';
