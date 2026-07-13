@@ -20,6 +20,7 @@ import type {
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
 import { Booking, Contract, ParentProfile, Payment, User } from '../database/entities';
+import { SessionSchedulingService } from '../sessions/session-scheduling.service';
 import { EscrowService } from '../wallet/escrow.service';
 import { LedgerService } from '../wallet/ledger.service';
 import { paymentEmail } from './payment-email';
@@ -39,6 +40,7 @@ export class PaymentsService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly escrow: EscrowService,
     private readonly ledger: LedgerService,
+    private readonly scheduling: SessionSchedulingService,
     private readonly config: AppConfigService,
     private readonly audit: AuditService,
   ) {}
@@ -61,9 +63,15 @@ export class PaymentsService {
 
     const p = period ?? new Date().toISOString().slice(0, 7); // YYYY-MM
     const bounds = this.escrow.monthBounds(p);
+    // Materialise this month's sessions on demand (idempotent) so a freshly
+    // admin-matched contract can be funded immediately — the rolling `generate`
+    // scheduler sweep may not have run yet. No-ops for an unconfirmed contract.
+    await this.scheduling.generate(contractId, bounds.start, bounds.end);
     const amountMinor = await this.escrow.computeMonthAmount(contractId, bounds);
     if (amountMinor <= 0) {
-      throw new BadRequestException('No sessions scheduled for that month to fund');
+      throw new BadRequestException(
+        'No sessions scheduled for that month to fund. Confirm the contract has a weekly schedule.',
+      );
     }
     const reference = `sua_${randomUUID()}`;
     const payment = await this.payments.save(

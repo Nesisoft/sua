@@ -324,6 +324,54 @@ describe('discovery & booking (Phase 2)', () => {
     expect(fund.body.amountMinor).toBeGreaterThan(0);
   });
 
+  it('funds escrow right after a match with NO prior generate sweep (on-demand generation)', async () => {
+    const parent = await login('+233271000051', {
+      role: 'parent',
+      fullName: 'No-Sweep Parent',
+      acceptTerms: true,
+      acceptPrivacy: true,
+    });
+    const ptoken = parent.accessToken;
+    const ward = await http
+      .post('/parents/me/wards')
+      .set(auth(ptoken))
+      .send({ fullName: 'Abena', age: 15, levelId: 3, acceptChildDataConsent: true })
+      .expect(201);
+
+    // Every weekday @ 12:00 — a free slot (other tests use this teacher at 10:00/16:00/18:00).
+    const schedule = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startTime: '12:00', durationMinutes: 60 }));
+    const booking = await http
+      .post('/bookings')
+      .set(auth(ptoken))
+      .send({
+        teacherId,
+        durationMonths: 3,
+        lines: [{ wardId: ward.body.id, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 7, schedule }],
+      })
+      .expect(201);
+    const bookingId = booking.body.id;
+
+    const pay = await http.post(`/bookings/${bookingId}/pay`).set(auth(ptoken)).expect(200);
+    const webhookBody = JSON.stringify({ event: 'charge.success', data: { reference: pay.body.reference, amount: 8000 } });
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(webhookBody))
+      .send(webhookBody)
+      .expect(200);
+    await http.post(`/admin/bookings/${bookingId}/confirm`).set(auth(adminToken)).send({}).expect(200);
+
+    const contract = await ds.getRepository(Contract).findOneByOrFail({ bookingId });
+    // The reported failure state: matched, but the generate sweep hasn't run → 0 sessions.
+    expect(await ds.getRepository(Session).count({ where: { contractId: contract.id } })).toBe(0);
+
+    // Funding the current month WITHOUT any /admin/scheduler/generate now succeeds:
+    // it materialises the month's sessions on demand instead of throwing.
+    const fund = await http.post(`/contracts/${contract.id}/escrow/fund`).set(auth(ptoken)).send({}).expect(200);
+    expect(fund.body.amountMinor).toBeGreaterThan(0);
+    expect(await ds.getRepository(Session).count({ where: { contractId: contract.id } })).toBeGreaterThan(0);
+  });
+
   it('re-pays a payment_pending booking with a fresh Paystack init (resume)', async () => {
     const parent = await login('+233271000077', {
       role: 'parent',
