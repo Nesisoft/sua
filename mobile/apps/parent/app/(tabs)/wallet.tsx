@@ -46,9 +46,12 @@ export default function Wallet() {
   );
 }
 
+const RESUMABLE = ['draft', 'payment_pending'];
+
 function BookingCard({ b, onPress }: { b: BookingDto; onPress: () => void }) {
+  const needsPayment = RESUMABLE.includes(b.status);
   return (
-    <Card onPress={onPress}>
+    <Card onPress={onPress} tone={needsPayment ? 'accent' : 'plain'} style={{ gap: needsPayment ? 10 : 0 }}>
       <View style={styles.row}>
         <IconTile icon="receipt-text-outline" tone="brandSoft" />
         <View style={{ flex: 1, gap: 2 }}>
@@ -58,6 +61,12 @@ function BookingCard({ b, onPress }: { b: BookingDto; onPress: () => void }) {
         <StatusBadge status={b.contractStatus ?? b.status} />
         <Icon name="chevron-right" size={20} color={colors.faint} />
       </View>
+      {needsPayment && (
+        <View style={styles.row}>
+          <Icon name="progress-clock" size={16} color={colors.warn} />
+          <Muted style={{ color: colors.warn, flex: 1 }}>Not finished — tap to complete payment.</Muted>
+        </View>
+      )}
     </Card>
   );
 }

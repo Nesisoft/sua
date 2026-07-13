@@ -72,6 +72,27 @@ export default function BookingDetail() {
     onError: (err) => toast.error(messageOf(err)),
   });
 
+  // Re-initialise checkout for a payment_pending booking — mints a fresh Paystack
+  // link (BookingService.pay accepts draft|payment_pending). Reconcile stays the
+  // preferred "already paid" path; this is for a genuinely abandoned checkout.
+  const resume = useMutation({
+    mutationFn: () => api.payBooking(id),
+    onSuccess: async (pay) => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.payments }),
+        qc.invalidateQueries({ queryKey: qk.booking(id) }),
+        qc.invalidateQueries({ queryKey: qk.bookings }),
+      ]);
+      if (pay.settled) {
+        toast.success('Booking placed — we’ll match your tutor shortly.');
+        return;
+      }
+      toast.success('Opening secure checkout…');
+      await Linking.openURL(pay.authorizationUrl).catch(() => toast.error('Could not open the payment page.'));
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
   // Cancel before match — fee is non-refundable but credited to the next booking.
   const cancel = useMutation({
     mutationFn: () => api.cancelBooking(id),
@@ -117,6 +138,10 @@ export default function BookingDetail() {
     (p) => p.bookingId === id || (contractId && p.contractId === contractId),
   );
   const feePaid = mine.some((p) => p.paymentType === 'booking_fee' && p.status === 'success');
+  const pendingFee = mine.find(
+    (p) => p.paymentType === 'booking_fee' && (p.status === 'pending' || p.status === 'initiated'),
+  );
+  const needsPayment = b.status === 'payment_pending';
 
   const onCancel = async () => {
     const ok = await confirm({
@@ -150,6 +175,36 @@ export default function BookingDetail() {
           <Muted>Booking fee {money(b.bookingFeeMinor, b.currency)}</Muted>
         </View>
       </Card>
+
+      {/* Finish payment — a prominent, resumable checkout for an abandoned booking. */}
+      {needsPayment && (
+        <Card tone="accent" style={{ gap: 12 }}>
+          <View style={styles.row}>
+            <IconTile icon="lock" tone="accent" />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.h3}>Finish your payment</Text>
+              <Muted>Your {money(b.bookingFeeMinor, b.currency)} booking fee isn’t paid yet — complete it to be matched.</Muted>
+            </View>
+          </View>
+          {pendingFee && (
+            <Button
+              title="I’ve paid — re-check"
+              primary
+              icon="refresh"
+              loading={recheck.isPending && recheck.variables === pendingFee.id}
+              onPress={() => recheck.mutate(pendingFee.id)}
+            />
+          )}
+          <Button
+            title={pendingFee ? 'Get a new payment link' : 'Pay booking fee'}
+            tone={pendingFee ? 'ghost' : undefined}
+            primary={!pendingFee}
+            icon="lock"
+            loading={resume.isPending}
+            onPress={() => resume.mutate()}
+          />
+        </Card>
+      )}
 
       {/* lines */}
       <SectionTitle>What’s included</SectionTitle>
