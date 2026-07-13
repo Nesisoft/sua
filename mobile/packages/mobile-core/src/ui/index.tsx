@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { SessionDto, SessionMode } from '@sua/shared';
 import {
   ActivityIndicator,
   Button as PaperButton,
@@ -80,10 +81,18 @@ export function Screen({
   header?: ReactNode;
   contentStyle?: StyleProp<ViewStyle>;
 }) {
+  const insets = useSafeAreaInsets();
+  // With a header, that node owns the top inset. Without one, pad the body so the
+  // title clears the status bar/notch (fixes headerless screens touching the top).
+  // Always clear the home indicator at the bottom of the scroll content.
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+      showsVerticalScrollIndicator={false}
+    >
       {header}
-      <View style={[styles.scroll, contentStyle]}>{children}</View>
+      <View style={[styles.scroll, !header && { paddingTop: insets.top + spacing.md }, contentStyle]}>{children}</View>
     </ScrollView>
   );
 }
@@ -195,6 +204,31 @@ export function Label({ children }: { children: ReactNode }) {
 }
 export function SectionTitle({ children }: { children: ReactNode }) {
   return <Text style={ui.section}>{children}</Text>;
+}
+
+/**
+ * Standard title block for headerless screens (Find, Sessions, Profile, …).
+ * Pairs with Screen's safe-area top inset to give every plain screen the same
+ * title treatment + top rhythm, instead of a bare <H1> with ad-hoc paddingTop.
+ */
+export function ScreenTitle({
+  title,
+  subtitle,
+  right,
+}: {
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+}) {
+  return (
+    <View style={[styles.rowBetween, { marginBottom: spacing.xs, alignItems: 'flex-start' }]}>
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text style={styles.h1}>{title}</Text>
+        {subtitle ? <Muted style={{ fontSize: 14 }}>{subtitle}</Muted> : null}
+      </View>
+      {right ? <View style={{ marginLeft: spacing.md }}>{right}</View> : null}
+    </View>
+  );
 }
 
 // --- buttons ----------------------------------------------------------------
@@ -726,12 +760,90 @@ const STATUS_TONE: Record<string, string> = {
   no_access: colors.warn,
 };
 
+const STATUS_ICON: Record<string, IconName> = {
+  scheduled: 'clock-outline',
+  reminded: 'clock-outline',
+  teacher_arrived: 'account-check',
+  open: 'play-circle',
+  closed: 'note-check-outline',
+  logged: 'note-check',
+  verified: 'check-decagram',
+  settled: 'check-decagram',
+  no_access: 'account-off',
+  teacher_no_show: 'account-off',
+  disputed: 'alert',
+  cancelled: 'close-circle',
+  expired: 'clock-alert-outline',
+};
+
 export function StatusBadge({ status, tone }: { status: string; tone?: string }) {
   const color = STATUS_TONE[tone ?? status] ?? colors.muted;
+  const icon = STATUS_ICON[status];
   return (
-    <View style={[styles.badge, { backgroundColor: `${color}22` }]}>
+    <View style={[styles.badge, { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: `${color}22` }]}>
+      {icon ? <Icon name={icon} size={12} color={color} /> : null}
       <Text style={[styles.badgeText, { color }]}>{status.replace(/_/g, ' ')}</Text>
     </View>
+  );
+}
+
+/** Mode → icon + short label, so sessions communicate in-person vs virtual at a glance. */
+export function modeMeta(mode: SessionMode): { icon: IconName; label: string } {
+  return mode === 'virtual'
+    ? { icon: 'video-outline', label: 'Virtual' }
+    : { icon: 'map-marker-outline', label: 'In-person' };
+}
+
+const UPCOMING_SESSION_STATUSES = ['scheduled', 'reminded', 'teacher_arrived', 'open'];
+
+function sessionDayTile(iso: string) {
+  const d = new Date(iso);
+  return { top: d.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase().slice(0, 3), bottom: String(d.getDate()) };
+}
+function sessionTime(iso: string) {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * One scannable session card for both apps, on Home + the Sessions list.
+ * Shows weekday/date, subject, a mode glyph, time, duration and the counterpart
+ * (child by default; the tutor when `showTutor`). A trailing `action` (Start /
+ * Check-in button) replaces the status chip when the session is actionable.
+ */
+export function SessionCard({
+  session,
+  onPress,
+  action,
+  showTutor,
+}: {
+  session: SessionDto;
+  onPress?: () => void;
+  action?: ReactNode;
+  showTutor?: boolean;
+}) {
+  const upcoming = UPCOMING_SESSION_STATUSES.includes(session.status);
+  const day = sessionDayTile(session.scheduledStart);
+  const m = modeMeta(session.mode);
+  const title = session.subjectName || `${m.label} session`;
+  const who = showTutor ? session.teacherName : session.wardName;
+  const mins = Math.round((new Date(session.scheduledEnd).getTime() - new Date(session.scheduledStart).getTime()) / 60000);
+  const hrs = mins >= 45 ? `${Math.round((mins / 60) * 10) / 10} hr` : null;
+  return (
+    <Card onPress={onPress}>
+      <View style={ui.row}>
+        <DayTile top={day.top} bottom={day.bottom} tone={upcoming ? 'brand' : 'sand'} />
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={styles.h3} numberOfLines={1}>{title}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            <Icon name={m.icon} size={14} color={colors.muted} />
+            <Muted>{sessionTime(session.scheduledStart)}</Muted>
+            {hrs ? <Muted>· {hrs}</Muted> : null}
+            {who ? <Muted>· {who}</Muted> : null}
+          </View>
+        </View>
+        {action ?? <StatusBadge status={session.status} />}
+      </View>
+    </Card>
   );
 }
 
