@@ -6,6 +6,9 @@ export interface TokenStorage {
   load(): Promise<PersistedSession | null>;
   save(session: PersistedSession): Promise<void>;
   clear(): Promise<void>;
+  /** Lightweight boolean flags (e.g. the first-run welcome carousel). */
+  getFlag(key: string): Promise<boolean>;
+  setFlag(key: string): Promise<void>;
 }
 
 export interface PersistedSession {
@@ -16,6 +19,7 @@ export interface PersistedSession {
 }
 
 const KEY = 'sua.session';
+const FLAG_PREFIX = 'sua.flag.';
 
 /**
  * Device token storage. Uses the Keychain/Keystore via expo-secure-store on
@@ -46,11 +50,25 @@ export const secureTokenStorage: TokenStorage = {
     }
     await SecureStore.deleteItemAsync(KEY);
   },
+  async getFlag(key) {
+    const k = FLAG_PREFIX + key;
+    if (Platform.OS === 'web') return globalThis.localStorage?.getItem(k) === '1';
+    return (await SecureStore.getItemAsync(k)) === '1';
+  },
+  async setFlag(key) {
+    const k = FLAG_PREFIX + key;
+    if (Platform.OS === 'web') {
+      globalThis.localStorage?.setItem(k, '1');
+      return;
+    }
+    await SecureStore.setItemAsync(k, '1');
+  },
 };
 
 /** In-memory fallback (tests). */
 export function memoryTokenStorage(): TokenStorage {
   let value: PersistedSession | null = null;
+  const flags = new Set<string>();
   return {
     async load() {
       return value;
@@ -60,6 +78,12 @@ export function memoryTokenStorage(): TokenStorage {
     },
     async clear() {
       value = null;
+    },
+    async getFlag(key) {
+      return flags.has(key);
+    },
+    async setFlag(key) {
+      flags.add(key);
     },
   };
 }

@@ -1,10 +1,11 @@
-import type { ComponentProps, ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import {
   Platform,
   StyleSheet,
   Text,
   View,
   ScrollView,
+  useWindowDimensions,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
@@ -696,6 +697,46 @@ export function Hero({
         <Text style={{ color: colors.brandInk, opacity: 0.85, fontFamily: fonts.body, fontSize: 13 }}>{caption}</Text>
       ) : null}
       {action ? <View style={{ marginTop: 8 }}>{action}</View> : null}
+    </View>
+  );
+}
+
+export interface CarouselSlide {
+  icon: IconName;
+  title: string;
+  body: string;
+}
+
+/** Swipeable, paged intro carousel with progress dots (first-run welcome). */
+export function Carousel({ slides }: { slides: CarouselSlide[] }) {
+  const { width } = useWindowDimensions();
+  const [index, setIndex] = useState(0);
+  const slideW = Math.max(240, width - spacing.lg * 2); // inside Screen's 16px padding
+
+  return (
+    <View style={{ gap: spacing.lg }}>
+      <ScrollView
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / slideW))}
+      >
+        {slides.map((s, i) => (
+          <View key={i} style={{ width: slideW, alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md }}>
+            <IconTile icon={s.icon} tone="brandSoft" size={76} />
+            <Text style={[styles.h2, { textAlign: 'center', fontSize: 22 }]}>{s.title}</Text>
+            <Muted style={{ textAlign: 'center', fontSize: 15, lineHeight: 22, paddingHorizontal: spacing.sm }}>{s.body}</Muted>
+          </View>
+        ))}
+      </ScrollView>
+      <View style={{ flexDirection: 'row', gap: 7, justifyContent: 'center' }}>
+        {slides.map((_, i) => (
+          <View
+            key={i}
+            style={{ width: i === index ? 22 : 7, height: 7, borderRadius: 4, backgroundColor: i === index ? colors.brand : colors.border }}
+          />
+        ))}
+      </View>
     </View>
   );
 }
