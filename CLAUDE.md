@@ -938,3 +938,25 @@ sua/
     errors. OTP-gated steps (code/consent/create) need a live API + real SMS (manual/on-device).
   - **Still open (later phases):** P3 (shared 5-tab `RoleTabs` + unified Inbox + state-driven Home); P4
     (conversation-name enrichment, icon legend, notification deep-links); big bets (booking wizard, earnings pipeline).
+
+- **UX pass — P3 core: 5-tab convergence + unified Inbox + Reviews demotion (both apps; DONE, client-only):**
+  both apps now share the tab set **Home · Sessions · Wallet · Inbox · Profile** and route messages + alerts
+  through one Inbox. Decisions:
+  - **Shared `InboxView`** (`mobile-core/src/inbox/index.tsx`): a Segmented **Messages | Alerts** view over
+    `useConversations` + `useNotifications`, with the notification-template→title/icon map centralised (was
+    duplicated per app) and marking-read handled internally. Navigation is delegated via `onOpenConversation`/
+    `onOpenNotification` callbacks so mobile-core stays router-free.
+  - **Inbox tab** added to both apps (`(tabs)/inbox.tsx`). **Parent:** removed the Chat tab (deleted
+    `(tabs)/chat.tsx` + the standalone `notifications.tsx`); tab bar is now 5. **Teacher:** removed the Reviews
+    tab — **Reviews relocated to a stack route** (`app/reviews.tsx`, back-header) reached from a new Profile row;
+    deleted `messages.tsx` + `notifications.tsx`. The `chat/[contractId]` thread route is unchanged (Inbox rows
+    deep-link to it).
+  - **Links repointed:** parent Home + Profile "Notifications" → **Inbox**; teacher Home messages/alert cards →
+    **Inbox**; teacher Profile gains a **Reviews** row. Conversation rows still show a generic counterpart label
+    ("Tutor"/"Parent") pending the P4 conversation-name enrichment.
+  - **Verified:** `pnpm -r typecheck` + mobile `lint` (3) + `mobile-core` test (11) green; parent web bundle
+    boots clean (1354 modules, zero console errors) after the restructure.
+  - **Remaining P3 polish (not yet done):** the fuller **state-driven parent Home dashboard** (single primary
+    state block + quick-actions grid) and the **teacher Home reorder** (alerts/sessions up, management down); the
+    optional shared `RoleTabs` scaffold (both `_layout`s are currently converged but still per-app). The
+    authenticated tab bar + Inbox need an on-device Expo Go pass (web preview can't reach them without an OTP login).
