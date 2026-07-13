@@ -27,6 +27,9 @@ import {
   Session,
   SessionEvent,
   SessionLog,
+  Subject,
+  User,
+  Ward,
 } from '../database/entities';
 import { WardDeviceService } from '../parents/ward-device.service';
 import { RedisService } from '../redis/redis.service';
@@ -48,6 +51,9 @@ export class SessionLifecycleService {
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     @InjectRepository(ContractSubject)
     private readonly contractSubjects: Repository<ContractSubject>,
+    @InjectRepository(Subject) private readonly subjects: Repository<Subject>,
+    @InjectRepository(Ward) private readonly wards: Repository<Ward>,
+    @InjectRepository(User) private readonly users: Repository<User>,
     private readonly events: SessionEventsService,
     private readonly notifications: NotificationsService,
     private readonly wardDevices: WardDeviceService,
@@ -365,8 +371,8 @@ export class SessionLifecycleService {
     } else {
       return [];
     }
-    const subjectIds = await this.subjectIdMap(rows.map((r) => r.contractSubjectId));
-    return rows.map((r) => this.events.toSessionDto(r, subjectIds.get(r.contractSubjectId) ?? ''));
+    const enriched = await this.enrich(rows);
+    return rows.map((r) => this.toDto(r, enriched));
   }
 
   /** Admin session list (Phase D UI): optional status + contract filters, newest-scheduled first. */
@@ -375,20 +381,20 @@ export class SessionLifecycleService {
     if (filter.status) where.status = filter.status;
     if (filter.contractId) where.contractId = filter.contractId;
     const rows = await this.sessions.find({ where, order: { scheduledStart: 'DESC' }, take: 200 });
-    const subjectIds = await this.subjectIdMap(rows.map((r) => r.contractSubjectId));
-    return rows.map((r) => this.events.toSessionDto(r, subjectIds.get(r.contractSubjectId) ?? ''));
+    const enriched = await this.enrich(rows);
+    return rows.map((r) => this.toDto(r, enriched));
   }
 
   async getById(userId: string, role: string, sessionId: string): Promise<SessionDetailDto> {
     const session = await this.mustSession(sessionId);
     await this.assertParticipant(session, userId, role);
-    const [events, log, subjectIds] = await Promise.all([
+    const [events, log, enriched] = await Promise.all([
       this.sessionEvents.find({ where: { sessionId }, order: { createdAt: 'ASC' } }),
       this.logs.findOne({ where: { sessionId } }),
-      this.subjectIdMap([session.contractSubjectId]),
+      this.enrich([session]),
     ]);
     return {
-      ...this.events.toSessionDto(session, subjectIds.get(session.contractSubjectId) ?? ''),
+      ...this.toDto(session, enriched),
       events: events.map((e) => this.events.toEventDto(e)),
       log: log ? this.events.toLogDto(log) : null,
     };
@@ -504,14 +510,62 @@ export class SessionLifecycleService {
   }
 
   private async buildDto(session: Session): Promise<SessionDto> {
-    const subjectIds = await this.subjectIdMap([session.contractSubjectId]);
-    return this.events.toSessionDto(session, subjectIds.get(session.contractSubjectId) ?? '');
+    const enriched = await this.enrich([session]);
+    return this.toDto(session, enriched);
   }
 
-  private async subjectIdMap(contractSubjectIds: string[]): Promise<Map<string, string>> {
-    const ids = [...new Set(contractSubjectIds)];
-    if (ids.length === 0) return new Map();
-    const rows = await this.contractSubjects.find({ where: { id: In(ids) } });
-    return new Map(rows.map((cs) => [cs.id, cs.subjectId]));
+  private toDto(session: Session, enriched: Map<string, SessionNames>): SessionDto {
+    const e = enriched.get(session.id);
+    return this.events.toSessionDto(session, e?.subjectId ?? '', e);
   }
+
+  /**
+   * Batched display-name enrichment for a set of sessions (no N+1): resolves
+   * contract_subject → subject name, ward → first name (privacy-minimal), and
+   * teacher → full name, in one query each.
+   */
+  private async enrich(rows: Session[]): Promise<Map<string, SessionNames>> {
+    const out = new Map<string, SessionNames>();
+    if (rows.length === 0) return out;
+
+    const csIds = [...new Set(rows.map((r) => r.contractSubjectId))];
+    const cs = await this.contractSubjects.find({ where: { id: In(csIds) } });
+    const subjectIdByCs = new Map(cs.map((c) => [c.id, c.subjectId]));
+
+    const subjectIds = [...new Set([...subjectIdByCs.values()])];
+    const subjects = subjectIds.length ? await this.subjects.find({ where: { id: In(subjectIds) } }) : [];
+    const subjectNameById = new Map(subjects.map((s) => [s.id, s.name]));
+
+    const wardIds = [...new Set(rows.map((r) => r.wardId))];
+    const wards = wardIds.length ? await this.wards.find({ where: { id: In(wardIds) } }) : [];
+    const wardFirstNameById = new Map(wards.map((w) => [w.id, firstName(w.fullName)]));
+
+    const teacherIds = [...new Set(rows.map((r) => r.teacherId))];
+    const teachers = teacherIds.length ? await this.users.find({ where: { id: In(teacherIds) } }) : [];
+    const teacherNameById = new Map(teachers.map((u) => [u.id, u.fullName ?? undefined]));
+
+    for (const r of rows) {
+      const subjectId = subjectIdByCs.get(r.contractSubjectId) ?? '';
+      out.set(r.id, {
+        subjectId,
+        subjectName: subjectNameById.get(subjectId),
+        wardName: wardFirstNameById.get(r.wardId),
+        teacherName: teacherNameById.get(r.teacherId),
+      });
+    }
+    return out;
+  }
+}
+
+interface SessionNames {
+  subjectId: string;
+  subjectName?: string;
+  wardName?: string;
+  teacherName?: string;
+}
+
+/** First whitespace-delimited token of a name, or undefined. */
+function firstName(full: string | null | undefined): string | undefined {
+  const t = full?.trim().split(/\s+/)[0];
+  return t || undefined;
 }

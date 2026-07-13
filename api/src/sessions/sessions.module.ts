@@ -10,6 +10,9 @@ import {
   Session,
   SessionEvent,
   SessionLog,
+  Subject,
+  User,
+  Ward,
 } from '../database/entities';
 import { ParentsModule } from '../parents/parents.module';
 import { AdminSessionsController } from './admin-sessions.controller';
@@ -29,6 +32,9 @@ import { SessionsController, WardSessionController } from './sessions.controller
       ContractSubject,
       ContractSchedule,
       CalendarException,
+      Subject,
+      Ward,
+      User,
     ]),
     CommsModule,
     ParentsModule, // WardDeviceService for ward-device scans
