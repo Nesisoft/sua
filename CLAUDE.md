@@ -956,7 +956,12 @@ sua/
     ("Tutor"/"Parent") pending the P4 conversation-name enrichment.
   - **Verified:** `pnpm -r typecheck` + mobile `lint` (3) + `mobile-core` test (11) green; parent web bundle
     boots clean (1354 modules, zero console errors) after the restructure.
-  - **Remaining P3 polish (not yet done):** the fuller **state-driven parent Home dashboard** (single primary
-    state block + quick-actions grid) and the **teacher Home reorder** (alerts/sessions up, management down); the
-    optional shared `RoleTabs` scaffold (both `_layout`s are currently converged but still per-app). The
-    authenticated tab bar + Inbox need an on-device Expo Go pass (web preview can't reach them without an OTP login).
+  - **P3 polish (DONE):** parent Home is now a **state-driven dashboard** — one primary block (no children →
+    "Add your first child"; else next session → SessionCard; else → "Find a verified tutor") + a 2×2 quick-actions
+    grid (Find · Children · Progress · Inbox-with-unread-badge), replacing the old stacked link list. Teacher Home
+    **reordered** to put the daily job first: verification nudge → action alert (amendment/dispute) → today's
+    sessions → earnings → management (subjects, inbox). Verified: `pnpm -r typecheck` + mobile `lint` (3) green;
+    parent web bundle compiles clean (zero errors).
+  - **Still open:** the optional shared `RoleTabs` scaffold (both `_layout`s are converged but still per-app); P4
+    (conversation-name enrichment, icon legend, notification deep-links); big bets (booking wizard, earnings
+    pipeline). Authenticated screens (tab bar, Inbox, Home dashboards, session cards) need an on-device Expo Go pass.
