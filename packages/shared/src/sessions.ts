@@ -22,6 +22,15 @@ export interface SessionDto {
   amountMinor: number;
   currency: string;
   createdAt: string;
+  /**
+   * Display-name enrichment (optional, additive) so clients render readable
+   * session cards without extra lookups. `wardName` is the ward's FIRST name
+   * only (privacy-minimal — the assigned teacher needs to identify the child,
+   * not hold their full PII).
+   */
+  subjectName?: string;
+  wardName?: string;
+  teacherName?: string;
 }
 
 export interface SessionEventDto {

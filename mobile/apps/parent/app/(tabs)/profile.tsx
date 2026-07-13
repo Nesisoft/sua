@@ -100,7 +100,7 @@ export default function Profile() {
   const location = [p?.city, p?.region].filter(Boolean).join(', ');
 
   return (
-    <Screen contentStyle={{ paddingTop: 24 }}>
+    <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <Avatar name={p?.fullName} size={68} />
         <View style={{ flex: 1, gap: 2 }}>
@@ -137,8 +137,7 @@ export default function Profile() {
       <Card style={{ gap: 0, paddingVertical: 4 }}>
         <ListRow icon="account-child" iconTone="brandSoft" title="Children" subtitle="Manage your wards + devices" onPress={() => router.push('/wards')} />
         <ListRow icon="chart-line" iconTone="brandSoft" title="Progress reports" subtitle="Monthly summaries per child" onPress={() => router.push('/progress')} />
-        <ListRow icon="scale-balance" iconTone="brandSoft" title="Disputes & refunds" subtitle="Report or track a session issue" onPress={() => router.push('/disputes')} />
-        <ListRow icon="bell-outline" iconTone="brandSoft" title="Notifications" onPress={() => router.push('/notifications')} />
+        <ListRow icon="inbox" iconTone="brandSoft" title="Inbox" subtitle="Messages & alerts" onPress={() => router.push('/(tabs)/inbox')} />
       </Card>
 
       <SectionTitle>Privacy (Act 843)</SectionTitle>

@@ -65,6 +65,24 @@ describe('OtpService', () => {
     await expect(service.verifyOtp(PHONE, sender.lastCode as string)).rejects.toThrow();
   });
 
+  it('can verify without consuming, then reuse the code until explicitly consumed', async () => {
+    const { service, sender } = makeService();
+    await service.requestOtp(PHONE);
+    const code = sender.lastCode as string;
+
+    // verify without consuming (the login → registration bounce): still valid after
+    await expect(service.verifyOtp(PHONE, code, { consume: false })).resolves.toBeUndefined();
+    await expect(service.verifyOtp(PHONE, code, { consume: false })).resolves.toBeUndefined();
+
+    // an INVALID code still fails even in non-consuming mode (anti-enumeration holds)
+    const wrong = code === '000000' ? '111111' : '000000';
+    await expect(service.verifyOtp(PHONE, wrong, { consume: false })).rejects.toThrow();
+
+    // explicit consume makes it single-use again
+    await service.consume(PHONE);
+    await expect(service.verifyOtp(PHONE, code)).rejects.toThrow();
+  });
+
   it('rejects an incorrect code', async () => {
     const { service, sender } = makeService();
     await service.requestOtp(PHONE);

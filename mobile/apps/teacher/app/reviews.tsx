@@ -1,9 +1,10 @@
 import { View } from 'react-native';
+import { router } from 'expo-router';
 import {
   Body,
   Card,
   EmptyState,
-  H1,
+  GreenHeader,
   Loading,
   Muted,
   Screen,
@@ -20,7 +21,15 @@ export default function Reviews() {
   const profile = useProfile();
   const reviews = useTeacherReviews(userId);
 
-  if (reviews.isLoading) return <Screen><Loading text="Loading reviews…" /></Screen>;
+  const header = <GreenHeader title="Your reviews" onBack={() => router.back()} compact />;
+
+  if (reviews.isLoading) {
+    return (
+      <Screen header={header}>
+        <Loading text="Loading reviews…" />
+      </Screen>
+    );
+  }
 
   const list = reviews.data?.reviews ?? [];
   const count = reviews.data?.count ?? list.length;
@@ -34,16 +43,16 @@ export default function Reviews() {
   const max = Math.max(1, ...buckets.map((b) => b.n));
 
   return (
-    <Screen contentStyle={{ paddingTop: 24 }}>
-      <H1>Your reviews</H1>
-
+    <Screen header={header}>
       <Card style={{ flexDirection: 'row', gap: 20, alignItems: 'center' }}>
         <View style={{ alignItems: 'center', gap: 4 }}>
           <Body style={{ fontFamily: fonts.display, fontSize: 44, color: colors.brand, letterSpacing: -1 }}>
             {avg ? avg.toFixed(1) : '—'}
           </Body>
           <Stars value={avg} size={16} />
-          <Muted>{count} review{count === 1 ? '' : 's'}</Muted>
+          <Muted>
+            {count} review{count === 1 ? '' : 's'}
+          </Muted>
         </View>
         <View style={{ flex: 1, gap: 6 }}>
           {buckets.map((b) => (

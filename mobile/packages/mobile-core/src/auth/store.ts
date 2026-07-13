@@ -5,8 +5,12 @@ import type { PersistedSession, TokenStorage } from './storage';
 export interface AuthState {
   session: PersistedSession | null;
   hydrated: boolean;
+  /** Whether the first-run welcome carousel has been seen (gates the entry route). */
+  welcomeSeen: boolean;
   hydrate: () => Promise<void>;
-  login: (phoneE164: string, code: string, registration?: Registration) => Promise<void>;
+  markWelcomeSeen: () => Promise<void>;
+  /** Resolves with `created:true` when a brand-new account was registered. */
+  login: (phoneE164: string, code: string, registration?: Registration) => Promise<{ created: boolean }>;
   requestOtp: (phoneE164: string) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -43,11 +47,17 @@ export function createAuthStore(api: SuaApi, storage: TokenStorage) {
     return {
       session: null,
       hydrated: false,
+      welcomeSeen: false,
 
       async hydrate() {
-        const session = await storage.load();
+        const [session, welcomeSeen] = await Promise.all([storage.load(), storage.getFlag('welcomeSeen')]);
         apply(session);
-        set({ session, hydrated: true });
+        set({ session, welcomeSeen, hydrated: true });
+      },
+
+      async markWelcomeSeen() {
+        await storage.setFlag('welcomeSeen');
+        set({ welcomeSeen: true });
       },
 
       async requestOtp(phoneE164: string) {
@@ -65,6 +75,7 @@ export function createAuthStore(api: SuaApi, storage: TokenStorage) {
         await storage.save(session);
         apply(session);
         set({ session });
+        return { created: s.created };
       },
 
       async logout() {

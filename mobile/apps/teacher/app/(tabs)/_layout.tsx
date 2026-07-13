@@ -31,7 +31,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: tab('home-variant', 'home-variant-outline') }} />
       <Tabs.Screen name="sessions" options={{ title: 'Sessions', tabBarIcon: tab('calendar-clock', 'calendar-clock-outline') }} />
       <Tabs.Screen name="wallet" options={{ title: 'Wallet', tabBarIcon: tab('wallet', 'wallet-outline') }} />
-      <Tabs.Screen name="reviews" options={{ title: 'Reviews', tabBarIcon: tab('star', 'star-outline') }} />
+      <Tabs.Screen name="inbox" options={{ title: 'Inbox', tabBarIcon: tab('inbox', 'inbox-outline') }} />
       <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tab('account-circle', 'account-circle-outline') }} />
     </Tabs>
   );

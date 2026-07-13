@@ -6,15 +6,13 @@ import {
   Badge,
   Button,
   Card,
-  DayTile,
   GreenHeader,
   IconTile,
-  ListRow,
   Muted,
   Screen,
   SectionTitle,
+  SessionCard,
   colors,
-  fonts,
   registerForPush,
   styles,
   useApi,
@@ -23,6 +21,7 @@ import {
   useSessions,
   useWards,
 } from '@sua/mobile-core';
+import type { ComponentProps } from 'react';
 
 const STARTABLE = ['scheduled', 'reminded', 'teacher_arrived', 'open'];
 
@@ -30,12 +29,6 @@ function familyTitle(fullName?: string | null) {
   if (!fullName) return 'Your family';
   const last = fullName.trim().split(/\s+/).pop();
   return last ? `The ${last} home` : 'Your family';
-}
-
-function timeTile(iso: string) {
-  const d = new Date(iso);
-  const h = d.getHours();
-  return { top: String(((h + 11) % 12) + 1), bottom: h < 12 ? 'AM' : 'PM' };
 }
 
 export default function Home() {
@@ -73,84 +66,87 @@ export default function Home() {
         </GreenHeader>
       }
     >
-      {next && (
+      {/* Primary, state-driven block: onboard → upcoming session → find a tutor */}
+      {wardCount === 0 ? (
+        <Card tone="accent" onPress={() => router.push('/wards')}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={[styles.h2, { color: colors.warn }]}>Add your first child</Text>
+              <Muted style={{ color: colors.inkSoft }}>Add a child, then book a verified tutor for them.</Muted>
+            </View>
+            <IconTile icon="account-child" tone="accent" />
+          </View>
+        </Card>
+      ) : next ? (
         <>
           <SectionTitle>Upcoming session</SectionTitle>
-          <Card onPress={() => router.push(`/session/${next.id}`)}>
-            <View style={styles.row}>
-              <DayTile {...timeTile(next.scheduledStart)} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.h3}>{next.mode === 'virtual' ? 'Virtual session' : 'In-person session'}</Text>
-                <Muted>
-                  {new Date(next.scheduledStart).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} ·{' '}
-                  {new Date(next.scheduledStart).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
-                </Muted>
-              </View>
-              <Button title={next.status === 'teacher_arrived' ? 'Check in' : 'View'} primary compact full={false} onPress={() => router.push(`/session/${next.id}`)} />
-            </View>
-          </Card>
+          <SessionCard
+            session={next}
+            showTutor
+            onPress={() => router.push(`/session/${next.id}`)}
+            action={
+              <Button
+                title={next.status === 'teacher_arrived' ? 'Check in' : 'View'}
+                primary
+                compact
+                full={false}
+                onPress={() => router.push(`/session/${next.id}`)}
+              />
+            }
+          />
         </>
+      ) : (
+        <Card tone="brand" onPress={() => router.push('/(tabs)/find')}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={[styles.h2, { color: colors.brandDark }]}>Find a verified tutor</Text>
+              <Muted style={{ color: colors.inkSoft }}>No sessions coming up — book a tutor for your family.</Muted>
+            </View>
+            <IconTile icon="card-search" tone="brand" />
+          </View>
+        </Card>
       )}
 
-      <Card onPress={() => router.push('/(tabs)/find')}>
-        <ListRow
-          icon="card-search-outline"
-          iconTone="brandSoft"
-          title="Find a verified tutor"
-          subtitle="Search by subject, level & distance"
-          onPress={() => router.push('/(tabs)/find')}
-        />
-      </Card>
-
-      <Card onPress={() => router.push('/wards')}>
-        <ListRow
+      {/* Quick actions */}
+      <SectionTitle>Quick actions</SectionTitle>
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <QuickTile icon="card-search" label="Find a tutor" onPress={() => router.push('/(tabs)/find')} />
+        <QuickTile
           icon="account-child-outline"
-          iconTone="brandSoft"
-          title="Your children"
-          subtitle={wardCount > 0 ? `${wardCount} added · tap to manage or add another` : 'Add a child to start booking'}
+          label="Children"
+          sublabel={wardCount > 0 ? `${wardCount} added` : 'Add a child'}
           onPress={() => router.push('/wards')}
         />
-      </Card>
-
-      <Card onPress={() => router.push('/progress')}>
-        <ListRow
-          icon="file-chart-outline"
-          iconTone="brandSoft"
-          title="Progress reports"
-          subtitle="Monthly summaries for each child"
-          onPress={() => router.push('/progress')}
-        />
-      </Card>
-
-      <Card onPress={() => router.push('/notifications')}>
-        <ListRow
-          icon="bell-outline"
-          iconTone="brandSoft"
-          title="Notifications"
-          subtitle={unread > 0 ? `${unread} new` : 'Reminders & updates'}
-          right={unread > 0 ? <Badge label={String(unread)} tone="brand" /> : undefined}
-          onPress={() => router.push('/notifications')}
-        />
-      </Card>
-
-      <SectionTitle>Why families trust Sua</SectionTitle>
-      <Trust icon="shield-check" title="Three-gate vetting" body="ID, certificates & references checked before any teacher goes live." />
-      <Trust icon="credit-card-lock" title="Escrow billing" body="Pay one month at a time — released to the teacher per verified session." />
-      <Trust icon="map-marker-check" title="Mutual check-in" body="Both devices scan to confirm every session actually happened." />
+      </View>
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <QuickTile icon="file-chart-outline" label="Progress" sublabel="Monthly reports" onPress={() => router.push('/progress')} />
+        <QuickTile icon="inbox" label="Inbox" sublabel="Messages & alerts" badge={unread} onPress={() => router.push('/(tabs)/inbox')} />
+      </View>
     </Screen>
   );
 }
 
-function Trust({ icon, title, body }: { icon: React.ComponentProps<typeof IconTile>['icon']; title: string; body: string }) {
+function QuickTile({
+  icon,
+  label,
+  sublabel,
+  badge,
+  onPress,
+}: {
+  icon: ComponentProps<typeof IconTile>['icon'];
+  label: string;
+  sublabel?: string;
+  badge?: number;
+  onPress: () => void;
+}) {
   return (
-    <Card>
-      <View style={styles.row}>
+    <Card onPress={onPress} style={{ flex: 1 }}>
+      <View style={styles.rowBetween}>
         <IconTile icon={icon} tone="brandSoft" />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={[styles.h3, { fontFamily: fonts.semibold }]}>{title}</Text>
-          <Muted style={{ color: colors.inkSoft }}>{body}</Muted>
-        </View>
+        {badge && badge > 0 ? <Badge label={String(badge)} tone="brand" /> : null}
       </View>
+      <Text style={styles.h3}>{label}</Text>
+      {sublabel ? <Muted style={{ fontSize: 12 }}>{sublabel}</Muted> : null}
     </Card>
   );
 }

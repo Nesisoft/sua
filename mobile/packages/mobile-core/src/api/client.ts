@@ -56,6 +56,8 @@ export interface AuthSession {
   refreshToken: string;
   userId: string;
   role: string;
+  /** True when this verify created a brand-new account (route to onboarding). */
+  created: boolean;
 }
 
 export interface Registration {
@@ -103,6 +105,7 @@ interface AuthResponse {
   accessToken: string;
   refreshToken: string;
   user: { id: string; role: string };
+  created?: boolean;
 }
 
 /**
@@ -167,6 +170,7 @@ export class SuaApi {
       refreshToken: res.refreshToken,
       userId: res.user.id,
       role: res.user.role,
+      created: res.created ?? false,
     };
     this.setToken(session.accessToken);
     return session;

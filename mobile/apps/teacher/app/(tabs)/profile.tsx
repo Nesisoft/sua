@@ -85,7 +85,7 @@ export default function Profile() {
   }
 
   return (
-    <Screen contentStyle={{ paddingTop: 24 }}>
+    <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <Avatar name={p?.fullName} size={68} />
         <View style={{ flex: 1, gap: 2 }}>
@@ -166,6 +166,10 @@ export default function Profile() {
             onPress={() => router.push('/(tabs)/wallet')}
           />
         </View>
+      </Card>
+
+      <Card onPress={() => router.push('/reviews')}>
+        <ListRow icon="star-outline" iconTone="brandSoft" title="Reviews" subtitle="Ratings & feedback from parents" onPress={() => router.push('/reviews')} />
       </Card>
 
       <Card onPress={() => router.push('/disputes')}>

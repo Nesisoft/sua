@@ -198,6 +198,15 @@ describe('session lifecycle (Phase 3)', () => {
 
     const again = await http.post('/admin/scheduler/generate').set(auth(adminToken)).expect(200);
     expect(again.body.generated).toBe(0); // idempotent
+
+    // sessions are enriched with display names (batched, no N+1)
+    const mine = await http.get('/sessions/me').set(auth(teacherToken)).expect(200);
+    expect(mine.body.length).toBeGreaterThan(0);
+    expect(mine.body[0]).toMatchObject({
+      subjectName: expect.any(String),
+      wardName: 'Ward', // ward.fullName 'Ward' → first name only
+      teacherName: 'Tutor',
+    });
   });
 
   it('runs the in-person mutual scan → logged, with token security enforced', async () => {

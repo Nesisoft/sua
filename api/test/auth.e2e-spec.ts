@@ -87,6 +87,32 @@ describe('auth (phone OTP -> JWT)', () => {
       .expect(400);
   });
 
+  it('lets a new user reuse the login code after the registration bounce (no second OTP)', async () => {
+    const phone = '+233200000008';
+    await http.post('/auth/otp/request').send({ phoneE164: phone }).expect(202);
+    const code = otpSender.lastCodeFor(phone) as string;
+
+    // A wrong code fails as "invalid" regardless of whether the number exists
+    // (verification happens before the new-user check — no account enumeration).
+    await http.post('/auth/otp/verify').send({ phoneE164: phone, code: '000000' }).expect(401);
+
+    // Valid code but no role → bounced to registration, and the code is NOT consumed.
+    await http.post('/auth/otp/verify').send({ phoneE164: phone, code }).expect(400);
+
+    // The SAME code now completes registration (would 401 if it had been consumed).
+    const res = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: phone, code, role: 'parent', fullName: 'Kofi', acceptTerms: true, acceptPrivacy: true })
+      .expect(200);
+    expect(res.body.created).toBe(true);
+
+    // …and now it really is single-use.
+    await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: phone, code, role: 'parent', acceptTerms: true, acceptPrivacy: true })
+      .expect(401);
+  });
+
   it('rejects a wrong code, and a verify with no outstanding challenge', async () => {
     const phone = '+233200000002';
     await http.post('/auth/otp/request').send({ phoneE164: phone }).expect(202);

@@ -6,7 +6,6 @@ import {
   Badge,
   Button,
   Card,
-  DayTile,
   Divider,
   GreenHeader,
   IconTile,
@@ -14,7 +13,7 @@ import {
   Muted,
   Screen,
   SectionTitle,
-  StatusBadge,
+  SessionCard,
   colors,
   fonts,
   money,
@@ -28,7 +27,6 @@ import {
   useStatus,
   useWallet,
 } from '@sua/mobile-core';
-import type { SessionDto } from '@sua/shared';
 
 const STARTABLE = ['scheduled', 'reminded', 'teacher_arrived', 'open'];
 
@@ -36,13 +34,6 @@ function isToday(iso: string) {
   const d = new Date(iso);
   const n = new Date();
   return d.toDateString() === n.toDateString();
-}
-
-function timeTile(iso: string) {
-  const d = new Date(iso);
-  const h = d.getHours();
-  const hour12 = ((h + 11) % 12) + 1;
-  return { top: String(hour12), bottom: h < 12 ? 'AM' : 'PM' };
 }
 
 export default function Home() {
@@ -95,6 +86,7 @@ export default function Home() {
         </GreenHeader>
       }
     >
+      {/* 1. Get-live nudge (unverified) */}
       {!approved && (
         <Card tone="accent" onPress={() => router.push('/(onboarding)')}>
           <View style={styles.rowBetween}>
@@ -107,7 +99,50 @@ export default function Home() {
         </Card>
       )}
 
-      {/* wallet summary */}
+      {/* 2. Anything needing a response, up top */}
+      {action && (
+        <Card tone="accent" onPress={() => router.push('/(tabs)/inbox?tab=alerts')}>
+          <View style={styles.row}>
+            <IconTile icon={action.template === 'dispute_opened' ? 'alert' : 'swap-horizontal'} tone="accent" />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.h3, { color: colors.warn }]}>
+                {action.template === 'dispute_opened' ? 'A dispute needs your attention' : 'Change request from a parent'}
+              </Text>
+              <Muted style={{ color: colors.inkSoft }}>Tap to review and respond.</Muted>
+            </View>
+            <Text style={{ color: colors.warn, fontSize: 20 }}>›</Text>
+          </View>
+        </Card>
+      )}
+
+      {/* 3. The daily job: what's happening today */}
+      <SectionTitle>{today.length > 0 ? "Today's sessions" : 'Next up'}</SectionTitle>
+      {shown.length > 0 ? (
+        shown.map((s) => (
+          <SessionCard
+            key={s.id}
+            session={s}
+            onPress={() => router.push(`/session/${s.id}`)}
+            action={
+              STARTABLE.includes(s.status) ? (
+                <Button
+                  title={s.status === 'open' ? 'Open' : 'Start'}
+                  primary
+                  compact
+                  full={false}
+                  onPress={() => router.push(`/session/${s.id}`)}
+                />
+              ) : undefined
+            }
+          />
+        ))
+      ) : (
+        <Card>
+          <Muted>{sessions.isError ? 'Couldn’t load your sessions.' : 'No upcoming sessions yet.'}</Muted>
+        </Card>
+      )}
+
+      {/* 4. Earnings */}
       <Card>
         <View style={styles.rowBetween}>
           <View style={{ gap: 2 }}>
@@ -126,22 +161,7 @@ export default function Home() {
         </View>
       </Card>
 
-      {action && (
-        <Card tone="accent" onPress={() => router.push('/notifications')}>
-          <View style={styles.row}>
-            <IconTile icon={action.template === 'dispute_opened' ? 'alert' : 'swap-horizontal'} tone="accent" />
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={[styles.h3, { color: colors.warn }]}>
-                {action.template === 'dispute_opened' ? 'A dispute needs your attention' : 'Change request from a parent'}
-              </Text>
-              <Muted style={{ color: colors.inkSoft }}>Tap to review and respond.</Muted>
-            </View>
-            <Text style={{ color: colors.warn, fontSize: 20 }}>›</Text>
-          </View>
-        </Card>
-      )}
-
-      {/* subjects & rates */}
+      {/* 5. Management, down bottom */}
       <Card onPress={() => router.push('/(tabs)/profile')}>
         <ListRow
           icon="book-open-variant"
@@ -152,25 +172,14 @@ export default function Home() {
         />
       </Card>
 
-      {/* today's sessions */}
-      <SectionTitle>{today.length > 0 ? "Today's sessions" : 'Next up'}</SectionTitle>
-      {shown.length > 0 ? (
-        shown.map((s) => <SessionRow key={s.id} s={s} onPress={() => router.push(`/session/${s.id}`)} />)
-      ) : (
-        <Card>
-          <Muted>{sessions.isError ? 'Couldn’t load your sessions.' : 'No upcoming sessions yet.'}</Muted>
-        </Card>
-      )}
-
-      {/* messages */}
-      <Card onPress={() => router.push('/messages')}>
+      <Card onPress={() => router.push('/(tabs)/inbox')}>
         <ListRow
-          icon="message-text-outline"
+          icon="inbox"
           iconTone="brandSoft"
-          title="Messages"
-          subtitle={unread > 0 ? `${unread} unread` : 'Chat with parents'}
+          title="Inbox"
+          subtitle={unread > 0 ? `${unread} unread` : 'Messages & alerts'}
           right={unread > 0 ? <Badge label={String(unread)} tone="brand" /> : undefined}
-          onPress={() => router.push('/messages')}
+          onPress={() => router.push('/(tabs)/inbox')}
         />
       </Card>
     </Screen>
@@ -186,26 +195,3 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function SessionRow({ s, onPress }: { s: SessionDto; onPress: () => void }) {
-  const t = timeTile(s.scheduledStart);
-  const startable = STARTABLE.includes(s.status);
-  return (
-    <Card onPress={onPress}>
-      <View style={styles.row}>
-        <DayTile top={t.top} bottom={t.bottom} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.h3}>{s.mode === 'virtual' ? 'Virtual session' : 'In-person session'}</Text>
-          <Muted>
-            {s.durationMinutes ? `${Math.round(s.durationMinutes / 60)} hr · ` : ''}
-            {new Date(s.scheduledStart).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
-          </Muted>
-        </View>
-        {startable ? (
-          <Button title={s.status === 'open' ? 'Open' : 'Start'} primary compact full={false} onPress={onPress} />
-        ) : (
-          <StatusBadge status={s.status} />
-        )}
-      </View>
-    </Card>
-  );
-}

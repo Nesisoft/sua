@@ -2,10 +2,11 @@ import { ActivityIndicator, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { colors, useAuth } from '@sua/mobile-core';
 
-/** Entry gate: wait for hydration, then route to the app or login. */
+/** Entry gate: wait for hydration, then route to the app, login, or first-run welcome. */
 export default function Index() {
   const hydrated = useAuth((s) => s.hydrated);
   const session = useAuth((s) => s.session);
+  const welcomeSeen = useAuth((s) => s.welcomeSeen);
 
   if (!hydrated) {
     return (
@@ -14,5 +15,6 @@ export default function Index() {
       </View>
     );
   }
-  return <Redirect href={session ? '/(tabs)' : '/(auth)/login'} />;
+  if (session) return <Redirect href="/(tabs)" />;
+  return <Redirect href={welcomeSeen ? '/(auth)/login' : '/(auth)/welcome'} />;
 }

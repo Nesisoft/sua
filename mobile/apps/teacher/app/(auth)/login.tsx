@@ -26,8 +26,8 @@ export default function Login() {
   const [stepCode, setStepCode] = useState(false);
   const [phone, setPhone] = useState('+233');
   const [code, setCode] = useState('');
-  const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [needsRegister, setNeedsRegister] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function send() {
@@ -51,39 +51,38 @@ export default function Login() {
   async function verify() {
     setBusy(true);
     setError(null);
+    setNeedsRegister(false);
     try {
-      await login(phone, code, {
-        role: 'teacher',
-        fullName: name || undefined,
-        acceptTerms: true,
-        acceptPrivacy: true,
-      });
+      await login(phone, code); // no registration payload — existing users only
       router.replace('/(tabs)');
     } catch (err) {
-      setError(messageOf(err));
+      const msg = messageOf(err);
+      if (/registration requires/i.test(msg)) {
+        setNeedsRegister(true);
+        setError('We couldn’t find an account for this number.');
+      } else {
+        setError(msg);
+      }
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Screen contentStyle={{ paddingTop: 48, gap: 20 }}>
+    <Screen contentStyle={{ gap: 20 }}>
       <Logo size={48} wordmark />
 
       {!stepCode ? (
         <>
           <View style={{ gap: 8 }}>
-            <H1 style={{ fontSize: 34, lineHeight: 38 }}>Teach. Verified.{'\n'}Get paid.</H1>
+            <H1 style={{ fontSize: 32, lineHeight: 36 }}>Welcome back</H1>
             <Muted style={{ fontSize: 15, lineHeight: 22 }}>
-              Get verified once, teach families near you, and get paid for every verified session.
+              Log in with your phone number — we’ll text you a one-time code.
             </Muted>
           </View>
-
           <PhoneField label="Phone number" value={phone} onChangeText={setPhone} error={error} />
           <Button title="Send code" primary loading={busy} onPress={send} icon="arrow-right" />
-          <Muted style={{ textAlign: 'center', fontSize: 12.5, lineHeight: 18 }}>
-            We’ll text a one-time code. By continuing you agree to Sua’s Terms & Privacy Policy.
-          </Muted>
+          <Button title="New to Sua? Create an account" tone="ghost" onPress={() => router.push('/(auth)/register')} />
         </>
       ) : (
         <>
@@ -93,18 +92,32 @@ export default function Login() {
               Sent to <Text style={{ fontFamily: fonts.semibold, color: colors.ink }}>{phone}</Text>.
             </Muted>
           </View>
-          <Field
-            label="Verification code"
-            value={code}
-            onChangeText={setCode}
-            keyboardType="number-pad"
-            placeholder="123456"
-            maxLength={8}
+          <Field label="Verification code" value={code} onChangeText={setCode} keyboardType="number-pad" placeholder="123456" maxLength={8} />
+          {error ? (
+            <AlertNote tone={needsRegister ? 'info' : 'danger'} icon={needsRegister ? 'account-plus' : 'alert-circle'}>
+              {error}
+            </AlertNote>
+          ) : null}
+          {needsRegister ? (
+            <Button
+              title="Create an account"
+              primary
+              icon="arrow-right"
+              onPress={() => router.replace({ pathname: '/(auth)/register', params: { phone } })}
+            />
+          ) : (
+            <Button title="Log in" primary loading={busy} disabled={!code} onPress={verify} />
+          )}
+          <Button
+            title="Change number"
+            tone="ghost"
+            disabled={busy}
+            onPress={() => {
+              setStepCode(false);
+              setNeedsRegister(false);
+              setError(null);
+            }}
           />
-          <Field label="Full name (new teachers)" value={name} onChangeText={setName} placeholder="As on your Ghana Card" />
-          {error ? <AlertNote tone="danger">{error}</AlertNote> : null}
-          <Button title="Verify & continue" primary loading={busy} disabled={!code} onPress={verify} />
-          <Button title="Change number" tone="ghost" disabled={busy} onPress={() => setStepCode(false)} />
         </>
       )}
     </Screen>

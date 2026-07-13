@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
 import { TextInput as PaperTextInput, TouchableRipple } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import {
@@ -23,6 +24,7 @@ export default function Chat() {
   const api = useApi();
   const qc = useQueryClient();
   const myId = useAuth((s) => s.session?.userId);
+  const insets = useSafeAreaInsets();
   const { data, isLoading } = useMessages(contractId);
   const [text, setText] = useState('');
 
@@ -42,7 +44,7 @@ export default function Chat() {
       <Stack.Screen options={{ headerShown: false }} />
       <GreenHeader title="Conversation" subtitle="Tutor" onBack={() => router.back()} compact />
 
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 96, gap: 10 }} showsVerticalScrollIndicator={false}>
         <AlertNote tone="info" icon="shield-check">Numbers and emails are hidden automatically to keep everyone safe.</AlertNote>
         {isLoading && <Loading />}
         {data && data.messages.length === 0 && <EmptyState icon="message-outline" text="No messages yet. Say hello 👋" />}
@@ -76,7 +78,7 @@ export default function Chat() {
       </ScrollView>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.card }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 12, paddingBottom: 12 + insets.bottom, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.card }}>
           <PaperTextInput
             mode="outlined"
             dense

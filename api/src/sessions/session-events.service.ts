@@ -71,7 +71,11 @@ export class SessionEventsService {
 
   // --- mappers ---
 
-  toSessionDto(s: Session, subjectId: string): SessionDto {
+  toSessionDto(
+    s: Session,
+    subjectId: string,
+    names?: { subjectName?: string; wardName?: string; teacherName?: string },
+  ): SessionDto {
     return {
       id: s.id,
       contractId: s.contractId,
@@ -89,6 +93,9 @@ export class SessionEventsService {
       amountMinor: s.amountMinor,
       currency: s.currency,
       createdAt: s.createdAt.toISOString(),
+      subjectName: names?.subjectName,
+      wardName: names?.wardName,
+      teacherName: names?.teacherName,
     };
   }
 

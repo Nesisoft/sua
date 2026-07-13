@@ -881,3 +881,87 @@ sua/
   through `LedgerService` so double-entry holds), fixed each session's `commission_minor`/`net_to_teacher_minor`, and
   set the contract to 1500 bps for future settlements — teacher wallet GHS 1,437.84 → 1,224.00, platform revenue
   +GHS 213.84, ledger still reconciles to zero (drift 0 on every account). Script removed after running.
+
+- **UX pass — Quick Wins + P1 consistency (both apps; DONE, client + one additive backend field-set):** a full UX
+  audit (6 dimensions) drove a prioritized roadmap; this batch shipped the Quick Wins + P1 (consistency). Decisions:
+  shared 5-tab template direction (Home · Sessions · Wallet · Inbox · Profile), **Find demoted to a Home hero** (no
+  longer a parent tab), and **enrich SessionDto** so cards are readable on both apps.
+  - **Backend (additive, safe):** `SessionDto` gains optional `subjectName` / `wardName` (ward's FIRST name only —
+    privacy-minimal for the assigned teacher) / `teacherName`. `SessionLifecycleService.enrich()` batches the lookups
+    (contract_subject→subject name, ward→first name, teacher→full name — one query each, no N+1) and threads through
+    `getMine`/`listForAdmin`/`getById`/`buildDto` via a new `toDto`; `toSessionDto` takes an optional names arg.
+    `Subject`/`Ward`/`User` added to `SessionsModule` forFeature. e2e: `sessions.e2e` asserts `GET /sessions/me`
+    returns `subjectName`/`wardName:'Ward'`/`teacherName:'Tutor'`. The admin session list gets readable rows for free.
+  - **mobile-core primitives:** `Screen` is now **safe-area-aware** — with no `header` it pads the body by
+    `insets.top` (fixes headerless titles colliding with the notch) and always clears `insets.bottom`; the ~10
+    hardcoded `paddingTop:24/48` were removed. New **`ScreenTitle`** (H1 + optional subtitle/right) standardizes plain
+    screens. New shared **`SessionCard`** (weekday/date DayTile + subject title + mode glyph + time·duration·child,
+    trailing status chip or an `action` button; `showTutor` for the parent) replaces 4 copy-pasted renderings.
+    **`StatusBadge`** now shows a per-status glyph; **`modeMeta`** exposes the in-person/virtual icon+label.
+  - **Parent app:** tab bar 6→**5** (Find hidden via `href:null`, now a Home hero card); Home drops the "Why families
+    trust Sua" marketing block (reserved for the P2 first-run carousel) and uses `SessionCard`; Find/Sessions/Profile
+    moved to `ScreenTitle` + dropped `paddingTop`; **login no longer blocks returning users on the consent boxes**
+    (backend enforces consent only for new accounts); Disputes de-duped (kept in Wallet, removed from Profile).
+  - **Teacher app:** Home + Sessions use the shared `SessionCard` (the green "live" hero now shows subject + weekday/
+    date + mode + child); Sessions/Profile on the standard frame; chat composer + message list now inset-safe on both
+    apps.
+  - **Deferred to the confirmed next phases (NOT in this batch):** P2 = Login/Register split + first-run carousel
+    (this also fixes the teacher login still hardcoding `acceptTerms/acceptPrivacy:true` — a known Act-843 gap); P3 =
+    the shared 5-tab `RoleTabs` + a unified **Inbox** (Messages+Alerts) + state-driven Home; P4 = conversation-name
+    enrichment + full iconography legend + notification deep-links; plus big bets (booking wizard, teacher earnings
+    pipeline).
+  - **Verified:** `pnpm -r typecheck` (all 7 pkgs) + mobile `lint` (3) + mobile-core `test`(11) + api `sessions.e2e`
+    (enrichment assertion) green; parent web bundle boots clean (login renders, zero console errors). Authenticated
+    screens (5-tab bar, re-composed home, SessionCard, alignment) need an on-device Expo Go pass (manual).
+
+- **UX pass — P2: auth split + first-run carousel (both apps; DONE, client-only):** replaces the single fused
+  login screen with a proper first-run → login/register flow, and closes the **teacher hardcoded-consent Act-843
+  gap**. No backend change (the API already distinguishes new vs returning + returns `created`). Decisions:
+  - **mobile-core:** `AuthSession` gains `created` (mapped from the verify response); `AuthState.login` now returns
+    `{ created }`; new `welcomeSeen` flag + `markWelcomeSeen()` in the auth store, backed by new
+    `TokenStorage.getFlag/setFlag` (secure-store/localStorage on web; a Set in `memoryTokenStorage`). New shared
+    **`Carousel`** primitive (paged slides + progress dots, `CarouselSlide` type).
+  - **First-run gate:** `app/index.tsx` (both apps) routes an unauthenticated user to **`(auth)/welcome`** when
+    `welcomeSeen` is false, else `(auth)/login`. `welcome.tsx` shows a 3-slide value carousel (the old "Why families
+    trust Sua" content for parent; "Teach · Verified · Get paid" for teacher) + Create-account / Log-in CTAs, and
+    marks the flag on either choice.
+  - **Login simplified:** phone → code only (no name, no consent). A phone with no account 400s
+    ("Registration requires a role"); the screen catches it and offers **Create an account** (routes to register
+    with the phone prefilled).
+  - **Register (new):** phone → code → name + **real Act-843 Terms/Privacy CheckCards** → `login(phone, code,
+    {role, fullName, acceptTerms, acceptPrivacy})` with the ACTUAL box values (teacher no longer hardcodes `true`).
+    Role fixed per app; a new teacher (`created`) routes to `(onboarding)`, parent to `(tabs)`. When reached from the
+    login fallback it re-requests a fresh OTP (the prior code was spent verifying — the backend consumes the OTP
+    before the new-user check, and it must NOT be reordered: that would enable account enumeration).
+  - **Verified:** `pnpm -r typecheck` + mobile `lint` (3) + mobile-core `test`(11) green; parent web bundle:
+    first-run shows the welcome carousel (3 slides + CTAs), and welcome→login→register navigate with zero console
+    errors. OTP-gated steps (code/consent/create) need a live API + real SMS (manual/on-device).
+  - **Still open (later phases):** P3 (shared 5-tab `RoleTabs` + unified Inbox + state-driven Home); P4
+    (conversation-name enrichment, icon legend, notification deep-links); big bets (booking wizard, earnings pipeline).
+
+- **UX pass — P3 core: 5-tab convergence + unified Inbox + Reviews demotion (both apps; DONE, client-only):**
+  both apps now share the tab set **Home · Sessions · Wallet · Inbox · Profile** and route messages + alerts
+  through one Inbox. Decisions:
+  - **Shared `InboxView`** (`mobile-core/src/inbox/index.tsx`): a Segmented **Messages | Alerts** view over
+    `useConversations` + `useNotifications`, with the notification-template→title/icon map centralised (was
+    duplicated per app) and marking-read handled internally. Navigation is delegated via `onOpenConversation`/
+    `onOpenNotification` callbacks so mobile-core stays router-free.
+  - **Inbox tab** added to both apps (`(tabs)/inbox.tsx`). **Parent:** removed the Chat tab (deleted
+    `(tabs)/chat.tsx` + the standalone `notifications.tsx`); tab bar is now 5. **Teacher:** removed the Reviews
+    tab — **Reviews relocated to a stack route** (`app/reviews.tsx`, back-header) reached from a new Profile row;
+    deleted `messages.tsx` + `notifications.tsx`. The `chat/[contractId]` thread route is unchanged (Inbox rows
+    deep-link to it).
+  - **Links repointed:** parent Home + Profile "Notifications" → **Inbox**; teacher Home messages/alert cards →
+    **Inbox**; teacher Profile gains a **Reviews** row. Conversation rows still show a generic counterpart label
+    ("Tutor"/"Parent") pending the P4 conversation-name enrichment.
+  - **Verified:** `pnpm -r typecheck` + mobile `lint` (3) + `mobile-core` test (11) green; parent web bundle
+    boots clean (1354 modules, zero console errors) after the restructure.
+  - **P3 polish (DONE):** parent Home is now a **state-driven dashboard** — one primary block (no children →
+    "Add your first child"; else next session → SessionCard; else → "Find a verified tutor") + a 2×2 quick-actions
+    grid (Find · Children · Progress · Inbox-with-unread-badge), replacing the old stacked link list. Teacher Home
+    **reordered** to put the daily job first: verification nudge → action alert (amendment/dispute) → today's
+    sessions → earnings → management (subjects, inbox). Verified: `pnpm -r typecheck` + mobile `lint` (3) green;
+    parent web bundle compiles clean (zero errors).
+  - **Still open:** the optional shared `RoleTabs` scaffold (both `_layout`s are converged but still per-app); P4
+    (conversation-name enrichment, icon legend, notification deep-links); big bets (booking wizard, earnings
+    pipeline). Authenticated screens (tab bar, Inbox, Home dashboards, session cards) need an on-device Expo Go pass.
