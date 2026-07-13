@@ -30,6 +30,26 @@ export interface WalletDto {
   transactions: LedgerTransactionDto[];
 }
 
+/**
+ * Teacher earnings pipeline (read-only). Separates settled/withdrawable money
+ * (`availableMinor`, the ledger balance) from what's still coming — delivered but
+ * unsettled, upcoming, and this month's projection. All net (after commission),
+ * integer pesewas. See `EarningsService.getEarnings`.
+ */
+export interface TeacherEarningsDto {
+  currency: string;
+  /** Settled, in the teacher_wallet ledger account — withdrawable now. */
+  availableMinor: number;
+  /** Delivered but not yet settled (closed/logged/verified) → net. */
+  inFlightMinor: number;
+  /** Scheduled/reminded/teacher_arrived/open → net (projected, not yet delivered). */
+  upcomingMinor: number;
+  /** Net of every earning session in the current calendar month (incl. settled). */
+  thisMonthProjectedMinor: number;
+  /** Net share of escrow already funded + unreleased, capped at the pipeline it backs. */
+  escrowSecuredMinor: number;
+}
+
 export interface EscrowHoldDto {
   id: string;
   contractId: string;

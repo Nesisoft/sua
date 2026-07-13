@@ -17,6 +17,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { RequestPayoutDto } from './dto/request-payout.dto';
 import { UpdatePayoutPreferenceDto } from './dto/update-payout-preference.dto';
+import { EarningsService } from './earnings.service';
 import { EscrowService } from './escrow.service';
 import { LedgerService } from './ledger.service';
 import { PayoutService } from './payout.service';
@@ -30,11 +31,17 @@ export class WalletController {
   constructor(
     private readonly ledger: LedgerService,
     private readonly payouts: PayoutService,
+    private readonly earnings: EarningsService,
   ) {}
 
   @Get()
   wallet(@CurrentUser() user: AuthUser) {
     return this.ledger.getWalletView(user.userId);
+  }
+
+  @Get('earnings')
+  getEarnings(@CurrentUser() user: AuthUser) {
+    return this.earnings.getEarnings(user.userId);
   }
 
   @Get('payout-preferences')

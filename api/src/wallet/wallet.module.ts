@@ -15,6 +15,7 @@ import {
 } from '../database/entities';
 import { SessionsModule } from '../sessions/sessions.module';
 import { AdminMoneyController, WalletController } from './wallet.controller';
+import { EarningsService } from './earnings.service';
 import { EscrowService } from './escrow.service';
 import { LedgerService } from './ledger.service';
 import { PAYOUT_PROVIDER } from './payout-provider';
@@ -44,6 +45,7 @@ import { SettlementService } from './settlement.service';
   providers: [
     LedgerService,
     EscrowService,
+    EarningsService,
     SettlementService,
     PayoutService,
     ReconciliationService,
