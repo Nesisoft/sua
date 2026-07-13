@@ -165,6 +165,14 @@ describe('comms & notifications (Phase 6)', () => {
       expect(notes.length).toBeGreaterThanOrEqual(1);
     });
 
+    it('enriches the conversation list with the counterpart display name', async () => {
+      const asParent = await http.get('/me/conversations').set(auth(parentToken)).expect(200);
+      expect(asParent.body.find((c: { contractId: string }) => c.contractId === contractId).counterpartName).toBe('Tutor');
+
+      const asTeacher = await http.get('/me/conversations').set(auth(teacherToken)).expect(200);
+      expect(asTeacher.body.find((c: { contractId: string }) => c.contractId === contractId).counterpartName).toBe('Parent');
+    });
+
     it('rejects a non-party (403)', async () => {
       await http
         .get(`/contracts/${contractId}/messages`)

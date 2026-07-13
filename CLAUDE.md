@@ -965,3 +965,24 @@ sua/
   - **Still open:** the optional shared `RoleTabs` scaffold (both `_layout`s are converged but still per-app); P4
     (conversation-name enrichment, icon legend, notification deep-links); big bets (booking wizard, earnings
     pipeline). Authenticated screens (tab bar, Inbox, Home dashboards, session cards) need an on-device Expo Go pass.
+
+- **UX pass — P4: conversation names + icon legend + notification deep-links (DONE):** the last of the audit's
+  phased items. Decisions:
+  - **Conversation-name enrichment (backend, additive):** `ConversationListItem` gains optional `counterpartName`;
+    `MessagingService.listConversations` batch-resolves the OTHER party's `users.full_name` (parent sees the tutor,
+    tutor sees the parent) via one `In()` lookup (no N+1). `User` was already in `CommsModule` forFeature. The shared
+    `InboxView` now renders `counterpartName || counterpartLabel`, so chat rows read as names instead of the generic
+    "Tutor"/"Parent". e2e: `comms.e2e` asserts `GET /me/conversations` returns `counterpartName` ('Tutor' for the
+    parent, 'Parent' for the tutor).
+  - **Notification deep-links:** both `(tabs)/inbox.tsx` screens now route `onOpenNotification` by template using the
+    notification `payload` (session templates carry `{sessionId}` → `/session/[id]`; `message_received` `{contractId}`
+    → `/chat/[contractId]`; `dispute_*` → `/disputes`; parent `progress_summary_ready` → `/progress`; teacher
+    `review_received` → `/reviews`, `amendment_proposed`/`contract_cancelled` `{contractId}` → `/amendments/[id]`).
+    `amendment_responded` (no contractId in payload) and the parent-side amendment case stay in the inbox.
+  - **Icon legend:** a documented icon vocabulary added to the `mobile-core/src/ui/index.tsx` header (verification,
+    escrow/money, subject, rating, mode, sessions, inbox, dispute, amendment, progress, profile) so new UI stays
+    consistent; points to `STATUS_ICON` (session status) and the `InboxView` template map.
+  - **Verified:** `pnpm -r typecheck` + mobile `lint` (3) + `comms.e2e` (counterpartName, 14) + `auth.e2e` (8) green;
+    parent web bundle boots clean (zero console errors). All authenticated screens still need an on-device Expo Go pass.
+  - **Remaining:** big bets only (booking wizard with review-step/resilient checkout; teacher earnings pipeline) +
+    the optional shared `RoleTabs` scaffold. The full UX roadmap (P1–P4) is otherwise complete.

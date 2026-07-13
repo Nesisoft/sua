@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { maskPii, type ConversationListItem, type MessageDto, type MessagesResponse } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
-import { Contract, Conversation, Message } from '../database/entities';
+import { Contract, Conversation, Message, User } from '../database/entities';
 import { toConversationDto, toMessageDto } from './comms-view';
 import { NotificationsService } from './notifications.service';
 
@@ -19,6 +19,7 @@ export class MessagingService {
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
+    @InjectRepository(User) private readonly users: Repository<User>,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
   ) {}
@@ -30,20 +31,39 @@ export class MessagingService {
     if (contracts.length === 0) {
       return [];
     }
+    const byContract = new Map(contracts.map((c) => [c.id, c]));
     const rows = await this.conversations.find({
       where: { contractId: In(contracts.map((c) => c.id)) },
       order: { createdAt: 'DESC' },
     });
+
+    // Batch-resolve the counterpart's display name (the tutor for a parent, the
+    // parent for a tutor) so chat rows read as names, not "Tutor"/"Parent".
+    const counterpartOf = (contractId: string): string | undefined => {
+      const contract = byContract.get(contractId);
+      if (!contract) return undefined;
+      return userId === contract.parentId ? contract.teacherId : contract.parentId;
+    };
+    const counterpartIds = [...new Set(rows.map((c) => counterpartOf(c.contractId)).filter(Boolean))] as string[];
+    const nameById = new Map(
+      (counterpartIds.length ? await this.users.find({ where: { id: In(counterpartIds) } }) : []).map((u) => [
+        u.id,
+        u.fullName ?? undefined,
+      ]),
+    );
+
     const items: ConversationListItem[] = [];
     for (const c of rows) {
       const [last, unreadCount] = await Promise.all([
         this.messages.findOne({ where: { conversationId: c.id }, order: { createdAt: 'DESC' } }),
         this.unreadCount(c.id, userId),
       ]);
+      const counterpartId = counterpartOf(c.contractId);
       items.push({
         ...toConversationDto(c),
         lastMessage: last ? toMessageDto(last) : null,
         unreadCount,
+        counterpartName: counterpartId ? nameById.get(counterpartId) : undefined,
       });
     }
     return items;
