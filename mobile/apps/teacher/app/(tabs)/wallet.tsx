@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Button,
   Card,
+  Divider,
   EmptyState,
   Field,
   GreenHeader,
@@ -20,6 +21,7 @@ import {
   qk,
   styles,
   useApi,
+  useEarnings,
   usePayoutPreference,
   useToast,
   useWallet,
@@ -32,6 +34,7 @@ export default function Wallet() {
   const qc = useQueryClient();
   const toast = useToast();
   const wallet = useWallet();
+  const earnings = useEarnings();
   const pref = usePayoutPreference();
 
   const [open, setOpen] = useState(false);
@@ -84,6 +87,37 @@ export default function Wallet() {
         </GreenHeader>
       }
     >
+      {/* earnings pipeline — what's coming in, separate from the withdrawable balance */}
+      {earnings.data && (
+        <Card style={{ gap: 12 }}>
+          <View style={styles.row}>
+            <IconTile icon="trending-up" tone="brandSoft" />
+            <View style={{ flex: 1, gap: 1 }}>
+              <Text style={styles.h3}>Coming in</Text>
+              <Muted>Earnings on the way — not yet withdrawable</Muted>
+            </View>
+          </View>
+          {earnings.data.inFlightMinor + earnings.data.upcomingMinor + earnings.data.thisMonthProjectedMinor === 0 ? (
+            <Muted>Nothing in your pipeline yet — this fills up as you get booked.</Muted>
+          ) : (
+            <>
+              <PipelineRow label="In progress" hint="Delivered — awaiting release" value={earnings.data.inFlightMinor} currency={earnings.data.currency} />
+              <PipelineRow label="Upcoming" hint="Scheduled sessions" value={earnings.data.upcomingMinor} currency={earnings.data.currency} />
+              <Divider />
+              <View style={styles.rowBetween}>
+                <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: colors.ink }}>This month</Text>
+                <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: colors.brand }}>
+                  {money(earnings.data.thisMonthProjectedMinor, earnings.data.currency)}
+                </Text>
+              </View>
+              {earnings.data.escrowSecuredMinor > 0 && (
+                <Muted>≈ {money(earnings.data.escrowSecuredMinor, earnings.data.currency)} already secured in escrow.</Muted>
+              )}
+            </>
+          )}
+        </Card>
+      )}
+
       {/* auto-withdraw */}
       <Card>
         <View style={styles.row}>
@@ -131,6 +165,18 @@ export default function Wallet() {
         </Dialog>
       </Portal>
     </Screen>
+  );
+}
+
+function PipelineRow({ label, hint, value, currency }: { label: string; hint: string; value: number; currency: string }) {
+  return (
+    <View style={styles.rowBetween}>
+      <View style={{ gap: 1 }}>
+        <Text style={{ fontFamily: fonts.semibold, fontSize: 14, color: colors.ink }}>{label}</Text>
+        <Muted style={{ fontSize: 12 }}>{hint}</Muted>
+      </View>
+      <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: colors.ink }}>{money(value, currency)}</Text>
+    </View>
   );
 }
 

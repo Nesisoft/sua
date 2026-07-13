@@ -21,6 +21,7 @@ import {
   styles,
   useApi,
   useConversations,
+  useEarnings,
   useNotifications,
   useProfile,
   useSessions,
@@ -43,6 +44,7 @@ export default function Home() {
   const status = useStatus();
   const sessions = useSessions();
   const wallet = useWallet();
+  const earnings = useEarnings();
   const conversations = useConversations();
   const notifications = useNotifications();
 
@@ -66,6 +68,8 @@ export default function Home() {
   );
 
   const subjectNames = (profile.data?.subjects ?? []).map((s) => s.subjectName).join(', ');
+  // Un-settled pipeline (delivered-but-unreleased + upcoming) — a teaser under the balance.
+  const coming = (earnings.data?.inFlightMinor ?? 0) + (earnings.data?.upcomingMinor ?? 0);
 
   return (
     <Screen
@@ -150,6 +154,9 @@ export default function Home() {
             <Text style={{ fontFamily: fonts.display, fontSize: 30, color: colors.brand, letterSpacing: -0.6 }}>
               {wallet.data ? money(wallet.data.balanceMinor, wallet.data.currency) : '—'}
             </Text>
+            {coming > 0 && (
+              <Muted style={{ fontSize: 12 }}>+ {money(coming, earnings.data?.currency)} coming in</Muted>
+            )}
           </View>
           <Button title="Withdraw" primary compact full={false} onPress={() => router.push('/(tabs)/wallet')} />
         </View>

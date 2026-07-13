@@ -65,6 +65,11 @@ export function useWallet() {
   return useQuery({ queryKey: qk.wallet, queryFn: () => api.getWallet() });
 }
 
+export function useEarnings() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.earnings, queryFn: () => api.getEarnings() });
+}
+
 export function usePayouts() {
   const api = useApi();
   return useQuery({ queryKey: qk.payouts, queryFn: () => api.listPayouts() });
