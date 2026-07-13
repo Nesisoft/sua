@@ -32,6 +32,8 @@ export interface ConversationDto {
 export interface ConversationListItem extends ConversationDto {
   lastMessage: MessageDto | null;
   unreadCount: number;
+  /** The other party's display name (the tutor for a parent, the parent for a tutor). */
+  counterpartName?: string;
 }
 
 export interface SendMessageRequest {
