@@ -10,9 +10,15 @@ export default function Inbox() {
         initialTab={tab === 'alerts' ? 'alerts' : 'messages'}
         onOpenConversation={(contractId) => router.push(`/chat/${contractId}`)}
         onOpenNotification={(n) => {
-          if (n.template === 'review_received') router.push('/reviews');
+          const p = (n.payload ?? {}) as Record<string, unknown>;
+          const sessionId = typeof p.sessionId === 'string' ? p.sessionId : undefined;
+          const contractId = typeof p.contractId === 'string' ? p.contractId : undefined;
+          if (n.template === 'message_received' && contractId) router.push(`/chat/${contractId}`);
+          else if (n.template === 'review_received') router.push('/reviews');
           else if (n.template.startsWith('dispute_')) router.push('/disputes');
-          // message + other alerts stay in the inbox; richer deep-links land in P4
+          else if ((n.template === 'amendment_proposed' || n.template === 'contract_cancelled') && contractId)
+            router.push(`/amendments/${contractId}`);
+          else if (sessionId) router.push(`/session/${sessionId}`);
         }}
       />
     </Screen>

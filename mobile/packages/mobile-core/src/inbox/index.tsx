@@ -94,7 +94,7 @@ export function InboxView({
               <View style={styles.row}>
                 <IconTile icon="account-tie-outline" tone={c.unreadCount > 0 ? 'brandSoft' : 'sand'} />
                 <View style={{ flex: 1, gap: 1 }}>
-                  <Text style={styles.h3}>{counterpartLabel}</Text>
+                  <Text style={styles.h3}>{c.counterpartName || counterpartLabel}</Text>
                   <Text numberOfLines={1} style={styles.muted}>
                     {c.lastMessage ? c.lastMessage.body : 'No messages yet'}
                   </Text>

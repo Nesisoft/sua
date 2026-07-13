@@ -28,6 +28,31 @@ import { colors, fonts, radius, spacing, styles } from '../theme';
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
 
+/**
+ * Sua icon legend (MaterialCommunityIcons) — keep new UI consistent with this
+ * vocabulary so a glyph means the same thing everywhere:
+ *
+ *   Concept          Icon
+ *   ---------------- ----------------------------------------------
+ *   Verification     check-decagram
+ *   Escrow / money   shield-check (protection) · wallet · cash-multiple
+ *   Subject          book-open-variant
+ *   Rating / review  star / star-outline
+ *   In-person mode   map-marker-outline        (see modeMeta)
+ *   Virtual mode     video-outline             (see modeMeta)
+ *   Sessions         calendar-clock
+ *   Inbox            inbox / inbox-outline
+ *   Find a tutor     card-search
+ *   Child / ward     account-child(-outline)
+ *   Dispute          scale-balance / gavel
+ *   Amendment        swap-horizontal
+ *   Progress report  file-chart-outline
+ *   Profile          account-circle(-outline)
+ *
+ * Session status glyphs live in STATUS_ICON (see StatusBadge); notification
+ * template glyphs live in the shared InboxView.
+ */
+
 /** Thin wrapper over Material Community Icons using Sua ink as the default colour. */
 export function Icon({
   name,
