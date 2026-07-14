@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
+import { activePricingBand } from '@sua/shared';
 import type { TeacherSubjectDto, TeacherVerificationStatusDto, TeachingCapability } from '@sua/shared';
 import {
   AlertNote,
@@ -37,12 +38,18 @@ import {
   useApi,
   useToast,
   validateGhanaCard,
+  type CatalogPricingBand,
   type CatalogSubject,
   type OnboardingStep,
 } from '@sua/mobile-core';
 import { messageOf } from '../../src/errors';
 
 const uploader = imagePickerUploader;
+
+/** Onboarding lets a teacher add up to this many subjects (each with its own rate). */
+const MAX_SUBJECTS = 3;
+/** Rates are set in Cedis; the pricing band is looked up in this currency. */
+const RATE_CURRENCY = 'GHS';
 
 const STEP_KICKER: Record<OnboardingStep, string> = {
   profile: 'Your profile',
@@ -61,6 +68,7 @@ export default function Onboarding() {
 
   const [status, setStatus] = useState<TeacherVerificationStatusDto | null>(null);
   const [subjects, setSubjects] = useState<CatalogSubject[]>([]);
+  const [bands, setBands] = useState<CatalogPricingBand[]>([]);
   const [step, setStep] = useState<OnboardingStep>('profile');
   const [busy, setBusy] = useState(false);
 
@@ -71,7 +79,6 @@ export default function Onboarding() {
   const [years, setYears] = useState('');
   const [geohash, setGeohash] = useState('');
   const [subjectId, setSubjectId] = useState<string | null>(null);
-  const [mode, setMode] = useState<TeachingCapability>('in_person');
   const [rate, setRate] = useState('');
   const [mySubjects, setMySubjects] = useState<TeacherSubjectDto[]>([]);
   const [card, setCard] = useState('');
@@ -91,10 +98,12 @@ export default function Onboarding() {
       api.getStatus(),
       api.getProfile().catch(() => null),
       api.listSubjects().catch(() => [] as CatalogSubject[]),
+      api.listPricingBands().catch(() => [] as CatalogPricingBand[]),
     ])
-      .then(([s, profile, subs]) => {
+      .then(([s, profile, subs, bnds]) => {
         setStatus(s);
         setSubjects(subs);
+        setBands(bnds);
         if (profile) {
           setFullName(profile.fullName ?? '');
           setCapability(profile.capability ?? 'both');
@@ -175,6 +184,19 @@ export default function Onboarding() {
   const prev = ONBOARDING_STEPS[index - 1];
   const next = ONBOARDING_STEPS[index + 1];
 
+  // Subjects step: constrain the typed rate to the selected subject's level band,
+  // and cap the number of subjects. Rate is entered in Cedis → pesewas (× 100).
+  const selectedSubject = subjects.find((s) => s.id === subjectId) ?? null;
+  const activeBand = selectedSubject
+    ? activePricingBand(bands, selectedSubject.levelId, RATE_CURRENCY)
+    : null;
+  const rateMinor = Math.round((Number(rate) || 0) * 100);
+  const rateInBand =
+    !activeBand || (rateMinor >= activeBand.minRateMinor && rateMinor <= activeBand.maxRateMinor);
+  const canAddSubject = !!subjectId && rateMinor > 0 && rateInBand;
+  const atSubjectCap = mySubjects.length >= MAX_SUBJECTS;
+  const availableSubjects = subjects.filter((s) => !mySubjects.some((m) => m.subjectId === s.id));
+
   return (
     <Screen
       header={
@@ -206,8 +228,9 @@ export default function Onboarding() {
           <Field label="Languages (comma separated)" value={languages} onChangeText={setLanguages} placeholder="English, Twi" />
           <Field label="Years of experience" value={years} onChangeText={setYears} keyboardType="number-pad" placeholder="8" />
           <Field label="Service area (geohash, ~5 km)" value={geohash} onChangeText={setGeohash} placeholder="e.g. w3gv6" />
-          <InfoCard icon="book-open-variant" title="Subjects come after verification">
-            Once you’re approved, add as many subjects and rates as you teach from your dashboard.
+          <InfoCard icon="book-open-variant" title="Subjects & rates come next">
+            On the next step you’ll add the subjects you teach and your hourly rates — you can update them
+            anytime from your dashboard.
           </InfoCard>
           <AlertNote tone="warn" icon="map-marker">We store only a coarse service area (~5 km) — never your exact address.</AlertNote>
           <Button
@@ -234,46 +257,69 @@ export default function Onboarding() {
 
       {step === 'subjects' && (
         <>
-          <Muted>Pick a subject and set your hourly rate (within the level’s band).</Muted>
-          <View style={styles.row}>
-            {subjects.map((s) => (
-              <Chip key={s.id} label={s.name} active={subjectId === s.id} onPress={() => setSubjectId(s.id)} />
-            ))}
-          </View>
-          <View style={{ gap: 6 }}>
-            <Label>Delivery</Label>
-            <View style={styles.row}>
-              {TEACHING_CAPABILITIES.map((c) => (
-                <Chip key={c} label={humanize(c)} active={mode === c} onPress={() => setMode(c)} />
-              ))}
-            </View>
-          </View>
-          <Field label="Hourly rate (GH₵)" value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder="120" />
-          <Button
-            title="Add subject"
-            tone="ghost"
-            icon="plus"
-            disabled={busy || !subjectId || !rate}
-            onPress={() =>
-              run(
-                async () => {
-                  const updated = await api.addSubject({
-                    subjectId: subjectId as string,
-                    mode,
-                    hourlyRateMinor: Math.round(Number(rate) * 100),
-                  });
-                  setMySubjects(updated.subjects);
-                  setSubjectId(null);
-                  setRate('');
-                },
-                { done: 'Subject added' },
-              )
-            }
-          />
+          <Muted>
+            Add the subjects you teach — up to {MAX_SUBJECTS}. Set an hourly rate within each level’s
+            allowed range.
+          </Muted>
+
+          {atSubjectCap ? (
+            <AlertNote tone="info" icon="check">
+              You’ve added the maximum of {MAX_SUBJECTS} subjects. You can update them from your dashboard
+              after approval.
+            </AlertNote>
+          ) : (
+            <>
+              <View style={{ gap: 6 }}>
+                <Label>Subject</Label>
+                <View style={styles.row}>
+                  {availableSubjects.map((s) => (
+                    <Chip key={s.id} label={s.name} active={subjectId === s.id} onPress={() => setSubjectId(s.id)} />
+                  ))}
+                </View>
+              </View>
+
+              <Field label="Hourly rate (GH₵)" value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder="e.g. 90" />
+              {selectedSubject && activeBand ? (
+                <Muted style={rate && !rateInBand ? { color: colors.danger } : undefined}>
+                  Allowed rate for {selectedSubject.name}: {money(activeBand.minRateMinor)} – {money(activeBand.maxRateMinor)} per hour
+                </Muted>
+              ) : selectedSubject ? (
+                <Muted>Enter your hourly rate in Cedis for {selectedSubject.name}.</Muted>
+              ) : (
+                <Muted>Pick a subject above to see its allowed rate range.</Muted>
+              )}
+
+              <InfoCard icon="checkbox-marked-circle-outline" title={`Offered as: ${humanize(capability)}`}>
+                Subjects use the way you teach from your profile. Change it on the profile step if needed.
+              </InfoCard>
+
+              <Button
+                title="Add subject"
+                tone="ghost"
+                icon="plus"
+                disabled={busy || !canAddSubject}
+                onPress={() =>
+                  run(
+                    async () => {
+                      const updated = await api.addSubject({
+                        subjectId: subjectId as string,
+                        mode: capability,
+                        hourlyRateMinor: rateMinor,
+                      });
+                      setMySubjects(updated.subjects);
+                      setSubjectId(null);
+                      setRate('');
+                    },
+                    { done: 'Subject added' },
+                  )
+                }
+              />
+            </>
+          )}
 
           {mySubjects.length > 0 && (
             <>
-              <Label>Your subjects</Label>
+              <Label>Your subjects ({mySubjects.length} of {MAX_SUBJECTS})</Label>
               <Card style={{ gap: 16 }}>
                 {mySubjects.map((s) => (
                   <ListRow
