@@ -83,3 +83,40 @@ export interface UpdateCurrencyRequest {
   minorUnit?: number;
   isActive?: boolean;
 }
+
+// --- pricing-band lookup (shared by the API validator and the client) ---
+
+/** The fields of a pricing band needed to pick the active one for a level. */
+export interface PricingBandLike {
+  levelId: number;
+  currency: string;
+  minRateMinor: number;
+  maxRateMinor: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+}
+
+/**
+ * The active pricing band for a level + currency: not expired as of `today`, and
+ * when several are open the newest `effectiveFrom` wins. Mirrors the server-side
+ * lookup in `TeachersService.validateRate` so the client can show the allowed
+ * hourly-rate range (and pre-validate the teacher's input) before submitting.
+ */
+export function activePricingBand<T extends PricingBandLike>(
+  bands: readonly T[],
+  levelId: number,
+  currency: string,
+  today: string = new Date().toISOString().slice(0, 10),
+): T | null {
+  return (
+    bands
+      .filter(
+        (b) =>
+          b.levelId === levelId &&
+          b.currency === currency &&
+          (!b.effectiveTo || b.effectiveTo >= today),
+      )
+      .slice()
+      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0] ?? null
+  );
+}
