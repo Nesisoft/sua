@@ -90,6 +90,17 @@ export interface SignedUpload {
   expiresIn: number;
 }
 
+/** A row from GET /catalog/pricing-bands — the allowed hourly-rate range for a level. */
+export interface CatalogPricingBand {
+  id: string;
+  levelId: number;
+  currency: string;
+  minRateMinor: number;
+  maxRateMinor: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+}
+
 /** A row from GET /catalog/fee-rules — drives the client-side booking-fee preview. */
 export interface CatalogFeeRule {
   currency: string;
@@ -194,6 +205,9 @@ export class SuaApi {
   }
   listLevels(): Promise<CatalogLevel[]> {
     return this.request('GET', '/catalog/levels');
+  }
+  listPricingBands(): Promise<CatalogPricingBand[]> {
+    return this.request('GET', '/catalog/pricing-bands');
   }
 
   // --- teacher onboarding ---

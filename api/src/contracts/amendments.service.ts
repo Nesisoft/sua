@@ -8,6 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
 import {
   estimateLineMinor,
+  formatMinor,
   type CancellationInitiator,
   type ContractAmendmentDto,
   type ContractParty,
@@ -392,7 +393,8 @@ export class AmendmentsService {
     }
     if (hourlyRateMinor < active.minRateMinor || hourlyRateMinor > active.maxRateMinor) {
       throw new BadRequestException(
-        `Rate must be between ${active.minRateMinor} and ${active.maxRateMinor} ${currency} minor units`,
+        `Rate must be between ${formatMinor(active.minRateMinor, currency)} and ` +
+          `${formatMinor(active.maxRateMinor, currency)} per hour`,
       );
     }
   }

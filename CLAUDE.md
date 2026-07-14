@@ -1073,3 +1073,31 @@ sua/
   sessions). e2e `booking.e2e` adds "funds escrow right after a match with NO prior generate sweep" (0 sessions →
   fund → amountMinor>0 + sessions now exist). Verified: api `typecheck`/`lint`, `booking.e2e` (8) +
   `payments-reconcile.e2e` (2) green.
+
+- **Teacher onboarding — subjects & rates fixes (DONE):** three reported bugs in the onboarding **Subjects &
+  rates** step (`mobile/apps/teacher/app/(onboarding)/index.tsx`). Decisions:
+  - **Rate-band error in Cedis, not pesewas jargon (the core bug):** `validateRate` reported the band in **minor
+    units** ("between 4000 and 5000 GHS minor units") while the field takes **Cedis** and the client sends
+    `×100` pesewas — so a teacher read "4000–5000", typed it as Cedis, the client sent 400,000–500,000, and the
+    same error looped. Both `TeachersService.validateRate` (`teachers.service.ts`) and
+    `AmendmentsService.validateRate` (`amendments.service.ts`) now format the range with the shared
+    **`formatMinor`** → "Rate must be between GH₵70.00 and GH₵120.00 **per hour** for this level" (no "minor
+    units"). Copy-only — `hourlyRateMinor` stays pesewas end-to-end.
+  - **Client shows the band + pre-validates:** new **`GET /catalog/pricing-bands`** client (`SuaApi.listPricingBands`
+    + `CatalogPricingBand`) + shared pure helper **`activePricingBand(bands, levelId, currency, today?)`**
+    (in `@sua/shared` `catalog.ts`, unit-tested — mirrors the server filter: level+currency, not-expired, newest
+    `effectiveFrom`). The subjects step fetches bands, shows the selected subject's allowed range in Cedis under
+    the rate field (red when out of range), and disables **Add subject** until the typed rate is in-band. Backend
+    stays the final gate.
+  - **Duplicate mode removed:** the per-subject "Delivery" picker is gone — each added subject **inherits the
+    profile `capability`** as its `mode` (`addSubject({ mode: capability })`), shown as "Offered as: …". Coherent
+    (`teacher_subjects` is one row per subject; a `both` mode is permissive in booking). No booking/discovery
+    regression.
+  - **Up to 3 subjects, clearly:** add-one-at-a-time (each needs its own in-band rate) with a **cap of 3**
+    (UI-enforced — DB/API unchanged): counter "N of 3", already-added subjects drop out of the chips, and the add
+    form is replaced by a "maximum of 3" note at the cap. Fixed the contradictory profile-step InfoCard ("Subjects
+    come after verification" → "Subjects & rates come next").
+  - **Verified:** `pnpm -r typecheck` (7) + mobile `lint` (3) + shared unit (32, incl. `activePricingBand`) +
+    mobile-core unit (11) + `teachers.e2e` (6, extended: Cedis message + in-band success) + `virtual-amendments.e2e`
+    (10) green; teacher web bundle compiles + boots clean (zero console errors). Authenticated onboarding
+    walkthrough needs a live API / on-device Expo Go.

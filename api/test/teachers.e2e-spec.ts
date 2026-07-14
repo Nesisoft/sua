@@ -204,11 +204,23 @@ describe('teacher onboarding & verification (Phase 1)', () => {
   it('validates per-subject rates against the level pricing band', async () => {
     const teacher = await registerUser('+233260000002', 'teacher');
     // SHS band is GHS 70–120 (7000–12000 pesewas); 500 is below the floor.
-    await http
+    const rejected = await http
       .post('/teachers/me/subjects')
       .set(auth(teacher.token))
       .send({ subjectId, mode: 'in_person', hourlyRateMinor: 500 })
       .expect(400);
+    // The message reads in Cedis, not pesewas jargon (teacher-facing copy).
+    expect(rejected.body.message).toContain('GH₵');
+    expect(rejected.body.message).toContain('per hour');
+    expect(rejected.body.message).not.toContain('minor units');
+
+    // A rate inside the band is accepted.
+    const ok = await http
+      .post('/teachers/me/subjects')
+      .set(auth(teacher.token))
+      .send({ subjectId, mode: 'in_person', hourlyRateMinor: 9000 })
+      .expect(200);
+    expect(ok.body.subjects.some((s: { hourlyRateMinor: number }) => s.hourlyRateMinor === 9000)).toBe(true);
   });
 
   it('enforces one Ghana Card per teacher (blind-index uniqueness)', async () => {
