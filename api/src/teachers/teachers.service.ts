@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import {
+  formatMinor,
   MIN_TEACHER_REFERENCES,
   REQUIRED_TEACHER_DOCUMENTS,
   SYSTEM_SENTINEL_USER_ID,
@@ -272,8 +273,8 @@ export class TeachersService {
     }
     if (hourlyRateMinor < active.minRateMinor || hourlyRateMinor > active.maxRateMinor) {
       throw new BadRequestException(
-        `Rate must be between ${active.minRateMinor} and ${active.maxRateMinor} ` +
-          `${currency} minor units for this level`,
+        `Rate must be between ${formatMinor(active.minRateMinor, currency)} and ` +
+          `${formatMinor(active.maxRateMinor, currency)} per hour for this level`,
       );
     }
   }
