@@ -232,6 +232,9 @@ export class SuaApi {
   addSubject(body: AddTeacherSubjectRequest): Promise<TeacherProfileDto> {
     return this.request('POST', '/teachers/me/subjects', body);
   }
+  removeSubject(teacherSubjectId: string): Promise<TeacherProfileDto> {
+    return this.request('DELETE', `/teachers/me/subjects/${teacherSubjectId}`);
+  }
   setGhanaCard(cardNumber: string): Promise<{ hasGhanaCard: true }> {
     return this.request('PUT', '/teachers/me/ghana-card', { number: cardNumber });
   }

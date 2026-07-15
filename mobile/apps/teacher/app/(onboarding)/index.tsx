@@ -320,6 +320,7 @@ export default function Onboarding() {
           {mySubjects.length > 0 && (
             <>
               <Label>Your subjects ({mySubjects.length} of {MAX_SUBJECTS})</Label>
+              <Muted>Tap the bin to remove or replace a subject before you submit.</Muted>
               <Card style={{ gap: 16 }}>
                 {mySubjects.map((s) => (
                   <ListRow
@@ -328,7 +329,25 @@ export default function Onboarding() {
                     iconTone="brandSoft"
                     title={`${s.subjectName}${s.levelCode ? ` · ${s.levelCode}` : ''}`}
                     subtitle={`${humanize(s.mode)} · ${money(s.hourlyRateMinor, s.currency)}/hr`}
-                    right={<Badge label="Added" icon="check" tone="brand" />}
+                    right={
+                      <Button
+                        title=""
+                        icon="trash-can-outline"
+                        tone="danger"
+                        compact
+                        full={false}
+                        disabled={busy}
+                        onPress={() =>
+                          run(
+                            async () => {
+                              const updated = await api.removeSubject(s.id);
+                              setMySubjects(updated.subjects);
+                            },
+                            { done: 'Subject removed' },
+                          )
+                        }
+                      />
+                    }
                   />
                 ))}
               </Card>
