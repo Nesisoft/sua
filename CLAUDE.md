@@ -1101,3 +1101,32 @@ sua/
     mobile-core unit (11) + `teachers.e2e` (6, extended: Cedis message + in-band success) + `virtual-amendments.e2e`
     (10) green; teacher web bundle compiles + boots clean (zero console errors). Authenticated onboarding
     walkthrough needs a live API / on-device Expo Go.
+
+- **Teacher onboarding — document uploads + subject removal (DONE):** on-device KYC uploads all failed with
+  *"Creating blobs from 'ArrayBuffer' and 'ArrayBufferView' are not supported."* Fixes (mobile-only + one env
+  doc note; no backend change):
+  - **Upload streams the file (kills the Blob error):** `mobile-core/src/devices/uploader.ts` no longer does
+    `fetch(uri).blob()` + PUT (React Native can't build a `Blob` from a local file's bytes on device — it threw
+    **before** any network call, which is why all four options failed; the path only worked on Expo web). Now
+    **native** streams the raw bytes with **`expo-file-system/legacy` `uploadAsync(url, uri, { httpMethod:'PUT',
+    uploadType: BINARY_CONTENT, headers })`**; **web** keeps the `fetch`/blob PUT. The picked file's MIME type is
+    threaded to both `createUpload(contentType)` and the PUT header (S3 signs `content-type`, so they must match).
+  - **PDF or image for certificate/licence:** the picker is now **docType-aware** — `ghana_card_front`/`_back` use
+    `expo-image-picker` (photo); `academic_certificate`/`ges_licence` use **`expo-document-picker`**
+    (`type: ['image/*','application/pdf']`). Both new libs are **lazy-`import()`ed** inside the upload fn (mirrors
+    the `expo-notifications` guard) so they never load on web / in the parent bundle at startup.
+  - **New native deps** `expo-file-system` + `expo-document-picker` at **`~57.0.0`** (bundled in **Expo Go SDK
+    57** — no custom dev build): added to both apps' `dependencies` + mobile-core `peerDependencies("*")`/
+    `devDependencies`, same as `expo-image-picker`. `expo install --check` flags neither (the pre-existing
+    expo/router/camera/linking + TS-6 drift is intentional, per the native-module pinning rule).
+  - **Remove / replace a subject:** new `SuaApi.removeSubject(id)` → `DELETE /teachers/me/subjects/:id` (endpoint
+    already existed) + a **bin action per row** in the onboarding "Your subjects" list; removing drops below the
+    cap of 3 so the add form returns (enables replace). Direct remove (pre-submission + reversible).
+  - **Dev on-device gotcha (doc-only, not a code fix):** the presigned PUT URL points at `STORAGE_ENDPOINT`
+    (`http://127.0.0.1:9000` MinIO in dev), which a **phone** can't reach — set it to the machine's **LAN IP** for
+    on-device testing. SigV4 signs the host so it can't be rewritten post-sign. Noted in `.env.example`. Uploads
+    land in the private **`sua-kyc`** bucket at `uploads/<teacherId>/<uuid>` (R2/B2/S3 in prod).
+  - **Verified:** `pnpm install` + `expo install --check` (new libs OK) + `pnpm -r typecheck` (7) + mobile `lint`
+    (3) + mobile-core unit (11) green; teacher web bundle compiles + boots clean. The real upload (pick → stream →
+    MinIO) is native behavior → verified **on-device in Expo Go** (manual; needs `STORAGE_ENDPOINT`=LAN IP + a
+    live API).
