@@ -18,6 +18,8 @@ const DOCUMENT_DOC_TYPES = new Set(['academic_certificate', 'ges_licence']);
 interface PickedFile {
   uri: string;
   contentType: string;
+  /** True when picked via the document picker — its cache path needs the new FS API. */
+  viaDocumentPicker: boolean;
 }
 
 /** Pick a photo (Ghana Card) or a document (certificate/licence: image or PDF). */
@@ -34,46 +36,64 @@ async function pickFile(docType: string): Promise<PickedFile> {
       throw new Error('No document selected');
     }
     const asset = res.assets[0];
-    return { uri: asset.uri, contentType: asset.mimeType ?? 'application/octet-stream' };
+    return {
+      uri: asset.uri,
+      contentType: asset.mimeType ?? 'application/octet-stream',
+      viaDocumentPicker: true,
+    };
   }
   const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: 'images', quality: 0.7 });
   if (res.canceled || res.assets.length === 0) {
     throw new Error('No document selected');
   }
   const asset = res.assets[0];
-  return { uri: asset.uri, contentType: asset.mimeType ?? 'image/jpeg' };
+  return { uri: asset.uri, contentType: asset.mimeType ?? 'image/jpeg', viaDocumentPicker: false };
 }
 
 /**
  * PUT the picked file to a fresh presigned URL. On native the raw bytes are
- * streamed via expo-file-system — React Native can't build a Blob from a local
- * file's ArrayBuffer on device (that was the "Creating blobs from 'ArrayBuffer'"
+ * streamed (never a Blob — React Native can't build one from a file's
+ * ArrayBuffer on device, the original "Creating blobs from 'ArrayBuffer'"
  * failure). On web the browser's fetch/blob path works. The content-type must
  * match what `createUpload` signed (S3 signs it), so the same value is threaded
  * to both.
+ *
+ * Native uses two engines by picker source: image-picker files stream via the
+ * proven `expo-file-system/legacy` `uploadAsync`; document-picker files land in
+ * an app-level cache dir the legacy module can't read in Expo Go
+ * ("… isn't readable"), so they go through the new SDK-54 `File` API, whose
+ * rewritten native module reads arbitrary picked-file URIs.
  */
 async function putToSignedUrl(api: SuaApi, file: PickedFile): Promise<string> {
   const { url, key } = await api.createUpload(file.contentType);
+  const headers = { 'content-type': file.contentType };
+
   if (Platform.OS === 'web') {
     const blob = await (await fetch(file.uri)).blob();
-    const res = await fetch(url, {
-      method: 'PUT',
-      body: blob,
-      headers: { 'content-type': file.contentType },
-    });
+    const res = await fetch(url, { method: 'PUT', body: blob, headers });
     if (!res.ok) {
       throw new Error(`Upload failed (${res.status})`);
     }
-  } else {
-    const FileSystem = await import('expo-file-system/legacy');
-    const res = await FileSystem.uploadAsync(url, file.uri, {
-      httpMethod: 'PUT',
-      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      headers: { 'content-type': file.contentType },
-    });
+    return key;
+  }
+
+  if (file.viaDocumentPicker) {
+    const { File } = await import('expo-file-system');
+    const res = await new File(file.uri).upload(url, { httpMethod: 'PUT', headers });
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`Upload failed (${res.status})`);
     }
+    return key;
+  }
+
+  const FileSystem = await import('expo-file-system/legacy');
+  const res = await FileSystem.uploadAsync(url, file.uri, {
+    httpMethod: 'PUT',
+    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+    headers,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(`Upload failed (${res.status})`);
   }
   return key;
 }

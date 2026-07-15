@@ -1130,3 +1130,14 @@ sua/
     (3) + mobile-core unit (11) green; teacher web bundle compiles + boots clean. The real upload (pick → stream →
     MinIO) is native behavior → verified **on-device in Expo Go** (manual; needs `STORAGE_ENDPOINT`=LAN IP + a
     live API).
+  - **Follow-up (document-picker path — DONE):** on-device, the image-picker uploads (Ghana Card front/back)
+    worked, but the **document-picker** ones (certificate/licence) failed with `ExponentFileSystem.uploadAsync …
+    IOException: Location 'file:///…/cache/DocumentPicker/….jpg' isn't readable`. The **legacy** `expo-file-system`
+    module in **Expo Go** can't read the app-level `cache/DocumentPicker/` dir (scoped storage), whereas the
+    image-picker cache is fine. Fix: `putToSignedUrl` now routes **document-picker** files through the **new
+    SDK-54 `File` API** (`new File(uri).upload(url, { httpMethod:'PUT', headers })`, `expo-file-system`'s rewritten
+    native module reads arbitrary picked-file URIs), and keeps the **proven `expo-file-system/legacy` `uploadAsync`
+    for image-picker** files (no regression on the working path). `PickedFile` carries a `viaDocumentPicker` flag
+    from `pickFile`. No new dep (both APIs are in the already-added `expo-file-system`). Verified: `pnpm -r
+    typecheck` (7) + mobile `lint` (3) green; teacher web bundle compiles + boots clean; the document upload is
+    native → confirm on-device in Expo Go.
