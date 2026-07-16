@@ -1162,3 +1162,29 @@ sua/
   - **Verified:** `pnpm -r typecheck` (7) + mobile `lint` (3) + `teachers.e2e` (7, incl. remove-referee) green;
     teacher web bundle compiles + boots clean. On-device (GES checkmark, referee cards/remove/hide-at-2, safety
     scroll) needs an Expo Go pass.
+
+- **Dependabot triage + safe transitive overrides (DONE):** 33 open alerts = **26 unique advisories** (each
+  double-counted: manifest + `pnpm-lock.yaml`). Triage found **none exploitable in Sua as built** — every one is
+  dev/build tooling that never ships, or a transitive we never call. Notably: the **CRITICAL `vitest`** needs the
+  `--ui` server (admin devDep, we run headless); **HIGH `dicer`** ("no patch") is only reachable via
+  `busboy → s3rver`, a **devDependency** S3 mock; the 5 **`multer`** advisories are all multipart-parsing DoS and
+  we never parse multipart (uploads are presigned **direct-to-S3**; no `FileInterceptor` anywhere); **`@nestjs/core`**
+  (CVE-2026-35515) is an **SSE injection** in `SseStream._transform()` and we expose **no `@Sse()` endpoints**.
+  - **Rule applied:** only override a transitive when the bump stays **within the parent's expected major**.
+    Forcing a major on a pinned parent breaks more than it fixes, and these advisories are unreachable anyway.
+    Use **scoped** override keys (`pkg@major`) when several majors coexist, so untouched majors stay put.
+  - **Overridden (root `pnpm.overrides`) — clears 15 advisories:** `multer` 2.0.2→**2.2.0** (4 HIGH + 1 MED),
+    `tmp` 0.0.33→**0.2.6** (HIGH + LOW), `qs` 6.14.2→**6.15.2** (MED), `webpack` 5.97.1→**5.104.1** (2 LOW),
+    `picomatch@4` 4.0.1→**4.0.4** (HIGH + MED; 2.3.2 left alone — outside the range), `glob@10` 10.4.5→**10.5.0**
+    (HIGH; 7.x/13.x left alone), `js-yaml@3` 3.14.2→**3.15.0** (MED; 4.x untouched), `ajv@8` 8.12.0→**8.20.0**
+    (MED; 6.x untouched — not in range).
+  - **Deliberately NOT overridden** (major jump under a pinned parent; all unreachable): `file-type` 20→21
+    (ESM-only, under `@nestjs/common`), `fast-xml-parser` 4→5 (under the AWS SDK, parsing our own S3's XML),
+    `uuid` 7/9→11 (under Expo; needs v3/v5/v6 with an explicit `buf`), `@opentelemetry/core` 1→2 (under
+    `@sentry/node`; needs untrusted W3C `baggage`), `esbuild` 0.21→0.25 (under Vite 5 — clears with the Vite
+    major). `dicer` has **no patch** (dev-only via `s3rver`). Remaining: the **dev-tooling majors**
+    (`vitest` 2→3, `vite` 5→6) and **`@nestjs/core`** (fix only in **11.1.18** — needs a NestJS 10→11 major,
+    a deliberate project; every future core CVE will land the same way).
+  - **Verified:** `pnpm -r typecheck` (7) + `pnpm lint` + `pnpm test` (api 53, shared 32, admin 29, mobile-core 11)
+    + `pnpm build` (Nest + admin Vite, 1741 modules) green; **full e2e via CI** (`build-test`) — the local Docker
+    daemon was down at the time, and CI runs the suite with its own service containers.
