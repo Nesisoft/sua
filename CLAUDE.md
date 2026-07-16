@@ -1141,3 +1141,24 @@ sua/
     from `pickFile`. No new dep (both APIs are in the already-added `expo-file-system`). Verified: `pnpm -r
     typecheck` (7) + mobile `lint` (3) green; teacher web bundle compiles + boots clean; the document upload is
     native → confirm on-device in Expo Go.
+
+- **Teacher onboarding — referee cards, GES-licence state, child-safety reading (DONE):** three onboarding
+  polish items (`mobile/apps/teacher/app/(onboarding)/index.tsx`); one small additive backend endpoint, no schema.
+  - **GES-licence upload state:** the optional GES row never flipped to "Uploaded" (only a toast). The onboarding
+    now tracks the profile's `documents`/`references` in state (seeded on load, refreshed after every mutation via
+    a `refresh()` that refetches status **+ profile** and updates the `mySubjects`/`myReferences`/`myDocuments`
+    lists — form fields untouched); the GES `UploadRow` status is `uploaded` when a `ges_licence` doc exists.
+  - **Referees as removable cards (like subjects):** new **`DELETE /teachers/me/references/:id`**
+    (`TeachersService.removeReference`, mirrors `removeSubject`; 404 if not yours) + `SuaApi.removeReference`.
+    The step shows each referee as a `ListRow` card with a danger bin action, and **hides the add form once the
+    `MIN_TEACHER_REFERENCES` (2) are provided** (removing one brings it back — the DB still allows more; UI cap
+    matches the request, like subjects at 3). e2e `teachers.e2e` adds add-2 → remove-1 → 404-on-refetch.
+  - **Child-safety reading:** a `CHILD_SAFETY_SECTIONS` constant (7 headed paragraphs — commitment, one-to-one
+    contact, communication/boundaries, physical contact, recognising/reporting, online/data, consequences; Act-843
+    aligned) rendered in a **bounded `ScrollView`** (`maxHeight 300`, `nestedScrollEnabled`) above the `CheckCard`
+    + "I agree & sign" button, so the tutor scrolls the text while the button stays visible.
+  - **Spelling:** verified there is **no American "license" noun** in the code — the noun is already "licence"
+    (row + toast) and the only "licensed" is the correct badge adjective; no change made.
+  - **Verified:** `pnpm -r typecheck` (7) + mobile `lint` (3) + `teachers.e2e` (7, incl. remove-referee) green;
+    teacher web bundle compiles + boots clean. On-device (GES checkmark, referee cards/remove/hide-at-2, safety
+    scroll) needs an Expo Go pass.

@@ -365,6 +365,14 @@ export class TeachersService {
     return this.getProfileDto(userId);
   }
 
+  async removeReference(userId: string, referenceId: string): Promise<TeacherProfileDto> {
+    const res = await this.references.delete({ id: referenceId, teacherId: userId });
+    if (!res.affected) {
+      throw new NotFoundException('Reference not found on your profile');
+    }
+    return this.getProfileDto(userId);
+  }
+
   async signSafetyDeclaration(
     userId: string,
     dto: SignSafetyDeclarationDto,

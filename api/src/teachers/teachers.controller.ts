@@ -98,6 +98,11 @@ export class TeacherSelfController {
     return this.teachers.addReference(user.userId, dto);
   }
 
+  @Delete('references/:id')
+  removeReference(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.teachers.removeReference(user.userId, id);
+  }
+
   @Post('safety-declaration')
   @HttpCode(HttpStatus.OK)
   signSafetyDeclaration(

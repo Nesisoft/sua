@@ -223,6 +223,34 @@ describe('teacher onboarding & verification (Phase 1)', () => {
     expect(ok.body.subjects.some((s: { hourlyRateMinor: number }) => s.hourlyRateMinor === 9000)).toBe(true);
   });
 
+  it('adds and removes referees', async () => {
+    const teacher = await registerUser('+233260000003', 'teacher');
+    await http
+      .post('/teachers/me/references')
+      .set(auth(teacher.token))
+      .send({ refName: 'Ref One', refPhone: '+233200000021', relationship: 'Head teacher' })
+      .expect(200);
+    await http
+      .post('/teachers/me/references')
+      .set(auth(teacher.token))
+      .send({ refName: 'Ref Two', refPhone: '+233200000022', relationship: 'Senior colleague' })
+      .expect(200);
+
+    const before = await http.get('/teachers/me').set(auth(teacher.token)).expect(200);
+    expect(before.body.references).toHaveLength(2);
+    const removeId = before.body.references[0].id;
+
+    const after = await http
+      .delete(`/teachers/me/references/${removeId}`)
+      .set(auth(teacher.token))
+      .expect(200);
+    expect(after.body.references).toHaveLength(1);
+    expect(after.body.references.some((r: { id: string }) => r.id === removeId)).toBe(false);
+
+    // Removing an unknown/already-removed referee → 404.
+    await http.delete(`/teachers/me/references/${removeId}`).set(auth(teacher.token)).expect(404);
+  });
+
   it('enforces one Ghana Card per teacher (blind-index uniqueness)', async () => {
     const t1 = await registerUser('+233260000030', 'teacher');
     const t2 = await registerUser('+233260000031', 'teacher');
