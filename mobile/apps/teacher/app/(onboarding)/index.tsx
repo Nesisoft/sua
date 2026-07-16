@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { activePricingBand } from '@sua/shared';
-import type { TeacherSubjectDto, TeacherVerificationStatusDto, TeachingCapability } from '@sua/shared';
+import type {
+  TeacherDocumentDto,
+  TeacherReferenceDto,
+  TeacherSubjectDto,
+  TeacherVerificationStatusDto,
+  TeachingCapability,
+} from '@sua/shared';
 import {
   AlertNote,
   Badge,
@@ -51,6 +57,38 @@ const MAX_SUBJECTS = 3;
 /** Rates are set in Cedis; the pricing band is looked up in this currency. */
 const RATE_CURRENCY = 'GHS';
 
+/** The Child-Safety & Code of Conduct a tutor reads before signing the declaration. */
+const CHILD_SAFETY_SECTIONS: { heading: string; body: string }[] = [
+  {
+    heading: 'Your safeguarding commitment',
+    body: 'Every child’s safety and wellbeing comes before everything else. As a Sua tutor you agree to treat every ward with respect, care and dignity, and to put their welfare first at all times — regardless of the child’s or family’s background, gender, ability, religion or circumstances.',
+  },
+  {
+    heading: 'One-to-one contact',
+    body: 'Sessions take place in an open, visible setting with a parent or guardian aware and nearby. Never arrange to be alone with a child in a private or hidden space, never take a child to another location, and never meet a ward outside a scheduled, agreed session. For virtual sessions, keep the camera on and the session within the app’s check-in.',
+  },
+  {
+    heading: 'Communication & boundaries',
+    body: 'Keep all communication about the child through the parent and Sua’s in-app messaging. Do not contact a ward on personal phone numbers or social media, do not share your personal contact details, and never ask a child to keep a secret from their parents. Keep the relationship professional at all times.',
+  },
+  {
+    heading: 'Physical contact',
+    body: 'Avoid unnecessary physical contact. Any contact must be appropriate to teaching, brief, in full view of others, and welcome to the child. Never use physical punishment, intimidation, or humiliation of any kind.',
+  },
+  {
+    heading: 'Recognising & reporting concerns',
+    body: 'If you see signs a child may be at risk — of abuse, neglect or harm from any source — or a child discloses something to you, take it seriously, do not investigate it yourself, and report it to Sua immediately through the app. Report any concern about another tutor or adult the same way. Reporting in good faith will never count against you.',
+  },
+  {
+    heading: 'Online & data conduct',
+    body: 'Do not photograph or record a child without the parent’s consent, and never share a child’s images or personal information. Handle every child’s data only as needed for the session, in line with the Data Protection Act, 2012 (Act 843).',
+  },
+  {
+    heading: 'Consequences',
+    body: 'Breaching this code — or any conduct that puts a child at risk — leads to immediate suspension and removal from Sua, and, where the law requires, referral to the appropriate authorities. Verified tutors uphold these standards on and off the platform.',
+  },
+];
+
 const STEP_KICKER: Record<OnboardingStep, string> = {
   profile: 'Your profile',
   subjects: 'Subjects & rates',
@@ -81,6 +119,8 @@ export default function Onboarding() {
   const [subjectId, setSubjectId] = useState<string | null>(null);
   const [rate, setRate] = useState('');
   const [mySubjects, setMySubjects] = useState<TeacherSubjectDto[]>([]);
+  const [myReferences, setMyReferences] = useState<TeacherReferenceDto[]>([]);
+  const [myDocuments, setMyDocuments] = useState<TeacherDocumentDto[]>([]);
   const [card, setCard] = useState('');
   const [refName, setRefName] = useState('');
   const [refPhone, setRefPhone] = useState('');
@@ -88,8 +128,15 @@ export default function Onboarding() {
   const [safetyChecked, setSafetyChecked] = useState(false);
 
   const refresh = useCallback(async () => {
-    const s = await api.getStatus();
+    // Refetch status + the profile's lists so add/remove of subjects, referees and
+    // documents reflects immediately (form fields like name/bio are left untouched).
+    const [s, profile] = await Promise.all([api.getStatus(), api.getProfile().catch(() => null)]);
     setStatus(s);
+    if (profile) {
+      setMySubjects(profile.subjects ?? []);
+      setMyReferences(profile.references ?? []);
+      setMyDocuments(profile.documents ?? []);
+    }
     await qc.invalidateQueries({ queryKey: qk.status });
   }, [api, qc]);
 
@@ -112,6 +159,8 @@ export default function Onboarding() {
           setYears(profile.yearsExperience ? String(profile.yearsExperience) : '');
           setGeohash(profile.serviceGeohash5 ?? '');
           setMySubjects(profile.subjects ?? []);
+          setMyReferences(profile.references ?? []);
+          setMyDocuments(profile.documents ?? []);
         }
       })
       .catch((err) => toast.error(messageOf(err)));
@@ -400,7 +449,7 @@ export default function Onboarding() {
           ))}
           <UploadRow
             title="GES licence"
-            status="optional"
+            status={myDocuments.some((d) => d.docType === 'ges_licence') ? 'uploaded' : 'optional'}
             busy={busy}
             onPress={() =>
               run(async () => {
@@ -415,35 +464,95 @@ export default function Onboarding() {
 
       {step === 'references' && (
         <>
-          <Muted>Add at least {MIN_TEACHER_REFERENCES} referees ({checklist.referencesProvided} added).</Muted>
-          <Field label="Name" value={refName} onChangeText={setRefName} placeholder="Referee’s name" />
-          <Field label="Phone" value={refPhone} onChangeText={setRefPhone} keyboardType="phone-pad" placeholder="+233…" />
-          <Field label="Relationship" value={refRel} onChangeText={setRefRel} placeholder="e.g. Head teacher" />
-          <Button
-            title="Add referee"
-            tone="ghost"
-            disabled={busy || !refName || !refRel || !isValidGhanaPhone(refPhone)}
-            onPress={() =>
-              run(
-                async () => {
-                  await api.addReference({ refName, refPhone, relationship: refRel });
-                  setRefName('');
-                  setRefPhone('');
-                  setRefRel('');
-                },
-                { done: 'Referee added' },
-              )
-            }
-          />
-          {checklist.referencesProvided >= MIN_TEACHER_REFERENCES ? (
-            <AlertNote tone="info" icon="check">{checklist.referencesProvided} referees added.</AlertNote>
-          ) : null}
-          <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.referencesProvided >= MIN_TEACHER_REFERENCES} />
+          <Muted>Add {MIN_TEACHER_REFERENCES} referees we can call to vouch for you.</Muted>
+
+          {myReferences.length >= MIN_TEACHER_REFERENCES ? (
+            <AlertNote tone="info" icon="check">
+              {myReferences.length} referees added. Remove one below to change it.
+            </AlertNote>
+          ) : (
+            <>
+              <Field label="Name" value={refName} onChangeText={setRefName} placeholder="Referee’s name" />
+              <Field label="Phone" value={refPhone} onChangeText={setRefPhone} keyboardType="phone-pad" placeholder="+233…" />
+              <Field label="Relationship" value={refRel} onChangeText={setRefRel} placeholder="e.g. Head teacher" />
+              <Button
+                title="Add referee"
+                tone="ghost"
+                icon="plus"
+                disabled={busy || !refName || !refRel || !isValidGhanaPhone(refPhone)}
+                onPress={() =>
+                  run(
+                    async () => {
+                      await api.addReference({ refName, refPhone, relationship: refRel });
+                      setRefName('');
+                      setRefPhone('');
+                      setRefRel('');
+                    },
+                    { done: 'Referee added' },
+                  )
+                }
+              />
+            </>
+          )}
+
+          {myReferences.length > 0 && (
+            <>
+              <Label>Your referees ({myReferences.length} of {MIN_TEACHER_REFERENCES})</Label>
+              <Card style={{ gap: 16 }}>
+                {myReferences.map((r) => (
+                  <ListRow
+                    key={r.id}
+                    icon="account-tie-outline"
+                    iconTone="brandSoft"
+                    title={r.refName}
+                    subtitle={`${r.relationship} · ${r.refPhone}`}
+                    right={
+                      <Button
+                        title=""
+                        icon="trash-can-outline"
+                        tone="danger"
+                        compact
+                        full={false}
+                        disabled={busy}
+                        onPress={() => run(() => api.removeReference(r.id), { done: 'Referee removed' })}
+                      />
+                    }
+                  />
+                ))}
+              </Card>
+            </>
+          )}
+
+          <StepNav onNext={next ? () => setStep(next) : undefined} canNext={myReferences.length >= MIN_TEACHER_REFERENCES} />
         </>
       )}
 
       {step === 'safety' && (
         <>
+          <Muted>Please read the Child-Safety &amp; Code of Conduct, then sign to continue.</Muted>
+          <View
+            style={{
+              borderWidth: 1,
+              borderColor: colors.border,
+              borderRadius: 14,
+              backgroundColor: colors.card,
+              paddingHorizontal: 14,
+              paddingVertical: 6,
+            }}
+          >
+            <ScrollView style={{ maxHeight: 300 }} nestedScrollEnabled showsVerticalScrollIndicator>
+              <View style={{ gap: 14, paddingVertical: 10 }}>
+                {CHILD_SAFETY_SECTIONS.map((s) => (
+                  <View key={s.heading} style={{ gap: 3 }}>
+                    <Text style={styles.h3}>{s.heading}</Text>
+                    <Muted style={{ lineHeight: 20 }}>{s.body}</Muted>
+                  </View>
+                ))}
+                <Muted style={{ fontSize: 12 }}>Declaration version {CHILD_SAFETY_POLICY_VERSION}</Muted>
+              </View>
+            </ScrollView>
+          </View>
+
           <CheckCard
             title="Child-Safety & Code of Conduct"
             description={`I have read and sign the safeguarding declaration (v${CHILD_SAFETY_POLICY_VERSION}). I will safeguard every child, never be alone inappropriately, and report any concern.`}
