@@ -247,6 +247,9 @@ export class SuaApi {
   addReference(body: AddTeacherReferenceRequest): Promise<TeacherProfileDto> {
     return this.request('POST', '/teachers/me/references', body);
   }
+  removeReference(referenceId: string): Promise<TeacherProfileDto> {
+    return this.request('DELETE', `/teachers/me/references/${referenceId}`);
+  }
   signSafetyDeclaration(policyVersion: string): Promise<{ signed: true; policyVersion: string }> {
     return this.request('POST', '/teachers/me/safety-declaration', { policyVersion });
   }
