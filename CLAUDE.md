@@ -1188,3 +1188,12 @@ sua/
   - **Verified:** `pnpm -r typecheck` (7) + `pnpm lint` + `pnpm test` (api 53, shared 32, admin 29, mobile-core 11)
     + `pnpm build` (Nest + admin Vite, 1741 modules) green; **full e2e via CI** (`build-test`) — the local Docker
     daemon was down at the time, and CI runs the suite with its own service containers.
+  - **Follow-up — admin Vite 6 / Vitest 3 majors (DONE):** bumped the admin dev-tooling majors (`vite`
+    `^5.4.0→^6.0.0` = **6.4.3**, `vitest` `^2.0.5→^3.0.0` = **3.2.7**, `@vitejs/plugin-react` `^4.3.1→^4.4.0` =
+    **4.7.0**). Clears the **CRITICAL `vitest`** (UI-server RCE — GHSA-5xrq-8626-4rwp), the **HIGH `vite`**
+    (`server.fs.deny` bypass — GHSA-fx2h-pf6j-xcff) + 2 MED vite, and — since Vite 6 pulls **esbuild
+    0.21.5→0.25.12** (admin was its only consumer) — the MED **`esbuild`** dev-server advisory. Admin-only,
+    contained; no source change (the `vite.config.ts` uses no deprecated options). Verified: admin
+    `typecheck`/`lint`/`test` (29, Vitest 3)/`build` (Vite 6, 1737 modules) green; Vite 6 **dev server** boots +
+    login renders with zero console errors. **Remaining after this: only `@nestjs/core`** (needs the NestJS
+    10→11 upgrade) + `dicer` (no patch, dev-only via `s3rver`).
