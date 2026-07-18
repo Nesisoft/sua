@@ -1213,3 +1213,36 @@ sua/
     clean under Express 5 (all routes mapped, `/health` 200, `/health/ready` runs the migrated indicators with
     the identical up/down/503 shape), no terminus/throttler deprecation warnings. **Dependabot now down to only
     `dicer`** (no patch, dev-only via the `s3rver` test mock) — effectively closed.
+
+- **Parent/Teacher UX batch — inbox badge, level-first booking funnel, amendment deep-link (DONE):** five
+  reported UX items, **entirely client-side** (no backend/schema/shared-DTO change). Decisions:
+  - **Inbox tab badge (both apps):** the tab `_layout` now renders an inner **`AuthedTabs`** component (mounted
+    only once a session exists, so the data hooks never fire pre-auth) that computes
+    `unread = Σ conversation.unreadCount + unread notifications` and sets `tabBarBadge` +
+    a red `tabBarBadgeStyle` on the Inbox tab. The teacher **Home Inbox card was removed** (now redundant).
+  - **Messages were never marked read (latent bug, fixed here):** the backend route
+    `POST /contracts/:id/messages/read` and `SuaApi.markMessagesRead` both existed but **no screen ever called
+    them**, so `unreadCount` never decreased — which would have left the new badge permanently stuck. Both
+    `chat/[contractId].tsx` screens now mark the thread read on open and invalidate `qk.conversations`.
+  - **Parent amendment alert is now connected:** the teacher's `amendment_proposed` notification carries
+    `contractId`, so the parent gets a **`/amendments/[contractId]`** screen (a `Screen` wrapping the shared
+    role-agnostic `AmendmentsPanel`, mirroring the teacher's) and the inbox deep-links `amendment_proposed` /
+    `contract_cancelled` to it. `amendment_responded` carries no contractId, so it stays in the inbox.
+  - **Parent Wallet bookings grouped:** split into **Active bookings** vs **Past & cancelled** via
+    `isLive(b)` = booking status not in `cancelled|expired` **and** contract status not in
+    `suspended|cancelled|completed`.
+  - **Level-first booking funnel (the flow reorder):** discovery already supported everything needed
+    (`teachers.service.ts:552` filters on `levelId`; `WardDto` carries `levelId`/`levelCode`; `CatalogSubject`
+    carries `levelId`), so this is pure client wiring. **Find** now asks for the **child first**, then mode,
+    then shows **only that child's level's subjects** (`s.levelId === ward.levelId`) — no more all-subjects
+    list — and requires child+subject before "Show tutors". **Results** adds `levelId` to the search and
+    threads `wardId`/`subjectId`/`mode` through **teacher profile** → **booking wizard**, which seeds those
+    from params and starts at **Schedule** (or Subject&mode when the mode wasn't specified, so it is never
+    wrongly defaulted). **Direct entry with no params still starts at step 0** — backward-compatible.
+    *Behaviour change:* browsing tutors now requires picking a child (the level drives the results).
+  - **Deferred:** the pre-OTP phone-existence check on login — it conflicts with the deliberate
+    anti-enumeration design in `auth.service.ts` (existence is only revealed after a valid OTP, so numbers
+    can't be probed). Revisit as an explicit security trade-off.
+  - **Verified:** `pnpm -r typecheck` (7) + mobile `lint` (3) + mobile-core unit (11) green; **both** parent
+    and teacher web bundles compile + boot clean (zero console errors). The auth-gated walkthroughs (badge
+    counts, Find→Results→wizard, amendment deep-link, wallet groups) need on-device Expo Go.
