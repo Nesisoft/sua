@@ -1,7 +1,7 @@
 import { type ColorValue } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Redirect, Tabs } from 'expo-router';
-import { colors, fonts, useAuth } from '@sua/mobile-core';
+import { colors, fonts, useAuth, useConversations, useNotifications } from '@sua/mobile-core';
 
 type IconName = keyof typeof MaterialCommunityIcons.glyphMap;
 
@@ -13,6 +13,16 @@ const tab = (active: IconName, inactive: IconName) =>
 export default function TabsLayout() {
   const session = useAuth((s) => s.session);
   if (!session) return <Redirect href="/(auth)/login" />;
+  // Data hooks live in AuthedTabs so they never fire before authentication.
+  return <AuthedTabs />;
+}
+
+function AuthedTabs() {
+  const conversations = useConversations();
+  const notifications = useNotifications();
+  const unread =
+    (conversations.data ?? []).reduce((n, c) => n + c.unreadCount, 0) +
+    (notifications.data ?? []).filter((n) => n.status !== 'read').length;
 
   return (
     <Tabs
@@ -27,7 +37,15 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: tab('home-variant', 'home-variant-outline') }} />
       <Tabs.Screen name="sessions" options={{ title: 'Sessions', tabBarIcon: tab('calendar-clock', 'calendar-clock-outline') }} />
       <Tabs.Screen name="wallet" options={{ title: 'Wallet', tabBarIcon: tab('shield-check', 'shield-check-outline') }} />
-      <Tabs.Screen name="inbox" options={{ title: 'Inbox', tabBarIcon: tab('inbox', 'inbox-outline') }} />
+      <Tabs.Screen
+        name="inbox"
+        options={{
+          title: 'Inbox',
+          tabBarIcon: tab('inbox', 'inbox-outline'),
+          tabBarBadge: unread > 0 ? unread : undefined,
+          tabBarBadgeStyle: { backgroundColor: colors.danger, color: '#fff', fontSize: 10, fontFamily: fonts.semibold },
+        }}
+      />
       <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tab('account-circle', 'account-circle-outline') }} />
       {/* Find is a Home hero action, not a permanent tab (acquisition-phase). Hidden from the bar. */}
       <Tabs.Screen name="find" options={{ href: null, title: 'Find' }} />

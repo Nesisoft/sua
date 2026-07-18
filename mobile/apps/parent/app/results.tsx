@@ -35,7 +35,9 @@ function subjectList(t: PublicTeacherDto) {
 
 export default function Results() {
   const params = useLocalSearchParams<{
+    wardId?: string;
     subjectId?: string;
+    levelId?: string;
     capability?: string;
     near?: string;
     radiusKm?: string;
@@ -44,12 +46,22 @@ export default function Results() {
 
   const query: TeacherSearchQuery = {
     subjectId: params.subjectId,
+    levelId: params.levelId ? Number(params.levelId) : undefined,
     capability: params.capability as TeacherSearchQuery['capability'],
     near: params.near,
     radiusKm: params.radiusKm ? Number(params.radiusKm) : undefined,
     sort: params.sort as TeacherSearchQuery['sort'],
   };
   const { data, isLoading, isError } = useTeacherSearch(query);
+
+  // Carry the child + subject + mode forward so booking arrives pre-filled.
+  function openTeacher(id: string) {
+    const p: Record<string, string> = { id };
+    if (params.wardId) p.wardId = params.wardId;
+    if (params.subjectId) p.subjectId = params.subjectId;
+    if (params.capability) p.mode = params.capability;
+    router.push({ pathname: '/teacher/[id]', params: p });
+  }
 
   return (
     <Screen header={<GreenHeader title="Tutors near you" subtitle="Search results" onBack={() => router.back()} compact />}>
@@ -62,7 +74,7 @@ export default function Results() {
       {data?.map((t) => {
         const rate = minRate(t);
         return (
-          <Card key={t.id} onPress={() => router.push(`/teacher/${t.id}`)}>
+          <Card key={t.id} onPress={() => openTeacher(t.id)}>
             <View style={{ flexDirection: 'row', gap: 12 }}>
               <Avatar name={t.fullName} size={52} />
               <View style={{ flex: 1, gap: 3 }}>

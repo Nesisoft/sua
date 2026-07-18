@@ -24,6 +24,10 @@ export default function Wallet() {
   const router = useRouter();
   const bookings = useBookings();
 
+  const all = bookings.data ?? [];
+  const active = all.filter(isLive);
+  const past = all.filter((b) => !isLive(b));
+
   return (
     <Screen header={<GreenHeader title="Wallet" subtitle="Escrow protected" />}>
       <AlertNote tone="info" icon="shield-check">
@@ -34,19 +38,45 @@ export default function Wallet() {
         <ListRow icon="scale-balance" iconTone="brandSoft" title="Disputes & refunds" subtitle="Report or track a session issue" onPress={() => router.push('/disputes')} />
       </Card>
 
-      <SectionTitle>Your bookings</SectionTitle>
       {bookings.isLoading && <Loading />}
       {bookings.data && bookings.data.length === 0 && (
-        <EmptyState icon="receipt-text-outline" text="No bookings yet. Book a tutor and your escrow activity shows here." />
+        <>
+          <SectionTitle>Your bookings</SectionTitle>
+          <EmptyState icon="receipt-text-outline" text="No bookings yet. Book a tutor and your escrow activity shows here." />
+        </>
       )}
-      {bookings.data?.map((b) => (
-        <BookingCard key={b.id} b={b} onPress={() => router.push(`/booking/detail/${b.id}`)} />
-      ))}
+
+      {active.length > 0 && (
+        <>
+          <SectionTitle>Active bookings</SectionTitle>
+          {active.map((b) => (
+            <BookingCard key={b.id} b={b} onPress={() => router.push(`/booking/detail/${b.id}`)} />
+          ))}
+        </>
+      )}
+
+      {past.length > 0 && (
+        <>
+          <SectionTitle>Past &amp; cancelled</SectionTitle>
+          {past.map((b) => (
+            <BookingCard key={b.id} b={b} onPress={() => router.push(`/booking/detail/${b.id}`)} />
+          ))}
+        </>
+      )}
     </Screen>
   );
 }
 
 const RESUMABLE = ['draft', 'payment_pending'];
+/** A booking that is no longer in play — its own status or its contract has ended. */
+const TERMINAL_BOOKING = ['cancelled', 'expired'];
+const TERMINAL_CONTRACT = ['suspended', 'cancelled', 'completed'];
+
+function isLive(b: BookingDto): boolean {
+  if (TERMINAL_BOOKING.includes(b.status)) return false;
+  if (b.contractStatus && TERMINAL_CONTRACT.includes(b.contractStatus)) return false;
+  return true;
+}
 
 function BookingCard({ b, onPress }: { b: BookingDto; onPress: () => void }) {
   const needsPayment = RESUMABLE.includes(b.status);

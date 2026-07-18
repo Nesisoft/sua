@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
 import { TextInput as PaperTextInput, TouchableRipple } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +27,15 @@ export default function Chat() {
   const insets = useSafeAreaInsets();
   const { data, isLoading } = useMessages(contractId);
   const [text, setText] = useState('');
+
+  // Opening the thread clears its unread count (drives the Inbox tab badge).
+  useEffect(() => {
+    if (!contractId) return;
+    void api
+      .markMessagesRead(contractId)
+      .then(() => qc.invalidateQueries({ queryKey: qk.conversations }))
+      .catch(() => {});
+  }, [api, qc, contractId]);
 
   const send = useMutation({
     mutationFn: () => api.sendMessage(contractId, text),

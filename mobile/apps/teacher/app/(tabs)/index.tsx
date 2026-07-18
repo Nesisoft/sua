@@ -20,7 +20,6 @@ import {
   registerForPush,
   styles,
   useApi,
-  useConversations,
   useEarnings,
   useNotifications,
   useProfile,
@@ -45,7 +44,6 @@ export default function Home() {
   const sessions = useSessions();
   const wallet = useWallet();
   const earnings = useEarnings();
-  const conversations = useConversations();
   const notifications = useNotifications();
 
   useEffect(() => {
@@ -62,7 +60,6 @@ export default function Home() {
   const today = upcoming.filter((s) => isToday(s.scheduledStart));
   const shown = today.length > 0 ? today : upcoming.slice(0, 2);
 
-  const unread = (conversations.data ?? []).reduce((n, c) => n + c.unreadCount, 0);
   const action = (notifications.data ?? []).find(
     (n) => n.status !== 'read' && (n.template === 'amendment_proposed' || n.template === 'dispute_opened'),
   );
@@ -176,17 +173,6 @@ export default function Home() {
           title="Your subjects & rates"
           subtitle={subjectNames ? `${subjectNames} · tap to manage` : 'Add the subjects you teach'}
           onPress={() => router.push('/(tabs)/profile')}
-        />
-      </Card>
-
-      <Card onPress={() => router.push('/(tabs)/inbox')}>
-        <ListRow
-          icon="inbox"
-          iconTone="brandSoft"
-          title="Inbox"
-          subtitle={unread > 0 ? `${unread} unread` : 'Messages & alerts'}
-          right={unread > 0 ? <Badge label={String(unread)} tone="brand" /> : undefined}
-          onPress={() => router.push('/(tabs)/inbox')}
         />
       </Card>
     </Screen>
