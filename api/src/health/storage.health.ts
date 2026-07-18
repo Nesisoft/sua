@@ -1,22 +1,21 @@
 import { Injectable } from '@nestjs/common';
-import { HealthCheckError, HealthIndicator, HealthIndicatorResult } from '@nestjs/terminus';
+import { HealthIndicatorResult, HealthIndicatorService } from '@nestjs/terminus';
 import { StorageService } from '../storage/storage.service';
 
 @Injectable()
-export class StorageHealthIndicator extends HealthIndicator {
-  constructor(private readonly storage: StorageService) {
-    super();
-  }
+export class StorageHealthIndicator {
+  constructor(
+    private readonly healthIndicatorService: HealthIndicatorService,
+    private readonly storage: StorageService,
+  ) {}
 
   async isHealthy(key: string): Promise<HealthIndicatorResult> {
+    const indicator = this.healthIndicatorService.check(key);
     try {
       await this.storage.ping();
-      return this.getStatus(key, true);
+      return indicator.up();
     } catch (err) {
-      throw new HealthCheckError(
-        'Storage check failed',
-        this.getStatus(key, false, { message: (err as Error).message }),
-      );
+      return indicator.down({ message: (err as Error).message });
     }
   }
 }

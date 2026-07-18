@@ -33,11 +33,16 @@ export class TokenService {
   }
 
   async issuePair(user: { id: string; role: UserRole }): Promise<TokenPair> {
+    // jsonwebtoken@9 (via @nestjs/jwt@11) types `expiresIn` as number | StringValue,
+    // so pass the resolved seconds (identical behaviour to the duration string).
+    const accessTtlSeconds = parseDurationToSeconds(this.config.env.JWT_ACCESS_TTL);
+    const refreshTtlSeconds = parseDurationToSeconds(this.config.env.JWT_REFRESH_TTL);
+
     const accessToken = await this.jwt.signAsync(
       { sub: user.id, role: user.role, type: 'access' },
       {
         secret: this.config.env.JWT_ACCESS_SECRET,
-        expiresIn: this.config.env.JWT_ACCESS_TTL,
+        expiresIn: accessTtlSeconds,
       },
     );
 
@@ -46,22 +51,17 @@ export class TokenService {
       { sub: user.id, role: user.role, type: 'refresh', jti },
       {
         secret: this.config.env.JWT_REFRESH_SECRET,
-        expiresIn: this.config.env.JWT_REFRESH_TTL,
+        expiresIn: refreshTtlSeconds,
       },
     );
 
-    await this.redis.client.set(
-      this.refreshKey(jti),
-      user.id,
-      'EX',
-      parseDurationToSeconds(this.config.env.JWT_REFRESH_TTL),
-    );
+    await this.redis.client.set(this.refreshKey(jti), user.id, 'EX', refreshTtlSeconds);
 
     return {
       accessToken,
       refreshToken,
       tokenType: 'Bearer',
-      expiresIn: parseDurationToSeconds(this.config.env.JWT_ACCESS_TTL),
+      expiresIn: accessTtlSeconds,
     };
   }
 

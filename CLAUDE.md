@@ -1197,3 +1197,19 @@ sua/
     `typecheck`/`lint`/`test` (29, Vitest 3)/`build` (Vite 6, 1737 modules) green; Vite 6 **dev server** boots +
     login renders with zero console errors. **Remaining after this: only `@nestjs/core`** (needs the NestJS
     10→11 upgrade) + `dicer` (no patch, dev-only via `s3rver`).
+  - **Follow-up — NestJS 10.4 → 11 upgrade (DONE):** the last reachable-fix Dependabot item. Bumped the whole
+    `@nestjs/*` family to **11** (`common`/`core`/`platform-express` → **11.1.28**, `jwt`/`passport`/`terminus`/
+    `typeorm`/`bullmq` → 11.x, `cli`/`schematics`/`testing` → 11.x, `throttler` → **6.5.0**) + `@types/express`
+    → **5** (Express itself is transitive → **5.2.1**). Clears **CVE-2026-35515** (`@nestjs/core` SSE injection,
+    fixed in 11.1.18; resolved **11.1.28**) — which was unreachable anyway (no `@Sse()` endpoints). **Low-risk
+    here:** no wildcard routes, no raw `@Res()`, only `helmet()` middleware, throttler already on the v6 config
+    shape, no `@nestjs/config`/`HttpModule`/`CacheModule` — so Express 5 barely touches us. **Two code changes
+    only:** (1) migrated the 3 custom Terminus health indicators (`health/{redis,storage,migrations}.health.ts`)
+    from the deprecated `HealthIndicator`/`getStatus()`/`HealthCheckError` API to **`HealthIndicatorService`**
+    (`.check(key).up()/.down()`); (2) `token.service.ts` — `@nestjs/jwt@11`/`jsonwebtoken@9` types `expiresIn`
+    as `number | StringValue`, so pass the resolved **seconds** (`parseDurationToSeconds`, already used) instead
+    of the duration string — identical behaviour. **Verified:** `pnpm -r typecheck` (7) + api `lint` + `nest
+    build` (cli 11) + api unit (53) + **full e2e (118/20 suites, NestJS 11)** green; the real bootstrap boots
+    clean under Express 5 (all routes mapped, `/health` 200, `/health/ready` runs the migrated indicators with
+    the identical up/down/503 shape), no terminus/throttler deprecation warnings. **Dependabot now down to only
+    `dicer`** (no patch, dev-only via the `s3rver` test mock) — effectively closed.

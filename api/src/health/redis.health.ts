@@ -1,26 +1,24 @@
 import { Injectable } from '@nestjs/common';
-import { HealthCheckError, HealthIndicator, HealthIndicatorResult } from '@nestjs/terminus';
+import { HealthIndicatorResult, HealthIndicatorService } from '@nestjs/terminus';
 import { RedisService } from '../redis/redis.service';
 
 @Injectable()
-export class RedisHealthIndicator extends HealthIndicator {
-  constructor(private readonly redis: RedisService) {
-    super();
-  }
+export class RedisHealthIndicator {
+  constructor(
+    private readonly healthIndicatorService: HealthIndicatorService,
+    private readonly redis: RedisService,
+  ) {}
 
   async isHealthy(key: string): Promise<HealthIndicatorResult> {
+    const indicator = this.healthIndicatorService.check(key);
     try {
       const pong = await this.redis.ping();
-      const ok = pong === 'PONG';
-      if (!ok) {
+      if (pong !== 'PONG') {
         throw new Error(`unexpected ping response: ${pong}`);
       }
-      return this.getStatus(key, true);
+      return indicator.up();
     } catch (err) {
-      throw new HealthCheckError(
-        'Redis check failed',
-        this.getStatus(key, false, { message: (err as Error).message }),
-      );
+      return indicator.down({ message: (err as Error).message });
     }
   }
 }

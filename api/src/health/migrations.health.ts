@@ -1,15 +1,17 @@
 import { Injectable } from '@nestjs/common';
-import { HealthCheckError, HealthIndicator, HealthIndicatorResult } from '@nestjs/terminus';
+import { HealthIndicatorResult, HealthIndicatorService } from '@nestjs/terminus';
 import { DataSource } from 'typeorm';
 import { discoverMigrations } from '../database/migrator';
 
 @Injectable()
-export class MigrationsHealthIndicator extends HealthIndicator {
-  constructor(private readonly dataSource: DataSource) {
-    super();
-  }
+export class MigrationsHealthIndicator {
+  constructor(
+    private readonly healthIndicatorService: HealthIndicatorService,
+    private readonly dataSource: DataSource,
+  ) {}
 
   async isHealthy(key: string): Promise<HealthIndicatorResult> {
+    const indicator = this.healthIndicatorService.check(key);
     try {
       const expected = discoverMigrations().map((m) => m.version);
       const rows = await this.dataSource.query<{ version: number }[]>(
@@ -20,12 +22,9 @@ export class MigrationsHealthIndicator extends HealthIndicator {
       if (pending.length > 0) {
         throw new Error(`pending migrations: ${pending.join(', ')}`);
       }
-      return this.getStatus(key, true, { applied: [...applied] });
+      return indicator.up({ applied: [...applied] });
     } catch (err) {
-      throw new HealthCheckError(
-        'Migrations check failed',
-        this.getStatus(key, false, { message: (err as Error).message }),
-      );
+      return indicator.down({ message: (err as Error).message });
     }
   }
 }
