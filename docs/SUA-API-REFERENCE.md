@@ -356,7 +356,7 @@ Readiness probe: checks that Postgres (TypeORM ping), Redis (PING→PONG), objec
 HealthCheckResult { status: 'ok'|'error', info?: {...}, error?: {...}, details: Record<'database'|'redis'|'storage'|'migrations', { status: 'up'|'down', message?: string, applied?: number[] }> } — 'migrations' includes applied version numbers when up; failing indicators carry a 'message'
 ```
 
-**Notes:** Aggregates four HealthIndicators (database, redis, storage, migrations). Returns HTTP 200 when all up, 503 (ServiceUnavailable) if any check throws HealthCheckError; the 'migrations' indicator fails when discovered migration versions are not all present in schema_migrations.
+**Notes:** Aggregates four HealthIndicators (database via Terminus' `TypeOrmHealthIndicator`; redis, storage and migrations as custom indicators built on Terminus 11's `HealthIndicatorService`). Returns HTTP 200 when all report `up`, 503 (ServiceUnavailable) if any reports `down`; the 'migrations' indicator is `down` when discovered migration versions are not all present in schema_migrations. (The response shape is unchanged — the NestJS 11 / Terminus 11 upgrade migrated the custom indicators off the deprecated `HealthIndicator`/`HealthCheckError` API to `HealthIndicatorService.check(key).up()/.down()`.)
 
 ---
 
