@@ -34,9 +34,24 @@ function minRate(t: PublicTeacherDto) {
 }
 
 export default function TeacherProfile() {
-  const id = String(useLocalSearchParams<{ id: string }>().id ?? '');
+  const { id: idParam, wardId, subjectId, mode } = useLocalSearchParams<{
+    id: string;
+    wardId?: string;
+    subjectId?: string;
+    mode?: string;
+  }>();
+  const id = String(idParam ?? '');
   const teacher = useTeacher(id);
   const reviews = useTeacherReviews(id);
+
+  // Pre-fill the booking wizard when the parent came via the child-first Find flow.
+  function book() {
+    const p: Record<string, string> = { teacherId: id };
+    if (wardId) p.wardId = wardId;
+    if (subjectId) p.subjectId = subjectId;
+    if (mode) p.mode = mode;
+    router.push({ pathname: '/booking/[teacherId]', params: p });
+  }
 
   if (teacher.isLoading || !teacher.data) {
     return (
@@ -99,7 +114,7 @@ export default function TeacherProfile() {
         <Muted style={{ textAlign: 'center', marginBottom: 6 }}>
           {rate != null ? `From ${money(rate)}/hr` : 'Contact for rates'}
         </Muted>
-        <Button title="Book this tutor" primary icon="calendar-check" onPress={() => router.push(`/booking/${t.id}`)} />
+        <Button title="Book this tutor" primary icon="calendar-check" onPress={book} />
       </View>
     </Screen>
   );

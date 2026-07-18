@@ -56,7 +56,8 @@ const REVIEW = 3;
 const RESUMABLE = ['draft', 'payment_pending'];
 
 export default function Booking() {
-  const teacherId = String(useLocalSearchParams<{ teacherId: string }>().teacherId ?? '');
+  const sp = useLocalSearchParams<{ teacherId: string; wardId?: string; subjectId?: string; mode?: string }>();
+  const teacherId = String(sp.teacherId ?? '');
   const api = useApi();
   const qc = useQueryClient();
   const toast = useToast();
@@ -66,10 +67,14 @@ export default function Booking() {
   const parentProfile = useParentProfile();
   const bookings = useBookings();
 
-  const [step, setStep] = useState(0);
-  const [wardId, setWardId] = useState<string | null>(null);
-  const [subjectId, setSubjectId] = useState<string | null>(null);
-  const [mode, setMode] = useState<DeliveryMode>('in_person');
+  // When the parent arrives from the child-first Find flow, child/subject/mode are
+  // already chosen — pre-fill them and start at Schedule (or Subject&mode if the
+  // mode wasn't specified). Direct entry (no params) starts at step 0 as before.
+  const prefilled = !!sp.wardId && !!sp.subjectId;
+  const [step, setStep] = useState(prefilled ? (sp.mode ? 2 : 1) : 0);
+  const [wardId, setWardId] = useState<string | null>(sp.wardId ?? null);
+  const [subjectId, setSubjectId] = useState<string | null>(sp.subjectId ?? null);
+  const [mode, setMode] = useState<DeliveryMode>((sp.mode as DeliveryMode | undefined) ?? 'in_person');
   const [weekdays, setWeekdays] = useState<number[]>([1, 3, 5]); // Mon/Wed/Fri default
   const [startTime, setStartTime] = useState('16:00'); // 4pm default
   const [hours, setHours] = useState(2);
