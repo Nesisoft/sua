@@ -28,19 +28,22 @@ const BADGE_LABEL: Record<BadgeType, string> = {
   community_referred: 'Community-Referred',
 };
 
-function minRate(t: PublicTeacherDto) {
-  const rates = t.subjects.map((s) => s.hourlyRateMinor).filter((n) => n > 0);
-  return rates.length ? Math.min(...rates) : null;
+/** Per-session model: the tutor's rate for the searched level (or their lowest). */
+function levelRate(t: PublicTeacherDto, levelId?: number) {
+  const rows = t.levels.filter((l) => levelId == null || l.levelId === levelId).map((l) => l.hourlyRateMinor);
+  return rows.length ? Math.min(...rows) : null;
 }
 
 export default function TeacherProfile() {
-  const { id: idParam, wardId, subjectId, mode } = useLocalSearchParams<{
+  const { id: idParam, wardId, subjectIds, levelId: levelIdParam, mode } = useLocalSearchParams<{
     id: string;
     wardId?: string;
-    subjectId?: string;
+    subjectIds?: string;
+    levelId?: string;
     mode?: string;
   }>();
   const id = String(idParam ?? '');
+  const levelId = levelIdParam ? Number(levelIdParam) : undefined;
   const teacher = useTeacher(id);
   const reviews = useTeacherReviews(id);
 
@@ -48,7 +51,8 @@ export default function TeacherProfile() {
   function book() {
     const p: Record<string, string> = { teacherId: id };
     if (wardId) p.wardId = wardId;
-    if (subjectId) p.subjectId = subjectId;
+    if (subjectIds) p.subjectIds = subjectIds;
+    if (levelId != null) p.levelId = String(levelId);
     if (mode) p.mode = mode;
     router.push({ pathname: '/booking/[teacherId]', params: p });
   }
@@ -61,7 +65,7 @@ export default function TeacherProfile() {
     );
   }
   const t = teacher.data;
-  const rate = minRate(t);
+  const rate = levelRate(t, levelId);
   const subjectNames = [...new Set(t.subjects.map((s) => s.subjectName))].join(' · ');
   const delivery = t.capability === 'both' ? 'In-person · Virtual' : humanize(t.capability);
 

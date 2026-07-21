@@ -1246,3 +1246,133 @@ sua/
   - **Verified:** `pnpm -r typecheck` (7) + mobile `lint` (3) + mobile-core unit (11) green; **both** parent
     and teacher web bundles compile + boot clean (zero console errors). The auth-gated walkthroughs (badge
     counts, Find→Results→wizard, amendment deep-link, wallet groups) need on-device Expo Go.
+
+- **Parent booking funnel — multi-subject Find + de-duplicated booking wizard (DONE):** fixed two reported
+  flow defects, **client-only** (parent app + one shared `Chip` prop; no backend/DTO/schema change — the
+  backend already supports everything). Decisions (user-confirmed): subjects on Find are a **discovery
+  filter** (not a 3-subject booking), and the booking wizard must **stop re-asking child/subject/mode** the
+  parent already chose on Find.
+  - **Find (`(tabs)/find.tsx`) — up to 3 subjects:** `subjectId: string | null` → `subjectIds: string[]`
+    with a **cap of 3** (`MAX_SUBJECTS`), a "N of 3 chosen" counter, tap-to-swap at the cap, and a shared
+    `Chip` gains an optional `disabled` prop (dim + block press) to grey out non-selected chips once the cap
+    is hit. "Show tutors" requires child + ≥1 subject; passes `subjectIds` (csv) + `levelId` forward.
+  - **Discovery is union-by-subject, client-side (no backend change):** the search endpoint filters by a
+    *single* `subjectId` (would AND to one subject), so **Results** now searches by **`levelId`** only
+    (+ capability/near/sort) and filters the enriched results to tutors teaching **ANY** chosen subject; each
+    card shows the **matched** subjects. `wardId` + `subjectIds` (csv) + `mode` thread Results → teacher
+    profile → booking.
+  - **Booking wizard (`booking/[teacherId].tsx`) — Schedule → Review (no repeat):** the **Child and Subject
+    steps are gone** on the normal path. Child + mode are **carried from Find** (shown in the header, not
+    re-asked); the **subject is pre-filled** from the parent's Find choices this tutor teaches (auto if one
+    matches, a compact "Subject: X · Change" selector — search matches first, then the tutor's other subjects
+    — if several), with a "this tutor also teaches …" hint. Mode is only surfaced (a chip toggle) when the
+    tutor supports **both** and Find didn't specify one (never wrongly defaulted). Steps are now dynamic:
+    **`['schedule','review']`** when a child is carried, falling back to **`['child','schedule','review']`**
+    for **direct entry** (no `wardId` param) — backward-compatible. All the prior machinery is preserved
+    (availability-constrained pickers, fee/credit math, resume-unfinished banner, pending/finish-payment
+    view, double-booking-clash → back to Schedule).
+  - **Verified:** `pnpm --filter @sua/{parent,mobile-core,teacher} typecheck` + `lint` + mobile-core unit
+    (11) green; parent web bundle compiles (1060 modules) + boots clean (welcome renders, zero console
+    errors). The auth-gated Find→Results→booking walkthrough needs a live API / on-device Expo Go.
+
+- **Per-session / per-level booking model — Slice 1 (schema + API + tests): DONE.** Business pivot (user, 2026-07,
+  from a small user test): parents book a **session per LEVEL**, not a tutor per subject. A session covers **up to 3
+  subjects** and is billed **once per session** as the tutor's **per-level hourly rate × session-hours** (not per
+  subject). **Discovery matches on the child's LEVEL only** — the tutor need not teach the chosen subjects; subjects
+  are the session's *content*, and the tutor's own subjects are displayed *strengths*. Decisions (user-confirmed):
+  fee **per level**; price = **rate × hours, one charge**; **per-level pricing bands** (existing hourly `pricing_bands`
+  reused as-is, no re-seed). This **supersedes the earlier per-subject booking flow** (the [Parent booking funnel]
+  work above). Escrow, the double-entry ledger, and settlement are **untouched** (they already key off
+  `sessions.amount_minor = rate × hours` per line). This slice is API-only; **the two apps (Slice 2) + admin (Slice 3)
+  still render the old per-subject pricing UI and are next.**
+  - **Schema (migration `0009`):** new **`teacher_levels`** (`teacher_id, level_id, hourly_rate_minor, currency`,
+    unique per teacher+level) = the tutor's per-level session rate **and** "levels I teach" (drives discovery).
+    **`contract_subjects` becomes the per-ward SESSION LINE**: gains `level_id`, `subject_id` relaxed to nullable
+    (legacy single-subject anchor = first covered subject), the `UNIQUE(contract,ward,subject)` dropped;
+    `hourly_rate_minor` now snapshots the **level** rate. New **`contract_subject_topics`** (`contract_subject_id,
+    subject_id`) holds the 1–3 subjects a session covers. **`sessions` FK unchanged** (still → `contract_subjects`),
+    `amount_minor` stays `rate × hours`. Backfill: existing lines get `level_id` from their subject + one topic each.
+  - **Shared types:** `TeacherLevelDto`; `levels: TeacherLevelDto[]` on `TeacherProfileDto`/`PublicTeacherDto`;
+    checklist `hasLevels`; `SetTeacherLevelsRequest`; `AddTeacherSubjectRequest.hourlyRateMinor` now **optional**
+    (subject = strength). `BookingLineRequest` accepts **`subjectIds[]`** (1–3, `MAX_SESSION_SUBJECTS`) **and** a
+    legacy `subjectId` (back-compat = one-subject session); `BookingLineDto` gains `levelId`/`levelCode`/
+    `subjectIds`/`subjectNames` (keeps `subjectId`/`subjectName` = first, for old clients); `SessionDto.subjectNames`.
+  - **Teacher API:** `GET|PUT /teachers/me/levels` (`TeachersService.get/setLevels`, replace-all, each rate
+    band-validated per level). `addSubject` drops the rate requirement + band check (strength only). **Gate-2
+    `canSubmit` now gates on ≥1 priced level** (`hasLevels`), not subjects. **Discovery** (`listPublic`/`getPublic`)
+    matches `query.levelId` against **`teacher_levels`** (subjectId ignored) and `enrichPublic` **skips a tutor with 0
+    priced levels** (on top of approved+active+accepting+windows). `TeacherLevel` entity + repo wired into Teachers/
+    Booking modules.
+  - **Booking API:** `createBooking` resolves the **level from the ward** (`wards.level_id`; child needs a class),
+    validates every chosen subject ∈ that level and **≤3**, snapshots the tutor's **`teacher_levels[level]` rate**
+    (400 if the tutor doesn't price that level), and writes **one `contract_subjects` line per ward + its topics**.
+    `estimated_total = Σ rate×hours×sessions/wk×weeks`. Removed the "teacher offers subject" check; **one session
+    line per ward** (dup ward → 400). `buildDetail` reads topics + level codes. **Session enrichment**
+    (`SessionLifecycleService.enrich`) resolves a line → its covered subjects via `contract_subject_topics`
+    (falls back to the legacy `subject_id` anchor), emitting `subjectNames[]`. `rate_change` amendment now validates
+    against the line's **level** band.
+  - **Verified:** new e2e **`per-session-booking.e2e-spec`** (5): discovery-by-level with no subjects + level-2
+    exclusion; multi-subject booking priced 9000×2h×2/wk×13wk = 468 000 with **one** line + **3** topics; a generated
+    session bills **18 000 = rate×hours, not ×3 subjects**; `subjectNames` length 3; escrow fundable; subject-not-in-
+    level 400; tutor-doesn't-teach-level 400; >3-subjects 400. Existing e2e updated to seed a `TeacherLevel`
+    (`test/utils/seed.ts` `seedTeacherLevel`) for HTTP-booking suites (booking/booking-cancel/payments-reconcile/
+    teacher-availability/trust) + `teachers.e2e` sets levels (per-subject-rate test → per-**level**-rate test).
+    Direct-insert contract suites (wallet/earnings/sessions/comms/contract-cancel/phase8/virtual-amendments) pass
+    unchanged (enrichment falls back to the subject anchor; money engine untouched). **Full green:** `pnpm -r
+    typecheck` (7) · api `lint`+unit(53)+**e2e 21 suites/123 tests** (incl. `schema-drift`+`migrations` validating
+    0009) · api `build` · shared build+test(32) · mobile-core typecheck/test(11)/lint · parent/teacher/admin
+    typecheck. **Migration 0009 not yet applied to the running dev DB** (the Sua docker stack wasn't up locally) —
+    it applies on the next `db:migrate` (additive + backfill, safe on existing dev data).
+  - **Next — Slice 2 (apps):** teacher onboarding "Subjects & rates" → **Levels & rates** (per-level session fee)
+    + separate **Strengths**; parent **Find** shows all tutors for the level (subjects become session content, not a
+    filter) + booking shows "session covers X, Y · rate×hours". **Slice 3 (admin):** match/detail reflect the session
+    line + subjects + level rate. Until then the apps still send a single `subjectId` (back-compat) and read
+    `subjects[].hourlyRateMinor` (now 0 for new subjects) — functional but showing stale per-subject pricing.
+
+- **Per-session / per-level booking model — Slice 2 (teacher + parent apps): DONE.** The two apps now speak the
+  per-session model end-to-end. **Client-only** (mobile-core + teacher + parent; no backend change — Slice 1 shipped
+  the API). Decisions carried from Slice 1: pricing is **per level** (rate × session-hours, one charge), discovery is
+  **by level**, subjects are session **content** (≤3) + tutor **strengths**.
+  - **mobile-core:** `SuaApi.getMyLevels`/`setMyLevels` (`GET|PUT /teachers/me/levels`); `usePricingBands` hook +
+    `qk.pricingBands`. The shared **`SessionCard`** and parent **booking detail** now render **all** of a session's
+    subjects (`subjectNames.join(', ')`, falling back to `subjectName`).
+  - **Onboarding step renamed `subjects` → `levels`** (`ONBOARDING_STEPS`, `firstIncompleteStep` now gates on
+    `hasLevels`, `stepTitle` = "Levels & rates"; `steps.test` updated). The teacher **onboarding** "Levels & rates"
+    step: a **per-level rate** editor (level chip + Cedis rate, band-validated via `activePricingBand`, replace-all
+    `setMyLevels`) — the submit gate — **plus** an optional **Strengths** section (subjects with **no rate**, via
+    `addSubject({ mode })`). Teacher **Profile** gains a "Levels & rates" row (shows `levelCode rate/hr · …`) → new
+    post-approval **`/levels`** editor (mirrors `/availability`: `useProfile`/`useLevels`/`usePricingBands`,
+    add/remove per-level rate, replace-all save).
+  - **Parent:** **Find** copy reframed (subjects = the session's content, ≤3, "one session, one fee"; still carries
+    `subjectIds`+`levelId`). **Results** searches **by level only** (dropped the client-side subject union filter —
+    all level tutors show) and prices each card from **`t.levels`** for the searched level (not `t.subjects`), showing
+    the tutor's strengths; threads `wardId`+`subjectIds`+`levelId`+`mode` forward. **Teacher profile** prices from
+    `t.levels`. **Booking wizard** reworked: the session's **subjects come from Find** (content, editable within the
+    child's level via `useSubjects` filtered by `ward.levelId` — "This session covers X, Y · Edit", cap 3, auto-opens
+    on direct entry), the **rate = the tutor's per-level rate for the child's level** (`t.levels.find(levelId)`; a
+    tutor who doesn't teach the level shows a warn + is unbookable for that child), and `createBooking` sends
+    **`subjectIds`**. Fee/credit/escrow/resume/finish-payment machinery unchanged.
+  - **Verified:** `pnpm -r typecheck` (7) + mobile `lint` (3) + mobile-core `test` (11) green; parent web bundle
+    compiles + boots clean (zero console errors). Teacher app validated by typecheck/lint (its Metro held :8082
+    locally). The auth-gated walkthroughs (teacher Levels&rates onboarding + `/levels`; parent Find→Results→booking on
+    the new model) need a live API / on-device Expo Go. **Next — Slice 3 (admin):** booking match/detail + sessions to
+    reflect the session line + covered subjects + per-level rate (admin still reads the back-compat `subjectName`/
+    `hourlyRateMinor` fields, so it's functional but shows only the first subject).
+
+- **Per-session / per-level booking model — Slice 3 (admin): DONE.** The admin console now reflects the per-session
+  model. **Admin-only, no client-method change** (the admin already consumes the shared `BookingDetailDto`/`SessionDto`,
+  which Slice 1 extended) — pure screen updates:
+  - **Booking match/detail** (`BookingDetail.tsx`): the lines table is now **Session covers · Level · Mode ·
+    Hrs/session · Sessions/wk · Rate** — shows all covered subjects (`subjectNames.join(', ')`, fallback `subjectName`)
+    + `levelCode` per session line instead of a single subject.
+  - **Sessions list** (`Sessions.tsx`): a new **Session** column shows the session's covered subjects (`subjectNames`).
+  - **Teacher detail** (`TeacherDetail.tsx`): the "Subjects & rates" card was split into **Levels & rates** (the
+    tutor's per-level session rates from `d.levels`, the real pricing) + **Strengths** (subjects, no rate — matches the
+    per-session model where a per-subject rate is 0).
+  - **Verified:** `pnpm --filter @sua/admin typecheck · lint · test`(29)`· build` (Vite, 1737 modules) green; admin
+    dev server boots clean (Operations shell renders, zero console errors). Data-driven rendering of the changed routes
+    needs a live API (admin preview verified against the shell/error state, per convention).
+  - **Model migration complete (Slices 1–3).** The per-session / per-level booking model is now live end-to-end
+    across API + both apps + admin. Remaining niceties (not blockers): the legacy `contract_subjects.subject_id` anchor
+    + `teacher_subjects.hourly_rate_minor` (now always 0) are kept for back-compat and could be dropped in a future
+    cleanup; discovery ranking by strength-overlap is a possible enhancement.

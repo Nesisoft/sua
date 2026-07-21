@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { activePricingBand } from '@sua/shared';
 import type {
   TeacherDocumentDto,
+  TeacherLevelDto,
   TeacherReferenceDto,
   TeacherSubjectDto,
   TeacherVerificationStatusDto,
@@ -44,6 +45,7 @@ import {
   useApi,
   useToast,
   validateGhanaCard,
+  type CatalogLevel,
   type CatalogPricingBand,
   type CatalogSubject,
   type OnboardingStep,
@@ -52,7 +54,7 @@ import { messageOf } from '../../src/errors';
 
 const uploader = imagePickerUploader;
 
-/** Onboarding lets a teacher add up to this many subjects (each with its own rate). */
+/** Onboarding lets a teacher list up to this many subjects as strengths. */
 const MAX_SUBJECTS = 3;
 /** Rates are set in Cedis; the pricing band is looked up in this currency. */
 const RATE_CURRENCY = 'GHS';
@@ -91,7 +93,7 @@ const CHILD_SAFETY_SECTIONS: { heading: string; body: string }[] = [
 
 const STEP_KICKER: Record<OnboardingStep, string> = {
   profile: 'Your profile',
-  subjects: 'Subjects & rates',
+  levels: 'Levels & rates',
   ghana_card: 'Identity',
   documents: 'Verification',
   references: 'Referees',
@@ -106,6 +108,7 @@ export default function Onboarding() {
 
   const [status, setStatus] = useState<TeacherVerificationStatusDto | null>(null);
   const [subjects, setSubjects] = useState<CatalogSubject[]>([]);
+  const [levelsCatalog, setLevelsCatalog] = useState<CatalogLevel[]>([]);
   const [bands, setBands] = useState<CatalogPricingBand[]>([]);
   const [step, setStep] = useState<OnboardingStep>('profile');
   const [busy, setBusy] = useState(false);
@@ -116,8 +119,11 @@ export default function Onboarding() {
   const [bio, setBio] = useState('');
   const [years, setYears] = useState('');
   const [geohash, setGeohash] = useState('');
+  // Per-session model: pricing is per LEVEL; subjects are strengths (no rate).
+  const [levelId, setLevelId] = useState<number | null>(null);
+  const [levelRate, setLevelRate] = useState('');
+  const [myLevels, setMyLevels] = useState<TeacherLevelDto[]>([]);
   const [subjectId, setSubjectId] = useState<string | null>(null);
-  const [rate, setRate] = useState('');
   const [mySubjects, setMySubjects] = useState<TeacherSubjectDto[]>([]);
   const [myReferences, setMyReferences] = useState<TeacherReferenceDto[]>([]);
   const [myDocuments, setMyDocuments] = useState<TeacherDocumentDto[]>([]);
@@ -133,6 +139,7 @@ export default function Onboarding() {
     const [s, profile] = await Promise.all([api.getStatus(), api.getProfile().catch(() => null)]);
     setStatus(s);
     if (profile) {
+      setMyLevels(profile.levels ?? []);
       setMySubjects(profile.subjects ?? []);
       setMyReferences(profile.references ?? []);
       setMyDocuments(profile.documents ?? []);
@@ -145,11 +152,13 @@ export default function Onboarding() {
       api.getStatus(),
       api.getProfile().catch(() => null),
       api.listSubjects().catch(() => [] as CatalogSubject[]),
+      api.listLevels().catch(() => [] as CatalogLevel[]),
       api.listPricingBands().catch(() => [] as CatalogPricingBand[]),
     ])
-      .then(([s, profile, subs, bnds]) => {
+      .then(([s, profile, subs, lvls, bnds]) => {
         setStatus(s);
         setSubjects(subs);
+        setLevelsCatalog(lvls);
         setBands(bnds);
         if (profile) {
           setFullName(profile.fullName ?? '');
@@ -158,6 +167,7 @@ export default function Onboarding() {
           setBio(profile.bio ?? '');
           setYears(profile.yearsExperience ? String(profile.yearsExperience) : '');
           setGeohash(profile.serviceGeohash5 ?? '');
+          setMyLevels(profile.levels ?? []);
           setMySubjects(profile.subjects ?? []);
           setMyReferences(profile.references ?? []);
           setMyDocuments(profile.documents ?? []);
@@ -233,18 +243,32 @@ export default function Onboarding() {
   const prev = ONBOARDING_STEPS[index - 1];
   const next = ONBOARDING_STEPS[index + 1];
 
-  // Subjects step: constrain the typed rate to the selected subject's level band,
-  // and cap the number of subjects. Rate is entered in Cedis → pesewas (× 100).
-  const selectedSubject = subjects.find((s) => s.id === subjectId) ?? null;
-  const activeBand = selectedSubject
-    ? activePricingBand(bands, selectedSubject.levelId, RATE_CURRENCY)
-    : null;
-  const rateMinor = Math.round((Number(rate) || 0) * 100);
-  const rateInBand =
-    !activeBand || (rateMinor >= activeBand.minRateMinor && rateMinor <= activeBand.maxRateMinor);
-  const canAddSubject = !!subjectId && rateMinor > 0 && rateInBand;
+  // Levels & rates step: a per-session rate per level (the pricing gate),
+  // validated against the level's band. Rate is entered in Cedis → pesewas (× 100).
+  const activeLevelBand = levelId != null ? activePricingBand(bands, levelId, RATE_CURRENCY) : null;
+  const levelRateMinor = Math.round((Number(levelRate) || 0) * 100);
+  const levelRateInBand =
+    !activeLevelBand ||
+    (levelRateMinor >= activeLevelBand.minRateMinor && levelRateMinor <= activeLevelBand.maxRateMinor);
+  const canAddLevel = levelId != null && levelRateMinor > 0 && levelRateInBand;
+  const selectedLevel = levelsCatalog.find((l) => l.id === levelId) ?? null;
+  const availableLevels = levelsCatalog.filter((l) => !myLevels.some((m) => m.levelId === l.id));
+
+  // Strengths (subjects) are optional and carry no rate under the per-session model.
   const atSubjectCap = mySubjects.length >= MAX_SUBJECTS;
   const availableSubjects = subjects.filter((s) => !mySubjects.some((m) => m.subjectId === s.id));
+
+  // setMyLevels is replace-all — persist the whole list on each add/remove.
+  const persistLevels = async (nextLevels: TeacherLevelDto[]) => {
+    const updated = await api.setMyLevels({
+      levels: nextLevels.map((l) => ({
+        levelId: l.levelId,
+        hourlyRateMinor: l.hourlyRateMinor,
+        currency: l.currency,
+      })),
+    });
+    setMyLevels(updated.levels);
+  };
 
   return (
     <Screen
@@ -277,9 +301,9 @@ export default function Onboarding() {
           <Field label="Languages (comma separated)" value={languages} onChangeText={setLanguages} placeholder="English, Twi" />
           <Field label="Years of experience" value={years} onChangeText={setYears} keyboardType="number-pad" placeholder="8" />
           <Field label="Service area (geohash, ~5 km)" value={geohash} onChangeText={setGeohash} placeholder="e.g. w3gv6" />
-          <InfoCard icon="book-open-variant" title="Subjects & rates come next">
-            On the next step you’ll add the subjects you teach and your hourly rates — you can update them
-            anytime from your dashboard.
+          <InfoCard icon="book-open-variant" title="Levels & rates come next">
+            On the next step you’ll set your per-session rate for each class level you teach, and list a few
+            subjects as your strengths — you can update them anytime from your dashboard.
           </InfoCard>
           <AlertNote tone="warn" icon="map-marker">We store only a coarse service area (~5 km) — never your exact address.</AlertNote>
           <Button
@@ -297,87 +321,87 @@ export default function Onboarding() {
                     yearsExperience: years ? Number(years) : undefined,
                     serviceGeohash5: geohash || undefined,
                   }),
-                { next: 'subjects', done: 'Profile saved' },
+                { next: 'levels', done: 'Profile saved' },
               )
             }
           />
         </>
       )}
 
-      {step === 'subjects' && (
+      {step === 'levels' && (
         <>
           <Muted>
-            Add the subjects you teach — up to {MAX_SUBJECTS}. Set an hourly rate within each level’s
-            allowed range.
+            Families pay per session. Set your rate per class level you teach — a session covers up to 3
+            subjects at that level and is charged once as your rate × the session’s hours.
           </Muted>
 
-          {atSubjectCap ? (
-            <AlertNote tone="info" icon="check">
-              You’ve added the maximum of {MAX_SUBJECTS} subjects. You can update them from your dashboard
-              after approval.
-            </AlertNote>
+          {/* --- Levels & rates (the pricing gate) --- */}
+          <Label>Class level</Label>
+          {availableLevels.length === 0 ? (
+            <Muted>You’ve priced every level. Remove one below to change its rate.</Muted>
           ) : (
+            <View style={styles.row}>
+              {availableLevels.map((l) => (
+                <Chip key={l.id} label={l.code} active={levelId === l.id} onPress={() => setLevelId(l.id)} />
+              ))}
+            </View>
+          )}
+
+          {levelId != null && (
             <>
-              <View style={{ gap: 6 }}>
-                <Label>Subject</Label>
-                <View style={styles.row}>
-                  {availableSubjects.map((s) => (
-                    <Chip key={s.id} label={s.name} active={subjectId === s.id} onPress={() => setSubjectId(s.id)} />
-                  ))}
-                </View>
-              </View>
-
-              <Field label="Hourly rate (GH₵)" value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder="e.g. 90" />
-              {selectedSubject && activeBand ? (
-                <Muted style={rate && !rateInBand ? { color: colors.danger } : undefined}>
-                  Allowed rate for {selectedSubject.name}: {money(activeBand.minRateMinor)} – {money(activeBand.maxRateMinor)} per hour
+              <Field
+                label="Rate per hour (GH₵)"
+                value={levelRate}
+                onChangeText={setLevelRate}
+                keyboardType="decimal-pad"
+                placeholder="e.g. 90"
+              />
+              {activeLevelBand ? (
+                <Muted style={levelRate && !levelRateInBand ? { color: colors.danger } : undefined}>
+                  Allowed rate for {selectedLevel?.name ?? 'this level'}: {money(activeLevelBand.minRateMinor)} – {money(activeLevelBand.maxRateMinor)} per hour
                 </Muted>
-              ) : selectedSubject ? (
-                <Muted>Enter your hourly rate in Cedis for {selectedSubject.name}.</Muted>
               ) : (
-                <Muted>Pick a subject above to see its allowed rate range.</Muted>
+                <Muted>Enter your per-hour rate in Cedis for {selectedLevel?.name ?? 'this level'}.</Muted>
               )}
-
-              <InfoCard icon="checkbox-marked-circle-outline" title={`Offered as: ${humanize(capability)}`}>
-                Subjects use the way you teach from your profile. Change it on the profile step if needed.
-              </InfoCard>
-
               <Button
-                title="Add subject"
+                title="Add level rate"
                 tone="ghost"
                 icon="plus"
-                disabled={busy || !canAddSubject}
+                disabled={busy || !canAddLevel}
                 onPress={() =>
                   run(
                     async () => {
-                      const updated = await api.addSubject({
-                        subjectId: subjectId as string,
-                        mode: capability,
-                        hourlyRateMinor: rateMinor,
-                      });
-                      setMySubjects(updated.subjects);
-                      setSubjectId(null);
-                      setRate('');
+                      await persistLevels([
+                        ...myLevels.filter((l) => l.levelId !== levelId),
+                        {
+                          levelId: levelId as number,
+                          levelCode: selectedLevel?.code ?? '',
+                          levelName: selectedLevel?.name ?? '',
+                          hourlyRateMinor: levelRateMinor,
+                          currency: RATE_CURRENCY,
+                        },
+                      ]);
+                      setLevelId(null);
+                      setLevelRate('');
                     },
-                    { done: 'Subject added' },
+                    { done: 'Level rate saved' },
                   )
                 }
               />
             </>
           )}
 
-          {mySubjects.length > 0 && (
+          {myLevels.length > 0 && (
             <>
-              <Label>Your subjects ({mySubjects.length} of {MAX_SUBJECTS})</Label>
-              <Muted>Tap the bin to remove or replace a subject before you submit.</Muted>
+              <Label>Your levels &amp; rates</Label>
               <Card style={{ gap: 16 }}>
-                {mySubjects.map((s) => (
+                {myLevels.map((l) => (
                   <ListRow
-                    key={s.id}
-                    icon="book-check-outline"
+                    key={l.levelId}
+                    icon="cash-multiple"
                     iconTone="brandSoft"
-                    title={`${s.subjectName}${s.levelCode ? ` · ${s.levelCode}` : ''}`}
-                    subtitle={`${humanize(s.mode)} · ${money(s.hourlyRateMinor, s.currency)}/hr`}
+                    title={`${l.levelName || l.levelCode} · ${money(l.hourlyRateMinor, l.currency)}/hr`}
+                    subtitle="Per session (rate × hours), covers up to 3 subjects"
                     right={
                       <Button
                         title=""
@@ -388,11 +412,8 @@ export default function Onboarding() {
                         disabled={busy}
                         onPress={() =>
                           run(
-                            async () => {
-                              const updated = await api.removeSubject(s.id);
-                              setMySubjects(updated.subjects);
-                            },
-                            { done: 'Subject removed' },
+                            () => persistLevels(myLevels.filter((x) => x.levelId !== l.levelId)),
+                            { done: 'Level removed' },
                           )
                         }
                       />
@@ -403,7 +424,72 @@ export default function Onboarding() {
             </>
           )}
 
-          <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.hasSubjects} />
+          {/* --- Strengths (subjects, optional) --- */}
+          <Label>Your strengths (optional)</Label>
+          <Muted>
+            List a few subjects you’re strong in — up to {MAX_SUBJECTS}. Families see these on your profile;
+            they don’t change your price.
+          </Muted>
+          {!atSubjectCap && (
+            <>
+              <View style={styles.row}>
+                {availableSubjects.map((s) => (
+                  <Chip key={s.id} label={s.name} active={subjectId === s.id} onPress={() => setSubjectId(s.id)} />
+                ))}
+              </View>
+              <Button
+                title="Add strength"
+                tone="ghost"
+                icon="plus"
+                disabled={busy || !subjectId}
+                onPress={() =>
+                  run(
+                    async () => {
+                      const updated = await api.addSubject({ subjectId: subjectId as string, mode: capability });
+                      setMySubjects(updated.subjects);
+                      setSubjectId(null);
+                    },
+                    { done: 'Strength added' },
+                  )
+                }
+              />
+            </>
+          )}
+
+          {mySubjects.length > 0 && (
+            <Card style={{ gap: 16 }}>
+              {mySubjects.map((s) => (
+                <ListRow
+                  key={s.id}
+                  icon="book-check-outline"
+                  iconTone="brandSoft"
+                  title={`${s.subjectName}${s.levelCode ? ` · ${s.levelCode}` : ''}`}
+                  subtitle="Strength"
+                  right={
+                    <Button
+                      title=""
+                      icon="trash-can-outline"
+                      tone="danger"
+                      compact
+                      full={false}
+                      disabled={busy}
+                      onPress={() =>
+                        run(
+                          async () => {
+                            const updated = await api.removeSubject(s.id);
+                            setMySubjects(updated.subjects);
+                          },
+                          { done: 'Strength removed' },
+                        )
+                      }
+                    />
+                  }
+                />
+              ))}
+            </Card>
+          )}
+
+          <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.hasLevels} />
         </>
       )}
 

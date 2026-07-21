@@ -6,6 +6,7 @@ import {
   applyBps,
   clampMinor,
   estimateLineMinor,
+  MAX_SESSION_SUBJECTS,
   slotsOverlap,
   slotWithinWindows,
   wardDiscountBps,
@@ -25,12 +26,14 @@ import {
   Contract,
   ContractSchedule,
   ContractSubject,
+  ContractSubjectTopic,
   ContractWard,
+  CurriculumLevel,
   FeeRule,
   Subject,
   TeacherAvailability,
+  TeacherLevel,
   TeacherProfile,
-  TeacherSubject,
   User,
   Ward,
 } from '../database/entities';
@@ -45,14 +48,17 @@ export class BookingService {
     @InjectRepository(ContractWard) private readonly contractWards: Repository<ContractWard>,
     @InjectRepository(ContractSubject)
     private readonly contractSubjects: Repository<ContractSubject>,
+    @InjectRepository(ContractSubjectTopic)
+    private readonly contractSubjectTopics: Repository<ContractSubjectTopic>,
     @InjectRepository(ContractSchedule)
     private readonly contractSchedules: Repository<ContractSchedule>,
     @InjectRepository(Ward) private readonly wards: Repository<Ward>,
     @InjectRepository(TeacherProfile) private readonly teachers: Repository<TeacherProfile>,
     @InjectRepository(TeacherAvailability)
     private readonly availability: Repository<TeacherAvailability>,
-    @InjectRepository(TeacherSubject) private readonly teacherSubjects: Repository<TeacherSubject>,
+    @InjectRepository(TeacherLevel) private readonly teacherLevels: Repository<TeacherLevel>,
     @InjectRepository(Subject) private readonly subjects: Repository<Subject>,
+    @InjectRepository(CurriculumLevel) private readonly levels: Repository<CurriculumLevel>,
     @InjectRepository(FeeRule) private readonly feeRules: Repository<FeeRule>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly payments: PaymentsService,
@@ -77,40 +83,76 @@ export class BookingService {
       );
     }
 
-    // No duplicate (ward, subject) lines (contract_subjects is unique on them).
-    const lineKeys = new Set<string>();
-    for (const l of dto.lines) {
-      const k = `${l.wardId}:${l.subjectId}`;
-      if (lineKeys.has(k)) {
-        throw new BadRequestException('Duplicate ward+subject line in booking');
+    // Per-session model: each line is ONE session (per ward, per level) covering
+    // 1–3 subjects. Accept subjectIds[] (preferred) or a legacy single subjectId.
+    const normalized = dto.lines.map((line) => {
+      const subjectIds = line.subjectIds?.length
+        ? [...new Set(line.subjectIds)]
+        : line.subjectId
+          ? [line.subjectId]
+          : [];
+      if (subjectIds.length === 0) {
+        throw new BadRequestException('Pick at least one subject for the session');
       }
-      lineKeys.add(k);
+      if (subjectIds.length > MAX_SESSION_SUBJECTS) {
+        throw new BadRequestException(`A session covers at most ${MAX_SESSION_SUBJECTS} subjects`);
+      }
+      return { line, subjectIds };
+    });
+
+    // One session line per ward (a session is per-level, not per-subject).
+    const wardSeen = new Set<string>();
+    for (const n of normalized) {
+      if (wardSeen.has(n.line.wardId)) {
+        throw new BadRequestException('Only one session per child per booking');
+      }
+      wardSeen.add(n.line.wardId);
     }
 
     // Wards must belong to the parent.
-    const wardIds = [...new Set(dto.lines.map((l) => l.wardId))];
+    const wardIds = [...wardSeen];
     const wards = await this.wards.find({ where: { id: In(wardIds), parentId } });
     if (wards.length !== wardIds.length) {
       throw new BadRequestException('One or more wards do not belong to you');
     }
+    const wardById = new Map(wards.map((w) => [w.id, w]));
 
-    // Snapshot the teacher's current per-subject rates; validate mode + offering.
-    const offered = new Map(
-      (await this.teacherSubjects.find({ where: { teacherId: dto.teacherId } })).map((ts) => [
-        ts.subjectId,
-        ts,
+    // The tutor's per-level session rates (per-session model).
+    const rateByLevel = new Map(
+      (await this.teacherLevels.find({ where: { teacherId: dto.teacherId } })).map((tl) => [
+        tl.levelId,
+        tl.hourlyRateMinor,
       ]),
     );
+
+    // Load every chosen subject once — for level validation + name lookups.
+    const allSubjectIds = [...new Set(normalized.flatMap((n) => n.subjectIds))];
+    const subjectById = new Map(
+      (await this.subjects.find({ where: { id: In(allSubjectIds) } })).map((s) => [s.id, s]),
+    );
+    if (subjectById.size !== allSubjectIds.length) {
+      throw new BadRequestException('Unknown subject in booking');
+    }
+
     const weeks = weeksForMonths(dto.durationMonths);
-    const resolved = dto.lines.map((line) => {
-      const ts = offered.get(line.subjectId);
-      if (!ts) {
-        throw new BadRequestException(`Teacher does not offer subject ${line.subjectId}`);
+    const resolved = normalized.map(({ line, subjectIds }) => {
+      const ward = wardById.get(line.wardId)!;
+      if (ward.levelId == null) {
+        throw new BadRequestException("This child has no class set — add their class first");
       }
-      if (ts.mode !== 'both' && ts.mode !== line.mode) {
-        throw new BadRequestException(`Subject ${line.subjectId} is not offered ${line.mode}`);
+      const levelId = ward.levelId;
+      // Every chosen subject must belong to the child's level.
+      for (const sid of subjectIds) {
+        if (subjectById.get(sid)!.levelId !== levelId) {
+          throw new BadRequestException("A chosen subject is not for this child's level");
+        }
       }
-      return { line, rateMinor: ts.hourlyRateMinor };
+      // The tutor must teach (have a priced row for) that level.
+      const rateMinor = rateByLevel.get(levelId);
+      if (rateMinor == null) {
+        throw new BadRequestException("This tutor does not teach your child's level");
+      }
+      return { line, subjectIds, levelId, rateMinor };
     });
 
     // Each session slot must fit the teacher's availability + not double-book them.
@@ -168,18 +210,25 @@ export class BookingService {
       );
     }
 
-    for (const { line, rateMinor } of resolved) {
+    for (const { line, subjectIds, levelId, rateMinor } of resolved) {
       const cs = await this.contractSubjects.save(
         this.contractSubjects.create({
           contractId: contract.id,
           wardId: line.wardId,
-          subjectId: line.subjectId,
+          levelId,
+          // Legacy anchor = first covered subject (subjects live in topics below).
+          subjectId: subjectIds[0],
           mode: line.mode,
           hourlyRateMinor: rateMinor,
           hoursPerSession: line.hoursPerSession,
           sessionsPerWeek: line.sessionsPerWeek,
         }),
       );
+      for (const sid of subjectIds) {
+        await this.contractSubjectTopics.save(
+          this.contractSubjectTopics.create({ contractSubjectId: cs.id, subjectId: sid }),
+        );
+      }
       for (const slot of line.schedule ?? []) {
         await this.contractSchedules.save(
           this.contractSchedules.create({
@@ -247,16 +296,35 @@ export class BookingService {
         this.contractSubjects.find({ where: { contractId: contract.id } }),
         this.contractWards.find({ where: { contractId: contract.id } }),
       ]);
-      const subjectNames = await this.subjectNameMap(csRows.map((c) => c.subjectId));
-      lines = csRows.map((cs) => ({
-        wardId: cs.wardId,
-        subjectId: cs.subjectId,
-        subjectName: subjectNames.get(cs.subjectId) ?? 'Unknown',
-        mode: cs.mode,
-        hourlyRateMinor: cs.hourlyRateMinor,
-        hoursPerSession: cs.hoursPerSession,
-        sessionsPerWeek: cs.sessionsPerWeek,
-      }));
+      const csIds = csRows.map((c) => c.id);
+      const topics = csIds.length
+        ? await this.contractSubjectTopics.find({ where: { contractSubjectId: In(csIds) } })
+        : [];
+      const topicsByCs = new Map<string, string[]>();
+      for (const t of topics) {
+        topicsByCs.set(t.contractSubjectId, [...(topicsByCs.get(t.contractSubjectId) ?? []), t.subjectId]);
+      }
+      const anchorIds = csRows.map((c) => c.subjectId).filter((v): v is string => v != null);
+      const subjectNames = await this.subjectNameMap([...topics.map((t) => t.subjectId), ...anchorIds]);
+      const levelIds = [...new Set(csRows.map((c) => c.levelId).filter((v): v is number => v != null))];
+      const levelRows = levelIds.length ? await this.levels.find({ where: { id: In(levelIds) } }) : [];
+      const levelCodeById = new Map(levelRows.map((l) => [l.id, l.code]));
+      lines = csRows.map((cs) => {
+        const ids = topicsByCs.get(cs.id) ?? (cs.subjectId ? [cs.subjectId] : []);
+        return {
+          wardId: cs.wardId,
+          levelId: cs.levelId ?? null,
+          levelCode: cs.levelId != null ? (levelCodeById.get(cs.levelId) ?? null) : null,
+          subjectIds: ids,
+          subjectNames: ids.map((id) => subjectNames.get(id) ?? 'Unknown'),
+          subjectId: ids[0] ?? '',
+          subjectName: ids.length ? (subjectNames.get(ids[0]) ?? 'Unknown') : 'Unknown',
+          mode: cs.mode,
+          hourlyRateMinor: cs.hourlyRateMinor,
+          hoursPerSession: cs.hoursPerSession,
+          sessionsPerWeek: cs.sessionsPerWeek,
+        };
+      });
       wardDiscounts = cwRows.map((cw) => ({
         wardId: cw.wardId,
         wardIndex: cw.wardIndex,

@@ -24,6 +24,7 @@ import {
   CheckinToken,
   Contract,
   ContractSubject,
+  ContractSubjectTopic,
   Session,
   SessionEvent,
   SessionLog,
@@ -51,6 +52,8 @@ export class SessionLifecycleService {
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     @InjectRepository(ContractSubject)
     private readonly contractSubjects: Repository<ContractSubject>,
+    @InjectRepository(ContractSubjectTopic)
+    private readonly contractSubjectTopics: Repository<ContractSubjectTopic>,
     @InjectRepository(Subject) private readonly subjects: Repository<Subject>,
     @InjectRepository(Ward) private readonly wards: Repository<Ward>,
     @InjectRepository(User) private readonly users: Repository<User>,
@@ -521,8 +524,8 @@ export class SessionLifecycleService {
 
   /**
    * Batched display-name enrichment for a set of sessions (no N+1): resolves
-   * contract_subject → subject name, ward → first name (privacy-minimal), and
-   * teacher → full name, in one query each.
+   * a session line → its covered subjects (contract_subject_topics, per-session
+   * model), ward → first name (privacy-minimal), and teacher → full name.
    */
   private async enrich(rows: Session[]): Promise<Map<string, SessionNames>> {
     const out = new Map<string, SessionNames>();
@@ -530,9 +533,22 @@ export class SessionLifecycleService {
 
     const csIds = [...new Set(rows.map((r) => r.contractSubjectId))];
     const cs = await this.contractSubjects.find({ where: { id: In(csIds) } });
-    const subjectIdByCs = new Map(cs.map((c) => [c.id, c.subjectId]));
+    // A session line covers 1–3 subjects via topics; fall back to the legacy
+    // single subject_id anchor for any pre-migration line.
+    const topics = csIds.length
+      ? await this.contractSubjectTopics.find({ where: { contractSubjectId: In(csIds) } })
+      : [];
+    const subjectIdsByCs = new Map<string, string[]>();
+    for (const t of topics) {
+      subjectIdsByCs.set(t.contractSubjectId, [...(subjectIdsByCs.get(t.contractSubjectId) ?? []), t.subjectId]);
+    }
+    for (const c of cs) {
+      if (!subjectIdsByCs.has(c.id) && c.subjectId) {
+        subjectIdsByCs.set(c.id, [c.subjectId]);
+      }
+    }
 
-    const subjectIds = [...new Set([...subjectIdByCs.values()])];
+    const subjectIds = [...new Set([...subjectIdsByCs.values()].flat())];
     const subjects = subjectIds.length ? await this.subjects.find({ where: { id: In(subjectIds) } }) : [];
     const subjectNameById = new Map(subjects.map((s) => [s.id, s.name]));
 
@@ -545,10 +561,12 @@ export class SessionLifecycleService {
     const teacherNameById = new Map(teachers.map((u) => [u.id, u.fullName ?? undefined]));
 
     for (const r of rows) {
-      const subjectId = subjectIdByCs.get(r.contractSubjectId) ?? '';
+      const ids = subjectIdsByCs.get(r.contractSubjectId) ?? [];
+      const names = ids.map((id) => subjectNameById.get(id)).filter((n): n is string => !!n);
       out.set(r.id, {
-        subjectId,
-        subjectName: subjectNameById.get(subjectId),
+        subjectId: ids[0] ?? '',
+        subjectName: names[0],
+        subjectNames: names,
         wardName: wardFirstNameById.get(r.wardId),
         teacherName: teacherNameById.get(r.teacherId),
       });
@@ -560,6 +578,7 @@ export class SessionLifecycleService {
 interface SessionNames {
   subjectId: string;
   subjectName?: string;
+  subjectNames?: string[];
   wardName?: string;
   teacherName?: string;
 }

@@ -415,14 +415,20 @@ export function Chip({
   active,
   onPress,
   icon,
+  disabled,
 }: {
   label: string;
   active?: boolean;
   onPress?: () => void;
   icon?: IconName;
+  disabled?: boolean;
 }) {
   return (
-    <TouchableRipple onPress={onPress} style={[styles.chip, active && styles.chipActive]} borderless>
+    <TouchableRipple
+      onPress={disabled ? undefined : onPress}
+      style={[styles.chip, active && styles.chipActive, disabled && { opacity: 0.4 }]}
+      borderless
+    >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         {icon ? <Icon name={icon} size={15} color={active ? colors.brandInk : colors.inkSoft} /> : null}
         <Text style={active ? styles.chipTextActive : styles.chipText}>{label}</Text>
@@ -890,7 +896,10 @@ export function SessionCard({
   const upcoming = UPCOMING_SESSION_STATUSES.includes(session.status);
   const day = sessionDayTile(session.scheduledStart);
   const m = modeMeta(session.mode);
-  const title = session.subjectName || `${m.label} session`;
+  const title =
+    (session.subjectNames && session.subjectNames.length
+      ? session.subjectNames.join(', ')
+      : session.subjectName) || `${m.label} session`;
   const who = showTutor ? session.teacherName : session.wardName;
   const mins = Math.round((new Date(session.scheduledEnd).getTime() - new Date(session.scheduledStart).getTime()) / 60000);
   const hrs = mins >= 45 ? `${Math.round((mins / 60) * 10) / 10} hr` : null;

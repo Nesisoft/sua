@@ -9,6 +9,7 @@ import {
   TeacherAvailability,
   TeacherBadge,
   TeacherDocument,
+  TeacherLevel,
   TeacherProfile,
   TeacherReference,
   TeacherSubject,
@@ -26,6 +27,7 @@ import { TeachersService } from './teachers.service';
     TypeOrmModule.forFeature([
       TeacherProfile,
       TeacherSubject,
+      TeacherLevel,
       TeacherAvailability,
       TeacherDocument,
       TeacherReference,

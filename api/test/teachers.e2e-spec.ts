@@ -77,7 +77,13 @@ describe('teacher onboarding & verification (Phase 1)', () => {
     await http
       .post('/teachers/me/subjects')
       .set(auth(token))
-      .send({ subjectId, mode: 'in_person', hourlyRateMinor: 9000 })
+      .send({ subjectId, mode: 'in_person' })
+      .expect(200);
+    // Per-session model: a priced level is the pricing gate for submission.
+    await http
+      .put('/teachers/me/levels')
+      .set(auth(token))
+      .send({ levels: [{ levelId: 3, hourlyRateMinor: 9000 }] })
       .expect(200);
     await http.put('/teachers/me/ghana-card').set(auth(token)).send({ number: card }).expect(200);
     for (const docType of ['ghana_card_front', 'ghana_card_back', 'academic_certificate']) {
@@ -201,26 +207,31 @@ describe('teacher onboarding & verification (Phase 1)', () => {
     expect(kpi.body.averageSeconds).toBeGreaterThanOrEqual(0);
   });
 
-  it('validates per-subject rates against the level pricing band', async () => {
+  it('validates per-level session rates against the level pricing band', async () => {
     const teacher = await registerUser('+233260000002', 'teacher');
     // SHS band is GHS 70–120 (7000–12000 pesewas); 500 is below the floor.
     const rejected = await http
-      .post('/teachers/me/subjects')
+      .put('/teachers/me/levels')
       .set(auth(teacher.token))
-      .send({ subjectId, mode: 'in_person', hourlyRateMinor: 500 })
+      .send({ levels: [{ levelId: 3, hourlyRateMinor: 500 }] })
       .expect(400);
     // The message reads in Cedis, not pesewas jargon (teacher-facing copy).
     expect(rejected.body.message).toContain('GH₵');
     expect(rejected.body.message).toContain('per hour');
     expect(rejected.body.message).not.toContain('minor units');
 
-    // A rate inside the band is accepted.
+    // A rate inside the band is accepted; a subject is a strength (no rate needed).
     const ok = await http
+      .put('/teachers/me/levels')
+      .set(auth(teacher.token))
+      .send({ levels: [{ levelId: 3, hourlyRateMinor: 9000 }] })
+      .expect(200);
+    expect(ok.body.levels.some((l: { hourlyRateMinor: number }) => l.hourlyRateMinor === 9000)).toBe(true);
+    await http
       .post('/teachers/me/subjects')
       .set(auth(teacher.token))
-      .send({ subjectId, mode: 'in_person', hourlyRateMinor: 9000 })
+      .send({ subjectId, mode: 'in_person' })
       .expect(200);
-    expect(ok.body.subjects.some((s: { hourlyRateMinor: number }) => s.hourlyRateMinor === 9000)).toBe(true);
   });
 
   it('adds and removes referees', async () => {

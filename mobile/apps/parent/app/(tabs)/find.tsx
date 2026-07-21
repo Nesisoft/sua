@@ -22,6 +22,9 @@ import type { TeachingCapability } from '@sua/shared';
 
 type ModeFilter = 'in_person' | 'virtual' | 'any';
 
+/** A parent can search for up to this many subjects at once (discovery filter). */
+const MAX_SUBJECTS = 3;
+
 export default function Find() {
   const router = useRouter();
   const wards = useWards();
@@ -30,7 +33,7 @@ export default function Find() {
 
   const [wardId, setWardId] = useState<string | null>(null);
   const [mode, setMode] = useState<ModeFilter>('any');
-  const [subjectId, setSubjectId] = useState<string | null>(null);
+  const [subjectIds, setSubjectIds] = useState<string[]>([]);
   const [nearby, setNearby] = useState(true);
 
   const geohash = profile.data?.addressGeohash5 ?? undefined;
@@ -40,14 +43,25 @@ export default function Find() {
 
   function pickWard(id: string) {
     setWardId(id);
-    setSubjectId(null); // subjects differ by level — reset on child change
+    setSubjectIds([]); // subjects differ by level — reset on child change
   }
 
+  // Multi-select up to MAX_SUBJECTS; tapping an active chip removes it.
+  function toggleSubject(id: string) {
+    setSubjectIds((cur) => {
+      if (cur.includes(id)) return cur.filter((x) => x !== id);
+      if (cur.length >= MAX_SUBJECTS) return cur; // cap reached — ignore
+      return [...cur, id];
+    });
+  }
+
+  const atCap = subjectIds.length >= MAX_SUBJECTS;
+
   function showTutors() {
-    if (!wardId || !subjectId || ward?.levelId == null) return;
+    if (!wardId || subjectIds.length === 0 || ward?.levelId == null) return;
     const params: Record<string, string> = {
       wardId,
-      subjectId,
+      subjectIds: subjectIds.join(','),
       levelId: String(ward.levelId),
     };
     if (mode !== 'any') params.capability = mode as TeachingCapability;
@@ -73,7 +87,7 @@ export default function Find() {
 
   return (
     <Screen contentStyle={{ gap: 18 }}>
-      <ScreenTitle title="Find a tutor" subtitle="Pick your child, then their subject and mode." />
+      <ScreenTitle title="Find a tutor" subtitle="Pick your child, their subjects (up to 3), and mode." />
 
       <View style={{ gap: 8 }}>
         <Label>For which child?</Label>
@@ -98,7 +112,12 @@ export default function Find() {
       </View>
 
       <View style={{ gap: 8 }}>
-        <Label>{ward?.levelCode ? `Subject (${ward.levelCode})` : 'Subject'}</Label>
+        <View style={styles.rowBetween}>
+          <Label>{ward?.levelCode ? `Subjects (${ward.levelCode})` : 'Subjects'}</Label>
+          {ward?.levelId != null && levelSubjects.length > 0 ? (
+            <Muted style={{ fontSize: 12.5 }}>{subjectIds.length} of {MAX_SUBJECTS} chosen</Muted>
+          ) : null}
+        </View>
         {!ward ? (
           <Muted>Pick a child above to see the subjects for their class.</Muted>
         ) : ward.levelId == null ? (
@@ -108,11 +127,21 @@ export default function Find() {
         ) : levelSubjects.length === 0 ? (
           <Muted>No subjects are configured for this class yet.</Muted>
         ) : (
-          <View style={styles.row}>
-            {levelSubjects.map((s) => (
-              <Chip key={s.id} label={s.name} active={subjectId === s.id} onPress={() => setSubjectId(subjectId === s.id ? null : s.id)} />
-            ))}
-          </View>
+          <>
+            <View style={styles.row}>
+              {levelSubjects.map((s) => {
+                const active = subjectIds.includes(s.id);
+                return (
+                  <Chip key={s.id} label={s.name} active={active} disabled={!active && atCap} onPress={() => toggleSubject(s.id)} />
+                );
+              })}
+            </View>
+            <Muted style={{ fontSize: 12.5 }}>
+              {atCap
+                ? `Up to ${MAX_SUBJECTS} subjects per session — tap one to swap.`
+                : 'Pick the subjects this session should cover (up to 3). One session, one fee.'}
+            </Muted>
+          </>
         )}
       </View>
 
@@ -130,7 +159,7 @@ export default function Find() {
         </View>
       )}
 
-      <Button title="Show tutors" primary icon="magnify" disabled={!wardId || !subjectId} onPress={showTutors} />
+      <Button title="Show tutors" primary icon="magnify" disabled={!wardId || subjectIds.length === 0} onPress={showTutors} />
       {!geohash ? (
         <Muted style={{ textAlign: 'center', fontSize: 12.5, color: colors.faint, fontFamily: fonts.body }}>
           Set your area in your profile to sort tutors by distance.

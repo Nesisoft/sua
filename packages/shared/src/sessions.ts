@@ -29,6 +29,8 @@ export interface SessionDto {
    * not hold their full PII).
    */
   subjectName?: string;
+  /** All subjects this session covers (per-session model); `subjectName` is the first. */
+  subjectNames?: string[];
   wardName?: string;
   teacherName?: string;
 }

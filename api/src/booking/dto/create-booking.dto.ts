@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsIn,
@@ -14,7 +15,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { DELIVERY_MODES, type DeliveryMode } from '@sua/shared';
+import { DELIVERY_MODES, MAX_SESSION_SUBJECTS, type DeliveryMode } from '@sua/shared';
 
 class ScheduleSlotDto {
   @IsInt()
@@ -35,8 +36,18 @@ class BookingLineDto {
   @IsUUID()
   wardId!: string;
 
+  // Per-session model: 1–3 subjects the session covers. `subjectId` (singular)
+  // is accepted for back-compat and treated as a one-subject session.
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_SESSION_SUBJECTS)
+  @IsUUID('all', { each: true })
+  subjectIds?: string[];
+
+  @IsOptional()
   @IsUUID()
-  subjectId!: string;
+  subjectId?: string;
 
   @IsIn(DELIVERY_MODES, { message: 'mode must be in_person or virtual' })
   mode!: DeliveryMode;

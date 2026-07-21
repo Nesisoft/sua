@@ -48,15 +48,28 @@ export function wardDiscountBps(wardIndex: number, ward2Bps: number, ward3plusBp
   return ward3plusBps;
 }
 
+/** A session (per level) may cover at most this many subjects at once. */
+export const MAX_SESSION_SUBJECTS = 3;
+
 export interface ScheduleSlotRequest {
   weekday: number; // 0=Sun … 6=Sat
   startTime: string; // 'HH:MM'
   durationMinutes: number;
 }
 
+/**
+ * One booking line = one recurring session plan for a ward (per-session model).
+ * The session's level is derived from the ward; the tutor's per-level rate is
+ * snapshotted; the session covers `subjectIds` (1–3 subjects at that level) and
+ * is billed once per session as rate × hours. `subjectId` (singular) is accepted
+ * for back-compat and treated as a one-subject session.
+ */
 export interface BookingLineRequest {
   wardId: string;
-  subjectId: string;
+  /** 1–3 subjects the session covers (preferred). */
+  subjectIds?: string[];
+  /** Back-compat single subject; equivalent to subjectIds:[subjectId]. */
+  subjectId?: string;
   mode: DeliveryMode;
   hoursPerSession: number;
   sessionsPerWeek: number;
@@ -78,9 +91,17 @@ export interface WardDiscountPreview {
 
 export interface BookingLineDto {
   wardId: string;
+  /** Level of this session (per-session model). */
+  levelId: number | null;
+  levelCode: string | null;
+  /** All subjects this session covers (1–3). */
+  subjectIds: string[];
+  subjectNames: string[];
+  /** First covered subject — kept for back-compat with single-subject clients. */
   subjectId: string;
   subjectName: string;
   mode: DeliveryMode;
+  /** Per-session rate snapshot (the level rate); session = rate × hours. */
   hourlyRateMinor: number;
   hoursPerSession: number;
   sessionsPerWeek: number;

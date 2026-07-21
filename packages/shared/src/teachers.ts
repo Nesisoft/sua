@@ -45,6 +45,24 @@ export interface TeacherSubjectDto {
   levelId: number;
   levelCode: string;
   mode: TeachingCapability;
+  /**
+   * Deprecated as a price under the per-session model — a subject is now a
+   * displayed *strength*, and pricing lives on the level (see TeacherLevelDto).
+   * Kept for back-compat; 0 for subjects added under the new model.
+   */
+  hourlyRateMinor: number;
+  currency: string;
+}
+
+/**
+ * The tutor's per-level price (per-session model): a session at this level is
+ * billed as `hourlyRateMinor × session-hours`, covering up to 3 subjects at once.
+ * The rate is validated against the level's active pricing band.
+ */
+export interface TeacherLevelDto {
+  levelId: number;
+  levelCode: string;
+  levelName: string;
   hourlyRateMinor: number;
   currency: string;
 }
@@ -99,6 +117,9 @@ export interface TeacherProfileDto {
   hasGhanaCard: boolean;
   safetyDeclarationSigned: boolean;
   kycConsentGranted: boolean;
+  /** Per-level, per-session pricing — the levels this tutor teaches + their rate. */
+  levels: TeacherLevelDto[];
+  /** Subjects the tutor lists as strengths (no longer priced individually). */
   subjects: TeacherSubjectDto[];
   documents: TeacherDocumentDto[];
   references: TeacherReferenceDto[];
@@ -114,6 +135,8 @@ export interface TeacherVerificationStatusDto {
   /** Gate-2 completeness checklist — drives the "what's left" UI. */
   checklist: {
     hasProfile: boolean;
+    /** ≥1 priced level — the gate for pricing under the per-session model. */
+    hasLevels: boolean;
     hasSubjects: boolean;
     hasGhanaCard: boolean;
     requiredDocuments: { docType: DocumentType; uploaded: boolean; status: DocumentStatus | null }[];
@@ -140,6 +163,9 @@ export interface PublicTeacherDto {
   photoUrl: string | null;
   ratingAvg: number;
   completedSessions: number;
+  /** Per-level, per-session pricing (drives discovery-by-level + booking rate). */
+  levels: TeacherLevelDto[];
+  /** Subjects the tutor lists as strengths (shown to parents; not a match filter). */
   subjects: TeacherSubjectDto[];
   badges: TeacherBadgeDto[];
   /** Recurring weekly availability windows — constrains the parent's schedule picker. */
@@ -200,8 +226,21 @@ export interface UpdateTeacherProfileRequest {
 export interface AddTeacherSubjectRequest {
   subjectId: string;
   mode: TeachingCapability;
+  /** Optional under the per-session model — a subject is a strength, not a price. */
+  hourlyRateMinor?: number;
+  currency?: string;
+}
+
+/** One per-level session rate the tutor sets during onboarding. */
+export interface TeacherLevelRateRequest {
+  levelId: number;
   hourlyRateMinor: number;
   currency?: string;
+}
+
+/** Replace-all of the tutor's per-level session rates (PUT /teachers/me/levels). */
+export interface SetTeacherLevelsRequest {
+  levels: TeacherLevelRateRequest[];
 }
 
 /** Teacher pauses/resumes new bookings (PUT /teachers/me/availability). */
