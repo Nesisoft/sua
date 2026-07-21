@@ -3,6 +3,7 @@ import type {
   TeacherAvailabilityWindow,
   TeacherBadgeDto,
   TeacherDocumentDto,
+  TeacherLevelDto,
   TeacherProfileDto,
   TeacherReferenceDto,
   TeacherSubjectDto,
@@ -13,6 +14,7 @@ import type {
   TeacherAvailability,
   TeacherBadge,
   TeacherDocument,
+  TeacherLevel,
   TeacherProfile,
   TeacherReference,
   TeacherSubject,
@@ -30,6 +32,22 @@ export interface SubjectMeta {
   name: string;
   levelId: number;
   levelCode: string;
+}
+
+/** Level display metadata, keyed by level id, for enriching teacher_levels. */
+export interface LevelMeta {
+  code: string;
+  name: string;
+}
+
+export function toTeacherLevelDto(tl: TeacherLevel, meta: LevelMeta | undefined): TeacherLevelDto {
+  return {
+    levelId: tl.levelId,
+    levelCode: meta?.code ?? '',
+    levelName: meta?.name ?? '',
+    hourlyRateMinor: tl.hourlyRateMinor,
+    currency: tl.currency,
+  };
 }
 
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
@@ -98,6 +116,7 @@ export function toVerificationReviewDto(review: VerificationReview): Verificatio
 export interface ProfileParts {
   profile: TeacherProfile;
   user: User | null;
+  levels: TeacherLevelDto[];
   subjects: TeacherSubjectDto[];
   documents: TeacherDocumentDto[];
   references: TeacherReferenceDto[];
@@ -129,6 +148,7 @@ export function buildTeacherProfileDto(parts: ProfileParts): TeacherProfileDto {
     hasGhanaCard: profile.ghanaCardBlindIndex !== null,
     safetyDeclarationSigned: parts.safetyDeclaration !== null,
     kycConsentGranted: parts.kycConsentGranted,
+    levels: parts.levels,
     subjects: parts.subjects,
     documents: parts.documents,
     references: parts.references,
@@ -140,6 +160,7 @@ export function buildTeacherProfileDto(parts: ProfileParts): TeacherProfileDto {
 export function buildPublicTeacherDto(
   profile: TeacherProfile,
   user: User | null,
+  levels: TeacherLevelDto[],
   subjects: TeacherSubjectDto[],
   badges: TeacherBadgeDto[],
   availabilityWindows: TeacherAvailabilityWindow[] = [],
@@ -156,6 +177,7 @@ export function buildPublicTeacherDto(
     photoUrl: profile.photoUrl,
     ratingAvg: profile.ratingAvg,
     completedSessions: profile.completedSessions,
+    levels,
     subjects,
     badges,
     availabilityWindows,

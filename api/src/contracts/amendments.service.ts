@@ -368,7 +368,7 @@ export class AmendmentsService {
       if (p.hourlyRateMinor == null) {
         throw new BadRequestException('rate_change requires hourlyRateMinor');
       }
-      await this.assertRateWithinBand(cs.subjectId, p.hourlyRateMinor, contract.currency);
+      await this.assertRateWithinBand(cs, p.hourlyRateMinor, contract.currency);
     } else if (dto.amendmentType === 'schedule_change') {
       if (!p.schedules || p.schedules.length === 0) {
         throw new BadRequestException('schedule_change requires at least one schedule slot');
@@ -376,16 +376,26 @@ export class AmendmentsService {
     }
   }
 
-  /** A proposed rate must sit inside the active pricing band for the subject's level. */
+  /**
+   * A proposed per-session rate must sit inside the active pricing band for the
+   * session line's level (per-session model). Falls back to the legacy single
+   * subject's level for any pre-migration line.
+   */
   private async assertRateWithinBand(
-    subjectId: string,
+    cs: ContractSubject,
     hourlyRateMinor: number,
     currency: string,
   ): Promise<void> {
-    const subject = await this.subjects.findOne({ where: { id: subjectId } });
-    if (!subject) throw new BadRequestException('Unknown subject');
+    let levelId = cs.levelId;
+    if (levelId == null && cs.subjectId) {
+      const subject = await this.subjects.findOne({ where: { id: cs.subjectId } });
+      levelId = subject?.levelId ?? null;
+    }
+    if (levelId == null) {
+      throw new BadRequestException('Cannot determine the level for this session');
+    }
     const today = new Date().toISOString().slice(0, 10);
-    const active = (await this.pricingBands.find({ where: { levelId: subject.levelId, currency } }))
+    const active = (await this.pricingBands.find({ where: { levelId, currency } }))
       .filter((b) => !b.effectiveTo || b.effectiveTo >= today)
       .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
     if (!active) {

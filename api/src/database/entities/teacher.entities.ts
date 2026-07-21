@@ -132,6 +132,28 @@ export class TeacherSubject {
   createdAt!: Date;
 }
 
+/** The tutor's per-level session rate (per-session model, § migration 0009). */
+@Entity({ name: 'teacher_levels' })
+export class TeacherLevel {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'teacher_id', type: 'uuid' })
+  teacherId!: string;
+
+  @Column({ name: 'level_id', type: 'smallint' })
+  levelId!: number;
+
+  @Column({ name: 'hourly_rate_minor', type: 'bigint', transformer: bigintTransformer })
+  hourlyRateMinor!: number;
+
+  @Column({ type: 'char', length: 3, default: 'GHS' })
+  currency!: string;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
 /** A recurring weekly availability window for a teacher (§ migration 0008). */
 @Entity({ name: 'teacher_availability' })
 export class TeacherAvailability {

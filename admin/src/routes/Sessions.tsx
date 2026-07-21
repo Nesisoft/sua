@@ -104,6 +104,7 @@ export function Sessions() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Scheduled</TableHead>
+                  <TableHead>Session</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Mode</TableHead>
                   <TableHead>Teacher</TableHead>
@@ -116,6 +117,9 @@ export function Sessions() {
                 {rows.map((s) => (
                   <TableRow key={s.id}>
                     <TableCell className="text-muted-foreground">{dateTime(s.scheduledStart)}</TableCell>
+                    <TableCell className="font-medium">
+                      {s.subjectNames && s.subjectNames.length ? s.subjectNames.join(', ') : s.subjectName ?? '—'}
+                    </TableCell>
                     <TableCell>
                       <Badge variant={statusVariant(s.status)} className="capitalize">
                         {humanize(s.status)}

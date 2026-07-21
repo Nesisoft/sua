@@ -5,6 +5,7 @@ import {
   Contract,
   ContractSchedule,
   ContractSubject,
+  ContractSubjectTopic,
   ContractWard,
 } from './booking.entities';
 import {
@@ -34,6 +35,7 @@ import {
   TeacherAvailability,
   TeacherBadge,
   TeacherDocument,
+  TeacherLevel,
   TeacherProfile,
   TeacherReference,
   TeacherSubject,
@@ -83,6 +85,7 @@ export const ALL_ENTITIES = [
   LedgerAccount,
   TeacherProfile,
   TeacherSubject,
+  TeacherLevel,
   TeacherAvailability,
   TeacherDocument,
   TeacherReference,
@@ -95,6 +98,7 @@ export const ALL_ENTITIES = [
   Contract,
   ContractWard,
   ContractSubject,
+  ContractSubjectTopic,
   ContractSchedule,
   Payment,
   Session,

@@ -140,6 +140,13 @@ export class ContractWard {
   discountBps!: number;
 }
 
+/**
+ * Per-ward session line — the contract's spine (per-session model, § migration
+ * 0009). One row = one recurring session plan for a ward at a level; the session
+ * covers the subjects in `contract_subject_topics`. `subjectId` is a legacy
+ * single-subject anchor (nullable now); `hourlyRateMinor` snapshots the tutor's
+ * per-level rate, and a session bills `rate × hours_per_session`.
+ */
 @Entity({ name: 'contract_subjects' })
 export class ContractSubject {
   @PrimaryGeneratedColumn('uuid')
@@ -151,8 +158,12 @@ export class ContractSubject {
   @Column({ name: 'ward_id', type: 'uuid' })
   wardId!: string;
 
-  @Column({ name: 'subject_id', type: 'uuid' })
-  subjectId!: string;
+  @Column({ name: 'level_id', type: 'smallint', nullable: true })
+  levelId!: number | null;
+
+  /** Legacy single-subject anchor; null for multi-subject session lines. */
+  @Column({ name: 'subject_id', type: 'uuid', nullable: true })
+  subjectId!: string | null;
 
   @Column({ type: 'enum', enum: DELIVERY_MODES, enumName: 'delivery_mode' })
   mode!: DeliveryMode;
@@ -193,4 +204,20 @@ export class ContractSchedule {
 
   @Column({ name: 'duration_minutes', type: 'smallint' })
   durationMinutes!: number;
+}
+
+/** A subject a session line covers (1–3 per line, § migration 0009). */
+@Entity({ name: 'contract_subject_topics' })
+export class ContractSubjectTopic {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'contract_subject_id', type: 'uuid' })
+  contractSubjectId!: string;
+
+  @Column({ name: 'subject_id', type: 'uuid' })
+  subjectId!: string;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
 }

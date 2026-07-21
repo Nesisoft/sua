@@ -6,6 +6,7 @@ export const qk = {
   subjects: ['catalog', 'subjects'] as const,
   feeRules: ['catalog', 'fee-rules'] as const,
   levels: ['catalog', 'levels'] as const,
+  pricingBands: ['catalog', 'pricing-bands'] as const,
   sessions: ['sessions'] as const,
   session: (id: string) => ['sessions', id] as const,
   wallet: ['wallet'] as const,

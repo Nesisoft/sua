@@ -34,6 +34,11 @@ export function useLevels() {
   return useQuery({ queryKey: qk.levels, queryFn: () => api.listLevels(), staleTime: 3_600_000 });
 }
 
+export function usePricingBands() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.pricingBands, queryFn: () => api.listPricingBands(), staleTime: 3_600_000 });
+}
+
 export function useSessions() {
   const api = useApi();
   return useQuery({ queryKey: qk.sessions, queryFn: () => api.listSessions() });

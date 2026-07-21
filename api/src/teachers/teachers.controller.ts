@@ -24,6 +24,7 @@ import { AddTeacherSubjectDto } from './dto/add-teacher-subject.dto';
 import { ListTeachersQueryDto } from './dto/list-teachers.query.dto';
 import { SetAvailabilityDto } from './dto/set-availability.dto';
 import { SetAvailabilityWindowsDto } from './dto/set-availability-windows.dto';
+import { SetTeacherLevelsDto } from './dto/set-teacher-levels.dto';
 import { SetGhanaCardDto } from './dto/set-ghana-card.dto';
 import { SignSafetyDeclarationDto } from './dto/sign-safety-declaration.dto';
 import { UpdateTeacherProfileDto } from './dto/update-teacher-profile.dto';
@@ -64,6 +65,16 @@ export class TeacherSelfController {
   @Put('availability/windows')
   setAvailabilityWindows(@CurrentUser() user: AuthUser, @Body() dto: SetAvailabilityWindowsDto) {
     return this.teachers.setAvailabilityWindows(user.userId, dto);
+  }
+
+  @Get('levels')
+  getLevels(@CurrentUser() user: AuthUser) {
+    return this.teachers.getLevels(user.userId);
+  }
+
+  @Put('levels')
+  setLevels(@CurrentUser() user: AuthUser, @Body() dto: SetTeacherLevelsDto) {
+    return this.teachers.setLevels(user.userId, dto);
   }
 
   @Post('subjects')

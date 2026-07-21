@@ -27,11 +27,20 @@ import {
   useBookings,
   useFeeRules,
   useParentProfile,
+  useSubjects,
   useTeacher,
   useToast,
   useWards,
 } from '@sua/mobile-core';
-import { applyBps, clampMinor, estimateLineMinor, slotWithinWindows, weeksForMonths, type DeliveryMode } from '@sua/shared';
+import {
+  applyBps,
+  clampMinor,
+  estimateLineMinor,
+  MAX_SESSION_SUBJECTS,
+  slotWithinWindows,
+  weeksForMonths,
+  type DeliveryMode,
+} from '@sua/shared';
 import { messageOf } from '../../src/errors';
 
 /** Fallback if fee-rules haven't loaded (fee_rules default: pct 0 ⇒ the GHS 80 minimum). */
@@ -49,14 +58,13 @@ function fmtDays(days: number[]): string {
   return days.length ? [...days].sort((a, b) => a - b).map((d) => WEEKDAYS[d]).join(', ') : '—';
 }
 
-/** Guided steps: pick child → subject/mode → schedule → review (first money action). */
-const STEPS = ['Child', 'Subject', 'Schedule', 'Review'] as const;
-const REVIEW = 3;
 /** A booking the parent can still finish paying for. */
 const RESUMABLE = ['draft', 'payment_pending'];
 
+const STEP_LABEL: Record<string, string> = { child: 'Child', schedule: 'Schedule', review: 'Review' };
+
 export default function Booking() {
-  const sp = useLocalSearchParams<{ teacherId: string; wardId?: string; subjectId?: string; mode?: string }>();
+  const sp = useLocalSearchParams<{ teacherId: string; wardId?: string; subjectIds?: string; mode?: string }>();
   const teacherId = String(sp.teacherId ?? '');
   const api = useApi();
   const qc = useQueryClient();
@@ -67,14 +75,23 @@ export default function Booking() {
   const parentProfile = useParentProfile();
   const bookings = useBookings();
 
-  // When the parent arrives from the child-first Find flow, child/subject/mode are
-  // already chosen — pre-fill them and start at Schedule (or Subject&mode if the
-  // mode wasn't specified). Direct entry (no params) starts at step 0 as before.
-  const prefilled = !!sp.wardId && !!sp.subjectId;
-  const [step, setStep] = useState(prefilled ? (sp.mode ? 2 : 1) : 0);
+  // The parent already chose child + mode on Find (discovery), and up to 3 subjects.
+  // Carry those forward — the wizard is just Schedule → Review. Only when the child
+  // wasn't carried (direct entry) do we prepend a Child step.
+  const chosenSubjectIds = useMemo(() => (sp.subjectIds ?? '').split(',').filter(Boolean), [sp.subjectIds]);
+  const modeFromParam: DeliveryMode | null = sp.mode === 'in_person' || sp.mode === 'virtual' ? sp.mode : null;
+  const needsChild = !sp.wardId;
+  const STEP_KEYS = useMemo(() => (needsChild ? (['child', 'schedule', 'review'] as const) : (['schedule', 'review'] as const)), [needsChild]);
+  const REVIEW = STEP_KEYS.length - 1;
+
+  const [step, setStep] = useState(0);
   const [wardId, setWardId] = useState<string | null>(sp.wardId ?? null);
-  const [subjectId, setSubjectId] = useState<string | null>(sp.subjectId ?? null);
-  const [mode, setMode] = useState<DeliveryMode>((sp.mode as DeliveryMode | undefined) ?? 'in_person');
+  // Per-session model: the session covers 1–3 subjects (content) at the child's
+  // level. Seeded from the parent's Find choices; editable within that level.
+  const [subjectIds, setSubjectIds] = useState<string[]>(chosenSubjectIds);
+  const [mode, setMode] = useState<DeliveryMode>(modeFromParam ?? 'in_person');
+  // Open the subject editor by default when nothing was carried from Find.
+  const [showSubjectPicker, setShowSubjectPicker] = useState(chosenSubjectIds.length === 0);
   const [weekdays, setWeekdays] = useState<number[]>([1, 3, 5]); // Mon/Wed/Fri default
   const [startTime, setStartTime] = useState('16:00'); // 4pm default
   const [hours, setHours] = useState(2);
@@ -113,20 +130,52 @@ export default function Booking() {
     });
   }, [availWeekdays]);
 
-  const subjects = useMemo(() => {
-    const map = new Map<string, { subjectId: string; subjectName: string }>();
-    (t?.subjects ?? []).forEach((s) => map.set(s.subjectId, { subjectId: s.subjectId, subjectName: s.subjectName }));
-    return [...map.values()];
-  }, [t]);
+  // The child's level drives both the pricing (the tutor's per-level rate) and the
+  // subjects a session may cover (the level's catalog subjects).
+  const subjectsCatalog = useSubjects();
+  const ward = useMemo(() => wards.data?.find((w) => w.id === wardId) ?? null, [wards.data, wardId]);
+  const wardLevelId = ward?.levelId ?? null;
+  const levelSubjects = useMemo(
+    () => (wardLevelId == null ? [] : (subjectsCatalog.data ?? []).filter((s) => s.levelId === wardLevelId)),
+    [subjectsCatalog.data, wardLevelId],
+  );
+  const subjectNameById = useMemo(
+    () => new Map((subjectsCatalog.data ?? []).map((s) => [s.id, s.name])),
+    [subjectsCatalog.data],
+  );
 
-  const modes: DeliveryMode[] = t?.capability === 'both' ? ['in_person', 'virtual'] : t?.capability === 'virtual' ? ['virtual'] : ['in_person'];
+  // Drop any chosen subject that isn't for the current child's level (e.g. after
+  // the parent changes the child on the fallback path).
+  useEffect(() => {
+    if (wardLevelId == null || levelSubjects.length === 0) return;
+    setSubjectIds((cur) => {
+      const valid = cur.filter((id) => levelSubjects.some((s) => s.id === id));
+      return valid.length === cur.length ? cur : valid;
+    });
+  }, [wardLevelId, levelSubjects]);
 
-  const rate = useMemo(() => {
-    if (!t || !subjectId) return null;
-    const forMode = t.subjects.find((s) => s.subjectId === subjectId && s.mode === mode);
-    const any = t.subjects.filter((s) => s.subjectId === subjectId).map((s) => s.hourlyRateMinor);
-    return forMode?.hourlyRateMinor ?? (any.length ? Math.min(...any) : null);
-  }, [t, subjectId, mode]);
+  const toggleSubject = (id: string) =>
+    setSubjectIds((cur) =>
+      cur.includes(id) ? cur.filter((x) => x !== id) : cur.length >= MAX_SESSION_SUBJECTS ? cur : [...cur, id],
+    );
+
+  // Reconcile the mode against what this tutor actually offers.
+  useEffect(() => {
+    if (!t) return;
+    if (t.capability === 'virtual') setMode('virtual');
+    else if (t.capability === 'in_person') setMode('in_person');
+    else if (modeFromParam) setMode(modeFromParam);
+  }, [t, modeFromParam]);
+
+  // Only ask for mode when the tutor supports both and Find didn't specify one.
+  const modeSelectable = t?.capability === 'both' && !modeFromParam;
+
+  // Per-session rate = the tutor's per-level rate for the child's level.
+  const rate = useMemo(
+    () => (t && wardLevelId != null ? t.levels.find((l) => l.levelId === wardLevelId)?.hourlyRateMinor ?? null : null),
+    [t, wardLevelId],
+  );
+  const teachesLevel = rate != null;
 
   const perSession = rate != null ? estimateLineMinor(rate, hours, 1, 1) : 0;
   const firstMonth = rate != null ? estimateLineMinor(rate, hours, days, weeksForMonths(1)) : 0;
@@ -147,8 +196,9 @@ export default function Booking() {
   const creditApplied = credit >= bookingFee ? bookingFee : 0;
   const dueNow = bookingFee - creditApplied;
 
-  const wardName = wards.data?.find((w) => w.id === wardId)?.fullName ?? 'your child';
-  const subjectName = subjects.find((s) => s.subjectId === subjectId)?.subjectName ?? '—';
+  const wardName = ward?.fullName ?? 'your child';
+  const subjectNames = subjectIds.map((id) => subjectNameById.get(id) ?? '…');
+  const subjectsLabel = subjectNames.length ? subjectNames.join(', ') : '—';
 
   // Resume an unfinished booking with THIS tutor instead of stacking duplicates.
   const resumable = useMemo(
@@ -169,7 +219,7 @@ export default function Booking() {
         lines: [
           {
             wardId: wardId as string,
-            subjectId: subjectId as string,
+            subjectIds,
             mode,
             hoursPerSession: hours,
             sessionsPerWeek: days,
@@ -200,7 +250,7 @@ export default function Booking() {
       // The one thing the client can't pre-check is a clash with the tutor's OTHER
       // contracts (double-booking) — surface it and send them back to Schedule.
       toast.error(messageOf(err));
-      setStep(2);
+      setStep(STEP_KEYS.indexOf('schedule'));
     },
   });
 
@@ -274,24 +324,31 @@ export default function Booking() {
     );
   }
 
+  const stepKey = STEP_KEYS[step];
+  const scheduleValid = weekdays.length > 0 && availTimes.includes(startTime);
   const stepValid =
-    step === 0
+    stepKey === 'child'
       ? !!wardId
-      : step === 1
-        ? !!subjectId && rate != null
-        : step === 2
-          ? weekdays.length > 0 && availTimes.includes(startTime)
-          : true;
-  const canPay = !!wardId && !!subjectId && rate != null && weekdays.length > 0 && !book.isPending;
+      : stepKey === 'schedule'
+        ? subjectIds.length > 0 && teachesLevel && scheduleValid
+        : true;
+  const canPay = !!wardId && subjectIds.length > 0 && teachesLevel && weekdays.length > 0 && !book.isPending;
 
   const goBack = () => (step > 0 ? setStep(step - 1) : router.back());
+
+  const headerSubtitle = needsChild
+    ? `Step ${step + 1} of ${STEP_KEYS.length} · ${STEP_LABEL[stepKey]}`
+    : `${wardName} · ${humanize(mode)}`;
 
   return (
     <Screen
       header={
-        <GreenHeader title={`${STEPS[step]}`} subtitle={`Step ${step + 1} of ${STEPS.length} · ${t.fullName ?? 'your tutor'}`} onBack={goBack} compact>
-          <View style={{ paddingTop: 6 }}>
-            <ProgressSteps total={STEPS.length} current={step + 1} onDark />
+        <GreenHeader title={t.fullName ?? 'your tutor'} subtitle={headerSubtitle} onBack={goBack} compact>
+          <View style={{ flex: 1, gap: 6 }}>
+            <ProgressSteps total={STEP_KEYS.length} current={step + 1} onDark />
+            <Text style={{ fontFamily: fonts.body, fontSize: 12, color: 'rgba(255,255,255,0.85)' }}>
+              Step {step + 1} of {STEP_KEYS.length} · {STEP_LABEL[stepKey]}
+            </Text>
           </View>
         </GreenHeader>
       }
@@ -315,8 +372,8 @@ export default function Booking() {
         </Card>
       )}
 
-      {/* Step 1 — Child */}
-      {step === 0 && (
+      {/* Child step — only when the parent didn't come via the child-first Find flow */}
+      {stepKey === 'child' && (
         <View style={{ gap: 8 }}>
           <Label>For which child?</Label>
           <View style={styles.row}>
@@ -328,36 +385,75 @@ export default function Booking() {
         </View>
       )}
 
-      {/* Step 2 — Subject & mode */}
-      {step === 1 && (
+      {/* Schedule step — the session's subjects (content, from Find) sit at the
+          top, editable within the child's level but never re-asked from scratch. */}
+      {stepKey === 'schedule' && (
         <>
-          <View style={{ gap: 8 }}>
-            <Label>Subject</Label>
-            <View style={styles.row}>
-              {subjects.map((s) => (
-                <Chip key={s.subjectId} label={s.subjectName} active={subjectId === s.subjectId} onPress={() => setSubjectId(s.subjectId)} />
-              ))}
+          {/* Carried context: child + session subjects + mode. */}
+          <Card style={{ gap: 10 }}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Muted style={{ fontSize: 12 }}>This session covers</Muted>
+                <Text style={styles.h3}>{subjectsLabel}</Text>
+              </View>
+              {levelSubjects.length > 0 && (
+                <Button
+                  title={showSubjectPicker ? 'Done' : 'Edit'}
+                  tone="ghost"
+                  compact
+                  full={false}
+                  onPress={() => setShowSubjectPicker((v) => !v)}
+                />
+              )}
             </View>
-          </View>
-          <View style={{ gap: 8 }}>
-            <Label>Mode</Label>
-            <View style={styles.row}>
-              {modes.map((m) => (
-                <Chip key={m} label={humanize(m)} active={mode === m} onPress={() => setMode(m)} />
-              ))}
-            </View>
-          </View>
-          {subjectId && rate != null && (
-            <AlertNote tone="info" icon="cash">
-              {money(rate)}/hour for {subjectName} · {humanize(mode)}.
-            </AlertNote>
-          )}
-        </>
-      )}
 
-      {/* Step 3 — Schedule */}
-      {step === 2 && (
-        <>
+            {showSubjectPicker ? (
+              <>
+                <View style={styles.row}>
+                  {levelSubjects.map((s) => {
+                    const active = subjectIds.includes(s.id);
+                    return (
+                      <Chip
+                        key={s.id}
+                        label={s.name}
+                        active={active}
+                        disabled={!active && subjectIds.length >= MAX_SESSION_SUBJECTS}
+                        onPress={() => toggleSubject(s.id)}
+                      />
+                    );
+                  })}
+                </View>
+                <Muted style={{ fontSize: 12 }}>Up to {MAX_SESSION_SUBJECTS} subjects · one session, one fee.</Muted>
+              </>
+            ) : null}
+
+            {modeSelectable && (
+              <>
+                <Divider />
+                <View style={{ gap: 8 }}>
+                  <Muted style={{ fontSize: 12 }}>Mode</Muted>
+                  <View style={styles.row}>
+                    {(['in_person', 'virtual'] as DeliveryMode[]).map((m) => (
+                      <Chip key={m} label={humanize(m)} active={mode === m} onPress={() => setMode(m)} />
+                    ))}
+                  </View>
+                </View>
+              </>
+            )}
+
+            {teachesLevel ? (
+              <Muted style={{ fontSize: 13 }}>
+                {money(rate as number)}/hour · for {wardName} · {humanize(mode)}
+              </Muted>
+            ) : (
+              <AlertNote tone="warn" icon="alert-circle-outline">
+                This tutor doesn’t teach {wardName}’s class level. Pick another tutor for this child.
+              </AlertNote>
+            )}
+          </Card>
+
+          <SectionTitle>When should sessions run?</SectionTitle>
+
           <Stepper label="Hours / session" value={hours} min={1} max={4} onChange={setHours} />
 
           {availTimes.length === 0 ? (
@@ -398,13 +494,13 @@ export default function Booking() {
         </>
       )}
 
-      {/* Step 4 — Review (first money action) */}
-      {step === REVIEW && (
+      {/* Review step (first money action) */}
+      {stepKey === 'review' && (
         <>
           <SectionTitle>Review your plan</SectionTitle>
           <Card style={{ gap: 10 }}>
             <SummaryRow label="Child" value={wardName} />
-            <SummaryRow label="Subject" value={subjectName} />
+            <SummaryRow label="Session covers" value={subjectsLabel} />
             <SummaryRow label="Mode" value={humanize(mode)} />
             <SummaryRow label="When" value={`${fmtDays(weekdays)} · ${fmtTime(startTime)}`} />
             <SummaryRow label="Sessions / week" value={`${days} · ${hours} hr each`} />

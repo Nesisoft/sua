@@ -19,6 +19,7 @@ import {
   type PaymentProvider,
 } from '../src/payments/payment-provider';
 import { resetAndMigrate } from './utils/reset-db';
+import { seedTeacherLevel } from './utils/seed';
 import { createTestApp, RecordingOtpSender } from './utils/test-app';
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -94,6 +95,7 @@ describe('booking cancel & fee credit (Phase C)', () => {
         currency: 'GHS',
       }),
     );
+    await seedTeacherLevel(ds, teacherId, 3, 9000);
     await ds.getRepository(TeacherAvailability).save(
       [0, 1, 2, 3, 4, 5, 6].map((weekday) =>
         ds.getRepository(TeacherAvailability).create({ teacherId, weekday, startTime: '08:00', endTime: '20:00' }),

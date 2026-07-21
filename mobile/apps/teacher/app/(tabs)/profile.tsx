@@ -11,6 +11,7 @@ import {
   H1,
   ListRow,
   Loading,
+  money,
   Muted,
   Screen,
   SectionTitle,
@@ -61,6 +62,9 @@ export default function Profile() {
   const p = profile.data;
   const approved = p?.verificationStatus === 'approved';
   const subjects = (p?.subjects ?? []).map((s) => s.subjectName).join(' · ');
+  const levelSummary = (p?.levels ?? []).length
+    ? (p?.levels ?? []).map((l) => `${l.levelCode} ${money(l.hourlyRateMinor)}/hr`).join(' · ')
+    : 'Not set';
   const momo = pref.data?.momoNumber;
   const windowCount = windows.data?.length ?? 0;
   const needsAvailability = approved && !windows.isLoading && windowCount === 0;
@@ -143,6 +147,14 @@ export default function Profile() {
                 title="Weekly availability"
                 subtitle={windowCount === 0 ? 'Not set — required to receive bookings' : `${windowCount} window${windowCount > 1 ? 's' : ''} set`}
                 onPress={() => router.push('/availability')}
+              />
+            </View>
+            <Divider />
+            <View style={{ paddingVertical: 12 }}>
+              <ListRow
+                title="Levels & rates"
+                subtitle={levelSummary}
+                onPress={() => router.push('/levels')}
               />
             </View>
           </>

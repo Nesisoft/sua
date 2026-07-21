@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { Subject, TeacherProfile, TeacherSubject, User } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
 import { resetAndMigrate } from './utils/reset-db';
+import { seedTeacherLevel } from './utils/seed';
 import { createTestApp } from './utils/test-app';
 
 const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
@@ -53,6 +54,7 @@ describe('teacher availability', () => {
     await ds.getRepository(TeacherSubject).save(
       ds.getRepository(TeacherSubject).create({ teacherId, subjectId, mode: 'in_person', hourlyRateMinor: 9000, currency: 'GHS' }),
     );
+    await seedTeacherLevel(ds, teacherId, 3, 9000);
     teacherToken = (await tokens.issuePair({ id: teacherId, role: 'teacher' })).accessToken;
 
     const parent = await ds.getRepository(User).save(

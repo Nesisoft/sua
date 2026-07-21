@@ -25,18 +25,19 @@ const BADGE_LABEL: Record<BadgeType, string> = {
   community_referred: 'Community-Referred',
 };
 
-function minRate(t: PublicTeacherDto) {
-  const rates = t.subjects.map((s) => s.hourlyRateMinor).filter((n) => n > 0);
-  return rates.length ? Math.min(...rates) : null;
+/** The tutor's per-session rate for the searched level (per-session model). */
+function levelRate(t: PublicTeacherDto, levelId?: number): number | null {
+  const rows = t.levels.filter((l) => levelId == null || l.levelId === levelId).map((l) => l.hourlyRateMinor);
+  return rows.length ? Math.min(...rows) : null;
 }
-function subjectList(t: PublicTeacherDto) {
-  return [...new Set(t.subjects.map((s) => s.subjectName))].slice(0, 3).join(' · ');
+function strengths(t: PublicTeacherDto) {
+  return [...new Set(t.subjects.map((s) => s.subjectName))].slice(0, 4).join(' · ');
 }
 
 export default function Results() {
   const params = useLocalSearchParams<{
     wardId?: string;
-    subjectId?: string;
+    subjectIds?: string;
     levelId?: string;
     capability?: string;
     near?: string;
@@ -44,9 +45,12 @@ export default function Results() {
     sort?: string;
   }>();
 
+  // Per-session model: discovery matches on the child's LEVEL. The parent's chosen
+  // subjects are the session's content (carried into booking), NOT a tutor filter.
+  const levelId = params.levelId ? Number(params.levelId) : undefined;
+  const chosenSubjectIds = (params.subjectIds ?? '').split(',').filter(Boolean);
   const query: TeacherSearchQuery = {
-    subjectId: params.subjectId,
-    levelId: params.levelId ? Number(params.levelId) : undefined,
+    levelId,
     capability: params.capability as TeacherSearchQuery['capability'],
     near: params.near,
     radiusKm: params.radiusKm ? Number(params.radiusKm) : undefined,
@@ -54,11 +58,12 @@ export default function Results() {
   };
   const { data, isLoading, isError } = useTeacherSearch(query);
 
-  // Carry the child + subject + mode forward so booking arrives pre-filled.
+  // Carry the child + chosen subjects + level + mode forward so booking is pre-filled.
   function openTeacher(id: string) {
     const p: Record<string, string> = { id };
     if (params.wardId) p.wardId = params.wardId;
-    if (params.subjectId) p.subjectId = params.subjectId;
+    if (chosenSubjectIds.length) p.subjectIds = chosenSubjectIds.join(',');
+    if (levelId != null) p.levelId = String(levelId);
     if (params.capability) p.mode = params.capability;
     router.push({ pathname: '/teacher/[id]', params: p });
   }
@@ -72,7 +77,8 @@ export default function Results() {
       )}
       {data && data.length > 0 && <Muted style={{ marginBottom: 2 }}>{data.length} tutor{data.length === 1 ? '' : 's'} found</Muted>}
       {data?.map((t) => {
-        const rate = minRate(t);
+        const rate = levelRate(t, levelId);
+        const strong = strengths(t);
         return (
           <Card key={t.id} onPress={() => openTeacher(t.id)}>
             <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -84,7 +90,7 @@ export default function Results() {
                     <Text style={{ fontFamily: fonts.bold, color: colors.brand, fontSize: 15 }}>{money(rate)}/hr</Text>
                   ) : null}
                 </View>
-                <Muted>{subjectList(t) || 'Tutor'}</Muted>
+                <Muted>{strong || 'Verified tutor'}</Muted>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Stars value={t.ratingAvg} size={13} />
                   <Muted style={{ fontSize: 12.5 }}>

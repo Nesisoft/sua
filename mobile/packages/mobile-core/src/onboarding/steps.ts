@@ -13,7 +13,7 @@ type Checklist = TeacherVerificationStatusDto['checklist'];
 
 export const ONBOARDING_STEPS = [
   'profile',
-  'subjects',
+  'levels',
   'ghana_card',
   'documents',
   'references',
@@ -24,7 +24,8 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 /** The first gated step the teacher still needs to complete (for resume / hints). */
 export function firstIncompleteStep(checklist: Checklist): OnboardingStep {
-  if (!checklist.hasSubjects) return 'subjects';
+  // Per-session model: a priced level is the pricing gate (subjects are strengths).
+  if (!checklist.hasLevels) return 'levels';
   if (!checklist.hasGhanaCard || !checklist.kycConsentGranted) return 'ghana_card';
   if (!checklist.requiredDocuments.every((d) => d.uploaded)) return 'documents';
   if (checklist.referencesProvided < MIN_TEACHER_REFERENCES) return 'references';
@@ -36,8 +37,8 @@ export function stepTitle(step: OnboardingStep): string {
   switch (step) {
     case 'profile':
       return 'Your profile';
-    case 'subjects':
-      return 'Subjects & rates';
+    case 'levels':
+      return 'Levels & rates';
     case 'ghana_card':
       return 'Ghana Card & consent';
     case 'documents':

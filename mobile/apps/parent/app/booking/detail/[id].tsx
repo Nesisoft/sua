@@ -210,14 +210,17 @@ export default function BookingDetail() {
       <SectionTitle>What’s included</SectionTitle>
       <Card style={{ gap: 12 }}>
         {b.lines.map((line, i) => (
-          <View key={`${line.wardId}-${line.subjectId}`}>
+          <View key={`${line.wardId}-${i}`}>
             {i > 0 && <Divider />}
             <View style={[styles.row, { paddingTop: i > 0 ? 12 : 0 }]}>
               <IconTile icon="book-open-variant" tone="brandSoft" />
               <View style={{ flex: 1, gap: 1 }}>
-                <Text style={styles.h3}>{line.subjectName}</Text>
+                <Text style={styles.h3}>
+                  {line.subjectNames.length ? line.subjectNames.join(', ') : line.subjectName}
+                  {line.levelCode ? ` · ${line.levelCode}` : ''}
+                </Text>
                 <Muted>
-                  {humanize(line.mode)} · {money(line.hourlyRateMinor)}/hr · {line.sessionsPerWeek}×/wk · {line.hoursPerSession} hr
+                  {humanize(line.mode)} · {money(line.hourlyRateMinor)}/hr per session · {line.sessionsPerWeek}×/wk · {line.hoursPerSession} hr
                 </Muted>
               </View>
             </View>

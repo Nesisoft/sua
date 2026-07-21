@@ -77,6 +77,7 @@ describe('teacher-view mappers', () => {
     const parts: ProfileParts = {
       profile: baseProfile({ ghanaCardNumber: 'v1:cipher', ghanaCardBlindIndex: 'abc' }),
       user,
+      levels: [],
       subjects: [],
       documents: [],
       references: [],
@@ -93,7 +94,7 @@ describe('teacher-view mappers', () => {
   });
 
   it('builds a public DTO with only safe fields', () => {
-    const dto = buildPublicTeacherDto(baseProfile(), user, [], []);
+    const dto = buildPublicTeacherDto(baseProfile(), user, [], [], []);
     expect(dto.id).toBe('t1');
     expect(dto.ratingAvg).toBe(4.5);
     expect(dto).not.toHaveProperty('ghanaCardNumber');

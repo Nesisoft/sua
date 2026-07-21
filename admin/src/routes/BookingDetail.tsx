@@ -123,7 +123,8 @@ export function BookingDetail() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Subject</TableHead>
+                      <TableHead>Session covers</TableHead>
+                      <TableHead>Level</TableHead>
                       <TableHead>Mode</TableHead>
                       <TableHead className="text-center">Hrs/session</TableHead>
                       <TableHead className="text-center">Sessions/wk</TableHead>
@@ -132,8 +133,11 @@ export function BookingDetail() {
                   </TableHeader>
                   <TableBody>
                     {b.lines.map((line, i) => (
-                      <TableRow key={`${line.wardId}-${line.subjectId}-${i}`}>
-                        <TableCell className="font-medium">{line.subjectName}</TableCell>
+                      <TableRow key={`${line.wardId}-${i}`}>
+                        <TableCell className="font-medium">
+                          {line.subjectNames.length ? line.subjectNames.join(', ') : line.subjectName}
+                        </TableCell>
+                        <TableCell>{line.levelCode ?? '—'}</TableCell>
                         <TableCell className="capitalize">{humanize(line.mode)}</TableCell>
                         <TableCell className="text-center">{line.hoursPerSession}</TableCell>
                         <TableCell className="text-center">{line.sessionsPerWeek}</TableCell>

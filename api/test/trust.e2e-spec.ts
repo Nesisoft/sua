@@ -21,6 +21,7 @@ import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment
 import { PAYOUT_PROVIDER, type TransferParams } from '../src/wallet/payout-provider';
 import { LedgerService } from '../src/wallet/ledger.service';
 import { resetAndMigrate } from './utils/reset-db';
+import { seedTeacherLevel } from './utils/seed';
 import { createTestApp } from './utils/test-app';
 
 const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
@@ -121,6 +122,8 @@ describe('trust & operations (Phase 5)', () => {
         ds.getRepository(TeacherAvailability).create({ teacherId: userId, weekday, startTime: '08:00', endTime: '20:00' }),
       ),
     );
+    // Per-session model: a priced level is required to be discoverable + bookable.
+    await seedTeacherLevel(ds, userId, 3, 10000);
   };
 
   const makeContract = async (

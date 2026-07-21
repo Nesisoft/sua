@@ -1,7 +1,10 @@
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Min } from 'class-validator';
 import { TEACHING_CAPABILITIES, type TeachingCapability } from '@sua/shared';
 
-/** Add (or update) a subject the teacher offers, with a per-subject hourly rate. */
+/**
+ * Add (or update) a subject the teacher lists as a *strength* (per-session
+ * model). Pricing now lives on the level, so the per-subject rate is optional.
+ */
 export class AddTeacherSubjectDto {
   @IsUUID()
   subjectId!: string;
@@ -9,10 +12,12 @@ export class AddTeacherSubjectDto {
   @IsIn(TEACHING_CAPABILITIES, { message: 'mode must be in_person, virtual or both' })
   mode!: TeachingCapability;
 
-  // Integer minor units (pesewas). Validated against the level's pricing band.
+  // Optional integer minor units (pesewas). Ignored for pricing under the
+  // per-session model; kept for back-compat.
+  @IsOptional()
   @IsInt()
   @Min(0)
-  hourlyRateMinor!: number;
+  hourlyRateMinor?: number;
 
   @IsOptional()
   @IsString()

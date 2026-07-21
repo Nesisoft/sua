@@ -145,18 +145,36 @@ export function TeacherDetail() {
             </CardContent>
           </Card>
 
-          {/* subjects */}
+          {/* levels & rates (per-session model) */}
           <Card>
-            <CardHeader><CardTitle>Subjects & rates</CardTitle></CardHeader>
+            <CardHeader><CardTitle>Levels &amp; rates</CardTitle></CardHeader>
+            <CardContent className="pt-0">
+              {d.levels.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No levels priced.</p>
+              ) : (
+                <ul className="space-y-1.5 text-sm">
+                  {d.levels.map((l) => (
+                    <li key={l.levelId} className="flex justify-between">
+                      <span>{l.levelName || l.levelCode} <span className="text-muted-foreground">(per session)</span></span>
+                      <span className="font-medium">{money(l.hourlyRateMinor, l.currency)}/hr</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* strengths (subjects — no per-subject price under the per-session model) */}
+          <Card>
+            <CardHeader><CardTitle>Strengths</CardTitle></CardHeader>
             <CardContent className="pt-0">
               {d.subjects.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No subjects.</p>
+                <p className="text-sm text-muted-foreground">No subjects listed.</p>
               ) : (
                 <ul className="space-y-1.5 text-sm">
                   {d.subjects.map((s) => (
                     <li key={s.id} className="flex justify-between">
                       <span>{s.subjectName} <span className="text-muted-foreground">({s.levelCode} · {humanize(s.mode)})</span></span>
-                      <span className="font-medium">{money(s.hourlyRateMinor, s.currency)}/hr</span>
                     </li>
                   ))}
                 </ul>

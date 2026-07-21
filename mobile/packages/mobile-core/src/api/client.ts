@@ -38,11 +38,13 @@ import type {
   SubmitReviewRequest,
   SubmitSessionLogRequest,
   TeacherAvailabilityWindow,
+  TeacherLevelDto,
   TeacherProfileDto,
   TeacherReviewsResponse,
   TeacherSearchQuery,
   TeacherEarningsDto,
   TeacherVerificationStatusDto,
+  SetTeacherLevelsRequest,
   UpdateParentProfileRequest,
   UpdatePayoutPreferenceRequest,
   UpdateTeacherProfileRequest,
@@ -228,6 +230,12 @@ export class SuaApi {
   }
   setAvailabilityWindows(windows: TeacherAvailabilityWindow[]): Promise<TeacherAvailabilityWindow[]> {
     return this.request('PUT', '/teachers/me/availability/windows', { windows });
+  }
+  getMyLevels(): Promise<TeacherLevelDto[]> {
+    return this.request('GET', '/teachers/me/levels');
+  }
+  setMyLevels(body: SetTeacherLevelsRequest): Promise<TeacherProfileDto> {
+    return this.request('PUT', '/teachers/me/levels', body);
   }
   addSubject(body: AddTeacherSubjectRequest): Promise<TeacherProfileDto> {
     return this.request('POST', '/teachers/me/subjects', body);

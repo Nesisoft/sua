@@ -16,8 +16,10 @@ import {
   validateAvailabilityWindows,
   type PublicTeacherDto,
   type SetAvailabilityWindowsRequest,
+  type SetTeacherLevelsRequest,
   type TeacherAvailabilityWindow,
   type TeacherDocumentDto,
+  type TeacherLevelDto,
   type TeacherProfileDto,
   type TeacherSort,
   type TeacherVerificationStatusDto,
@@ -36,6 +38,7 @@ import {
   TeacherAvailability,
   TeacherBadge,
   TeacherDocument,
+  TeacherLevel,
   TeacherProfile,
   TeacherReference,
   TeacherSubject,
@@ -56,9 +59,11 @@ import {
   toAvailabilityWindow,
   toTeacherBadgeDto,
   toTeacherDocumentDto,
+  toTeacherLevelDto,
   toTeacherReferenceDto,
   toTeacherSubjectDto,
   toVerificationReviewDto,
+  type LevelMeta,
   type ProfileParts,
   type SubjectMeta,
 } from './teacher-view';
@@ -70,6 +75,7 @@ export class TeachersService {
   constructor(
     @InjectRepository(TeacherProfile) private readonly profiles: Repository<TeacherProfile>,
     @InjectRepository(TeacherSubject) private readonly subjects: Repository<TeacherSubject>,
+    @InjectRepository(TeacherLevel) private readonly teacherLevels: Repository<TeacherLevel>,
     @InjectRepository(TeacherDocument) private readonly documents: Repository<TeacherDocument>,
     @InjectRepository(TeacherReference) private readonly references: Repository<TeacherReference>,
     @InjectRepository(SafetyDeclaration)
@@ -208,17 +214,27 @@ export class TeachersService {
     return this.getAvailabilityWindows(userId);
   }
 
+  /**
+   * Add a subject the tutor teaches as a *strength* (per-session model). Pricing
+   * lives on the level (setLevels), so a per-subject rate is optional and no
+   * longer band-validated; the subject must exist and match a level the tutor
+   * teaches. Kept as `addSubject` so the onboarding flow is unchanged.
+   */
   async addSubject(userId: string, dto: AddTeacherSubjectDto): Promise<TeacherProfileDto> {
     await this.ensureProfile(userId);
     const currency = (dto.currency ?? DEFAULT_CURRENCY).toUpperCase();
-    await this.validateRate(dto.subjectId, dto.hourlyRateMinor, currency);
+    const subject = await this.catalogSubjects.findOne({ where: { id: dto.subjectId } });
+    if (!subject || !subject.isActive) {
+      throw new BadRequestException('Unknown or inactive subject');
+    }
+    const rateMinor = dto.hourlyRateMinor ?? 0;
 
     const existing = await this.subjects.findOne({
       where: { teacherId: userId, subjectId: dto.subjectId },
     });
     if (existing) {
       existing.mode = dto.mode;
-      existing.hourlyRateMinor = dto.hourlyRateMinor;
+      existing.hourlyRateMinor = rateMinor;
       existing.currency = currency;
       await this.subjects.save(existing);
     } else {
@@ -227,7 +243,7 @@ export class TeachersService {
           teacherId: userId,
           subjectId: dto.subjectId,
           mode: dto.mode,
-          hourlyRateMinor: dto.hourlyRateMinor,
+          hourlyRateMinor: rateMinor,
           currency,
         }),
       );
@@ -249,32 +265,75 @@ export class TeachersService {
     return this.getProfileDto(userId);
   }
 
-  /** A teacher-subject rate must sit inside the active pricing band for its level. */
-  private async validateRate(
-    subjectId: string,
+  // --- Gate 1b: per-level session rates (per-session model) -----------------
+
+  async getLevels(userId: string): Promise<TeacherLevelDto[]> {
+    const rows = await this.teacherLevels.find({
+      where: { teacherId: userId },
+      order: { levelId: 'ASC' },
+    });
+    const meta = await this.loadLevelMeta(rows.map((r) => r.levelId));
+    return rows.map((r) => toTeacherLevelDto(r, meta.get(r.levelId)));
+  }
+
+  /**
+   * Replace-all of the teacher's per-level session rates. Each rate is validated
+   * against its level's active pricing band. Setting ≥1 level is what prices the
+   * tutor under the per-session model (and, with availability, makes them
+   * discoverable for that level).
+   */
+  async setLevels(userId: string, req: SetTeacherLevelsRequest): Promise<TeacherProfileDto> {
+    await this.ensureProfile(userId);
+    const rows = req.levels ?? [];
+    const seen = new Set<number>();
+    const resolved: { teacherId: string; levelId: number; hourlyRateMinor: number; currency: string }[] = [];
+    for (const r of rows) {
+      if (seen.has(r.levelId)) {
+        throw new BadRequestException('Duplicate level in request');
+      }
+      seen.add(r.levelId);
+      const currency = (r.currency ?? DEFAULT_CURRENCY).toUpperCase();
+      await this.validateLevelRate(r.levelId, r.hourlyRateMinor, currency);
+      resolved.push({ teacherId: userId, levelId: r.levelId, hourlyRateMinor: r.hourlyRateMinor, currency });
+    }
+    await this.teacherLevels.manager.transaction(async (m) => {
+      await m.delete(TeacherLevel, { teacherId: userId });
+      if (resolved.length) {
+        await m.insert(TeacherLevel, resolved);
+      }
+    });
+    await this.audit.record({
+      actorId: userId,
+      action: 'teacher.levels_set',
+      entityType: 'teacher_levels',
+      entityId: userId,
+      changes: { count: resolved.length },
+    });
+    return this.getProfileDto(userId);
+  }
+
+  /** A per-level session rate must sit inside the active pricing band for that level. */
+  private async validateLevelRate(
+    levelId: number,
     hourlyRateMinor: number,
     currency: string,
   ): Promise<void> {
-    const subject = await this.catalogSubjects.findOne({ where: { id: subjectId } });
-    if (!subject || !subject.isActive) {
-      throw new BadRequestException('Unknown or inactive subject');
+    const level = await this.levels.findOne({ where: { id: levelId } });
+    if (!level || !level.isActive) {
+      throw new BadRequestException('Unknown or inactive level');
     }
     const today = new Date().toISOString().slice(0, 10);
-    const bands = await this.pricingBands.find({
-      where: { levelId: subject.levelId, currency },
-    });
+    const bands = await this.pricingBands.find({ where: { levelId, currency } });
     const active = bands
       .filter((b) => !b.effectiveTo || b.effectiveTo >= today)
       .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
     if (!active) {
-      throw new BadRequestException(
-        `No pricing band configured for this subject's level in ${currency}`,
-      );
+      throw new BadRequestException(`No pricing band configured for this level in ${currency}`);
     }
     if (hourlyRateMinor < active.minRateMinor || hourlyRateMinor > active.maxRateMinor) {
       throw new BadRequestException(
         `Rate must be between ${formatMinor(active.minRateMinor, currency)} and ` +
-          `${formatMinor(active.maxRateMinor, currency)} per hour for this level`,
+          `${formatMinor(active.maxRateMinor, currency)} per hour for ${level.name}`,
       );
     }
   }
@@ -466,7 +525,8 @@ export class TeachersService {
 
   async getVerificationStatus(userId: string): Promise<TeacherVerificationStatusDto> {
     const profile = await this.ensureProfile(userId);
-    const [subjects, docs, refs, safety, kyc] = await Promise.all([
+    const [levels, subjects, docs, refs, safety, kyc] = await Promise.all([
+      this.teacherLevels.count({ where: { teacherId: userId } }),
       this.subjects.count({ where: { teacherId: userId } }),
       this.documents.find({ where: { teacherId: userId }, order: { uploadedAt: 'ASC' } }),
       this.references.count({ where: { teacherId: userId } }),
@@ -485,10 +545,13 @@ export class TeachersService {
     });
 
     const hasGhanaCard = profile.ghanaCardBlindIndex !== null;
+    const hasLevels = levels > 0;
     const hasSubjects = subjects > 0;
     const allRequiredDocs = requiredDocuments.every((d) => d.uploaded);
+    // Per-session model: ≥1 priced level is the pricing gate (subjects are
+    // optional strengths).
     const canSubmit =
-      hasSubjects &&
+      hasLevels &&
       hasGhanaCard &&
       allRequiredDocs &&
       refs >= MIN_TEACHER_REFERENCES &&
@@ -504,6 +567,7 @@ export class TeachersService {
       rejectedReason: profile.rejectedReason,
       checklist: {
         hasProfile: true,
+        hasLevels,
         hasSubjects,
         hasGhanaCard,
         requiredDocuments,
@@ -546,17 +610,18 @@ export class TeachersService {
     });
     let result = await this.enrichPublic(profiles);
 
-    if (query.subjectId) {
-      result = result.filter((t) => t.subjects.some((s) => s.subjectId === query.subjectId));
-    }
+    // Per-session model: discovery matches on LEVEL (the child's class), not
+    // subject. A tutor is a match if they teach (have a priced row for) the level.
+    // `query.subjectId` is intentionally ignored here — subjects are the session's
+    // content the parent picks, not a hard tutor filter.
     if (query.levelId != null) {
-      result = result.filter((t) => t.subjects.some((s) => s.levelId === query.levelId));
+      result = result.filter((t) => t.levels.some((l) => l.levelId === query.levelId));
     }
     if (query.minRateMinor != null) {
-      result = result.filter((t) => t.subjects.some((s) => s.hourlyRateMinor >= query.minRateMinor!));
+      result = result.filter((t) => t.levels.some((l) => l.hourlyRateMinor >= query.minRateMinor!));
     }
     if (query.maxRateMinor != null) {
-      result = result.filter((t) => t.subjects.some((s) => s.hourlyRateMinor <= query.maxRateMinor!));
+      result = result.filter((t) => t.levels.some((l) => l.hourlyRateMinor <= query.maxRateMinor!));
     }
     if (query.capability) {
       result = result.filter((t) => t.capability === query.capability || t.capability === 'both');
@@ -602,7 +667,8 @@ export class TeachersService {
     withDownloadUrls: boolean,
   ): Promise<ProfileParts> {
     const userId = profile.userId;
-    const [subjectsRaw, docs, refs, badges, safety, kyc, user, windows] = await Promise.all([
+    const [levelsRaw, subjectsRaw, docs, refs, badges, safety, kyc, user, windows] = await Promise.all([
+      this.teacherLevels.find({ where: { teacherId: userId }, order: { levelId: 'ASC' } }),
       this.subjects.find({ where: { teacherId: userId } }),
       this.documents.find({ where: { teacherId: userId }, order: { uploadedAt: 'ASC' } }),
       this.references.find({ where: { teacherId: userId }, order: { createdAt: 'ASC' } }),
@@ -615,6 +681,8 @@ export class TeachersService {
 
     const meta = await this.loadSubjectMeta(subjectsRaw.map((s) => s.subjectId));
     const subjects = subjectsRaw.map((s) => toTeacherSubjectDto(s, meta.get(s.subjectId)));
+    const levelMeta = await this.loadLevelMeta(levelsRaw.map((l) => l.levelId));
+    const levels = levelsRaw.map((l) => toTeacherLevelDto(l, levelMeta.get(l.levelId)));
 
     let documents: TeacherDocumentDto[];
     if (withDownloadUrls) {
@@ -630,6 +698,7 @@ export class TeachersService {
     return {
       profile,
       user,
+      levels,
       subjects,
       documents,
       references: refs.map(toTeacherReferenceDto),
@@ -645,14 +714,17 @@ export class TeachersService {
       return [];
     }
     const ids = profiles.map((p) => p.userId);
-    const [allSubjects, allBadges, users, allWindows] = await Promise.all([
+    const [allLevels, allSubjects, allBadges, users, allWindows] = await Promise.all([
+      this.teacherLevels.find({ where: { teacherId: In(ids) }, order: { levelId: 'ASC' } }),
       this.subjects.find({ where: { teacherId: In(ids) } }),
       this.badges.find({ where: { teacherId: In(ids), revokedAt: IsNull() } }),
       this.users.find({ where: { id: In(ids) } }),
       this.availability.find({ where: { teacherId: In(ids) }, order: { weekday: 'ASC', startTime: 'ASC' } }),
     ]);
     const meta = await this.loadSubjectMeta(allSubjects.map((s) => s.subjectId));
+    const levelMeta = await this.loadLevelMeta(allLevels.map((l) => l.levelId));
     const userMap = new Map(users.map((u) => [u.id, u]));
+    const levelsByTeacher = groupBy(allLevels, (l) => l.teacherId);
     const subjectsByTeacher = groupBy(allSubjects, (s) => s.teacherId);
     const badgesByTeacher = groupBy(allBadges, (b) => b.teacherId);
     const windowsByTeacher = groupBy(allWindows, (w) => w.teacherId);
@@ -669,13 +741,33 @@ export class TeachersService {
       if (windows.length === 0) {
         continue;
       }
+      // Per-session model: a tutor with no priced level has no bookable price yet.
+      const levels = (levelsByTeacher.get(profile.userId) ?? []).map((l) =>
+        toTeacherLevelDto(l, levelMeta.get(l.levelId)),
+      );
+      if (levels.length === 0) {
+        continue;
+      }
       const subjects = (subjectsByTeacher.get(profile.userId) ?? []).map((s) =>
         toTeacherSubjectDto(s, meta.get(s.subjectId)),
       );
       const badges = (badgesByTeacher.get(profile.userId) ?? []).map(toTeacherBadgeDto);
-      result.push(buildPublicTeacherDto(profile, user, subjects, badges, windows));
+      result.push(buildPublicTeacherDto(profile, user, levels, subjects, badges, windows));
     }
     return result;
+  }
+
+  private async loadLevelMeta(levelIds: number[]): Promise<Map<number, LevelMeta>> {
+    const map = new Map<number, LevelMeta>();
+    const unique = [...new Set(levelIds)];
+    if (unique.length === 0) {
+      return map;
+    }
+    const levels = await this.levels.find({ where: { id: In(unique) } });
+    for (const l of levels) {
+      map.set(l.id, { code: l.code, name: l.name });
+    }
+    return map;
   }
 
   private async loadSubjectMeta(subjectIds: string[]): Promise<Map<string, SubjectMeta>> {
