@@ -1396,3 +1396,18 @@ sua/
     `alignSelf:'stretch'` — it's the sole child of the green header row).
   - **Teacher Sessions:** a **student filter** (same shared `ChildFilter`, derived from the distinct `wardId`/
     `wardName` on the teacher's sessions) — symmetric with the parent's per-child filter.
+
+- **Deployment prep (go-live; DONE):** the deploy step is now turnkey and documented. **No code change** — a
+  production env template + a runbook, both grounded in the actual config contract. New
+  **`.env.production.example`** (root) mirrors `api/src/config/env.schema.ts` — required-first (DB/Redis/JWT/
+  encryption/storage/policy versions), the four integrations to flip on for prod (Paystack live, Hubtel SMS+OTP,
+  FCM push, S3 storage), with the `SCHEDULER_ENABLED` single-replica caveat and the "back up
+  `FIELD_ENCRYPTION_KEY`/`BLIND_INDEX_KEY`" warning called out. New **`docs/SUA-DEPLOYMENT.md`** — host-agnostic
+  runbook: what runs, provision, env, migrations (the `0009`-latest checksum-guarded runner; run once, not per
+  replica), API deploy (`api/Dockerfile`, `/health` + `/health/ready` readiness incl. redis/storage/migrations,
+  the scheduler-on-exactly-one-instance rule, `rawBody` webhook note), first admin (`admin:create`), admin static
+  build (`VITE_API_URL` baked at build), webhook/USSD wiring, EAS mobile builds, a go-live smoke test, ops
+  (metrics/reconciliation/failed-payout queue/scheduler triggers/backups), and rollback. Verified: env template
+  cross-checked against the zod schema (API reads env only via the schema — confirmed by grep; Paystack
+  `callbackUrl` is a per-request param, not env). Offer standing: name the host → add a platform config
+  (`render.yaml`/`fly.toml`/Railway/k8s/`docker-compose.prod.yml`).

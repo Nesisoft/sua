@@ -1,0 +1,188 @@
+# Sua — Production Deployment Runbook
+
+How to stand up Sua in production. Host-agnostic: works on a managed platform
+(Render / Railway / Fly.io), a container host, or a VPS with Docker. The API is
+already containerized (`api/Dockerfile`) and validates its whole configuration at
+boot, so a misconfigured deploy fails fast instead of running half-broken.
+
+> Tell me your target host and I'll add a platform-specific config
+> (`render.yaml` / `fly.toml` / Railway / a k8s manifest / `docker-compose.prod.yml`).
+
+---
+
+## 1. What has to run
+
+| Component | What it is | Notes |
+|---|---|---|
+| **API** | NestJS container (`api/Dockerfile`), listens on `:3000` | Also runs the BullMQ **scheduler** (see §6) |
+| **PostgreSQL 16** | Primary datastore | Managed instance; TLS |
+| **Redis 7** | OTP challenges, refresh-token allowlist, BullMQ queues, transient session state | Managed instance; TLS |
+| **Object storage** | S3-compatible **private** bucket for KYC docs | R2 / B2 / S3 |
+| **Admin web** | Static Vite build (`admin/`) | Any static host / CDN |
+| **Mobile apps** | Expo (Parent + Teacher) via **EAS** | Point at the prod API |
+
+The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
+
+---
+
+## 2. Before you start — external accounts
+
+- **Paystack** (live): business verified, **Transfers enabled** (teacher payouts), live secret key, webhook + public key configured in their dashboard.
+- **Hubtel**: SMS API credentials + an approved **Sender ID**, and a provisioned **USSD short code**.
+- **Firebase**: a project + a **service-account JSON** for FCM (HTTP v1).
+- **Object storage**: an S3-compatible **private** bucket (e.g. `sua-kyc`) + access keys.
+- **Domain + TLS** for the API (public HTTPS is required for the Paystack webhook and Hubtel SMS/USSD callbacks).
+
+---
+
+## 3. Provision infrastructure
+
+1. **Postgres 16** and **Redis 7** (managed; enable TLS → `sslmode=require` / `rediss://`).
+2. A **private** storage bucket + access keys.
+3. Note the connection strings/keys for the env config below.
+
+---
+
+## 4. Configure the environment
+
+Copy [`.env.production.example`](../.env.production.example) into your host's
+**secret store** (never commit real values) and fill it in. The API parses and
+validates everything through `api/src/config/env.schema.ts` at boot; a missing or
+malformed required var throws a readable aggregated error and the process exits.
+
+**Required (no default):** `DATABASE_URL`, `REDIS_URL`, `JWT_ACCESS_SECRET`,
+`JWT_REFRESH_SECRET`, `CHECKIN_TOKEN_SECRET`, `FIELD_ENCRYPTION_KEY`,
+`BLIND_INDEX_KEY`, `STORAGE_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY`,
+`POLICY_VERSION_TERMS`, `POLICY_VERSION_PRIVACY`.
+
+**Generate secrets** with `openssl rand -base64 48`. ⚠️ **`FIELD_ENCRYPTION_KEY`
+and `BLIND_INDEX_KEY` must be stable and backed up** — rotating or losing them
+makes encrypted Ghana Card / KYC data unreadable.
+
+**Flip integrations on for prod** (they default to `log`/empty so the app boots
+without them): `OTP_SENDER=hubtel`, `SMS_SENDER=hubtel` (+ Hubtel creds),
+`PUSH_SENDER=fcm` (+ FCM creds), `PAYSTACK_SECRET_KEY=sk_live_…`.
+
+---
+
+## 5. Database migrations
+
+The base schema (`docs/sua_engine_init.sql`) is migration `0001`; incremental SQL
+migrations live in `api/db/migrations/NNNN_*.sql` (latest: **`0009`**, the
+per-session/per-level model). The runner is checksum-guarded and
+line-ending-insensitive; already-applied migrations are immutable.
+
+- The container's `CMD` runs migrations **then** starts the API:
+  `node api/dist/database/migrate.cli.js && node api/dist/main.js`.
+- For a controlled rollout, run migrations as a **separate release step** instead
+  (`node api/dist/database/migrate.cli.js`) and start the API with just
+  `node api/dist/main.js`. **Run migrations from exactly one place** — don't let
+  every replica migrate concurrently.
+- `db:migrate` **auto-creates the database** if absent (no manual `CREATE DATABASE`).
+
+---
+
+## 6. Deploy the API
+
+Build + run the container from `api/Dockerfile` (multi-stage, `node:22-slim`,
+exposes `:3000`).
+
+- **Health probes** (use for orchestration):
+  - `GET /health` — liveness.
+  - `GET /health/ready` — readiness; checks **Redis**, **storage**, and
+    **migrations up-to-date** (returns 503 until healthy).
+- **Scheduler (critical):** the API runs BullMQ repeatable jobs — session
+  generation, reminders, **settlement**, **payouts**, notification dispatch,
+  progress summaries, monitoring, retention, and contract-lifecycle advance.
+  **Nothing settles or pays out if the scheduler isn't running.**
+  - Single instance → keep `SCHEDULER_ENABLED=true`.
+  - **Multiple replicas → set `SCHEDULER_ENABLED=true` on EXACTLY ONE instance**
+    (or a dedicated worker) and `false` on the rest, or the repeatable jobs fire
+    on every replica.
+- **Webhook body:** the app boots with `rawBody:true` for HMAC verification —
+  don't strip the raw request body at a proxy for `POST /payments/paystack/webhook`.
+
+### First admin
+Admins are provisioned out-of-band (public OTP only mints parent/teacher). Run once
+against the prod DB:
+```
+pnpm --filter @sua/api admin:create   # or: node api/dist/identity/admin.cli.js
+```
+
+---
+
+## 7. Deploy the admin web
+
+Static build; the API base URL is baked in at **build time**:
+```
+VITE_API_URL=https://api.yourdomain.com pnpm --filter @sua/admin build
+```
+Serve `admin/dist/` from any static host / CDN. (Default without the var is
+`http://localhost:3000`.)
+
+---
+
+## 8. Wire webhooks & callbacks
+
+- **Paystack** → dashboard webhook URL: `https://api.yourdomain.com/payments/paystack/webhook` (HMAC-SHA512 over the raw body is verified server-side).
+- **Hubtel SMS** delivery + **USSD** callback (`POST /ussd`) → point at your public API; set `USSD_SHARED_SECRET` if you use the shared-secret header.
+
+---
+
+## 9. Mobile apps (EAS)
+
+- Each app links to its own EAS project. **Teacher** is linked; **Parent** needs
+  a one-time `cd mobile/apps/parent && eas init` to populate its `projectId`.
+- Point the apps at prod: `EXPO_PUBLIC_API_URL=https://api.yourdomain.com`.
+- Build the **development** profile first (dev client) — real **FCM push** and the
+  native KYC-upload flow don't work in Expo Go:
+  `eas build --profile development --platform android`.
+- Then `preview` (internal testers) and `production` (store submission).
+
+---
+
+## 10. Smoke test (go-live verification)
+
+1. `GET /health` → 200; `GET /health/ready` → 200 (Redis + storage + migrations OK).
+2. Request an OTP for a test phone → real SMS arrives (Hubtel live).
+3. Register a teacher, complete onboarding, admin-approve in the console.
+4. Register a parent, add a child, book → pay a booking fee via **Paystack test
+   mode** → confirm the webhook flips the booking to `matching`.
+5. Admin confirms the match → contract enters `trial`.
+6. Trigger the scheduler (`POST /admin/scheduler/generate`) → sessions materialise;
+   fund escrow; run a check-in; `settle` → the ledger reconciles to zero
+   (`GET /admin/reconciliation`).
+
+---
+
+## 11. Operations
+
+- **Dashboards:** `GET /admin/metrics` (KPIs + live-ops + alert counters),
+  `GET /admin/reconciliation` (ledger integrity), `GET /admin/dashboards/live-ops`.
+- **Manual queues:** failed payouts (`GET /admin/payouts/failed` → retry),
+  verification queue, booking match, disputes, safeguarding cases.
+- **Scheduler triggers** (also run automatically): `POST /admin/scheduler/{generate,
+  reminders,timeouts,settle,auto-payouts,dispatch-notifications,progress,monitor,
+  retention,advance-contracts}`.
+- **Backups:** automate Postgres backups. **Keep `FIELD_ENCRYPTION_KEY` /
+  `BLIND_INDEX_KEY` backed up separately** — a DB restore is useless without them.
+- **Monitoring:** set `SENTRY_DSN`; alert on `/health/ready` failing, stuck-session
+  and failed-payout counters from `/admin/metrics`.
+
+---
+
+## 12. Rollback
+
+- **App:** redeploy the previous image tag.
+- **Migrations:** the runner is forward-only (no down-migrations). Roll back by
+  restoring a pre-migration DB snapshot, then deploying the matching image. Take a
+  DB snapshot **before** each release that includes a new migration.
+
+---
+
+## Deferred / not in scope of this runbook
+
+Real production Paystack/Hubtel/FCM/storage accounts, the domain + TLS setup,
+store submissions, legal/compliance sign-off (Act 843 registration, financial
+licensing, safeguarding process), and a security review — see the go-live
+checklist. This runbook makes the *deploy step itself* turnkey.
