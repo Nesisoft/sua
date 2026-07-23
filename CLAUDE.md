@@ -1376,3 +1376,23 @@ sua/
     across API + both apps + admin. Remaining niceties (not blockers): the legacy `contract_subjects.subject_id` anchor
     + `teacher_subjects.hourly_rate_minor` (now always 0) are kept for back-compat and could be dropped in a future
     cleanup; discovery ranking by strength-overlap is a possible enhancement.
+
+- **Parent/Teacher UI/UX polish batch (DONE):** recognition + layout fixes across both apps. **Client-only except one
+  additive backend field-set** (`BookingDto` enrichment). Verified: `pnpm -r typecheck` (7) + mobile `lint` (3) +
+  mobile-core `test` (11) + api `typecheck`/`lint` + booking e2e (per-session-booking/booking/booking-cancel, 17)
+  green; parent web bundle boots clean (teacher validated by typecheck/lint — its Metro held :8082).
+  - **Booking recognition (parent):** `BookingDto` gains optional `teacherName`/`wardNames`/`subjectNames`
+    (`BookingService.enrichBookings` batch-resolves tutor name + ward FIRST names + covered subjects for the list
+    **and** detail; no N+1). Parent **Wallet** booking card reworked to a recognisable card — tutor avatar + name,
+    child `ChildPill`(s), subjects, plan/fee/date, status chip — and the list split into **Active · Past · Cancelled**
+    (`isLive`/`isCancelled`). e2e asserts the enriched fields on `GET /bookings` + create.
+  - **Per-child sessions (parent):** new shared **`ChildPill`** (account-child glyph) + **`ChildFilter`** (All · each
+    child chips; renders only when >1). Parent **Home** now shows **each child's soonest** upcoming session (one card
+    per child) when there are multiple children (was a single overall next); **Sessions** gains a child filter +
+    child pills (`SessionCard` new `showChild` prop). 
+  - **Parent Profile:** "Your details" is **read-only by default** (DetailRow list) with an **Edit** button that
+    reveals the form (Cancel/Save); the **Account** card rows now have dividers + vertical padding (were touching).
+  - **Teacher Wallet:** the "Available to withdraw" balance card now **spans the full device width** (`flex:1` +
+    `alignSelf:'stretch'` — it's the sole child of the green header row).
+  - **Teacher Sessions:** a **student filter** (same shared `ChildFilter`, derived from the distinct `wardId`/
+    `wardName` on the teacher's sessions) — symmetric with the parent's per-child filter.

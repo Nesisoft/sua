@@ -1,7 +1,9 @@
+import { useMemo, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { Text, View } from 'react-native';
 import {
   Button,
+  ChildFilter,
   EmptyState,
   Icon,
   Loading,
@@ -28,10 +30,20 @@ function fmtWhen(iso: string) {
 export default function Sessions() {
   const router = useRouter();
   const { data, isLoading, isError } = useSessions();
+  const [studentId, setStudentId] = useState<string | null>(null);
 
   const all = data ?? [];
-  const upcoming = all.filter((s) => UPCOMING.includes(s.status)).sort((a, b) => a.scheduledStart.localeCompare(b.scheduledStart));
-  const past = all.filter((s) => !UPCOMING.includes(s.status)).sort((a, b) => b.scheduledStart.localeCompare(a.scheduledStart));
+
+  // Distinct students (across contracts) that have sessions — drives the filter.
+  const students = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const s of all) if (s.wardId && s.wardName && !seen.has(s.wardId)) seen.set(s.wardId, s.wardName);
+    return [...seen.entries()].map(([id, name]) => ({ id, name }));
+  }, [all]);
+
+  const filtered = studentId ? all.filter((s) => s.wardId === studentId) : all;
+  const upcoming = filtered.filter((s) => UPCOMING.includes(s.status)).sort((a, b) => a.scheduledStart.localeCompare(b.scheduledStart));
+  const past = filtered.filter((s) => !UPCOMING.includes(s.status)).sort((a, b) => b.scheduledStart.localeCompare(a.scheduledStart));
 
   // The most-actionable session gets the prominent green card.
   const live = upcoming.find((s) => s.status === 'open' || s.status === 'teacher_arrived') ?? upcoming[0];
@@ -43,6 +55,7 @@ export default function Sessions() {
       <ScreenTitle title="Sessions" />
       {isLoading && <Loading text="Loading sessions…" />}
       {isError && <EmptyState text="Couldn’t load sessions." />}
+      {students.length > 1 && <ChildFilter options={students} value={studentId} onChange={setStudentId} />}
 
       {live && m && (
         <View style={[styles.card, { backgroundColor: colors.brand, borderColor: colors.brand, gap: 10 }]}>

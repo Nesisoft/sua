@@ -264,7 +264,73 @@ export class BookingService {
       where: { bookingId: In(bookings.map((b) => b.id)) },
     });
     const byBooking = new Map(contracts.map((c) => [c.bookingId, c]));
-    return bookings.map((b) => this.toBookingDto(b, byBooking.get(b.id) ?? null));
+    const enrich = await this.enrichBookings(bookings, byBooking);
+    return bookings.map((b) => this.toBookingDto(b, byBooking.get(b.id) ?? null, enrich.get(b.id)));
+  }
+
+  /**
+   * Batched display enrichment for booking list cards (no N+1): resolves the
+   * tutor's name, each booking's child(ren) (ward FIRST names — privacy-minimal),
+   * and the subjects its session covers.
+   */
+  private async enrichBookings(
+    bookings: Booking[],
+    contractByBooking: Map<string, Contract>,
+  ): Promise<Map<string, BookingEnrichment>> {
+    const out = new Map<string, BookingEnrichment>();
+    if (bookings.length === 0) return out;
+
+    const teacherIds = [...new Set(bookings.map((b) => b.teacherId))];
+    const teachers = await this.users.find({ where: { id: In(teacherIds) } });
+    const teacherName = new Map(teachers.map((u) => [u.id, u.fullName ?? null]));
+
+    const contracts = [...contractByBooking.values()];
+    const contractIds = contracts.map((c) => c.id);
+    const [cws, css] = await Promise.all([
+      contractIds.length ? this.contractWards.find({ where: { contractId: In(contractIds) } }) : Promise.resolve([]),
+      contractIds.length ? this.contractSubjects.find({ where: { contractId: In(contractIds) } }) : Promise.resolve([]),
+    ]);
+
+    const wardIds = [...new Set(cws.map((w) => w.wardId))];
+    const wards = wardIds.length ? await this.wards.find({ where: { id: In(wardIds) } }) : [];
+    const wardFirst = new Map(wards.map((w) => [w.id, firstName(w.fullName)]));
+
+    const csIds = css.map((c) => c.id);
+    const topics = csIds.length
+      ? await this.contractSubjectTopics.find({ where: { contractSubjectId: In(csIds) } })
+      : [];
+    const anchorIds = css.map((c) => c.subjectId).filter((v): v is string => v != null);
+    const subjectName = await this.subjectNameMap([...topics.map((t) => t.subjectId), ...anchorIds]);
+
+    const wardsByContract = new Map<string, string[]>();
+    for (const w of cws) {
+      const nm = wardFirst.get(w.wardId);
+      if (nm) wardsByContract.set(w.contractId, [...(wardsByContract.get(w.contractId) ?? []), nm]);
+    }
+    const topicsByCs = new Map<string, string[]>();
+    for (const t of topics) {
+      topicsByCs.set(t.contractSubjectId, [...(topicsByCs.get(t.contractSubjectId) ?? []), t.subjectId]);
+    }
+    const subjectsByContract = new Map<string, Set<string>>();
+    for (const cs of css) {
+      const ids = topicsByCs.get(cs.id) ?? (cs.subjectId ? [cs.subjectId] : []);
+      const set = subjectsByContract.get(cs.contractId) ?? new Set<string>();
+      for (const id of ids) {
+        const nm = subjectName.get(id);
+        if (nm) set.add(nm);
+      }
+      subjectsByContract.set(cs.contractId, set);
+    }
+
+    for (const b of bookings) {
+      const c = contractByBooking.get(b.id);
+      out.set(b.id, {
+        teacherName: teacherName.get(b.teacherId) ?? null,
+        wardNames: c ? [...new Set(wardsByContract.get(c.id) ?? [])] : [],
+        subjectNames: c ? [...(subjectsByContract.get(c.id) ?? [])] : [],
+      });
+    }
+    return out;
   }
 
   async getBookingDetail(parentId: string, bookingId: string): Promise<BookingDetailDto> {
@@ -348,8 +414,12 @@ export class BookingService {
       }
     }
 
+    const enrich = await this.enrichBookings(
+      [booking],
+      contract ? new Map([[booking.id, contract]]) : new Map(),
+    );
     return {
-      ...this.toBookingDto(booking, contract),
+      ...this.toBookingDto(booking, contract, enrich.get(booking.id)),
       lines,
       wardDiscounts,
       projectedDiscountMinor,
@@ -475,7 +545,11 @@ export class BookingService {
     return scheds.map((s) => ({ weekday: s.weekday, startTime: s.startTime, durationMinutes: s.durationMinutes }));
   }
 
-  private toBookingDto(booking: Booking, contract: Contract | null): BookingDto {
+  private toBookingDto(
+    booking: Booking,
+    contract: Contract | null,
+    enrich?: BookingEnrichment,
+  ): BookingDto {
     return {
       id: booking.id,
       parentId: booking.parentId,
@@ -488,6 +562,9 @@ export class BookingService {
       contractId: contract?.id ?? null,
       contractStatus: contract?.status ?? null,
       createdAt: booking.createdAt.toISOString(),
+      teacherName: enrich?.teacherName ?? null,
+      wardNames: enrich?.wardNames ?? [],
+      subjectNames: enrich?.subjectNames ?? [],
     };
   }
 
@@ -511,4 +588,16 @@ export class BookingService {
     const subjects = await this.subjects.find({ where: { id: In(ids) } });
     return new Map(subjects.map((s) => [s.id, s.name]));
   }
+}
+
+interface BookingEnrichment {
+  teacherName: string | null;
+  wardNames: string[];
+  subjectNames: string[];
+}
+
+/** First whitespace-delimited token of a name (privacy-minimal), or undefined. */
+function firstName(full: string | null | undefined): string | undefined {
+  const t = full?.trim().split(/\s+/)[0];
+  return t || undefined;
 }

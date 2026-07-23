@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   Card,
+  Divider,
   Field,
   H1,
   ListRow,
@@ -50,6 +51,8 @@ export default function Profile() {
     }
   }, [profile.data, hydrated]);
 
+  const [editing, setEditing] = useState(false);
+
   const save = useMutation({
     mutationFn: () =>
       api.updateParentProfile({
@@ -60,6 +63,7 @@ export default function Profile() {
       }),
     onSuccess: async () => {
       toast.success('Profile saved');
+      setEditing(false);
       await qc.invalidateQueries({ queryKey: qk.parentProfile });
     },
     onError: (err) => toast.error(messageOf(err)),
@@ -114,30 +118,57 @@ export default function Profile() {
         <Badge label="Escrow protected" icon="shield-check" tone="brand" />
       </View>
 
-      {/* editable profile */}
-      <SectionTitle>Your details</SectionTitle>
-      <Card style={{ gap: 12 }}>
-        <Field label="Full name" value={form.fullName} onChangeText={(v) => setForm((f) => ({ ...f, fullName: v }))} placeholder="Your name" />
-        <Field label="Address" value={form.addressLine} onChangeText={(v) => setForm((f) => ({ ...f, addressLine: v }))} placeholder="Street / area" />
-        <Field label="City / town" value={form.city} onChangeText={(v) => setForm((f) => ({ ...f, city: v }))} placeholder="e.g. Accra" />
-        <Field label="Region" value={form.region} onChangeText={(v) => setForm((f) => ({ ...f, region: v }))} placeholder="e.g. Greater Accra" />
-        <Muted style={{ fontSize: 12 }}>
-          Only a coarse (~5 km) area is stored for matching — never your exact home location.
-        </Muted>
-        <Button
-          title="Save changes"
-          onPress={() => save.mutate()}
-          loading={save.isPending}
-          disabled={!hydrated}
-        />
-      </Card>
+      {/* profile: read-only by default, Edit reveals the form */}
+      <View style={styles.rowBetween}>
+        <SectionTitle>Your details</SectionTitle>
+        {!editing && (
+          <Button title="Edit" tone="ghost" icon="pencil" compact full={false} onPress={() => setEditing(true)} />
+        )}
+      </View>
+      {editing ? (
+        <Card style={{ gap: 12 }}>
+          <Field label="Full name" value={form.fullName} onChangeText={(v) => setForm((f) => ({ ...f, fullName: v }))} placeholder="Your name" />
+          <Field label="Address" value={form.addressLine} onChangeText={(v) => setForm((f) => ({ ...f, addressLine: v }))} placeholder="Street / area" />
+          <Field label="City / town" value={form.city} onChangeText={(v) => setForm((f) => ({ ...f, city: v }))} placeholder="e.g. Accra" />
+          <Field label="Region" value={form.region} onChangeText={(v) => setForm((f) => ({ ...f, region: v }))} placeholder="e.g. Greater Accra" />
+          <Muted style={{ fontSize: 12 }}>
+            Only a coarse (~5 km) area is stored for matching — never your exact home location.
+          </Muted>
+          <View style={{ flexDirection: 'row', gap: 12 }}>
+            <Button title="Cancel" tone="ghost" full={false} onPress={() => setEditing(false)} />
+            <View style={{ flex: 1 }}>
+              <Button title="Save changes" onPress={() => save.mutate()} loading={save.isPending} disabled={!hydrated} />
+            </View>
+          </View>
+        </Card>
+      ) : (
+        <Card style={{ gap: 0, paddingVertical: 4 }}>
+          <DetailRow label="Full name" value={p?.fullName} />
+          <Divider />
+          <DetailRow label="Phone" value={p?.phoneE164} />
+          <Divider />
+          <DetailRow label="Address" value={p?.addressLine} />
+          <Divider />
+          <DetailRow label="City / town" value={p?.city} />
+          <Divider />
+          <DetailRow label="Region" value={p?.region} />
+        </Card>
+      )}
 
       {/* account hub */}
       <SectionTitle>Account</SectionTitle>
       <Card style={{ gap: 0, paddingVertical: 4 }}>
-        <ListRow icon="account-child" iconTone="brandSoft" title="Children" subtitle="Manage your wards + devices" onPress={() => router.push('/wards')} />
-        <ListRow icon="chart-line" iconTone="brandSoft" title="Progress reports" subtitle="Monthly summaries per child" onPress={() => router.push('/progress')} />
-        <ListRow icon="inbox" iconTone="brandSoft" title="Inbox" subtitle="Messages & alerts" onPress={() => router.push('/(tabs)/inbox')} />
+        <View style={{ paddingVertical: 6 }}>
+          <ListRow icon="account-child" iconTone="brandSoft" title="Children" subtitle="Manage your wards + devices" onPress={() => router.push('/wards')} />
+        </View>
+        <Divider />
+        <View style={{ paddingVertical: 6 }}>
+          <ListRow icon="chart-line" iconTone="brandSoft" title="Progress reports" subtitle="Monthly summaries per child" onPress={() => router.push('/progress')} />
+        </View>
+        <Divider />
+        <View style={{ paddingVertical: 6 }}>
+          <ListRow icon="inbox" iconTone="brandSoft" title="Inbox" subtitle="Messages & alerts" onPress={() => router.push('/(tabs)/inbox')} />
+        </View>
       </Card>
 
       <SectionTitle>Privacy (Act 843)</SectionTitle>
@@ -156,5 +187,16 @@ export default function Profile() {
         {location ? `Sua · Parent · ${location}` : 'Sua · Parent'}
       </Text>
     </Screen>
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value?: string | null }) {
+  return (
+    <View style={[styles.rowBetween, { paddingVertical: 10 }]}>
+      <Muted>{label}</Muted>
+      <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: value ? colors.ink : colors.faint, maxWidth: '60%', textAlign: 'right' }} numberOfLines={1}>
+        {value || 'Not set'}
+      </Text>
+    </View>
   );
 }
