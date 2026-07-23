@@ -159,6 +159,16 @@ describe('per-session / per-level booking', () => {
     expect([...booking.body.lines[0].subjectIds].sort()).toEqual([...shsSubjects].sort());
     expect(booking.body.lines[0].subjectNames).toHaveLength(3);
 
+    // Booking list/detail is enriched for recognisable cards: tutor + child + subjects.
+    expect(booking.body.teacherName).toBe('Session Tutor');
+    expect(booking.body.wardNames).toEqual(['Kid']);
+    expect(booking.body.subjectNames).toHaveLength(3);
+    const list = await http.get('/bookings').set(auth(token)).expect(200);
+    const listed = list.body.find((x: { id: string }) => x.id === booking.body.id);
+    expect(listed.teacherName).toBe('Session Tutor');
+    expect(listed.wardNames).toEqual(['Kid']);
+    expect(listed.subjectNames.length).toBe(3);
+
     // One session line + three topic rows (not three lines / three sessions per slot).
     const contract = await ds.getRepository(Contract).findOneByOrFail({ bookingId: booking.body.id });
     const csRows = await ds.getRepository(ContractSubject).find({ where: { contractId: contract.id } });

@@ -2,11 +2,12 @@ import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   AlertNote,
+  Avatar,
   Card,
+  ChildPill,
   EmptyState,
   GreenHeader,
   Icon,
-  IconTile,
   ListRow,
   Loading,
   Muted,
@@ -14,6 +15,7 @@ import {
   SectionTitle,
   StatusBadge,
   colors,
+  fonts,
   money,
   styles,
   useBookings,
@@ -26,7 +28,18 @@ export default function Wallet() {
 
   const all = bookings.data ?? [];
   const active = all.filter(isLive);
-  const past = all.filter((b) => !isLive(b));
+  const cancelled = all.filter((b) => !isLive(b) && isCancelled(b));
+  const past = all.filter((b) => !isLive(b) && !isCancelled(b));
+
+  const section = (title: string, list: BookingDto[]) =>
+    list.length > 0 ? (
+      <>
+        <SectionTitle>{title}</SectionTitle>
+        {list.map((b) => (
+          <BookingCard key={b.id} b={b} onPress={() => router.push(`/booking/detail/${b.id}`)} />
+        ))}
+      </>
+    ) : null;
 
   return (
     <Screen header={<GreenHeader title="Wallet" subtitle="Escrow protected" />}>
@@ -46,55 +59,60 @@ export default function Wallet() {
         </>
       )}
 
-      {active.length > 0 && (
-        <>
-          <SectionTitle>Active bookings</SectionTitle>
-          {active.map((b) => (
-            <BookingCard key={b.id} b={b} onPress={() => router.push(`/booking/detail/${b.id}`)} />
-          ))}
-        </>
-      )}
-
-      {past.length > 0 && (
-        <>
-          <SectionTitle>Past &amp; cancelled</SectionTitle>
-          {past.map((b) => (
-            <BookingCard key={b.id} b={b} onPress={() => router.push(`/booking/detail/${b.id}`)} />
-          ))}
-        </>
-      )}
+      {section('Active bookings', active)}
+      {section('Past', past)}
+      {section('Cancelled', cancelled)}
     </Screen>
   );
 }
 
 const RESUMABLE = ['draft', 'payment_pending'];
-/** A booking that is no longer in play — its own status or its contract has ended. */
 const TERMINAL_BOOKING = ['cancelled', 'expired'];
+const CANCELLED_CONTRACT = ['cancelled', 'suspended'];
 const TERMINAL_CONTRACT = ['suspended', 'cancelled', 'completed'];
 
+/** A booking still in play — its own status and its contract are both non-terminal. */
 function isLive(b: BookingDto): boolean {
   if (TERMINAL_BOOKING.includes(b.status)) return false;
   if (b.contractStatus && TERMINAL_CONTRACT.includes(b.contractStatus)) return false;
   return true;
 }
+/** A booking that ended by cancellation/suspension (vs. simply completing). */
+function isCancelled(b: BookingDto): boolean {
+  if (TERMINAL_BOOKING.includes(b.status)) return true;
+  return !!b.contractStatus && CANCELLED_CONTRACT.includes(b.contractStatus);
+}
 
 function BookingCard({ b, onPress }: { b: BookingDto; onPress: () => void }) {
   const needsPayment = RESUMABLE.includes(b.status);
+  const tutor = b.teacherName || 'Your tutor';
+  const subjects = (b.subjectNames ?? []).join(', ');
+  const date = new Date(b.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   return (
-    <Card onPress={onPress} tone={needsPayment ? 'accent' : 'plain'} style={{ gap: needsPayment ? 10 : 0 }}>
+    <Card onPress={onPress} tone={needsPayment ? 'accent' : 'plain'} style={{ gap: 10 }}>
       <View style={styles.row}>
-        <IconTile icon="receipt-text-outline" tone="brandSoft" />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.h3}>Booking · {money(b.estimatedTotalMinor, b.currency)}/mo est.</Text>
-          <Muted>Booking fee {money(b.bookingFeeMinor, b.currency)} · {new Date(b.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</Muted>
+        <Avatar name={b.teacherName} size={44} />
+        <View style={{ flex: 1, gap: 3 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Text style={styles.h3} numberOfLines={1}>{tutor}</Text>
+            {(b.wardNames ?? []).map((w) => (
+              <ChildPill key={w} name={w} />
+            ))}
+          </View>
+          <Muted>{subjects || 'Tutoring'}</Muted>
+          <Muted style={{ fontSize: 12.5 }}>
+            {money(b.estimatedTotalMinor, b.currency)}/mo est. · fee {money(b.bookingFeeMinor, b.currency)} · {date}
+          </Muted>
         </View>
-        <StatusBadge status={b.contractStatus ?? b.status} />
-        <Icon name="chevron-right" size={20} color={colors.faint} />
+        <View style={{ alignItems: 'flex-end', gap: 4 }}>
+          <StatusBadge status={b.contractStatus ?? b.status} />
+          <Icon name="chevron-right" size={20} color={colors.faint} />
+        </View>
       </View>
       {needsPayment && (
         <View style={styles.row}>
           <Icon name="progress-clock" size={16} color={colors.warn} />
-          <Muted style={{ color: colors.warn, flex: 1 }}>Not finished — tap to complete payment.</Muted>
+          <Text style={{ color: colors.warn, flex: 1, fontFamily: fonts.medium, fontSize: 13 }}>Not finished — tap to complete payment.</Text>
         </View>
       )}
     </Card>

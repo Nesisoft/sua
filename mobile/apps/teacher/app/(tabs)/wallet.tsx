@@ -203,6 +203,8 @@ function LedgerRow({ t }: { t: LedgerTransactionDto }) {
 
 const ui = {
   balanceCard: {
+    flex: 1, // fill the header row's width (the card is its only child)
+    alignSelf: 'stretch',
     marginTop: 16,
     backgroundColor: 'rgba(255,255,255,0.12)',
     borderRadius: 18,

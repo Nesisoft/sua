@@ -887,11 +887,14 @@ export function SessionCard({
   onPress,
   action,
   showTutor,
+  showChild,
 }: {
   session: SessionDto;
   onPress?: () => void;
   action?: ReactNode;
   showTutor?: boolean;
+  /** Render a child pill (the ward's name) so a parent recognises whose session it is. */
+  showChild?: boolean;
 }) {
   const upcoming = UPCOMING_SESSION_STATUSES.includes(session.status);
   const day = sessionDayTile(session.scheduledStart);
@@ -901,6 +904,7 @@ export function SessionCard({
       ? session.subjectNames.join(', ')
       : session.subjectName) || `${m.label} session`;
   const who = showTutor ? session.teacherName : session.wardName;
+  const childName = showChild ? session.wardName : undefined;
   const mins = Math.round((new Date(session.scheduledEnd).getTime() - new Date(session.scheduledStart).getTime()) / 60000);
   const hrs = mins >= 45 ? `${Math.round((mins / 60) * 10) / 10} hr` : null;
   return (
@@ -908,7 +912,10 @@ export function SessionCard({
       <View style={ui.row}>
         <DayTile top={day.top} bottom={day.bottom} tone={upcoming ? 'brand' : 'sand'} />
         <View style={{ flex: 1, gap: 3 }}>
-          <Text style={styles.h3} numberOfLines={1}>{title}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Text style={styles.h3} numberOfLines={1}>{title}</Text>
+            {childName ? <ChildPill name={childName} /> : null}
+          </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
             <Icon name={m.icon} size={14} color={colors.muted} />
             <Muted>{sessionTime(session.scheduledStart)}</Muted>
@@ -919,6 +926,40 @@ export function SessionCard({
         {action ?? <StatusBadge status={session.status} />}
       </View>
     </Card>
+  );
+}
+
+/**
+ * A row of filter chips (All · each child) for narrowing a session list by
+ * child/student. Renders nothing when there is one or zero children to filter.
+ */
+export function ChildFilter({
+  options,
+  value,
+  onChange,
+}: {
+  options: { id: string; name: string }[];
+  value: string | null;
+  onChange: (id: string | null) => void;
+}) {
+  if (options.length <= 1) return null;
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      <Chip label="All" active={value === null} onPress={() => onChange(null)} />
+      {options.map((o) => (
+        <Chip key={o.id} label={o.name} active={value === o.id} onPress={() => onChange(o.id)} />
+      ))}
+    </View>
+  );
+}
+
+/** Compact child-name pill (account-child glyph) for recognising whose session/booking. */
+export function ChildPill({ name }: { name: string }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: colors.brandSoft, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
+      <Icon name="account-child" size={12} color={colors.brand} />
+      <Text style={{ fontFamily: fonts.semibold, fontSize: 11.5, color: colors.brand }}>{name}</Text>
+    </View>
   );
 }
 

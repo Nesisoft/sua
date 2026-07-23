@@ -119,6 +119,14 @@ export interface BookingDto {
   contractId: string | null;
   contractStatus: ContractStatus | null;
   createdAt: string;
+  /**
+   * Display enrichment (optional, additive) so a parent recognises a booking at a
+   * glance without opening it: the tutor's name, the child(ren) it's for (first
+   * names — privacy-minimal), and the subjects the session covers.
+   */
+  teacherName?: string | null;
+  wardNames?: string[];
+  subjectNames?: string[];
 }
 
 export interface BookingDetailDto extends BookingDto {

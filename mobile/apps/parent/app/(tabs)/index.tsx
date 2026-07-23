@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -50,10 +50,24 @@ export default function Home() {
     void registerForPush(api);
   }, [api]);
 
-  const next = (sessions.data ?? [])
-    .filter((s) => STARTABLE.includes(s.status))
-    .sort((a, b) => a.scheduledStart.localeCompare(b.scheduledStart))[0];
   const wardCount = wards.data?.length ?? 0;
+  const upcoming = (sessions.data ?? [])
+    .filter((s) => STARTABLE.includes(s.status))
+    .sort((a, b) => a.scheduledStart.localeCompare(b.scheduledStart));
+  // With several children, surface each child's SOONEST upcoming session so no
+  // child is hidden behind another's earlier session.
+  const nextByChild = useMemo(() => {
+    const seen = new Set<string>();
+    const out: typeof upcoming = [];
+    for (const s of upcoming) {
+      if (s.wardId && !seen.has(s.wardId)) {
+        seen.add(s.wardId);
+        out.push(s);
+      }
+    }
+    return out;
+  }, [upcoming]);
+  const multiChild = wardCount > 1;
 
   return (
     <Screen
@@ -85,7 +99,7 @@ export default function Home() {
         </Card>
       )}
 
-      {/* Primary, state-driven block: onboard → upcoming session → find a tutor */}
+      {/* Primary, state-driven block: onboard → upcoming session(s) → find a tutor */}
       {wardCount === 0 ? (
         <Card tone="accent" onPress={() => router.push('/wards')}>
           <View style={styles.rowBetween}>
@@ -96,23 +110,27 @@ export default function Home() {
             <IconTile icon="account-child" tone="accent" />
           </View>
         </Card>
-      ) : next ? (
+      ) : nextByChild.length > 0 ? (
         <>
-          <SectionTitle>Upcoming session</SectionTitle>
-          <SessionCard
-            session={next}
-            showTutor
-            onPress={() => router.push(`/session/${next.id}`)}
-            action={
-              <Button
-                title={next.status === 'teacher_arrived' ? 'Check in' : 'View'}
-                primary
-                compact
-                full={false}
-                onPress={() => router.push(`/session/${next.id}`)}
-              />
-            }
-          />
+          <SectionTitle>{multiChild ? 'Upcoming — one per child' : 'Upcoming session'}</SectionTitle>
+          {nextByChild.map((s) => (
+            <SessionCard
+              key={s.id}
+              session={s}
+              showTutor
+              showChild={multiChild}
+              onPress={() => router.push(`/session/${s.id}`)}
+              action={
+                <Button
+                  title={s.status === 'teacher_arrived' ? 'Check in' : 'View'}
+                  primary
+                  compact
+                  full={false}
+                  onPress={() => router.push(`/session/${s.id}`)}
+                />
+              }
+            />
+          ))}
         </>
       ) : (
         <Card tone="brand" onPress={() => router.push('/(tabs)/find')}>
