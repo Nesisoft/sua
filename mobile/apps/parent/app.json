@@ -10,6 +10,13 @@
     "plugins": ["expo-router", "expo-secure-store"],
     "splash": {
       "backgroundColor": "#0F6B4F"
+    },
+    "extra": {
+      "router": {}
+    },
+    "owner": "nesisoft-inc",
+    "android": {
+      "package": "com.nesisoftinc.suaparent"
     }
   }
 }
