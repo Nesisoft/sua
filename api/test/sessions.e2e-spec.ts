@@ -204,6 +204,7 @@ describe('session lifecycle (Phase 3)', () => {
     expect(mine.body.length).toBeGreaterThan(0);
     expect(mine.body[0]).toMatchObject({
       subjectName: expect.any(String),
+      levelCode: 'SHS', // resolved from the line's level (fallback: anchor subject's level)
       wardName: 'Ward', // ward.fullName 'Ward' → first name only
       teacherName: 'Tutor',
     });

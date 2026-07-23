@@ -63,8 +63,13 @@ export default function Sessions() {
             {live.status === 'open' ? 'In progress' : 'Next up'} · {fmtWhen(live.scheduledStart)}
           </Text>
           <Text style={{ fontFamily: fonts.displaySemi, color: colors.brandInk, fontSize: 22, letterSpacing: -0.4 }}>
-            {live.subjectName || `${m.label} session`}
+            {live.levelCode ? `${live.levelCode} session` : live.subjectName || `${m.label} session`}
           </Text>
+          {(live.subjectNames?.length ? live.subjectNames.join(', ') : live.subjectName) ? (
+            <Text style={{ fontFamily: fonts.body, color: 'rgba(255,255,255,0.9)', fontSize: 13 }}>
+              Covers: {live.subjectNames?.length ? live.subjectNames.join(', ') : live.subjectName}
+            </Text>
+          ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Icon name={m.icon} size={15} color="rgba(255,255,255,0.85)" />
             <Text style={{ fontFamily: fonts.body, color: 'rgba(255,255,255,0.85)', fontSize: 13 }}>

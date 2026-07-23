@@ -196,6 +196,9 @@ describe('per-session / per-level booking', () => {
     const mine = await http.get('/sessions/me').set(auth(teacherToken)).expect(200);
     const enriched = mine.body.find((s: { contractId: string }) => s.contractId === contract.id);
     expect(enriched.subjectNames).toHaveLength(3);
+    // Per-session model: the session carries its LEVEL (the card headline).
+    expect(enriched.levelCode).toBe('SHS');
+    expect(enriched.levelName).toContain('Senior High');
 
     // The month's escrow is fundable at the per-session amount.
     const period = sessions.map((s) => s.scheduledStart.toISOString().slice(0, 7)).sort()[0];
