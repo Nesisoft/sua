@@ -17,7 +17,12 @@ async function bootstrap(): Promise<void> {
   initSentry(config.env);
 
   app.use(helmet());
-  app.enableCors();
+  // Restrict CORS to configured origins in production; permissive (all) when unset
+  // (dev). Auth is Bearer-token, not cookies, so no credentials are exposed.
+  const origins = config.env.CORS_ORIGINS
+    ? config.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
+    : [];
+  app.enableCors(origins.length ? { origin: origins } : {});
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
