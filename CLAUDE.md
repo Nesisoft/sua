@@ -1422,3 +1422,21 @@ sua/
   treatment. Verified: `pnpm -r typecheck` + api/mobile-core/teacher `lint` + mobile-core unit (11) + e2e
   `per-session-booking`/`sessions` (12, assert `levelCode:'SHS'` on the real flow **and** the fallback path) green;
   parent web bundle boots clean.
+
+- **Security-review hardening (DONE):** a pre-launch security audit found a strong posture (auth re-validates user status
+  every request; consistent owner-scoping/no IDOR; webhook HMAC-SHA512 timing-safe; Ghana Card AES-256-GCM + blind
+  index; global ValidationPipe whitelist + helmet + throttler). Three follow-ups fixed:
+  - **Payout over-withdraw race (Medium):** `PayoutService.request` checked `balanceOf` then debited on transfer
+    *success* in a separate step, so two concurrent full-balance withdrawals could both pass → wallet negative. Now
+    reserved under a **`FOR UPDATE` lock** on the wallet ledger row (`LedgerService.lockBalance`) inside a txn, checking
+    **available = balance − in-flight payouts** (`requested`/`processing`); `autoWithdrawDue` uses the same reservation.
+    e2e `wallet.e2e` (a `pending` payout reserves funds → requesting the full raw balance is 400; ledger still
+    reconciles to zero).
+  - **CORS lockdown (Low–Med):** `enableCors()` was wildcard; now env-driven **`CORS_ORIGINS`** (comma-separated;
+    empty = permissive dev default) restricts origins in prod (Bearer-token auth, so no cookie/CSRF exposure). Added to
+    `.env.production.example`.
+  - **Dependabot (5 open HIGH, all DoS/parse — low reachability):** extended scoped `pnpm.overrides` —
+    `brace-expansion@1→1.1.16`/`@2→2.1.2` (my earlier fix only covered `@5`; the advisory also spans 1.x/2.x),
+    `js-yaml@4→4.3.0`, `fast-uri→3.1.3`, `shell-quote→1.9.0`. All in-major bumps; lockfile no longer references the
+    vulnerable versions.
+  Verified: api `typecheck`/`lint` + `wallet`/`earnings` e2e (10) green; `pnpm install` clean.

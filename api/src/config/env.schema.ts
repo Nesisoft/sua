@@ -11,6 +11,9 @@ export const envSchema = z.object({
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
+  // Comma-separated allowed CORS origins (e.g. the admin web origin). Empty =
+  // permissive (all origins) — set this in production to lock the API down.
+  CORS_ORIGINS: z.string().optional().default(''),
 
   // Database
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),

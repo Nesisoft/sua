@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import type { PayoutDto, PayoutPreferenceDto } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 import { Payout, PayoutPreference } from '../database/entities';
@@ -60,23 +60,47 @@ export class PayoutService {
     if (dto.amountMinor <= 0) {
       throw new BadRequestException('Amount must be positive');
     }
-    const balance = await this.ledger.balanceOf('teacher_wallet', teacherId);
-    if (dto.amountMinor > balance) {
-      throw new BadRequestException('Insufficient wallet balance');
-    }
-    const payout = await this.payouts.save(
-      this.payouts.create({
-        teacherId,
-        amountMinor: dto.amountMinor,
-        currency: 'GHS',
-        channel: dto.channel ?? pref?.momoChannel ?? 'mtn_momo',
-        momoNumber,
-        status: 'requested',
-        isAuto: false,
-      }),
-    );
+    // Reserve under a wallet-row lock so two concurrent requests can't both spend
+    // the same balance (over-withdraw). The payout row, once created, counts as
+    // in-flight for any concurrent caller.
+    const payout = await this.payouts.manager.transaction(async (m) => {
+      const available = await this.availableBalance(teacherId, m);
+      if (dto.amountMinor > available) {
+        throw new BadRequestException('Insufficient wallet balance');
+      }
+      return m.save(
+        m.create(Payout, {
+          teacherId,
+          amountMinor: dto.amountMinor,
+          currency: 'GHS',
+          channel: dto.channel ?? pref?.momoChannel ?? 'mtn_momo',
+          momoNumber,
+          status: 'requested',
+          isAuto: false,
+        }),
+      );
+    });
     await this.process(payout);
     return this.toDto(await this.payouts.findOneByOrFail({ id: payout.id }));
+  }
+
+  /**
+   * Withdrawable balance = settled wallet balance MINUS payouts already in flight
+   * (`requested`/`processing` — their ledger debit only posts on transfer success,
+   * so the raw balance still includes them). Read under a `FOR UPDATE` lock on the
+   * wallet row so concurrent callers serialise and can't double-spend. Must run
+   * inside a transaction. (An admin-retried `failed` payout is re-processed on the
+   * same reserved amount, so it isn't double-counted here.)
+   */
+  private async availableBalance(teacherId: string, m: EntityManager): Promise<number> {
+    const balance = await this.ledger.lockBalance('teacher_wallet', teacherId, 'GHS', m);
+    const row = await m
+      .createQueryBuilder(Payout, 'p')
+      .select('COALESCE(SUM(p.amount_minor), 0)', 'sum')
+      .where('p.teacher_id = :teacherId', { teacherId })
+      .andWhere("p.status IN ('requested', 'processing')")
+      .getRawOne<{ sum: string }>();
+    return balance - Number(row?.sum ?? 0);
   }
 
   /** Attempt a payout once; settle the ledger on success, else retry/fallback. */
@@ -141,20 +165,26 @@ export class PayoutService {
     const prefs = await this.preferences.find({ where: { autoWithdraw: true } });
     let count = 0;
     for (const pref of prefs) {
-      if (!pref.momoNumber) continue;
-      const balance = await this.ledger.balanceOf('teacher_wallet', pref.teacherId);
-      if (balance >= pref.thresholdMinor && balance > 0) {
-        const payout = await this.payouts.save(
-          this.payouts.create({
+      const momoNumber = pref.momoNumber;
+      if (!momoNumber) continue;
+      // Same reservation as a manual request: lock the wallet row and withdraw the
+      // AVAILABLE balance (net of in-flight payouts), never the raw balance.
+      const payout = await this.payouts.manager.transaction(async (m) => {
+        const available = await this.availableBalance(pref.teacherId, m);
+        if (available < pref.thresholdMinor || available <= 0) return null;
+        return m.save(
+          m.create(Payout, {
             teacherId: pref.teacherId,
-            amountMinor: balance,
+            amountMinor: available,
             currency: 'GHS',
             channel: pref.momoChannel,
-            momoNumber: pref.momoNumber,
+            momoNumber,
             status: 'requested',
             isAuto: true,
           }),
         );
+      });
+      if (payout) {
         await this.process(payout);
         count++;
       }

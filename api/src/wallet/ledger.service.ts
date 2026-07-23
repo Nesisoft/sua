@@ -111,6 +111,24 @@ export class LedgerService {
     return acct?.balanceMinor ?? 0;
   }
 
+  /**
+   * Read an account's balance under a `FOR UPDATE` row lock so concurrent
+   * spenders (e.g. two simultaneous payout requests) serialise on it and can't
+   * both spend the same funds. MUST be called inside a transaction (`manager`).
+   */
+  async lockBalance(
+    type: LedgerAccountType,
+    ownerId: string | null,
+    currency: string,
+    manager: EntityManager,
+  ): Promise<number> {
+    const acct = await manager.findOne(LedgerAccount, {
+      where: { accountType: type, ownerId: ownerId ?? IsNull(), currency },
+      lock: { mode: 'pessimistic_write' },
+    });
+    return acct?.balanceMinor ?? 0;
+  }
+
   /** Recent entries for an account, newest first, with their transaction + sibling legs. */
   async recentTransactions(accountId: string, limit = 50): Promise<LedgerTransaction[]> {
     const myEntries = await this.entries.find({

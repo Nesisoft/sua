@@ -40,6 +40,11 @@ class FakePayout {
   readonly name = 'paystack';
   async transfer(p: TransferParams) {
     if (p.momoNumber === 'FAIL') throw new Error('forced transfer failure');
+    // 'PENDING' stays in-flight (processing) without posting the ledger debit —
+    // exercises the in-flight reservation guard against over-withdraw.
+    if (p.momoNumber === 'PENDING') {
+      return { status: 'pending' as const, providerRef: `tr_${p.reference}`, raw: {} };
+    }
     return { status: 'success' as const, providerRef: `tr_${p.reference}`, raw: {} };
   }
 }
@@ -254,6 +259,29 @@ describe('money engine (Phase 4)', () => {
     expect(failedQueue.body.some((p: { id: string }) => p.id === bad.body.id)).toBe(true);
     // a failed payout moved no money
     expect(await balanceOf('teacher_wallet', teacherId)).toBe(16000);
+  });
+
+  it('cannot over-withdraw: in-flight payouts are reserved against the balance', async () => {
+    const before = await balanceOf('teacher_wallet', teacherId); // 16000, no debit posted yet
+    // A 'pending' payout stays in-flight (processing) without debiting the ledger,
+    // so the raw balance is unchanged but that amount is now reserved.
+    const pending = await http
+      .post('/wallet/me/payouts')
+      .set(auth(teacherToken))
+      .send({ amountMinor: 2000, momoNumber: 'PENDING' })
+      .expect(200);
+    expect(pending.body.status).toBe('processing');
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(before); // ledger not debited
+
+    // Raw balance is still `before`, but requesting all of it must be REJECTED —
+    // in-flight payouts (the pending 2000 + the earlier failed 1000) are reserved.
+    // Pre-fix this over-withdrew because it only checked the raw balance.
+    await http
+      .post('/wallet/me/payouts')
+      .set(auth(teacherToken))
+      .send({ amountMinor: before, momoNumber: '0241112222' })
+      .expect(400);
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(before); // nothing moved
   });
 
   it('reconciles the ledger to zero imbalance', async () => {
