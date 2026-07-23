@@ -64,7 +64,10 @@ export default function Home() {
     (n) => n.status !== 'read' && (n.template === 'amendment_proposed' || n.template === 'dispute_opened'),
   );
 
-  const subjectNames = (profile.data?.subjects ?? []).map((s) => s.subjectName).join(', ');
+  // Per-session model: the tutor is priced per LEVEL (subjects are strengths).
+  const levelSummary = (profile.data?.levels ?? [])
+    .map((l) => `${l.levelCode} ${money(l.hourlyRateMinor, l.currency)}`)
+    .join(' · ');
   // Un-settled pipeline (delivered-but-unreleased + upcoming) — a teaser under the balance.
   const coming = (earnings.data?.inFlightMinor ?? 0) + (earnings.data?.upcomingMinor ?? 0);
 
@@ -161,17 +164,17 @@ export default function Home() {
         <View style={styles.rowBetween}>
           <Stat label="Sessions" value={String(profile.data?.completedSessions ?? 0)} />
           <Stat label="Rating" value={rating > 0 ? rating.toFixed(1) : '—'} />
-          <Stat label="Subjects" value={String(profile.data?.subjects?.length ?? 0)} />
+          <Stat label="Levels" value={String(profile.data?.levels?.length ?? 0)} />
         </View>
       </Card>
 
       {/* 5. Management, down bottom */}
       <Card onPress={() => router.push('/(tabs)/profile')}>
         <ListRow
-          icon="book-open-variant"
+          icon="cash-multiple"
           iconTone="brandSoft"
-          title="Your subjects & rates"
-          subtitle={subjectNames ? `${subjectNames} · tap to manage` : 'Add the subjects you teach'}
+          title="Levels & rates"
+          subtitle={levelSummary ? `${levelSummary} · tap to manage` : 'Set your per-session rates'}
           onPress={() => router.push('/(tabs)/profile')}
         />
       </Card>
