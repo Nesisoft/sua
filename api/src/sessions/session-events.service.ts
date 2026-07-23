@@ -74,7 +74,14 @@ export class SessionEventsService {
   toSessionDto(
     s: Session,
     subjectId: string,
-    names?: { subjectName?: string; subjectNames?: string[]; wardName?: string; teacherName?: string },
+    names?: {
+      subjectName?: string;
+      subjectNames?: string[];
+      levelCode?: string;
+      levelName?: string;
+      wardName?: string;
+      teacherName?: string;
+    },
   ): SessionDto {
     return {
       id: s.id,
@@ -95,6 +102,8 @@ export class SessionEventsService {
       createdAt: s.createdAt.toISOString(),
       subjectName: names?.subjectName,
       subjectNames: names?.subjectNames,
+      levelCode: names?.levelCode,
+      levelName: names?.levelName,
       wardName: names?.wardName,
       teacherName: names?.teacherName,
     };

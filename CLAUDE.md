@@ -1411,3 +1411,14 @@ sua/
   cross-checked against the zod schema (API reads env only via the schema — confirmed by grep; Paystack
   `callbackUrl` is a per-request param, not env). Offer standing: name the host → add a platform config
   (`render.yaml`/`fly.toml`/Railway/k8s/`docker-compose.prod.yml`).
+
+- **Session cards lead with the LEVEL, not the subject (DONE):** under the per-session/per-level model a session is a
+  **level unit** covering up to 3 subjects, so the card headline was a leftover from the per-subject era. Fixed
+  (client + one additive backend field-set; user chose "level headline + subjects subline"). `SessionDto` gains
+  optional **`levelCode`/`levelName`**, resolved in `SessionLifecycleService.enrich` from the contract line's
+  `level_id` (fallback: the anchor subject's level for legacy lines) — `CurriculumLevel` wired into SessionsModule.
+  The shared **`SessionCard`** now titles **"<levelCode> session"** with a **"Covers: <subjects>"** subline (legacy
+  sessions with no level fall back to the old subject title); the teacher **Sessions** green hero got the same
+  treatment. Verified: `pnpm -r typecheck` + api/mobile-core/teacher `lint` + mobile-core unit (11) + e2e
+  `per-session-booking`/`sessions` (12, assert `levelCode:'SHS'` on the real flow **and** the fallback path) green;
+  parent web bundle boots clean.

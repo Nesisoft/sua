@@ -899,10 +899,15 @@ export function SessionCard({
   const upcoming = UPCOMING_SESSION_STATUSES.includes(session.status);
   const day = sessionDayTile(session.scheduledStart);
   const m = modeMeta(session.mode);
-  const title =
-    (session.subjectNames && session.subjectNames.length
-      ? session.subjectNames.join(', ')
-      : session.subjectName) || `${m.label} session`;
+  // Per-session model: a session is a LEVEL unit covering up to 3 subjects, so the
+  // level headlines the card and the subjects are the "covers" line beneath it.
+  const subjects = (session.subjectNames && session.subjectNames.length
+    ? session.subjectNames.join(', ')
+    : session.subjectName) || '';
+  const title = session.levelCode
+    ? `${session.levelCode} session`
+    : subjects || `${m.label} session`;
+  const covers = session.levelCode ? subjects : ''; // avoid repeating subjects when they're the title
   const who = showTutor ? session.teacherName : session.wardName;
   const childName = showChild ? session.wardName : undefined;
   const mins = Math.round((new Date(session.scheduledEnd).getTime() - new Date(session.scheduledStart).getTime()) / 60000);
@@ -916,6 +921,7 @@ export function SessionCard({
             <Text style={styles.h3} numberOfLines={1}>{title}</Text>
             {childName ? <ChildPill name={childName} /> : null}
           </View>
+          {covers ? <Text style={styles.muted} numberOfLines={1}>Covers: {covers}</Text> : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
             <Icon name={m.icon} size={14} color={colors.muted} />
             <Muted>{sessionTime(session.scheduledStart)}</Muted>

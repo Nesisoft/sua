@@ -31,6 +31,9 @@ export interface SessionDto {
   subjectName?: string;
   /** All subjects this session covers (per-session model); `subjectName` is the first. */
   subjectNames?: string[];
+  /** The session's level (per-session model) — the card's headline. */
+  levelCode?: string;
+  levelName?: string;
   wardName?: string;
   teacherName?: string;
 }

@@ -25,6 +25,7 @@ import {
   Contract,
   ContractSubject,
   ContractSubjectTopic,
+  CurriculumLevel,
   Session,
   SessionEvent,
   SessionLog,
@@ -55,6 +56,7 @@ export class SessionLifecycleService {
     @InjectRepository(ContractSubjectTopic)
     private readonly contractSubjectTopics: Repository<ContractSubjectTopic>,
     @InjectRepository(Subject) private readonly subjects: Repository<Subject>,
+    @InjectRepository(CurriculumLevel) private readonly levels: Repository<CurriculumLevel>,
     @InjectRepository(Ward) private readonly wards: Repository<Ward>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly events: SessionEventsService,
@@ -552,6 +554,21 @@ export class SessionLifecycleService {
     const subjects = subjectIds.length ? await this.subjects.find({ where: { id: In(subjectIds) } }) : [];
     const subjectNameById = new Map(subjects.map((s) => [s.id, s.name]));
 
+    // The session's level (per-session model) — the card headline. Resolve the
+    // line's level_id → curriculum level; fall back to the anchor subject's level.
+    const levelIdByCs = new Map<string, number>();
+    for (const c of cs) if (c.levelId != null) levelIdByCs.set(c.id, c.levelId);
+    const subjectLevel = new Map(subjects.map((s) => [s.id, s.levelId]));
+    for (const c of cs) {
+      if (!levelIdByCs.has(c.id) && c.subjectId) {
+        const lvl = subjectLevel.get(c.subjectId);
+        if (lvl != null) levelIdByCs.set(c.id, lvl);
+      }
+    }
+    const levelIds = [...new Set(levelIdByCs.values())];
+    const levelRows = levelIds.length ? await this.levels.find({ where: { id: In(levelIds) } }) : [];
+    const levelById = new Map(levelRows.map((l) => [l.id, l]));
+
     const wardIds = [...new Set(rows.map((r) => r.wardId))];
     const wards = wardIds.length ? await this.wards.find({ where: { id: In(wardIds) } }) : [];
     const wardFirstNameById = new Map(wards.map((w) => [w.id, firstName(w.fullName)]));
@@ -563,10 +580,14 @@ export class SessionLifecycleService {
     for (const r of rows) {
       const ids = subjectIdsByCs.get(r.contractSubjectId) ?? [];
       const names = ids.map((id) => subjectNameById.get(id)).filter((n): n is string => !!n);
+      const levelId = levelIdByCs.get(r.contractSubjectId);
+      const level = levelId != null ? levelById.get(levelId) : undefined;
       out.set(r.id, {
         subjectId: ids[0] ?? '',
         subjectName: names[0],
         subjectNames: names,
+        levelCode: level?.code,
+        levelName: level?.name,
         wardName: wardFirstNameById.get(r.wardId),
         teacherName: teacherNameById.get(r.teacherId),
       });
@@ -579,6 +600,8 @@ interface SessionNames {
   subjectId: string;
   subjectName?: string;
   subjectNames?: string[];
+  levelCode?: string;
+  levelName?: string;
   wardName?: string;
   teacherName?: string;
 }
