@@ -11,12 +11,25 @@
       "web"
     ],
     "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
     "plugins": [
       "expo-router",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#0F6B4F"
+        }
+      ]
     ],
     "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
       "backgroundColor": "#0F6B4F"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
     },
     "extra": {
       "router": {},
@@ -26,7 +39,11 @@
     },
     "owner": "nesisoft-inc",
     "android": {
-      "package": "com.nesisoftinc.suateacher"
+      "package": "com.nesisoftinc.suateacher",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0F6B4F"
+      }
     }
   }
 }
