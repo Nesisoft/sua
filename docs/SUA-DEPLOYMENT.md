@@ -5,8 +5,13 @@ How to stand up Sua in production. Host-agnostic: works on a managed platform
 already containerized (`api/Dockerfile`) and validates its whole configuration at
 boot, so a misconfigured deploy fails fast instead of running half-broken.
 
-> Tell me your target host and I'll add a platform-specific config
-> (`render.yaml` / `fly.toml` / Railway / a k8s manifest / `docker-compose.prod.yml`).
+> **Render (recommended host):** a ready **[`render.yaml`](../render.yaml)** Blueprint
+> provisions the API + Postgres 16 + Redis (+ optional admin static site) in one go —
+> wire it in the Render dashboard (Blueprints → New from repo), then set the secrets
+> marked `sync: false` (encryption keys, storage, policy versions, integrations). It
+> pins one API instance (so the scheduler runs once), runs migrations as a pre-deploy
+> step, and health-checks `/health/ready`. Want a different host? Ask and I'll add the
+> equivalent (`fly.toml` / Railway / k8s / `docker-compose.prod.yml`).
 
 ---
 

@@ -1440,3 +1440,15 @@ sua/
     `js-yaml@4→4.3.0`, `fast-uri→3.1.3`, `shell-quote→1.9.0`. All in-major bumps; lockfile no longer references the
     vulnerable versions.
   Verified: api `typecheck`/`lint` + `wallet`/`earnings` e2e (10) green; `pnpm install` clean.
+
+- **Render deploy Blueprint (DONE):** root **`render.yaml`** provisions the whole backend on Render (the recommended
+  host — EU/Frankfurt is the best latency fit for West Africa given submarine-cable backhaul to Europe): **Postgres 16**
+  + **Key Value (Redis, `maxmemoryPolicy: noeviction`)** + the **API** (Docker, `api/Dockerfile`) + an optional **admin**
+  static Vite site. Env grounded in `env.schema.ts`: `DATABASE_URL`/`REDIS_URL` wired `fromDatabase`/`fromService`;
+  JWT/check-in secrets `generateValue: true`; encryption keys + storage + policy versions + integrations `sync: false`
+  (set in dashboard — the app fails-fast at boot until the required ones exist). API pinned to **one instance**
+  (scheduler runs once; documented scale-up = split a `type: worker` with `SCHEDULER_ENABLED=true`), migrations as a
+  **`preDeployCommand`** (once/release, not per replica), `dockerCommand` overrides the Dockerfile's migrate+start to
+  just start, health-check `/health/ready`. Recommendation write-up + this Blueprint noted in `docs/SUA-DEPLOYMENT.md`.
+  Verified: YAML parses (`js-yaml`). Storage recommendation stands = Cloudflare R2 (S3-compatible, no egress);
+  admin can alternatively go to Cloudflare Pages.

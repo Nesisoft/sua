@@ -1,0 +1,154 @@
+# =============================================================================
+# Sua — Render Blueprint (Infrastructure as Code)
+# =============================================================================
+# Provisions the API (Docker) + PostgreSQL 16 + Redis (Key Value), and optionally
+# the admin static site — one `render.yaml` for the whole backend. Wire it to your
+# repo in the Render dashboard (Blueprints → New) and it creates everything.
+#
+# Env is grounded in api/src/config/env.schema.ts. The app validates config at
+# boot and fails fast, so the deploy will not go live until every REQUIRED secret
+# marked `sync: false` below is set (in the dashboard). See .env.production.example
+# for the full reference incl. the tunables that have safe defaults (omitted here).
+#
+# NOTE: plan and region slugs change over time — confirm them against current
+# Render docs. `frankfurt` is the best latency fit for West Africa (see
+# docs/SUA-DEPLOYMENT.md for the submarine-cable rationale).
+# =============================================================================
+
+databases:
+  - name: sua-postgres
+    databaseName: sua
+    postgresMajorVersion: "16"
+    plan: basic-1gb # size up as the pilot grows; enable PITR/backups in the dashboard
+    region: frankfurt
+    ipAllowList: [] # only reachable from Render services (no public access)
+
+services:
+  # --- Redis / Key Value (OTP challenges, refresh-token allowlist, BullMQ) -----
+  - type: keyvalue
+    name: sua-redis
+    plan: starter
+    region: frankfurt
+    ipAllowList: []
+    # MUST NOT evict — BullMQ queues + the refresh-token allowlist rely on it.
+    maxmemoryPolicy: noeviction
+
+  # --- API (NestJS container) --------------------------------------------------
+  - type: web
+    name: sua-api
+    runtime: docker
+    dockerfilePath: ./api/Dockerfile
+    dockerContext: .
+    region: frankfurt
+    plan: starter
+    # Single instance so the in-process BullMQ scheduler runs exactly once.
+    # SCALE-UP: when you need >1 web instance, set SCHEDULER_ENABLED=false here and
+    # add a separate `type: worker` service (same image) with SCHEDULER_ENABLED=true
+    # and numInstances 1 — so the scheduler still runs on exactly one process.
+    numInstances: 1
+    healthCheckPath: /health/ready
+    # Run migrations ONCE per release (not baked into the container start), then
+    # just boot the API (overrides the Dockerfile CMD which does both).
+    preDeployCommand: node api/dist/database/migrate.cli.js
+    dockerCommand: node api/dist/main.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: SCHEDULER_ENABLED
+        value: "true"
+
+      # Data stores — wired automatically from the managed services above.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sua-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: sua-redis
+          property: connectionString
+
+      # Rotatable secrets — Render generates a stable value once (safe to rotate:
+      # rotating just logs users out / invalidates in-flight check-in tokens).
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CHECKIN_TOKEN_SECRET
+        generateValue: true
+
+      # ⚠️ Encryption keys — set MANUALLY and BACK UP off-platform. Losing/rotating
+      # these makes encrypted Ghana Card / KYC data permanently unreadable.
+      # Generate each with: openssl rand -base64 48
+      - key: FIELD_ENCRYPTION_KEY
+        sync: false
+      - key: BLIND_INDEX_KEY
+        sync: false
+
+      # CORS — set to your admin origin, e.g. https://admin.yourdomain.com
+      - key: CORS_ORIGINS
+        sync: false
+
+      # Consent/policy versions — REQUIRED. Set to your PUBLISHED legal-doc versions.
+      - key: POLICY_VERSION_TERMS
+        sync: false
+      - key: POLICY_VERSION_PRIVACY
+        sync: false
+
+      # Object storage (S3-compatible, e.g. Cloudflare R2) — REQUIRED for KYC.
+      - key: STORAGE_ENDPOINT
+        sync: false
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_ACCESS_KEY
+        sync: false
+      - key: STORAGE_SECRET_KEY
+        sync: false
+      - key: STORAGE_REGION
+        value: auto
+      - key: STORAGE_FORCE_PATH_STYLE
+        value: "false"
+
+      # Payments — Paystack live secret key (Transfers enabled for payouts).
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+
+      # SMS + OTP (Hubtel) — flip senders to `hubtel` once creds are set; until
+      # then they default to `log` (dev). Real SMS is needed to log in on device.
+      - key: OTP_SENDER
+        sync: false # set to: hubtel
+      - key: SMS_SENDER
+        sync: false # set to: hubtel
+      - key: HUBTEL_CLIENT_ID
+        sync: false
+      - key: HUBTEL_CLIENT_SECRET
+        sync: false
+      - key: HUBTEL_SENDER_ID
+        sync: false
+
+      # Push (FCM) — set to `fcm` + creds for real push (needs a dev/prod build).
+      - key: PUSH_SENDER
+        sync: false # set to: fcm
+      - key: FCM_PROJECT_ID
+        sync: false
+      - key: FCM_SERVICE_ACCOUNT_JSON
+        sync: false
+
+  # --- Admin web (static Vite build) — OPTIONAL --------------------------------
+  # One-platform option. Prefer Cloudflare Pages if you want a separate CDN.
+  - type: web
+    name: sua-admin
+    runtime: static
+    region: frankfurt
+    buildCommand: corepack enable && pnpm install && pnpm --filter @sua/shared build && pnpm --filter @sua/admin build
+    staticPublishPath: admin/dist
+    envVars:
+      # Baked in at BUILD time. Set to your API's public URL (custom domain).
+      - key: VITE_API_URL
+        sync: false # e.g. https://api.yourdomain.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
