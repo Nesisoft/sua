@@ -3,7 +3,7 @@
     "name": "Sua Teacher",
     "slug": "sua-teacher",
     "scheme": "suateacher",
-    "version": "0.0.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "platforms": [
       "ios",
@@ -43,6 +43,14 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0F6B4F"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "com.nesisoftinc.suateacher",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Sua uses the camera to scan session check-in QR codes and to capture your verification documents.",
+        "NSPhotoLibraryUsageDescription": "Sua lets you attach verification documents from your photo library."
       }
     }
   }

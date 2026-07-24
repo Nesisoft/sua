@@ -1480,3 +1480,38 @@ sua/
   the deferred section now link both. Verified: internal links resolve; config claims cross-checked against
   the actual `eas.json` (`appVersionSource:remote`+`autoIncrement`, empty `submit.production`) and `app.json`
   (Android packages set, iOS bundle id absent).
+
+- **Self-serve account deletion + iOS build config (DONE):** closes the **iOS submission blocker** flagged by
+  the store-submission runbook (Apple **5.1.1(v)** / Play **Data-deletion** require in-app account deletion;
+  erasure was **admin-only**). **No schema/migration** — reuses the Phase-8 anonymize-and-preserve-ledger
+  `DataRightsService.eraseUser`. Decisions:
+  - **Guarded, not blind.** New `checkAccountDeletion(userId)` returns `{canDelete, blockers[]}` for four
+    outstanding-obligation guards — **live contracts** (`pending|trial|active|suspended`), **unwithdrawn
+    `teacher_wallet` balance**, **in-flight payouts** (`requested|processing`), **open disputes**
+    (`open|evidence_gathering|under_review` on any of the user's contracts). Refusing is always the safe
+    direction: erasure is irreversible and must never strand money. `deleteOwnAccount` 409s with the blockers,
+    **403s for admin/super_admin** (provisioned out-of-band → another admin's job), else runs the same erasure
+    with the user as audit actor. `status='deactivated'` means the JWT guard rejects every existing token, so
+    deletion also signs the user out everywhere.
+  - **No module cycle:** `LedgerAccount`/`Payout`/`Dispute` are registered read-only in `ComplianceModule`'s
+    `forFeature` rather than importing `WalletModule`, which would close
+    **compliance → wallet → sessions → parents → compliance**. `balance_minor` is maintained atomically by
+    `LedgerService`, so reading the account row directly is accurate.
+  - **Endpoints:** `GET /me/account/deletion-check` (pre-flight, so the app explains *why* before confirming) +
+    `POST /me/account/delete`. Shared `AccountDeletionBlocker`/`AccountDeletionCheckDto`/
+    `ACCOUNT_DELETION_BLOCKERS`.
+  - **Client:** `SuaApi.checkAccountDeletion`/`deleteAccount` + a **shared `DeleteAccountRow`** in a new
+    `mobile-core/src/account` module (router-free — navigation via an `onDeleted` callback), added to the
+    "Privacy (Act 843)" card on **both** apps' Profile. Two-step: pre-flight lists blockers, else an explicit
+    irreversible confirm; a late 409 re-runs the check so the dialog says why (`ApiError` carries only
+    status/message, so blockers are re-fetched rather than parsed off the body).
+  - **iOS build config (the other pre-submission gap):** both `app.json`s gain `ios.bundleIdentifier`
+    (`com.nesisoftinc.sua{teacher,parent}`), `supportsTablet`, and the required
+    `NSCameraUsageDescription`/`NSPhotoLibraryUsageDescription` (QR check-in + KYC capture), and `version`
+    `0.0.0` → **`1.0.0`**. **Still user-side: `cd mobile/apps/parent && eas init`** (needs interactive Expo
+    auth) to populate the parent's `extra.eas.projectId`.
+  - **Verified:** new e2e `account-deletion.e2e-spec` (6): wallet-balance blocks + nothing scrubbed;
+    live-contract blocks; deletable once completed + the contract row survives; clean erase scrubs
+    user/ward/consents + the old token 401s; admin 403; unauthenticated 401. Full sweep green — `pnpm -r
+    typecheck` (7) · `pnpm lint` · unit (api 53, shared 32, admin 29, mobile-core 11) · **full e2e 22 suites /
+    130 tests** · `expo config` resolves both apps (bundle id + usage strings + version).

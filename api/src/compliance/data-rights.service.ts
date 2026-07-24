@@ -1,7 +1,15 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
 import type {
+  AccountDeletionBlocker,
+  AccountDeletionCheckDto,
   ConsentCoverageDto,
   ConsentGapDto,
   ConsentRecordDto,
@@ -13,8 +21,11 @@ import { AuditService } from '../common/audit.service';
 import {
   Consent,
   Contract,
+  Dispute,
+  LedgerAccount,
   ParentProfile,
   Payment,
+  Payout,
   Review,
   Session,
   TeacherDocument,
@@ -45,6 +56,12 @@ export class DataRightsService {
     @InjectRepository(Payment) private readonly payments: Repository<Payment>,
     @InjectRepository(Review) private readonly reviews: Repository<Review>,
     @InjectRepository(TeacherDocument) private readonly documents: Repository<TeacherDocument>,
+    // Read-only, for the account-deletion guards. Registered directly rather than
+    // importing WalletModule, which would close a cycle
+    // (compliance → wallet → sessions → parents → compliance).
+    @InjectRepository(LedgerAccount) private readonly ledgerAccounts: Repository<LedgerAccount>,
+    @InjectRepository(Payout) private readonly payouts: Repository<Payout>,
+    @InjectRepository(Dispute) private readonly disputes: Repository<Dispute>,
     private readonly storage: StorageService,
     private readonly audit: AuditService,
     private readonly dataSource: DataSource,
@@ -176,6 +193,105 @@ export class DataRightsService {
       changes: { anonymized },
     });
     return { userId, erased: true, anonymized, anonymizedAt: new Date().toISOString() };
+  }
+
+  // --- self-serve account deletion (Apple 5.1.1(v) / Play data-deletion) ---
+
+  /** Contract states that still bind the parties (a live obligation). */
+  private static readonly LIVE_CONTRACT_STATUSES = ['pending', 'trial', 'active', 'suspended'];
+  private static readonly OPEN_DISPUTE_STATUSES = ['open', 'evidence_gathering', 'under_review'];
+
+  /**
+   * Pre-flight: can this user delete their account right now? Blockers are
+   * outstanding obligations (live contracts, unwithdrawn earnings, in-flight
+   * payouts, open disputes) — refusing is always the safe direction, since
+   * erasure is irreversible and must never strand money.
+   */
+  async checkAccountDeletion(userId: string): Promise<AccountDeletionCheckDto> {
+    const blockers: AccountDeletionBlocker[] = [];
+
+    const contracts = await this.contracts.find({
+      where: [{ parentId: userId }, { teacherId: userId }],
+      select: { id: true, status: true },
+    });
+    const liveContracts = contracts.filter((c) =>
+      DataRightsService.LIVE_CONTRACT_STATUSES.includes(c.status),
+    );
+    if (liveContracts.length > 0) {
+      blockers.push({
+        code: 'live_contracts',
+        count: liveContracts.length,
+        message:
+          liveContracts.length === 1
+            ? 'You have 1 active tutoring contract. End it before deleting your account.'
+            : `You have ${liveContracts.length} active tutoring contracts. End them before deleting your account.`,
+      });
+    }
+
+    const wallet = await this.ledgerAccounts.findOne({
+      where: { accountType: 'teacher_wallet', ownerId: userId },
+    });
+    if (wallet && wallet.balanceMinor > 0) {
+      blockers.push({
+        code: 'wallet_balance',
+        amountMinor: wallet.balanceMinor,
+        message: 'You still have earnings in your wallet. Withdraw them before deleting your account.',
+      });
+    }
+
+    const pendingPayouts = await this.payouts.count({
+      where: { teacherId: userId, status: In(['requested', 'processing']) },
+    });
+    if (pendingPayouts > 0) {
+      blockers.push({
+        code: 'pending_payouts',
+        count: pendingPayouts,
+        message: 'A withdrawal is still being processed. Try again once it completes.',
+      });
+    }
+
+    const contractIds = contracts.map((c) => c.id);
+    const openDisputes = contractIds.length
+      ? await this.disputes.count({
+          where: {
+            contractId: In(contractIds),
+            status: In(DataRightsService.OPEN_DISPUTE_STATUSES),
+          },
+        })
+      : 0;
+    if (openDisputes > 0) {
+      blockers.push({
+        code: 'open_disputes',
+        count: openDisputes,
+        message: 'You have an unresolved dispute. It must be settled before your account can be deleted.',
+      });
+    }
+
+    return { canDelete: blockers.length === 0, blockers };
+  }
+
+  /**
+   * Delete my own account = the same anonymize-and-preserve-ledger erasure the
+   * admin path runs, gated on {@link checkAccountDeletion}. The user is the
+   * actor in the audit trail. `status='deactivated'` means the JWT guard
+   * rejects every existing token immediately, so this also signs them out.
+   */
+  async deleteOwnAccount(userId: string): Promise<EraseUserResponse> {
+    const user = await this.users.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+    if (user.role === 'admin' || user.role === 'super_admin') {
+      // Admins are provisioned out-of-band; removing one is another admin's job.
+      throw new ForbiddenException('Admin accounts cannot be self-deleted');
+    }
+
+    const check = await this.checkAccountDeletion(userId);
+    if (!check.canDelete) {
+      throw new ConflictException({
+        message: 'Account cannot be deleted yet',
+        blockers: check.blockers,
+      });
+    }
+    return this.eraseUser(userId, userId);
   }
 
   // --- consent coverage + withdrawal ---

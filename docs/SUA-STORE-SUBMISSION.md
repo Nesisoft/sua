@@ -16,7 +16,7 @@ a separate store listing with its own identifiers:
 | Expo slug | `sua-teacher` | `sua-parent` |
 | Expo owner | `nesisoft-inc` | `nesisoft-inc` |
 | Android package | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
-| iOS bundle id | **not set — add before iOS build** (see §2) | **not set — add before iOS build** (see §2) |
+| iOS bundle id | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
 | EAS project | linked (`extra.eas.projectId`) | **needs `eas init`** (see §2) |
 
 ---
@@ -36,10 +36,10 @@ Both stores hard-require a reachable privacy-policy URL.
 
 ---
 
-## 2. Pre-submission config to add
+## 2. Pre-submission config
 
-These are one-time edits to the two `app.json` files (and one `eas init`) that the
-current config is missing. Do them before the first **production** build.
+One-time setup for the two apps before the first **production** build. Items marked
+✅ are already committed; the rest still need doing.
 
 **a) Parent app — link its EAS project** (Teacher is already linked):
 ```bash
@@ -47,7 +47,7 @@ cd mobile/apps/parent && eas init
 ```
 This writes `extra.eas.projectId` into `mobile/apps/parent/app.json`.
 
-**b) iOS bundle identifiers** — add to **each** app's `app.json` under `expo.ios`
+**b) iOS bundle identifiers — ✅ DONE.** Both `app.json`s now set `expo.ios`
 (no iOS build can be produced without one):
 ```jsonc
 // mobile/apps/teacher/app.json  →  expo.ios
@@ -56,9 +56,10 @@ This writes `extra.eas.projectId` into `mobile/apps/parent/app.json`.
 "ios": { "bundleIdentifier": "com.nesisoftinc.suaparent",  "supportsTablet": true }
 ```
 
-**c) iOS permission usage strings** — the apps use the **camera** (QR check-in +
-KYC capture) and the **photo library / document picker** (KYC upload). iOS rejects a
-build that accesses these without an `NS*UsageDescription`. Add to `expo.ios.infoPlist`:
+**c) iOS permission usage strings — ✅ DONE.** The apps use the **camera** (QR
+check-in + KYC capture) and the **photo library / document picker** (KYC upload); iOS
+rejects a build that accesses these without an `NS*UsageDescription`. Both now set
+`expo.ios.infoPlist`:
 ```jsonc
 "infoPlist": {
   "NSCameraUsageDescription": "Sua uses the camera to scan session check-in QR codes and capture verification documents.",
@@ -68,8 +69,7 @@ build that accesses these without an `NS*UsageDescription`. Add to `expo.ios.inf
 (The Teacher app needs both; the Parent app needs at least the camera string for
 check-in QR scanning.)
 
-**d) Marketing version** — both apps show `"version": "0.0.0"`. Set a real public
-version, e.g. `"1.0.0"`. (Build/version *codes* are managed by EAS —
+**d) Marketing version — ✅ DONE.** Both apps are now `"version": "1.0.0"`. (Build/version *codes* are managed by EAS —
 `appVersionSource: "remote"` + `autoIncrement` in `eas.json` — so you only maintain
 the human-facing `version`.)
 
@@ -85,19 +85,17 @@ EXPO_PUBLIC_API_URL=https://api.yourdomain.com eas build --profile production --
 service-account JSON path) or run `eas submit` interactively the first time and let
 EAS store the credentials.
 
-> ⚠️ **Blocker to resolve before iOS submission — in-app account deletion.**
-> Apple **Guideline 5.1.1(v)** requires any app with account creation to let users
-> **initiate account deletion from within the app**; Google Play has an equivalent
-> **Data deletion** requirement (in-app path *or* a declared web URL). Sua currently
-> exposes erasure **admin-side only** (`POST /admin/compliance/users/:id/erase`) plus
-> self-serve consent withdrawal (`POST /me/consents/:type/withdraw`) and data export
-> (`GET /me/data-export`) — there is **no self-serve delete-account flow**. Before
-> iOS submission, add **one** of:
-> 1. an in-app "Delete my account" action calling a new self-serve erasure endpoint
->    (reuses the Phase-8 anonymize-and-preserve-ledger logic), **or**
-> 2. a public **account-deletion request web page**, linked in-app and declared in
->    Play's Data-safety "Data deletion" field.
-> Option 1 is the cleaner long-term fix; option 2 unblocks submission fastest.
+> ✅ **In-app account deletion — SHIPPED.** Apple **Guideline 5.1.1(v)** and Google
+> Play's **Data deletion** rule both require users to be able to delete their account
+> from within the app. Both apps now expose **Profile → Privacy (Act 843) → Delete my
+> account**, backed by `GET /me/account/deletion-check` (pre-flight) and
+> `POST /me/account/delete` (anonymizes PII, preserves the ledger, deactivates and
+> signs out). Deletion is refused — with a clear reason — while the user still has a
+> live contract, unwithdrawn earnings, an in-flight payout, or an open dispute.
+> **For the store forms:** the deletion path is **in-app** (no web URL needed), and
+> Play's Data-safety "Data deletion" field should point at it. Note in the reviewer
+> instructions that the demo account must be free of those obligations for the
+> reviewer to exercise the flow end-to-end.
 
 ---
 
@@ -143,7 +141,7 @@ complete.
   manages them). Do **not** enroll in Play's *Designed for Families* / iOS *Kids*
   category.
 - **Android Data safety form** — declare what's collected and that it's encrypted in
-  transit and (for KYC/Ghana Card) at rest; link the deletion path (§2 blocker).
+  transit and (for KYC/Ghana Card) at rest; link the in-app deletion path (§2).
 - **iOS App Privacy ("nutrition label")** — declare data types (contact/phone,
   identifiers, financial info for payouts, sensitive KYC), each mapped to a purpose.
 
@@ -212,7 +210,7 @@ eas submit --profile production --platform ios
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | iOS rejected "can't sign in" | reviewer couldn't complete phone-OTP | Add demo phone + OTP instructions (§5). |
-| iOS rejected 5.1.1(v) | no in-app account deletion | Resolve the §2 blocker. |
+| iOS rejected 5.1.1(v) | reviewer didn't find account deletion | Point them to Profile → Privacy → Delete my account (§2); ensure the demo account has no live contract/earnings. |
 | iOS rejected 3.1.1 | reviewer thinks payments need IAP | Reviewer note: real-world tutoring service (§5.1). |
 | iOS build fails on missing usage string | camera/photo permission | Add `NS*UsageDescription` (§2c). |
 | Play "Data safety incomplete" | form not filled / deletion path missing | Complete Data safety + declare deletion (§4, §2). |
@@ -225,9 +223,9 @@ eas submit --profile production --platform ios
 - [ ] Prod API live and reachable over HTTPS; apps point at `EXPO_PUBLIC_API_URL`.
 - [ ] Apple Developer (org, D-U-N-S) + Google Play Console (org) accounts active.
 - [ ] Privacy Policy + Terms published at stable URLs.
-- [ ] Parent app `eas init` done; iOS `bundleIdentifier` + usage strings added to both.
-- [ ] Real `version` set; `EXPO_PUBLIC_API_URL` wired for the production profile.
-- [ ] **In-app / web account-deletion path shipped** (§2 blocker).
+- [ ] Parent app `eas init` done (iOS `bundleIdentifier` + usage strings: ✅ done).
+- [ ] `EXPO_PUBLIC_API_URL` wired for the production profile (real `version`: ✅ done).
+- [x] **In-app account-deletion path shipped** (§2).
 - [ ] Listing text, screenshots, feature graphic, content rating, data disclosures ready.
 - [ ] Demo account + OTP instructions written for reviewers.
 - [ ] `eas submit` credentials configured (ASC API key / Play service-account JSON).

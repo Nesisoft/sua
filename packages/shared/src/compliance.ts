@@ -54,3 +54,32 @@ export interface ConsentCoverageDto {
   totalChecked: number;
   gaps: ConsentGapDto[];
 }
+
+/**
+ * Why a self-serve account deletion is currently refused. Each blocker is an
+ * outstanding obligation the user must resolve first — we never silently
+ * forfeit money or abandon a live contract.
+ */
+export const ACCOUNT_DELETION_BLOCKERS = [
+  'live_contracts',
+  'wallet_balance',
+  'pending_payouts',
+  'open_disputes',
+] as const;
+export type AccountDeletionBlockerCode = (typeof ACCOUNT_DELETION_BLOCKERS)[number];
+
+export interface AccountDeletionBlocker {
+  code: AccountDeletionBlockerCode;
+  /** Human-readable explanation, safe to show in-app. */
+  message: string;
+  /** How many offending rows (contracts / payouts / disputes). */
+  count?: number;
+  /** Outstanding money, in minor units (wallet_balance only). */
+  amountMinor?: number;
+}
+
+/** Pre-flight for `POST /me/account/delete` — lets the app explain before confirming. */
+export interface AccountDeletionCheckDto {
+  canDelete: boolean;
+  blockers: AccountDeletionBlocker[];
+}

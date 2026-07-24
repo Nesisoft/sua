@@ -27,6 +27,23 @@ export class DataRightsController {
     }
     return this.dataRights.withdrawConsent(user.userId, type as ConsentType);
   }
+
+  /** Pre-flight so the app can explain WHY deletion is blocked before confirming. */
+  @Get('account/deletion-check')
+  deletionCheck(@CurrentUser() user: AuthUser) {
+    return this.dataRights.checkAccountDeletion(user.userId);
+  }
+
+  /**
+   * Self-serve account deletion (Apple 5.1.1(v) / Play data-deletion).
+   * Irreversible: anonymizes PII and deactivates the account, while preserving
+   * the ledger/session/payment rows so the books still reconcile.
+   */
+  @Post('account/delete')
+  @HttpCode(HttpStatus.OK)
+  deleteAccount(@CurrentUser() user: AuthUser) {
+    return this.dataRights.deleteOwnAccount(user.userId);
+  }
 }
 
 /** Admin Act 843 operations: erase a data subject + consent-coverage report. */

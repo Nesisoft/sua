@@ -3,9 +3,13 @@
     "name": "Sua Parent",
     "slug": "sua-parent",
     "scheme": "suaparent",
-    "version": "0.0.0",
+    "version": "1.0.0",
     "orientation": "portrait",
-    "platforms": ["ios", "android", "web"],
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
     "plugins": [
@@ -36,6 +40,14 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0F6B4F"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "com.nesisoftinc.suaparent",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Sua uses the camera to scan session check-in QR codes.",
+        "NSPhotoLibraryUsageDescription": "Sua lets you attach photos from your photo library."
       }
     }
   }
