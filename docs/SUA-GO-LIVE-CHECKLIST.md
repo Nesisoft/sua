@@ -1,0 +1,70 @@
+# Sua — Go-Live Checklist
+
+The ordered, end-to-end sequence to take Sua from "code complete" to "live with real
+users." Each numbered block gates the next. This is the **master checklist**; the
+detailed how-to lives in two runbooks:
+
+- **[Deployment Runbook](SUA-DEPLOYMENT.md)** — standing up the backend + admin.
+- **[Store Submission Runbook](SUA-STORE-SUBMISSION.md)** — the two mobile apps.
+
+> **Status:** the entire **code side** is complete (API phases 0–8, both apps, admin,
+> per-session/per-level model, security hardening, app icons). Everything below is
+> **operational** — external accounts, the actual deploy, store review, legal, and the
+> pilot. Nothing here needs new engineering except the one flagged item (0-account
+> deletion) required for iOS.
+
+---
+
+## 0. Prerequisites — external accounts & legal (start early; several have lead time)
+
+- [ ] **Paystack** live account — business verified, **Transfers enabled** (payouts), live keys.
+- [ ] **Hubtel** — SMS credentials, an approved **Sender ID**, a provisioned **USSD short code**.
+- [ ] **Firebase** project — FCM service-account JSON (HTTP v1).
+- [ ] **Object storage** — S3-compatible **private** bucket (e.g. Cloudflare R2) + keys.
+- [ ] **Host + domain + TLS** — public HTTPS (needed for Paystack webhook + Hubtel callbacks).
+- [ ] **Apple Developer** (organization, **D-U-N-S**) + **Google Play Console** (organization) — *both have multi-day lead time.*
+- [ ] **Legal published** — Privacy Policy + Terms at stable URLs; **Act 843 data-controller registration**; financial/payment-handling compliance reviewed.
+- [ ] **[iOS blocker] in-app / web account-deletion path** shipped — see [Store Submission §2](SUA-STORE-SUBMISSION.md).
+
+## 1. Deploy the backend  → [Deployment Runbook](SUA-DEPLOYMENT.md)
+
+- [ ] Provision Postgres 16 + Redis 7 (TLS) + storage bucket.
+- [ ] Fill the secret store from [`.env.production.example`](../.env.production.example); generate + **back up** `FIELD_ENCRYPTION_KEY` / `BLIND_INDEX_KEY`.
+- [ ] Flip integrations to prod: `PAYSTACK_SECRET_KEY=sk_live_…`, `OTP_SENDER=hubtel`, `SMS_SENDER=hubtel`, `PUSH_SENDER=fcm` (+ their creds).
+- [ ] Run migrations once (through `0009`); deploy the API container.
+- [ ] `SCHEDULER_ENABLED=true` on **exactly one** instance (nothing settles/pays out otherwise).
+- [ ] `GET /health/ready` → 200 (Redis + storage + migrations OK).
+- [ ] Create the first admin (`admin:create`).
+- [ ] Build + host the admin web (`VITE_API_URL` baked in); log in.
+
+## 2. Wire integrations & verify
+
+- [ ] Paystack webhook → `POST /payments/paystack/webhook` (raw body preserved).
+- [ ] Hubtel SMS delivery + USSD callback → the public API.
+- [ ] **Smoke test** (Deployment Runbook §10): OTP SMS arrives → teacher onboard + approve → parent book + pay (test mode) → match → generate → check-in → **settle → ledger reconciles to zero**.
+- [ ] Seed baseline catalog if needed (levels/subjects/pricing bands/fee rules via the admin Catalog).
+
+## 3. Ship the mobile apps  → [Store Submission Runbook](SUA-STORE-SUBMISSION.md)
+
+- [ ] Pre-submission config: parent `eas init`, iOS `bundleIdentifier` + usage strings, real `version`, `EXPO_PUBLIC_API_URL`=prod.
+- [ ] `development` build → device test (real push + native KYC upload).
+- [ ] `production` builds (Android `.aab` + iOS `.ipa`) via EAS.
+- [ ] Store listings: text, screenshots, content rating, **data-safety / privacy label**, **reviewer demo account + OTP note**.
+- [ ] `eas submit` both apps → send for review.
+- [ ] Release: Play staged rollout / App Store phased release.
+
+## 4. Pilot
+
+- [ ] Recruit a small cohort (a handful of teachers + parents).
+- [ ] Run a **full billing cycle**: real booking → escrow funding → sessions → settlement → **teacher payout to MoMo**.
+- [ ] Watch `GET /admin/metrics` (KPIs, stuck sessions, failed payouts) + `GET /admin/reconciliation` daily.
+- [ ] Confirm the failed-payout fallback queue and dispute/safeguarding flows work with real data.
+- [ ] Gather feedback; iterate before a wider launch.
+
+---
+
+## Rollback / abort
+
+- **Backend:** redeploy the previous image tag; restore a pre-migration DB snapshot if a migration must be undone (the runner is forward-only — snapshot **before** each migrating release).
+- **Mobile:** halt the Play staged rollout / pause the App Store phased release.
+- **Money safety net:** if anything looks wrong, the scheduler settlement/payout jobs can be paused (`SCHEDULER_ENABLED=false`) while you investigate — the ledger stays consistent (idempotent, balanced postings) and no funds move until you re-enable it.
