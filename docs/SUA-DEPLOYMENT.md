@@ -136,6 +136,9 @@ Serve `admin/dist/` from any static host / CDN. (Default without the var is
 
 ## 9. Mobile apps (EAS)
 
+> Full store submission (config gaps, listings, review pitfalls, release) is its own
+> runbook: **[SUA-STORE-SUBMISSION.md](SUA-STORE-SUBMISSION.md)**. The essentials:
+
 - Each app links to its own EAS project. **Teacher** is linked; **Parent** needs
   a one-time `cd mobile/apps/parent && eas init` to populate its `projectId`.
 - Point the apps at prod: `EXPO_PUBLIC_API_URL=https://api.yourdomain.com`.
@@ -189,5 +192,7 @@ Serve `admin/dist/` from any static host / CDN. (Default without the var is
 
 Real production Paystack/Hubtel/FCM/storage accounts, the domain + TLS setup,
 store submissions, legal/compliance sign-off (Act 843 registration, financial
-licensing, safeguarding process), and a security review — see the go-live
-checklist. This runbook makes the *deploy step itself* turnkey.
+licensing, safeguarding process), and a security review — see the
+**[Go-Live Checklist](SUA-GO-LIVE-CHECKLIST.md)** (the master sequence) and the
+**[Store Submission Runbook](SUA-STORE-SUBMISSION.md)**. This runbook makes the
+*deploy step itself* turnkey.
