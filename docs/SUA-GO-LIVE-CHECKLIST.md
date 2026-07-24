@@ -24,7 +24,7 @@ detailed how-to lives in two runbooks:
 - [ ] **Host + domain + TLS** — public HTTPS (needed for Paystack webhook + Hubtel callbacks).
 - [ ] **Apple Developer** (organization, **D-U-N-S**) + **Google Play Console** (organization) — *both have multi-day lead time.*
 - [ ] **Legal published** — Privacy Policy + Terms at stable URLs; **Act 843 data-controller registration**; financial/payment-handling compliance reviewed.
-- [ ] **[iOS blocker] in-app / web account-deletion path** shipped — see [Store Submission §2](SUA-STORE-SUBMISSION.md).
+- [x] **[iOS blocker] in-app account-deletion path** — ✅ shipped (Profile → Privacy → Delete my account).
 
 ## 1. Deploy the backend  → [Deployment Runbook](SUA-DEPLOYMENT.md)
 
@@ -46,7 +46,7 @@ detailed how-to lives in two runbooks:
 
 ## 3. Ship the mobile apps  → [Store Submission Runbook](SUA-STORE-SUBMISSION.md)
 
-- [ ] Pre-submission config: parent `eas init`, iOS `bundleIdentifier` + usage strings, real `version`, `EXPO_PUBLIC_API_URL`=prod.
+- [ ] Pre-submission config: parent `eas init` (iOS `bundleIdentifier`, usage strings and `version` are done), `EXPO_PUBLIC_API_URL`=prod.
 - [ ] `development` build → device test (real push + native KYC upload).
 - [ ] `production` builds (Android `.aab` + iOS `.ipa`) via EAS.
 - [ ] Store listings: text, screenshots, content rating, **data-safety / privacy label**, **reviewer demo account + OTP note**.

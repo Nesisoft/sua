@@ -34,6 +34,9 @@ export * from './trust';
 // Contract amendments (shared panel)
 export * from './contracts';
 
+// Self-serve account deletion (Act 843 + store requirement)
+export * from './account';
+
 // Unified inbox (messages + alerts)
 export * from './inbox';
 

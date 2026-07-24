@@ -1,4 +1,5 @@
 import type {
+  AccountDeletionCheckDto,
   AddTeacherReferenceRequest,
   AddTeacherSubjectRequest,
   BookingDetailDto,
@@ -15,6 +16,7 @@ import type {
   DataExportDto,
   DisputeDetailDto,
   DisputeDto,
+  EraseUserResponse,
   FundEscrowRequest,
   FundEscrowResponse,
   MessageDto,
@@ -473,5 +475,13 @@ export class SuaApi {
   }
   withdrawConsent(type: string): Promise<{ withdrawn: number }> {
     return this.request('POST', `/me/consents/${type}/withdraw`);
+  }
+  /** Pre-flight: is self-serve deletion currently allowed, and if not, why? */
+  checkAccountDeletion(): Promise<AccountDeletionCheckDto> {
+    return this.request('GET', '/me/account/deletion-check');
+  }
+  /** Irreversible. Anonymizes PII, deactivates the account, invalidates tokens. */
+  deleteAccount(): Promise<EraseUserResponse> {
+    return this.request('POST', '/me/account/delete');
   }
 }

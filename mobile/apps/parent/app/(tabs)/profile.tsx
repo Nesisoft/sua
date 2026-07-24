@@ -22,6 +22,7 @@ import {
   useApi,
   useAuth,
   useConfirm,
+  DeleteAccountRow,
   useParentProfile,
   useToast,
 } from '@sua/mobile-core';
@@ -180,6 +181,8 @@ export default function Profile() {
           subtitle="Download everything Sua holds about you"
           right={<Button title="Export" tone="ghost" compact full={false} loading={busy} onPress={exportData} />}
         />
+        <Divider />
+        <DeleteAccountRow onDeleted={() => router.replace('/(auth)/login')} />
       </Card>
 
       <Button title="Sign out" tone="danger" icon="logout" onPress={signOut} />

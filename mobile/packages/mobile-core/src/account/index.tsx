@@ -1,0 +1,139 @@
+import { useState } from 'react';
+import { View } from 'react-native';
+import { Dialog, Portal } from 'react-native-paper';
+import { useMutation } from '@tanstack/react-query';
+import type { AccountDeletionBlocker } from '@sua/shared';
+import { ApiError } from '../api/errors';
+import { useApi, useAuth } from '../provider';
+import { useToast } from '../ui/toast';
+import { AlertNote, Button, ListRow, Muted } from '../ui';
+import { colors, fonts } from '../theme';
+import { money } from '../utils/format';
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : 'Something went wrong';
+}
+
+/**
+ * Self-serve account deletion — required by Apple (5.1.1(v)) and Google Play.
+ *
+ * Two-step by design: a pre-flight explains any outstanding obligation (live
+ * contract, unwithdrawn earnings, in-flight payout, open dispute) instead of
+ * failing at the point of confirmation. Deletion itself is irreversible, so it
+ * sits behind an explicit typed confirmation.
+ *
+ * `onDeleted` lets the host app navigate (mobile-core stays router-free).
+ */
+export function DeleteAccountRow({ onDeleted }: { onDeleted: () => void }) {
+  const api = useApi();
+  const toast = useToast();
+  const logout = useAuth((s) => s.logout);
+  const [open, setOpen] = useState(false);
+  const [blockers, setBlockers] = useState<AccountDeletionBlocker[]>([]);
+
+  const check = useMutation({
+    mutationFn: () => api.checkAccountDeletion(),
+    onSuccess: (res) => {
+      setBlockers(res.blockers);
+      setOpen(true);
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
+  const remove = useMutation({
+    mutationFn: () => api.deleteAccount(),
+    onSuccess: async () => {
+      setOpen(false);
+      toast.success('Your account has been deleted');
+      await logout();
+      onDeleted();
+    },
+    onError: async (err) => {
+      // A 409 means an obligation appeared between the pre-flight and confirming
+      // (the server is the authority). Re-run the check so the dialog says why.
+      if (err instanceof ApiError && err.status === 409) {
+        try {
+          setBlockers((await api.checkAccountDeletion()).blockers);
+          toast.error('Your account can’t be deleted yet');
+          return;
+        } catch {
+          // fall through to the generic message
+        }
+      }
+      toast.error(messageOf(err));
+    },
+  });
+
+  const canDelete = blockers.length === 0;
+
+  return (
+    <>
+      <ListRow
+        icon="delete-outline"
+        iconTone="danger"
+        title="Delete my account"
+        subtitle="Permanently remove your personal data"
+        right={
+          <Button
+            title="Delete"
+            tone="danger"
+            compact
+            full={false}
+            loading={check.isPending}
+            onPress={() => check.mutate()}
+          />
+        }
+      />
+      <Portal>
+        <Dialog
+          visible={open}
+          onDismiss={() => setOpen(false)}
+          style={{ borderRadius: 20, backgroundColor: colors.card }}
+        >
+          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>
+            {canDelete ? 'Delete your account?' : 'Not just yet'}
+          </Dialog.Title>
+          <Dialog.Content style={{ gap: 12 }}>
+            {canDelete ? (
+              <>
+                <Muted>
+                  This permanently removes your personal details from Sua and signs you out. It can’t
+                  be undone.
+                </Muted>
+                <AlertNote tone="warn">
+                  For legal and financial reasons we keep a record of past payments and sessions, with
+                  your personal details removed.
+                </AlertNote>
+              </>
+            ) : (
+              <>
+                <Muted>Please resolve the following before deleting your account:</Muted>
+                <View style={{ gap: 8 }}>
+                  {blockers.map((b) => (
+                    <AlertNote key={b.code} tone="warn">
+                      {b.code === 'wallet_balance' && b.amountMinor
+                        ? `${b.message} (${money(b.amountMinor)})`
+                        : b.message}
+                    </AlertNote>
+                  ))}
+                </View>
+              </>
+            )}
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button title="Cancel" tone="ghost" full={false} onPress={() => setOpen(false)} />
+            {canDelete ? (
+              <Button
+                title="Delete forever"
+                tone="danger"
+                full={false}
+                loading={remove.isPending}
+                onPress={() => remove.mutate()}
+              />
+            ) : null}
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+    </>
+  );
+}
