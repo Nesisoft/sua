@@ -42,5 +42,8 @@ mobile/apps/*/.expo/
 mobile/apps/*/credentials/
 *.p8
 play-service-account.json
-google-services.json
 GoogleService-Info.plist
+# Firebase service-account private key (server FCM_SERVICE_ACCOUNT_JSON) — SECRET
+*firebase-adminsdk*.json
+# NOTE: Android google-services.json is intentionally committed — it holds no
+# secrets (its API key is restricted to the package name + signing cert).

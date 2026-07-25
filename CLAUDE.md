@@ -1515,3 +1515,15 @@ sua/
     user/ward/consents + the old token 401s; admin 403; unauthenticated 401. Full sweep green — `pnpm -r
     typecheck` (7) · `pnpm lint` · unit (api 53, shared 32, admin 29, mobile-core 11) · **full e2e 22 suites /
     130 tests** · `expo config` resolves both apps (bundle id + usage strings + version).
+
+- **FCM Android wiring (DONE):** the Firebase project `sua-gh` is set up; both apps' Android
+  `google-services.json` are placed (`mobile/apps/{parent,teacher}/google-services.json`) and referenced
+  via `expo.android.googleServicesFile` so EAS/prebuild bundles them for native FCM. The Android file holds
+  no secrets (its API key is package+signing-cert restricted), so it is **committed** (removed from
+  `.gitignore`; the real secrets — `*.p8`, `play-service-account.json` — stay ignored). **Server side still
+  to set** (host secret store): `PUSH_SENDER=fcm`, `FCM_PROJECT_ID=sua-gh`, `FCM_SERVICE_ACCOUNT_JSON=<whole
+  service-account key JSON>` (Project settings → Service accounts → Generate new private key). Push only
+  fires in a **dev/prod EAS build**, not Expo Go. **iOS deferred:** no `GoogleService-Info.plist`/APNs yet,
+  and note the app's `getDevicePushTokenAsync()` returns an APNs token on iOS while the backend's FCM v1
+  `messages:send` expects an FCM registration token — iOS push needs a follow-up (register via the Firebase
+  iOS SDK for an FCM token, or send iOS via APNs). Android + the in-app inbox are unaffected.

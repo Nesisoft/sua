@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "416537925128",
+    "project_id": "sua-gh",
+    "storage_bucket": "sua-gh.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:416537925128:android:89e7dcdc3616606533a3bd",
+        "android_client_info": {
+          "package_name": "com.nesisoftinc.suateacher"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "416537925128-tal0ohhaktrfj0e34cq0tfif1a0qsmn8.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCtph-V1V8BzYF5D_OzTC7gDhTfrFzgMkM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "416537925128-tal0ohhaktrfj0e34cq0tfif1a0qsmn8.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

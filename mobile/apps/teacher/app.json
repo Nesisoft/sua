@@ -39,6 +39,7 @@
     },
     "owner": "nesisoft-inc",
     "android": {
+      "googleServicesFile": "./google-services.json",
       "package": "com.nesisoftinc.suateacher",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
