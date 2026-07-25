@@ -138,10 +138,11 @@ services:
 
   # --- Admin web (static Vite build) — OPTIONAL --------------------------------
   # One-platform option. Prefer Cloudflare Pages if you want a separate CDN.
+  # NOTE: static sites are served from Render's global CDN and must NOT declare a
+  # `region` (Render rejects the blueprint if they do — unlike the DB/Redis/web).
   - type: web
     name: sua-admin
     runtime: static
-    region: frankfurt
     buildCommand: corepack enable && pnpm install && pnpm --filter @sua/shared build && pnpm --filter @sua/admin build
     staticPublishPath: admin/dist
     envVars:
