@@ -19,7 +19,9 @@ databases:
   - name: sua-postgres
     databaseName: sua
     postgresMajorVersion: "16"
-    plan: basic-1gb # size up as the pilot grows; enable PITR/backups in the dashboard
+    # FREE tier (to start at $0). NOTE: Render's free Postgres is removed ~30 days
+    # after creation — upgrade to a paid plan (e.g. basic-1gb) before you rely on it.
+    plan: free
     region: frankfurt
     ipAllowList: [] # only reachable from Render services (no public access)
 
@@ -27,7 +29,7 @@ services:
   # --- Redis / Key Value (OTP challenges, refresh-token allowlist, BullMQ) -----
   - type: keyvalue
     name: sua-redis
-    plan: starter
+    plan: free
     region: frankfurt
     ipAllowList: []
     # MUST NOT evict — BullMQ queues + the refresh-token allowlist rely on it.
@@ -40,17 +42,19 @@ services:
     dockerfilePath: ./api/Dockerfile
     dockerContext: .
     region: frankfurt
-    plan: starter
+    # FREE tier. Caveats: spins down after ~15 min idle (cold starts), and the
+    # in-process BullMQ scheduler only runs while the service is awake — so
+    # automated settlement/payouts/reminders won't fire reliably. Trigger them via
+    # POST /admin/scheduler/* when needed, or upgrade to `starter` to stay awake.
+    plan: free
     # Single instance so the in-process BullMQ scheduler runs exactly once.
-    # SCALE-UP: when you need >1 web instance, set SCHEDULER_ENABLED=false here and
-    # add a separate `type: worker` service (same image) with SCHEDULER_ENABLED=true
-    # and numInstances 1 — so the scheduler still runs on exactly one process.
     numInstances: 1
     healthCheckPath: /health/ready
-    # Run migrations ONCE per release (not baked into the container start), then
-    # just boot the API (overrides the Dockerfile CMD which does both).
-    preDeployCommand: node api/dist/database/migrate.cli.js
-    dockerCommand: node api/dist/main.js
+    # Migrations run inside the container start (Dockerfile CMD does migrate + boot).
+    # We do NOT use preDeployCommand here — it requires a paid instance type. This is
+    # safe because there's a single instance. When you scale to paid + multiple
+    # replicas, move migrations to `preDeployCommand: node api/dist/database/migrate.cli.js`
+    # and set `dockerCommand: node api/dist/main.js` so only one place migrates.
     envVars:
       - key: NODE_ENV
         value: production
