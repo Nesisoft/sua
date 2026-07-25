@@ -17,7 +17,7 @@ a separate store listing with its own identifiers:
 | Expo owner | `nesisoft-inc` | `nesisoft-inc` |
 | Android package | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
 | iOS bundle id | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
-| EAS project | linked (`extra.eas.projectId`) | **needs `eas init`** (see §2) |
+| EAS project | linked (`extra.eas.projectId`) | linked (`extra.eas.projectId`) |
 
 ---
 
@@ -41,11 +41,9 @@ Both stores hard-require a reachable privacy-policy URL.
 One-time setup for the two apps before the first **production** build. Items marked
 ✅ are already committed; the rest still need doing.
 
-**a) Parent app — link its EAS project** (Teacher is already linked):
-```bash
-cd mobile/apps/parent && eas init
-```
-This writes `extra.eas.projectId` into `mobile/apps/parent/app.json`.
+**a) Parent app — link its EAS project — ✅ DONE.** Both apps now carry
+`extra.eas.projectId`. (If you ever re-scaffold, re-link with
+`cd mobile/apps/parent && eas init`.)
 
 **b) iOS bundle identifiers — ✅ DONE.** Both `app.json`s now set `expo.ios`
 (no iOS build can be produced without one):
@@ -73,17 +71,27 @@ check-in QR scanning.)
 `appVersionSource: "remote"` + `autoIncrement` in `eas.json` — so you only maintain
 the human-facing `version`.)
 
-**e) Point the build at prod** — the app reads `EXPO_PUBLIC_API_URL`. Set it for the
-production build, either as an `env` block on the `production` profile in `eas.json`
-or inline at build time:
+**e) Point the build at prod — ⚙️ wired, replace the placeholder.** The `preview`
+and `production` profiles in both `eas.json` files now carry
+`env.EXPO_PUBLIC_API_URL` (defaults to `https://api.yourdomain.com` — **change it to
+your real API host** before building; without it the app falls back to
+`http://localhost:3000`). Or override inline:
 ```bash
 EXPO_PUBLIC_API_URL=https://api.yourdomain.com eas build --profile production --platform all
 ```
 
-**f) Wire `eas submit` credentials** — the `submit.production` block in both
-`eas.json` files is empty. Either fill it in (ASC API key path / Google
-service-account JSON path) or run `eas submit` interactively the first time and let
-EAS store the credentials.
+**f) `eas submit` credentials — ⚙️ scaffolded, fill in the real values.** The
+`submit.production` block in both `eas.json` files now has placeholders:
+- **Android** — drop your Play **service-account JSON** at
+  `mobile/apps/<app>/credentials/play-service-account.json` (the path is set;
+  `track` defaults to `internal`).
+- **iOS** — drop your **App Store Connect API key** at
+  `mobile/apps/<app>/credentials/asc-api-key.p8` and replace
+  `ascApiKeyIssuerId` / `ascApiKeyId` with the real values.
+
+⚠️ The `credentials/` folders and `*.p8` are **git-ignored** — never commit these.
+(Alternatively, delete the `submit.production` block and run `eas submit`
+interactively the first time to let EAS store the credentials.)
 
 > ✅ **In-app account deletion — SHIPPED.** Apple **Guideline 5.1.1(v)** and Google
 > Play's **Data deletion** rule both require users to be able to delete their account
@@ -223,9 +231,9 @@ eas submit --profile production --platform ios
 - [ ] Prod API live and reachable over HTTPS; apps point at `EXPO_PUBLIC_API_URL`.
 - [ ] Apple Developer (org, D-U-N-S) + Google Play Console (org) accounts active.
 - [ ] Privacy Policy + Terms published at stable URLs.
-- [ ] Parent app `eas init` done (iOS `bundleIdentifier` + usage strings: ✅ done).
-- [ ] `EXPO_PUBLIC_API_URL` wired for the production profile (real `version`: ✅ done).
+- [x] Parent app `eas init`, iOS `bundleIdentifier` + usage strings — ✅ done.
+- [ ] Replace the `EXPO_PUBLIC_API_URL` placeholder in both `eas.json`s with the real API host (wired: ✅; real `version` + parent `eas init`: ✅).
 - [x] **In-app account-deletion path shipped** (§2).
 - [ ] Listing text, screenshots, feature graphic, content rating, data disclosures ready.
 - [ ] Demo account + OTP instructions written for reviewers.
-- [ ] `eas submit` credentials configured (ASC API key / Play service-account JSON).
+- [ ] Drop the real `eas submit` credentials into `credentials/` (ASC API key `.p8` / Play service-account JSON — block scaffolded).
