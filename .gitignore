@@ -37,3 +37,10 @@ docker-compose.override.yml
 
 # expo app-local
 mobile/apps/*/.expo/
+
+# EAS store-submission credentials — never commit these
+mobile/apps/*/credentials/
+*.p8
+play-service-account.json
+google-services.json
+GoogleService-Info.plist
