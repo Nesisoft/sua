@@ -1527,3 +1527,12 @@ sua/
   and note the app's `getDevicePushTokenAsync()` returns an APNs token on iOS while the backend's FCM v1
   `messages:send` expects an FCM registration token — iOS push needs a follow-up (register via the Firebase
   iOS SDK for an FCM token, or send iOS via APNs). Android + the in-app inbox are unaffected.
+
+- **Dev-client builds enabled (DONE):** added **`expo-dev-client@~57.0.5`** (SDK-57 bundled; resolved 57.0.9)
+  to both apps' dependencies so `eas build --profile development` produces a working dev client (it's what lets
+  the built app connect to a local Metro server; without it a development build won't load JS). Production/preview
+  builds don't need it. **Behavior change:** with `expo-dev-client` installed, `expo start` now defaults to
+  **dev-client mode** (not Expo Go) — pass `expo start --go` to force Expo Go if ever needed. A dev build points
+  at whatever `EXPO_PUBLIC_API_URL` Metro inlines at launch (the `start-expo.mjs` script; override with
+  `SUA_API_URL=<url>`), **not** the `eas.json` build-profile env (that only applies to preview/production bundles
+  built in the cloud). Verified: `pnpm install` + teacher/parent `typecheck` green; dep resolves from both apps.
