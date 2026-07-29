@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import suaWordmark from '@/assets/sua-wordmark.png';
+import suaMark from '@/assets/sua-mark.png';
 
 export function Login() {
   const api = useApi();
@@ -50,13 +52,15 @@ export function Login() {
     <div className="flex min-h-screen items-center justify-center px-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <div className="mb-2 flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <span style={{ fontFamily: 'Georgia, serif' }} className="text-lg">
-                s
-              </span>
-            </div>
-            <span className="font-display text-lg font-semibold">Sua Operations</span>
+          <div className="mb-3 flex flex-col items-start gap-1.5">
+            <img src={suaWordmark} alt="Sua" className="h-9 w-auto dark:hidden" />
+            {/* The wordmark's letters are brand green; on the dark theme show the
+                mark + text instead so it stays legible. */}
+            <span className="hidden items-center gap-2.5 dark:flex">
+              <img src={suaMark} alt="" className="size-9 object-contain" />
+              <span className="font-display text-lg font-semibold">Sua</span>
+            </span>
+            <span className="text-[11px] uppercase tracking-wide text-muted-foreground">Operations</span>
           </div>
           <CardTitle>Sign in</CardTitle>
           <CardDescription>Admin access — one-time code to your phone.</CardDescription>

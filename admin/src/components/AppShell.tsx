@@ -18,6 +18,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
+import suaMark from '@/assets/sua-mark.png';
 
 const NAV = [
   { to: '/verifications', label: 'Verifications', icon: ShieldCheck },
@@ -41,11 +42,7 @@ export function AppShell() {
     <div className="flex min-h-screen">
       <aside className="hidden w-60 shrink-0 flex-col border-r bg-card md:flex">
         <div className="flex items-center gap-2.5 px-5 py-5">
-          <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <span className="font-display text-lg" style={{ fontFamily: 'Georgia, serif' }}>
-              s
-            </span>
-          </div>
+          <img src={suaMark} alt="" className="size-9 object-contain" />
           <div className="leading-tight">
             <div className="font-display text-base font-semibold">Sua</div>
             <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Operations</div>
@@ -82,7 +79,9 @@ export function AppShell() {
       <main className="flex-1 overflow-x-hidden">
         {/* mobile top bar */}
         <div className="flex items-center justify-between border-b bg-card px-4 py-3 md:hidden">
-          <span className="font-display font-semibold">Sua Ops</span>
+          <span className="flex items-center gap-2 font-display font-semibold">
+            <img src={suaMark} alt="" className="size-6 object-contain" /> Sua Ops
+          </span>
           <Button variant="ghost" size="sm" onClick={logout}>
             <LogOut className="size-4" />
           </Button>
