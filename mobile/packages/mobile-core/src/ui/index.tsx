@@ -1,6 +1,6 @@
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import {
-  Platform,
+  Image,
   StyleSheet,
   Text,
   View,
@@ -66,26 +66,24 @@ export function Icon({
   return <MaterialCommunityIcons name={name} size={size} color={color} />;
 }
 
-const SERIF = Platform.select({ ios: 'Georgia', android: 'serif', default: 'Georgia' });
-
-/** The Sua logo mark: brand-green rounded square with a white serif "s". */
+/**
+ * The Sua logo: the gold open-book mark, optionally followed by the "Sua"
+ * wordmark. The mark ships with a transparent background so it reads on both the
+ * cream surfaces and the green headers (`onDark` only re-colours the wordmark).
+ */
 export function Logo({ size = 44, wordmark, onDark }: { size?: number; wordmark?: boolean; onDark?: boolean }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <View
-        style={{
-          width: size,
-          height: size,
-          borderRadius: size * 0.3,
-          backgroundColor: onDark ? colors.brandInk : colors.brand,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <Text style={{ fontFamily: SERIF, color: onDark ? colors.brand : colors.brandInk, fontSize: size * 0.6, marginTop: -size * 0.04 }}>
-          s
-        </Text>
-      </View>
+      <Image
+        // Metro resolves static assets through require(); an ESM import would need
+        // an ambient *.png declaration in every consuming app's tsconfig program.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        source={require('../../assets/logo-mark.png')}
+        style={{ width: size, height: size }}
+        resizeMode="contain"
+        accessibilityRole="image"
+        accessibilityLabel="Sua"
+      />
       {wordmark ? (
         <Text style={{ fontFamily: fonts.display, fontSize: size * 0.62, color: onDark ? colors.brandInk : colors.ink, letterSpacing: -0.5 }}>
           Sua

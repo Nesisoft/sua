@@ -19,14 +19,14 @@
         "expo-notifications",
         {
           "icon": "./assets/notification-icon.png",
-          "color": "#0F6B4F"
+          "color": "#08654b"
         }
       ]
     ],
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0F6B4F"
+      "backgroundColor": "#08654b"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -43,7 +43,7 @@
       "package": "com.nesisoftinc.suaparent",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0F6B4F"
+        "backgroundColor": "#08654b"
       }
     },
     "ios": {
