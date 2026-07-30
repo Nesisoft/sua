@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Image, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, Image, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
 import { colors, fonts } from '../theme';
 
 /**
@@ -32,19 +32,30 @@ export function BrandedSplash({
   /** Should match the native splash's `imageWidth` so the mark doesn't jump. */
   markWidth?: number;
 }) {
+  // Fade the endorsement in rather than popping it: the native layer can't draw it,
+  // so it necessarily appears a frame after hand-off.
+  const fade = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(fade, { toValue: 1, duration: 450, delay: 120, useNativeDriver: true }).start();
+  }, [fade]);
+
   return (
     <View style={s.root}>
+      {/* Centred on the FULL screen — the footer is absolute so it can't shift the
+          mark off the native splash's position (that shift reads as a jump). */}
       <View style={s.center}>
         <Image source={mark} style={{ width: markWidth, height: markWidth }} resizeMode="contain" />
       </View>
-      <View style={s.footer}>
+      <Animated.View style={[s.footer, { opacity: fade }]}>
         <Text style={s.from}>from</Text>
         <View style={s.brandRow}>
           {/* eslint-disable-next-line @typescript-eslint/no-require-imports */}
           <Image source={require('../../assets/nesisoft-mark.png')} style={s.nesisoftMark} resizeMode="contain" />
-          <Text style={s.nesisoft}>Nesisoft</Text>
+          <Text style={s.nesisoft} numberOfLines={1}>
+            Nesisoft
+          </Text>
         </View>
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -65,10 +76,13 @@ export function useMinDuration(ms = 1200): boolean {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: SPLASH_BACKGROUND },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  footer: { alignItems: 'center', paddingBottom: 56, gap: 6 },
+  center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  footer: { position: 'absolute', left: 0, right: 0, bottom: 56, alignItems: 'center', gap: 6 },
   from: { fontFamily: fonts.body, fontSize: 13, color: 'rgba(255,255,255,0.55)' },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   nesisoftMark: { width: 22, height: 22 },
-  nesisoft: { fontFamily: fonts.displaySemi, fontSize: 19, color: colors.brandInk, letterSpacing: -0.2 },
+  // NO negative letterSpacing: Android under-measures the text width and clips the
+  // final glyph ("Nesisoft" rendered as "Nesisof"). The paddingRight is belt-and-braces
+  // for custom-font measurement rounding.
+  nesisoft: { fontFamily: fonts.displaySemi, fontSize: 19, color: colors.brandInk, paddingRight: 2 },
 });
