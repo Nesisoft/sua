@@ -1626,3 +1626,26 @@ sua/
   - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` · mobile-core unit (11) · parent web bundle geometry
     assertions above, zero console errors. The **Android glyph-clipping fix and the native layer itself can only
     be confirmed in a real build** → re-check on-device after the next `eas build`.
+
+- **Single native splash (drawn "from Nesisoft" layer REMOVED) — DONE.** Decision (user, after seeing it
+  on-device): a two-stage launch reads worse than one clean splash, so the JS-drawn layer is gone and the
+  **native splash is the only splash**. This supersedes the two previous splash entries.
+  - **Deleted:** `mobile-core/src/splash` (`BrandedSplash`, `useMinDuration`, `SPLASH_BACKGROUND`), its barrel
+    export, and the generated `mobile-core/assets/nesisoft-mark.png` + its generator step. `brand/nesisoft.png`
+    is **kept as a source asset** (company logo, no generated output today). The native splash config
+    (`expo-splash-screen` plugin: mark, `imageWidth: 148`, `#08654b`) is unchanged — that's the whole splash now.
+  - **The key move isn't deleting the component — it's holding the native splash longer.** Simply removing the
+    drawn layer would have exposed the old `ActivityIndicator` fallback, i.e. still a second stage. So
+    `hideAsync()` is now gated on **`fontsLoaded && hydrated`** (was `fontsLoaded` only) and the entry gate
+    `app/index.tsx` renders **`null`** while hydrating — the native splash covers that gap and hands straight
+    over to the destination screen. Exactly one splash, no interim view.
+  - **Prerequisite bug fixed (would have been unrecoverable):** `authStore.hydrate()` had **no error handling**
+    and the caller does `void hydrate()`, so a failed secure-store read left `hydrated: false` forever. That was
+    already an infinite spinner; gating the *native splash* on `hydrated` would have made it a **permanently
+    stuck splash**. `hydrate()` now try/catches and **always** ends `hydrated: true`, degrading to "logged out".
+    **Rule: anything the splash gate waits on must be fail-safe.**
+  - `SplashScreen.setOptions({ duration: 300, fade: true })` added so the hand-off fades rather than snaps
+    (`fade` is iOS-only; `duration` is harmless on Android).
+  - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` · mobile-core unit (11) · `expo config` still resolves the
+    splash plugin for both apps · parent web bundle sampled every 80ms for 1.2s → **no attribution screen, no
+    spinner**, routes straight to the destination, zero console errors. Native timing needs an on-device build.

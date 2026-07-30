@@ -17,6 +17,9 @@ import { AppRoot, useAuth } from '@sua/mobile-core';
 import { runtime } from '../src/runtime';
 
 void SplashScreen.preventAutoHideAsync();
+// Fade the splash out instead of cutting (fade is iOS-only; duration is harmless
+// elsewhere) so the hand-off to the first screen doesn't snap.
+SplashScreen.setOptions({ duration: 300, fade: true });
 
 /**
  * The root layout must ALWAYS render a navigator. Fonts (Bricolage Grotesque +
@@ -25,6 +28,7 @@ void SplashScreen.preventAutoHideAsync();
  */
 function RootNav() {
   const hydrate = useAuth((s) => s.hydrate);
+  const hydrated = useAuth((s) => s.hydrated);
   const [fontsLoaded] = useFonts({
     'Bricolage-Bold': BricolageGrotesque_700Bold,
     'Bricolage-Semibold': BricolageGrotesque_600SemiBold,
@@ -37,9 +41,12 @@ function RootNav() {
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+  // Hold the splash until fonts AND the session are ready, so it hands straight
+  // over to the destination screen — one splash, no interim loading view.
+  // (`hydrate` is fail-safe and always flips `hydrated`, so this can't hang.)
   useEffect(() => {
-    if (fontsLoaded) void SplashScreen.hideAsync();
-  }, [fontsLoaded]);
+    if (fontsLoaded && hydrated) void SplashScreen.hideAsync();
+  }, [fontsLoaded, hydrated]);
 
   return <Stack screenOptions={{ headerShown: false }} />;
 }
