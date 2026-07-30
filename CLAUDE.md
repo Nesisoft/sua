@@ -1603,3 +1603,26 @@ sua/
     "from | Nesisoft", both images load, background exactly `rgb(8,101,75)`, full-bleed, mark **148px** (native
     parity), zero console errors. **The native layer itself can only be seen in a real build** (Expo Go/web
     don't apply it) → confirm on-device after the next `eas build`.
+
+- **Splash hand-off polish + "Nesisof" clipping fix (DONE):** on-device screenshots showed the two splash layers
+  as a visible two-stage transition, and the endorsement rendered as **"Nesisof"**. Two real bugs, both in
+  `mobile-core/src/splash` (so the fix covers **both** apps — the component is shared):
+  - **The mark jumped between layers.** `center` was `flex:1` with `footer` as a **sibling** in the column, so the
+    footer consumed vertical space and the mark centred in the *remaining* area — i.e. **above** the true screen
+    centre — while the native splash centres on the **full screen**. Fixed by making `center` an absolute fill and
+    the `footer` absolutely positioned (`bottom: 56`), so the mark lands at the exact native position. Verified in
+    the web preview: mark centre Y **== screen centre Y (offBy 0)**, width still **148** (native `imageWidth`
+    parity).
+  - **Truncated name = negative letterSpacing.** `letterSpacing: -0.2` makes **Android** under-measure a Text's
+    width and clip the final glyph. Removed it (+ `paddingRight: 2` and `numberOfLines={1}` as belt-and-braces).
+    **Rule:** avoid negative `letterSpacing` on content-sized Text that is the last item in a row — the repo uses
+    it elsewhere (h1/h2, big numerals) but those are full-width headings with room to spare, so they're
+    lower-risk and were deliberately left alone.
+  - **The endorsement now fades in** (`Animated`, 450ms, 120ms delay, native driver). The native layer *cannot*
+    draw it (Android 12+/iOS allow only a centred icon), so it necessarily appears after hand-off — fading makes
+    that read as intentional instead of a pop. With the mark no longer moving, the two layers read as one screen.
+  - `StyleSheet.absoluteFillObject` is **not** in this RN version's types — the absolute fill is written out
+    explicitly.
+  - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` · mobile-core unit (11) · parent web bundle geometry
+    assertions above, zero console errors. The **Android glyph-clipping fix and the native layer itself can only
+    be confirmed in a real build** → re-check on-device after the next `eas build`.
