@@ -21,13 +21,17 @@
           "icon": "./assets/notification-icon.png",
           "color": "#08654b"
         }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 148,
+          "resizeMode": "contain",
+          "backgroundColor": "#08654b"
+        }
       ]
     ],
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#08654b"
-    },
     "web": {
       "favicon": "./assets/favicon.png"
     },

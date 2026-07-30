@@ -1573,3 +1573,33 @@ sua/
   - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` · unit (api 53, shared 32, admin 29, mobile-core 11) ·
     admin `build` (assets bundled) · `expo config` resolves every path for both apps · admin renders both logos
     with zero console errors and the light/dark swap confirmed.
+
+- **Branded splash screen ("from Nesisoft") — DONE.** Both apps had **no splash at all**; root cause was config,
+  not artwork: `app.json` used the **legacy top-level `expo.splash` key**, which SDK 57 ignores (Android 12+ uses
+  the platform SplashScreen API) — the `expo-splash-screen` **config plugin** is now the only supported path. The
+  code side was already correct (`preventAutoHideAsync` + `hideAsync` on fonts loaded). Modelled on the Facebook
+  "from Meta" reference (user-supplied). Decisions:
+  - **Two-layer splash, because a native splash can only draw a centred icon on a background colour** (neither
+    Android 12+ nor iOS allows a bottom attribution): **(1)** the native layer (plugin config: `image`,
+    `imageWidth: 148`, `resizeMode: contain`, `backgroundColor: #08654b`) paints instantly before JS loads;
+    **(2)** the shared **`BrandedSplash`** (`mobile-core/src/splash`) then renders the *identical* mark on the
+    *identical* green **plus "from" + the Nesisoft mark + "Nesisoft"**, held while auth hydrates. Matching
+    background + mark width means it reads as one continuous screen.
+  - **Seamlessness is load-bearing:** `SPLASH_BACKGROUND = '#08654b'` is exported from the splash module and
+    **must stay identical to each app.json plugin `backgroundColor`** (a mismatch flickers at hand-off); the JS
+    `markWidth` default (148) **must match the native `imageWidth`** (or the mark jumps). Note this is the
+    **artwork's** green, deliberately *not* the theme's `colors.brand` (#0F6B4F).
+  - **`splash-icon.png` is now the plate-keyed mark** (transparent) rather than a 0.5-scaled plate on a canvas,
+    so the native `imageWidth` controls the true mark size and both layers draw the same pixels. Teacher shows
+    the book mark, Parent the "Sua" wordmark — each app passes its own via `BrandedSplash mark={…}`.
+  - **`useMinDuration()` (1200ms default)** holds the screen for a readable beat — without it the splash can
+    flash for a few frames when hydration resolves instantly, which reads as a glitch. Wired in each app's
+    existing entry gate `app/index.tsx` (replacing a bare `ActivityIndicator`), so routing logic is unchanged.
+  - **Nesisoft attribution:** `brand/nesisoft.png` (already transparent, purple `#6519A8`) → generated
+    `mobile-core/assets/nesisoft-mark.png`; the name is typeset in Bricolage next to the mark (chosen over a
+    lockup image — no Nesisoft wordmark asset exists).
+  - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` · mobile-core unit (11) · `expo config` resolves the
+    plugin for both apps with no warnings · parent web bundle: captured the splash mid-window — renders
+    "from | Nesisoft", both images load, background exactly `rgb(8,101,75)`, full-bleed, mark **148px** (native
+    parity), zero console errors. **The native layer itself can only be seen in a real build** (Expo Go/web
+    don't apply it) → confirm on-device after the next `eas build`.
