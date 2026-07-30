@@ -34,6 +34,9 @@ export * from './trust';
 // Contract amendments (shared panel)
 export * from './contracts';
 
+// Branded launch screen (native splash hand-off + "from Nesisoft")
+export * from './splash';
+
 // Self-serve account deletion (Act 843 + store requirement)
 export * from './account';
 

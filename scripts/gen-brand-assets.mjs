@@ -118,8 +118,9 @@ for (const { name, src } of APPS) {
   // Android adaptive foreground — inside the ~66% safe zone, on transparency.
   await write(await onCanvas(source, 1024, 0.66, TRANSPARENT), resolve(dir, 'adaptive-icon.png'));
 
-  // Splash — the plate blends into the matching splash backgroundColor.
-  await write(await onCanvas(source, 1024, 0.5, TRANSPARENT), resolve(dir, 'splash-icon.png'));
+  // Splash — the plate is keyed out so the native splash (imageWidth-scaled on the
+  // green background) and the JS branded splash show the identical artwork.
+  await write(await keyPlate(source, 512), resolve(dir, 'splash-icon.png'));
 
   // Web favicon.
   await write(
@@ -137,6 +138,12 @@ const coreAssets = resolve(MOBILE, 'packages', 'mobile-core', 'assets');
 mkdirSync(coreAssets, { recursive: true });
 console.log('mobile-core:');
 await write(await keyPlate(resolve(BRAND, 'sua-teacher.png'), 512), resolve(coreAssets, 'logo-mark.png'));
+// Nesisoft attribution mark for the branded splash ("from Nesisoft"). Already
+// exported on transparency, so it only needs resizing.
+await write(
+  await sharp(resolve(BRAND, 'nesisoft.png')).resize(256, 256, { fit: 'contain', background: TRANSPARENT }).png().toBuffer(),
+  resolve(coreAssets, 'nesisoft-mark.png'),
+);
 
 // --- admin console -----------------------------------------------------------
 // The mark (transparent) reads on both the light and dark admin themes; the
