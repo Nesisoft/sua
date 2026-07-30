@@ -49,10 +49,21 @@ export function createAuthStore(api: SuaApi, storage: TokenStorage) {
       hydrated: false,
       welcomeSeen: false,
 
+      /**
+       * Restore the persisted session. MUST always end with `hydrated: true`,
+       * even on failure: the native splash is held until hydration completes, so
+       * a throw here would strand the user on the splash forever. A failed read
+       * (e.g. secure-store unavailable / corrupt) degrades to "logged out".
+       */
       async hydrate() {
-        const [session, welcomeSeen] = await Promise.all([storage.load(), storage.getFlag('welcomeSeen')]);
-        apply(session);
-        set({ session, welcomeSeen, hydrated: true });
+        try {
+          const [session, welcomeSeen] = await Promise.all([storage.load(), storage.getFlag('welcomeSeen')]);
+          apply(session);
+          set({ session, welcomeSeen, hydrated: true });
+        } catch {
+          apply(null);
+          set({ session: null, hydrated: true });
+        }
       },
 
       async markWelcomeSeen() {
