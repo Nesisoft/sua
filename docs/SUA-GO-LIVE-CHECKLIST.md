@@ -18,10 +18,10 @@ detailed how-to lives in two runbooks:
 ## 0. Prerequisites — external accounts & legal (start early; several have lead time)
 
 - [ ] **Paystack** live account — business verified, **Transfers enabled** (payouts), live keys.
-- [ ] **Hubtel** — SMS credentials, an approved **Sender ID**, a provisioned **USSD short code**.
+- [ ] **SMS gateway** — **Arkesel** (self-serve: API key + sender ID) *or* **Hubtel** (manual onboarding). A **USSD short code** is tier-3/optional and still expects Hubtel's callback shape.
 - [ ] **Firebase** project — FCM service-account JSON (HTTP v1).
 - [ ] **Object storage** — S3-compatible **private** bucket (e.g. Cloudflare R2) + keys.
-- [ ] **Host + domain + TLS** — public HTTPS (needed for Paystack webhook + Hubtel callbacks).
+- [ ] **Host + domain + TLS** — public HTTPS (needed for the Paystack webhook + USSD callback).
 - [ ] **Apple Developer** (organization, **D-U-N-S**) + **Google Play Console** (organization) — *both have multi-day lead time.*
 - [ ] **Legal published** — Privacy Policy + Terms at stable URLs; **Act 843 data-controller registration**; financial/payment-handling compliance reviewed.
 - [x] **[iOS blocker] in-app account-deletion path** — ✅ shipped (Profile → Privacy → Delete my account).
@@ -30,7 +30,7 @@ detailed how-to lives in two runbooks:
 
 - [ ] Provision Postgres 16 + Redis 7 (TLS) + storage bucket.
 - [ ] Fill the secret store from [`.env.production.example`](../.env.production.example); generate + **back up** `FIELD_ENCRYPTION_KEY` / `BLIND_INDEX_KEY`.
-- [ ] Flip integrations to prod: `PAYSTACK_SECRET_KEY=sk_live_…`, `OTP_SENDER=hubtel`, `SMS_SENDER=hubtel`, `PUSH_SENDER=fcm` (+ their creds).
+- [ ] Flip integrations to prod: `PAYSTACK_SECRET_KEY=sk_live_…`, `OTP_SENDER=sms` + `SMS_SENDER=arkesel|hubtel`, `PUSH_SENDER=fcm` (+ their creds).
 - [ ] Run migrations once (through `0009`); deploy the API container.
 - [ ] `SCHEDULER_ENABLED=true` on **exactly one** instance (nothing settles/pays out otherwise).
 - [ ] `GET /health/ready` → 200 (Redis + storage + migrations OK).
@@ -40,7 +40,7 @@ detailed how-to lives in two runbooks:
 ## 2. Wire integrations & verify
 
 - [ ] Paystack webhook → `POST /payments/paystack/webhook` (raw body preserved).
-- [ ] Hubtel SMS delivery + USSD callback → the public API.
+- [ ] USSD callback → the public API (optional, tier-3). SMS needs no inbound wiring.
 - [ ] **Smoke test** (Deployment Runbook §10): OTP SMS arrives → teacher onboard + approve → parent book + pay (test mode) → match → generate → check-in → **settle → ledger reconciles to zero**.
 - [ ] Seed baseline catalog if needed (levels/subjects/pricing bands/fee rules via the admin Catalog).
 

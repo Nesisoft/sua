@@ -25,7 +25,7 @@ export class LogOtpSender implements OtpSender {
   }
 }
 
-/** Delivers the OTP over the shared SMS gateway (Hubtel in production). */
+/** Delivers the OTP over the shared SMS gateway (Hubtel or Arkesel in production). */
 class SmsOtpSender implements OtpSender {
   constructor(private readonly sms: SmsSender) {}
 
@@ -41,5 +41,7 @@ export const otpSenderProvider: Provider = {
     config: AppConfigService,
     logSender: LogOtpSender,
     smsSender: SmsSender,
-  ): OtpSender => (config.env.OTP_SENDER === 'hubtel' ? new SmsOtpSender(smsSender) : logSender),
+    // Anything other than 'log' delivers over whichever gateway SMS_SENDER selects,
+    // so switching provider never means touching this wiring.
+  ): OtpSender => (config.env.OTP_SENDER === 'log' ? logSender : new SmsOtpSender(smsSender)),
 };

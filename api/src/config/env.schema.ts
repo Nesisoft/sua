@@ -34,7 +34,9 @@ export const envSchema = z.object({
   OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   OTP_REQUEST_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(60),
   OTP_MAX_REQUESTS_PER_DAY: z.coerce.number().int().positive().default(10),
-  OTP_SENDER: z.enum(['log', 'hubtel']).default('log'),
+  // 'log' = dev (no send). Anything else delivers via the configured SMS_SENDER
+  // gateway; the gateway names are accepted for backwards compatibility.
+  OTP_SENDER: z.enum(['log', 'sms', 'hubtel', 'arkesel']).default('log'),
 
   // App-layer encryption (Act 843)
   FIELD_ENCRYPTION_KEY: z.string().min(16, 'FIELD_ENCRYPTION_KEY must be at least 16 chars'),
@@ -83,12 +85,16 @@ export const envSchema = z.object({
 
   // Comms (Phase 6): notification fan-out + SMS/push providers (log-only by default).
   NOTIFICATION_DISPATCH_BATCH_SIZE: z.coerce.number().int().positive().default(100),
-  // SMS (Hubtel). log = dev sender (no send); hubtel = live delivery.
-  SMS_SENDER: z.enum(['log', 'hubtel']).default('log'),
+  // SMS gateway. log = dev sender (no send); hubtel / arkesel = live delivery.
+  SMS_SENDER: z.enum(['log', 'hubtel', 'arkesel']).default('log'),
   HUBTEL_SMS_URL: z.string().default('https://sms.hubtel.com/v1/messages/send'),
   HUBTEL_CLIENT_ID: z.string().optional().default(''),
   HUBTEL_CLIENT_SECRET: z.string().optional().default(''),
   HUBTEL_SENDER_ID: z.string().default('Sua'),
+  // Arkesel (self-serve onboarding — the Hubtel alternative).
+  ARKESEL_SMS_URL: z.string().default('https://sms.arkesel.com/api/v2/sms/send'),
+  ARKESEL_API_KEY: z.string().optional().default(''),
+  ARKESEL_SENDER_ID: z.string().default('Sua'),
   // Push (FCM HTTP v1). log = dev sender (no send); fcm = live delivery.
   PUSH_SENDER: z.enum(['log', 'fcm']).default('log'),
   FCM_PROJECT_ID: z.string().optional().default(''),
