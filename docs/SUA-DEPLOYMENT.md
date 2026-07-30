@@ -33,10 +33,13 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
 ## 2. Before you start — external accounts
 
 - **Paystack** (live): business verified, **Transfers enabled** (teacher payouts), live secret key, webhook + public key configured in their dashboard.
-- **Hubtel**: SMS API credentials + an approved **Sender ID**, and a provisioned **USSD short code**.
+- **SMS gateway** — pick one:
+  - **Arkesel** (recommended to start): self-serve signup → API key + registered **Sender ID**. No manual onboarding.
+  - **Hubtel**: SMS API credentials + an approved **Sender ID** (onboarding is manual/slower).
+  - **USSD short code** (tier-3, optional for launch): the `POST /ussd` endpoint expects **Hubtel's** callback shape, so USSD still needs Hubtel (or an adapter) regardless of which SMS gateway you choose.
 - **Firebase**: a project + a **service-account JSON** for FCM (HTTP v1).
 - **Object storage**: an S3-compatible **private** bucket (e.g. `sua-kyc`) + access keys.
-- **Domain + TLS** for the API (public HTTPS is required for the Paystack webhook and Hubtel SMS/USSD callbacks).
+- **Domain + TLS** for the API (public HTTPS is required for the Paystack webhook and the USSD callback).
 
 ---
 
@@ -65,8 +68,9 @@ and `BLIND_INDEX_KEY` must be stable and backed up** — rotating or losing them
 makes encrypted Ghana Card / KYC data unreadable.
 
 **Flip integrations on for prod** (they default to `log`/empty so the app boots
-without them): `OTP_SENDER=hubtel`, `SMS_SENDER=hubtel` (+ Hubtel creds),
-`PUSH_SENDER=fcm` (+ FCM creds), `PAYSTACK_SECRET_KEY=sk_live_…`.
+without them): `OTP_SENDER=sms` plus **one** SMS gateway — `SMS_SENDER=arkesel`
+(+ `ARKESEL_API_KEY`/`ARKESEL_SENDER_ID`) or `SMS_SENDER=hubtel` (+ Hubtel creds) —
+then `PUSH_SENDER=fcm` (+ FCM creds) and `PAYSTACK_SECRET_KEY=sk_live_…`.
 
 ---
 
@@ -130,7 +134,8 @@ Serve `admin/dist/` from any static host / CDN. (Default without the var is
 ## 8. Wire webhooks & callbacks
 
 - **Paystack** → dashboard webhook URL: `https://api.yourdomain.com/payments/paystack/webhook` (HMAC-SHA512 over the raw body is verified server-side).
-- **Hubtel SMS** delivery + **USSD** callback (`POST /ussd`) → point at your public API; set `USSD_SHARED_SECRET` if you use the shared-secret header.
+- **SMS**: nothing to wire — the gateway is called outbound. Just confirm a real OTP arrives (§10).
+- **USSD** callback (`POST /ussd`) → point your short-code provider at your public API; set `USSD_SHARED_SECRET` if you use the shared-secret header. The handler expects **Hubtel's** callback shape.
 
 ---
 
@@ -152,7 +157,7 @@ Serve `admin/dist/` from any static host / CDN. (Default without the var is
 ## 10. Smoke test (go-live verification)
 
 1. `GET /health` → 200; `GET /health/ready` → 200 (Redis + storage + migrations OK).
-2. Request an OTP for a test phone → real SMS arrives (Hubtel live).
+2. Request an OTP for a test phone → real SMS arrives (live SMS gateway).
 3. Register a teacher, complete onboarding, admin-approve in the console.
 4. Register a parent, add a child, book → pay a booking fee via **Paystack test
    mode** → confirm the webhook flips the booking to `matching`.
@@ -190,7 +195,7 @@ Serve `admin/dist/` from any static host / CDN. (Default without the var is
 
 ## Deferred / not in scope of this runbook
 
-Real production Paystack/Hubtel/FCM/storage accounts, the domain + TLS setup,
+Real production Paystack/SMS-gateway/FCM/storage accounts, the domain + TLS setup,
 store submissions, legal/compliance sign-off (Act 843 registration, financial
 licensing, safeguarding process), and a security review — see the
 **[Go-Live Checklist](SUA-GO-LIVE-CHECKLIST.md)** (the master sequence) and the

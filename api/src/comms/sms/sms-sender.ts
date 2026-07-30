@@ -70,12 +70,67 @@ export class HubtelSmsSender implements SmsSender {
   }
 }
 
+/**
+ * Arkesel SMS (v2). POSTs JSON to `/api/v2/sms/send` with an `api-key` header.
+ * Chosen as an alternative to Hubtel because Arkesel's onboarding is self-serve.
+ *
+ * Error handling covers both of Arkesel's conventions: a non-2xx status (400/401/
+ * 403/422/429/5xx) AND a 200 carrying a non-`success` body `status`.
+ */
+@Injectable()
+export class ArkeselSmsSender implements SmsSender {
+  readonly name = 'arkesel';
+  private readonly logger = new Logger('SmsSender');
+
+  constructor(private readonly config: AppConfigService) {}
+
+  async send(toE164: string, body: string): Promise<SmsResult> {
+    const { ARKESEL_SMS_URL, ARKESEL_API_KEY, ARKESEL_SENDER_ID } = this.config.env;
+    if (!ARKESEL_API_KEY) {
+      throw new Error('Arkesel SMS credentials are not configured (ARKESEL_API_KEY).');
+    }
+    // Arkesel documents Ghana recipients as `233XXXXXXXXX`; drop the E.164 "+".
+    const recipient = toE164.startsWith('+') ? toE164.slice(1) : toE164;
+    const res = await fetch(ARKESEL_SMS_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'api-key': ARKESEL_API_KEY },
+      body: JSON.stringify({ sender: ARKESEL_SENDER_ID, message: body, recipients: [recipient] }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      status?: string;
+      message?: string;
+      data?: { id?: string } | { id?: string }[];
+    };
+    if (!res.ok) {
+      throw new Error(`Arkesel SMS failed (${res.status}): ${json.message ?? JSON.stringify(json)}`);
+    }
+    // A 200 can still carry a failure status (e.g. insufficient balance).
+    if (json.status && json.status !== 'success') {
+      throw new Error(`Arkesel SMS rejected (${json.status}): ${json.message ?? 'no message'}`);
+    }
+    const entry = Array.isArray(json.data) ? json.data[0] : json.data;
+    const providerRef = entry?.id;
+    this.logger.log(`SMS sent via Arkesel to ${maskPhone(toE164)} (ref ${providerRef ?? 'n/a'})`);
+    return { providerRef };
+  }
+}
+
 export const smsSenderProvider: Provider = {
   provide: SMS_SENDER,
-  inject: [AppConfigService, LogSmsSender, HubtelSmsSender],
+  inject: [AppConfigService, LogSmsSender, HubtelSmsSender, ArkeselSmsSender],
   useFactory: (
     config: AppConfigService,
     logSender: LogSmsSender,
     hubtelSender: HubtelSmsSender,
-  ): SmsSender => (config.env.SMS_SENDER === 'hubtel' ? hubtelSender : logSender),
+    arkeselSender: ArkeselSmsSender,
+  ): SmsSender => {
+    switch (config.env.SMS_SENDER) {
+      case 'hubtel':
+        return hubtelSender;
+      case 'arkesel':
+        return arkeselSender;
+      default:
+        return logSender;
+    }
+  },
 };

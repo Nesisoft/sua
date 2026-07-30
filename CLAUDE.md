@@ -1649,3 +1649,33 @@ sua/
   - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` · mobile-core unit (11) · `expo config` still resolves the
     splash plugin for both apps · parent web bundle sampled every 80ms for 1.2s → **no attribution screen, no
     spinner**, routes straight to the destination, zero console errors. Native timing needs an on-device build.
+
+- **Arkesel added as an SMS gateway (Hubtel alternative) — DONE.** Hubtel's onboarding is manual and was
+  blocking OTP login, so **Arkesel** (self-serve signup) is now a first-class option. **Additive — Hubtel is
+  untouched and still selectable**; this is purely a new implementation behind the existing `SmsSender`
+  interface (the reason that abstraction exists). No schema/client change.
+  - **`ArkeselSmsSender`** (`api/src/comms/sms/sms-sender.ts`): POSTs Arkesel **v2**
+    (`https://sms.arkesel.com/api/v2/sms/send`) with an **`api-key` header** and
+    `{ sender, message, recipients: [...] }`, via `fetch` (no new dep). Recipients are sent **without the
+    E.164 `+`** (`233XXXXXXXXX`, Arkesel's documented Ghana format). **Contract verified against Arkesel's
+    live docs, not memory.**
+  - **Both failure conventions handled:** Arkesel uses standard non-2xx codes (400/401/403/422/429/5xx) **and**
+    can return **HTTP 200 with a non-`success` body `status`** (e.g. insufficient balance) — the sender throws
+    on either, so a silent non-delivery can't look like success.
+  - **`SMS_SENDER` enum → `log | hubtel | arkesel`**; new `ARKESEL_SMS_URL` / `ARKESEL_API_KEY` /
+    `ARKESEL_SENDER_ID`. The factory is now a `switch` (was a hubtel ternary).
+  - **`OTP_SENDER` is now gateway-agnostic:** enum `log | sms | hubtel | arkesel`, and the factory treats
+    **anything other than `log`** as "deliver over whichever gateway `SMS_SENDER` selects" (was
+    `=== 'hubtel'`). So swapping gateway never means touching OTP wiring; the old `OTP_SENDER=hubtel` value
+    still works. Prefer `OTP_SENDER=sms` going forward.
+  - **USSD is unaffected and still Hubtel-shaped:** `POST /ussd` parses Hubtel's callback payload, so the
+    tier-3 USSD channel still needs Hubtel (or an adapter) even when SMS runs on Arkesel — a short code
+    involves telco/manual steps with any aggregator. USSD is optional for launch; this is documented in the
+    runbook + checklist.
+  - **Tests:** `arkesel-sms-sender.spec.ts` (5) with a stubbed `fetch` — documented v2 payload + `api-key`
+    header + `+` stripping, list-shaped `data`, non-2xx throw, **200-with-error-status throw**, and
+    fail-fast when the key is unset (asserts `fetch` was never called). api unit **53 → 58**.
+  - **Docs/config updated:** `.env.production.example` (pick-one-gateway blocks), `render.yaml`
+    (`ARKESEL_*` keys), `docs/SUA-DEPLOYMENT.md` §2/§4/§8/§10, `docs/SUA-GO-LIVE-CHECKLIST.md`.
+  - **Verified:** `pnpm -r typecheck` (all 6 build-scoped pkgs) · `pnpm lint` · api unit 58. Full e2e ran in
+    **CI** (`build-test`) — the local Docker daemon was down at the time.
