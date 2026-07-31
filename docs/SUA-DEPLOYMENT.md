@@ -73,9 +73,15 @@ without them): `OTP_SENDER=sms` plus **one** SMS gateway — `SMS_SENDER=hubtel`
 `SMS_SENDER=arkesel` (+ `ARKESEL_API_KEY`/`ARKESEL_SENDER_ID`) — then
 `PUSH_SENDER=fcm` (+ FCM creds) and `PAYSTACK_SECRET_KEY=sk_live_…`.
 
-> ⚠️ Hubtel documents a **5 requests/minute** rate limit on the SMS endpoints. That
-> covers OTP logins plus the critical-notification SMS fallback, so confirm your
-> account's production limit with Hubtel before the pilot.
+> **SMS throughput.** Hubtel documents ~**5 requests/minute**, and that ceiling is
+> shared by OTP logins *and* the critical-notification SMS fallback. The API enforces
+> its own budget so it never blows past the gateway:
+> `SMS_RATE_LIMIT_PER_MINUTE` (default 5) with `SMS_OTP_RESERVE_PER_MINUTE`
+> (default 2) held back for interactive logins — a notification burst can never stop
+> people signing in. Over-budget notifications stay **queued** and go out on the next
+> 60s sweep (they are never marked failed). **Confirm your account's real limit with
+> Hubtel and raise `SMS_RATE_LIMIT_PER_MINUTE` to match** — leaving it too low just
+> slows notification delivery; setting it too high gets you rejected by the gateway.
 
 ---
 

@@ -122,6 +122,12 @@ services:
         sync: false # set to: sms
       - key: SMS_SENDER
         sync: false # set to: hubtel (default) or arkesel
+      # Outbound SMS budget/min, shared by OTP + notification fallback. Raise to
+      # match the limit your gateway account actually allows.
+      - key: SMS_RATE_LIMIT_PER_MINUTE
+        value: "5"
+      - key: SMS_OTP_RESERVE_PER_MINUTE
+        value: "2"
       # Hubtel — "Regular Send" endpoint; also the shape the USSD callback expects
       - key: HUBTEL_SMS_URL
         value: https://smsc.hubtel.com/v1/messages/send

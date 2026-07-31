@@ -19,6 +19,7 @@ import { ProgressController } from './progress.controller';
 import { ProgressSummaryService } from './progress-summary.service';
 import { FcmPushSender, LogPushSender, pushSenderProvider, PUSH_SENDER } from './push/push-sender';
 import { ArkeselSmsSender, HubtelSmsSender, LogSmsSender, smsSenderProvider, SMS_SENDER } from './sms/sms-sender';
+import { SmsRateLimiter } from './sms/sms-rate-limiter';
 import { UssdController } from './ussd/ussd.controller';
 import { UssdService } from './ussd/ussd.service';
 
@@ -57,6 +58,7 @@ import { UssdService } from './ussd/ussd.service';
     LogSmsSender,
     HubtelSmsSender,
     ArkeselSmsSender,
+    SmsRateLimiter,
     smsSenderProvider,
     LogPushSender,
     FcmPushSender,
@@ -68,6 +70,8 @@ import { UssdService } from './ussd/ussd.service';
     ProgressSummaryService,
     SMS_SENDER,
     PUSH_SENDER,
+    // IdentityModule's OTP sender spends the reserved SMS budget.
+    SmsRateLimiter,
   ],
 })
 export class CommsModule {}

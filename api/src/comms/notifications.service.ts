@@ -8,6 +8,7 @@ import { toNotificationDto } from './comms-view';
 import { renderNotification } from './notification-content';
 import { PUSH_SENDER, type PushSender } from './push/push-sender';
 import { SMS_SENDER, type SmsSender } from './sms/sms-sender';
+import { SmsRateLimiter } from './sms/sms-rate-limiter';
 
 export interface RecordNotificationInput {
   userId: string;
@@ -22,6 +23,8 @@ export interface DispatchReport {
   smsFallback: number;
   delivered: number;
   failed: number;
+  /** Left queued because the SMS budget for this minute was spent. Retried next tick. */
+  deferred: number;
 }
 
 /**
@@ -41,6 +44,7 @@ export class NotificationsService {
     @InjectRepository(User) private readonly users: Repository<User>,
     @Inject(PUSH_SENDER) private readonly push: PushSender,
     @Inject(SMS_SENDER) private readonly sms: SmsSender,
+    private readonly smsRate: SmsRateLimiter,
     private readonly config: AppConfigService,
   ) {}
 
@@ -87,7 +91,14 @@ export class NotificationsService {
       order: { createdAt: 'ASC' },
       take: limit,
     });
-    const report: DispatchReport = { processed: 0, pushed: 0, smsFallback: 0, delivered: 0, failed: 0 };
+    const report: DispatchReport = {
+      processed: 0,
+      pushed: 0,
+      smsFallback: 0,
+      delivered: 0,
+      failed: 0,
+      deferred: 0,
+    };
     for (const n of queued) {
       report.processed += 1;
       try {
@@ -128,6 +139,11 @@ export class NotificationsService {
     if (isCriticalTemplate(n.template)) {
       const user = await this.users.findOne({ where: { id: n.userId } });
       if (user?.phoneE164) {
+        // Gateways cap throughput and OTP logins share the quota. Out of budget =>
+        // leave the row QUEUED (never 'failed') so the next sweep retries it.
+        if (!(await this.smsRate.tryConsume('notification'))) {
+          return 'deferred';
+        }
         const { providerRef } = await this.sms.send(user.phoneE164, `${content.title}: ${content.body}`);
         await this.mark(n, 'sms', 'sent', providerRef ?? null);
         return 'smsFallback';

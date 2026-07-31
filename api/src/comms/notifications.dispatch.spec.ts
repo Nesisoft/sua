@@ -4,6 +4,7 @@ import { Notification, User, UserDevice } from '../database/entities';
 import { NotificationsService } from './notifications.service';
 import type { PushSender } from './push/push-sender';
 import type { SmsSender } from './sms/sms-sender';
+import type { SmsRateLimiter } from './sms/sms-rate-limiter';
 
 /**
  * Unit coverage for the notification fan-out (Phase 6): push primary, SMS
@@ -16,6 +17,7 @@ describe('NotificationsService.dispatchQueued', () => {
   let user: User | null;
   let pushSend: jest.Mock;
   let smsSend: jest.Mock;
+  let smsBudget: jest.Mock;
 
   const makeNotification = (over: Partial<Notification>): Notification =>
     ({
@@ -31,7 +33,7 @@ describe('NotificationsService.dispatchQueued', () => {
       ...over,
     }) as Notification;
 
-  function build(opts: { pushThrows?: boolean } = {}): NotificationsService {
+  function build(opts: { pushThrows?: boolean; smsBudgetExhausted?: boolean } = {}): NotificationsService {
     const notifRepo = {
       find: jest.fn(async () => queued),
       save: jest.fn(async (n: Notification) => n),
@@ -51,7 +53,9 @@ describe('NotificationsService.dispatchQueued', () => {
     const push: PushSender = { name: 'fake', send: pushSend };
     const sms: SmsSender = { name: 'fake', send: smsSend };
     const config = { env: { NOTIFICATION_DISPATCH_BATCH_SIZE: 100 } } as AppConfigService;
-    return new NotificationsService(notifRepo, deviceRepo, userRepo, push, sms, config);
+    smsBudget = jest.fn(async () => opts.smsBudgetExhausted !== true);
+    const rate = { tryConsume: smsBudget } as unknown as SmsRateLimiter;
+    return new NotificationsService(notifRepo, deviceRepo, userRepo, push, sms, rate, config);
   }
 
   beforeEach(() => {
@@ -112,5 +116,21 @@ describe('NotificationsService.dispatchQueued', () => {
     expect(smsSend).not.toHaveBeenCalled();
     expect(queued[0].status).toBe('failed');
     expect(report.failed).toBe(1);
+  });
+
+  it('defers a critical SMS when the minute budget is spent — stays queued, not failed', async () => {
+    device = null; // force the SMS fallback path
+    queued = [makeNotification({ template: 'session_reminder' })];
+    const svc = build({ smsBudgetExhausted: true });
+
+    const report = await svc.dispatchQueued();
+
+    expect(smsBudget).toHaveBeenCalledWith('notification');
+    expect(smsSend).not.toHaveBeenCalled();
+    // Left untouched so the next sweep retries it.
+    expect(queued[0].status).toBe('queued');
+    expect(report.deferred).toBe(1);
+    expect(report.failed).toBe(0);
+    expect(report.smsFallback).toBe(0);
   });
 });

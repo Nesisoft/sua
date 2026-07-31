@@ -1710,3 +1710,27 @@ sua/
   - **Tests:** new `hubtel-sms-sender.spec.ts` (4) pinning the documented contract — smsc host, POST, Basic
     `base64(clientId:clientSecret)`, lowercase body with E.164 `to`, non-2xx throw, **non-zero-status throw**,
     fail-fast on unset creds. api unit **58 → 62**.
+
+- **SMS rate-limit budget (`SmsRateLimiter`) — DONE.** Closes a real pre-pilot production risk found while
+  reviewing the Hubtel docs: the notification sweep drains up to `NOTIFICATION_DISPATCH_BATCH_SIZE` (**100**)
+  rows **every 60s** and sends each critical one as SMS, against a gateway that documents ~**5 requests/minute**.
+  A reminder burst would have been mass-rejected **and starved interactive OTP logins**, which share the same
+  account quota — i.e. a notification spike could stop people signing in.
+  - **`SmsRateLimiter`** (`comms/sms/sms-rate-limiter.ts`): fixed one-minute window in **Redis** (`sms:rate:<min>`,
+    self-expiring) — not in-process, so the budget survives restarts and stays correct if the API is ever scaled
+    past one instance. `tryConsume(purpose)` where **`otp` may spend the whole limit** but **`notification` may
+    only spend `limit − SMS_OTP_RESERVE_PER_MINUTE`**, keeping headroom for logins. A refused attempt is
+    **decremented back** so a blocked notification can't eat the OTP reserve.
+  - **Notifications defer, never fail:** `dispatchOne` asks the limiter before the SMS fallback and returns a new
+    **`deferred`** outcome that leaves the row **`queued`** (untouched) for the next 60s sweep. `DispatchReport`
+    gains `deferred`. Marking them `failed` would have been the wrong failure mode — they're perfectly good rows.
+  - **OTP fails loudly:** `SmsOtpSender` consumes the reserved budget and throws a readable
+    "try again in a minute" if even that is gone — better a visible error than a code that never arrives.
+  - **Env:** `SMS_RATE_LIMIT_PER_MINUTE` (default 5) + `SMS_OTP_RESERVE_PER_MINUTE` (default 2), added to all
+    four env files + `render.yaml`. **Raise the limit to whatever the gateway account actually allows** — too low
+    only slows notifications; too high gets rejected upstream.
+  - **Wiring:** `SmsRateLimiter` provided **and exported** by `CommsModule` (IdentityModule already imports it
+    for the OTP sender, so no new module edge/cycle).
+  - **Tests:** `sms-rate-limiter.spec.ts` (4 — notification cap, OTP reserve survives a notification burst, no
+    budget leak on refusal, reserve==limit blocks notifications entirely) + a deferral case in
+    `notifications.dispatch.spec` asserting the row stays `queued` with `failed: 0`. api unit **62 → 67**.
