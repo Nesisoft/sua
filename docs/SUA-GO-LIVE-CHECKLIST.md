@@ -18,7 +18,7 @@ detailed how-to lives in two runbooks:
 ## 0. Prerequisites — external accounts & legal (start early; several have lead time)
 
 - [ ] **Paystack** live account — business verified, **Transfers enabled** (payouts), live keys.
-- [ ] **SMS gateway** — **Arkesel** (self-serve: API key + sender ID) *or* **Hubtel** (manual onboarding). A **USSD short code** is tier-3/optional and still expects Hubtel's callback shape.
+- [ ] **SMS gateway** — **Hubtel** (default: Client ID + Secret + approved Sender ID; confirm the 5 req/min limit) *or* **Arkesel** (self-serve). A **USSD short code** is tier-3/optional and expects Hubtel's callback shape.
 - [ ] **Firebase** project — FCM service-account JSON (HTTP v1).
 - [ ] **Object storage** — S3-compatible **private** bucket (e.g. Cloudflare R2) + keys.
 - [ ] **Host + domain + TLS** — public HTTPS (needed for the Paystack webhook + USSD callback).
@@ -30,7 +30,7 @@ detailed how-to lives in two runbooks:
 
 - [ ] Provision Postgres 16 + Redis 7 (TLS) + storage bucket.
 - [ ] Fill the secret store from [`.env.production.example`](../.env.production.example); generate + **back up** `FIELD_ENCRYPTION_KEY` / `BLIND_INDEX_KEY`.
-- [ ] Flip integrations to prod: `PAYSTACK_SECRET_KEY=sk_live_…`, `OTP_SENDER=sms` + `SMS_SENDER=arkesel|hubtel`, `PUSH_SENDER=fcm` (+ their creds).
+- [ ] Flip integrations to prod: `PAYSTACK_SECRET_KEY=sk_live_…`, `OTP_SENDER=sms` + `SMS_SENDER=hubtel` (+ creds), `PUSH_SENDER=fcm` (+ their creds).
 - [ ] Run migrations once (through `0009`); deploy the API container.
 - [ ] `SCHEDULER_ENABLED=true` on **exactly one** instance (nothing settles/pays out otherwise).
 - [ ] `GET /health/ready` → 200 (Redis + storage + migrations OK).

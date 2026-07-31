@@ -1679,3 +1679,34 @@ sua/
     (`ARKESEL_*` keys), `docs/SUA-DEPLOYMENT.md` §2/§4/§8/§10, `docs/SUA-GO-LIVE-CHECKLIST.md`.
   - **Verified:** `pnpm -r typecheck` (all 6 build-scoped pkgs) · `pnpm lint` · api unit 58. Full e2e ran in
     **CI** (`build-test`) — the local Docker daemon was down at the time.
+
+- **Reverted to Hubtel + fixed the SMS contract to the documented "Regular Send" (DONE).** User supplied Hubtel's
+  official SMS + OTP PDFs and asked to switch back from Arkesel, using **Regular Send** for OTP codes and all
+  other SMS. Reading the docs found the existing `HubtelSmsSender` had **three real deviations** that would have
+  broken live sending:
+  - **Wrong host:** default was `https://sms.hubtel.com/...`; the documented endpoint is
+    **`https://smsc.hubtel.com/v1/messages/send`** (the local `api/.env` already had the right one, masking it).
+  - **Wrong body casing:** sent PascalCase `{From,To,Content}`; Regular Send documents lowercase
+    **`{from,to,content}`**.
+  - **No status check:** Hubtel returns **`status: 0`** on acceptance; a non-zero status (e.g. `Invalid
+    Destination Address`) came back HTTP 200 and looked like success — the same silent-non-delivery class as the
+    Arkesel bug. Now throws with `statusDescription`.
+  - Also removed a dead `(json.rate ? undefined : undefined)` expression.
+  - **Regular Send, not Quick Send, is deliberate:** Quick Send is a GET carrying `clientsecret` in the query
+    string, which leaks into proxy/access logs.
+  - **The managed OTP API was deliberately NOT adopted.** Hubtel's OTP product (`api-otp.hubtel.com` —
+    `/otp/send`, `/otp/verify`, `/otp/resend`) has Hubtel **generate and verify** the code, returning
+    `requestId`+`prefix`. Sua already owns OTP end-to-end (own code, Redis challenge with TTL/attempt-cap/
+    cooldown/daily-cap, `RecordingOtpSender` in every e2e). Adopting it would force 4-digit codes (vs
+    `OTP_LENGTH=6`), a `requestId`/`prefix` round-trip through both mobile apps, and rewriting the auth tests —
+    so OTP codes ride the same **Regular Send** SMS path. **Revisit only if Hubtel's managed verification is
+    explicitly wanted.**
+  - **Config:** `HUBTEL_SMS_URL` default → `smsc.hubtel.com`; local `.env`/`api/.env` back to
+    `OTP_SENDER=sms` + `SMS_SENDER=hubtel`; `.env.production.example` + `render.yaml` now lead with Hubtel
+    (Arkesel kept as the documented alternative — the `SmsSender` abstraction supports both, so nothing was
+    deleted).
+  - **⚠️ Flagged:** Hubtel documents **5 requests/minute** on the SMS endpoints — that ceiling covers OTP logins
+    *plus* the critical-notification SMS fallback, so the production limit must be confirmed before the pilot.
+  - **Tests:** new `hubtel-sms-sender.spec.ts` (4) pinning the documented contract — smsc host, POST, Basic
+    `base64(clientId:clientSecret)`, lowercase body with E.164 `to`, non-2xx throw, **non-zero-status throw**,
+    fail-fast on unset creds. api unit **58 → 62**.

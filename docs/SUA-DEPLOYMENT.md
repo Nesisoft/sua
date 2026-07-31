@@ -33,9 +33,9 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
 ## 2. Before you start — external accounts
 
 - **Paystack** (live): business verified, **Transfers enabled** (teacher payouts), live secret key, webhook + public key configured in their dashboard.
-- **SMS gateway** — pick one:
-  - **Arkesel** (recommended to start): self-serve signup → API key + registered **Sender ID**. No manual onboarding.
-  - **Hubtel**: SMS API credentials + an approved **Sender ID** (onboarding is manual/slower).
+- **SMS gateway** — pick one (**Hubtel** is the default):
+  - **Hubtel**: API **Client ID + Secret** and an approved **Sender ID** (≤11 alphanumeric chars). Sua calls the documented **Regular Send** endpoint (`POST https://smsc.hubtel.com/v1/messages/send`, Basic auth) for OTP codes *and* every other SMS — not Quick Send, which would put the client secret in the query string.
+  - **Arkesel** (alternative, self-serve signup): API key + registered **Sender ID**.
   - **USSD short code** (tier-3, optional for launch): the `POST /ussd` endpoint expects **Hubtel's** callback shape, so USSD still needs Hubtel (or an adapter) regardless of which SMS gateway you choose.
 - **Firebase**: a project + a **service-account JSON** for FCM (HTTP v1).
 - **Object storage**: an S3-compatible **private** bucket (e.g. `sua-kyc`) + access keys.
@@ -68,9 +68,14 @@ and `BLIND_INDEX_KEY` must be stable and backed up** — rotating or losing them
 makes encrypted Ghana Card / KYC data unreadable.
 
 **Flip integrations on for prod** (they default to `log`/empty so the app boots
-without them): `OTP_SENDER=sms` plus **one** SMS gateway — `SMS_SENDER=arkesel`
-(+ `ARKESEL_API_KEY`/`ARKESEL_SENDER_ID`) or `SMS_SENDER=hubtel` (+ Hubtel creds) —
-then `PUSH_SENDER=fcm` (+ FCM creds) and `PAYSTACK_SECRET_KEY=sk_live_…`.
+without them): `OTP_SENDER=sms` plus **one** SMS gateway — `SMS_SENDER=hubtel`
+(+ `HUBTEL_CLIENT_ID`/`HUBTEL_CLIENT_SECRET`/`HUBTEL_SENDER_ID`) or
+`SMS_SENDER=arkesel` (+ `ARKESEL_API_KEY`/`ARKESEL_SENDER_ID`) — then
+`PUSH_SENDER=fcm` (+ FCM creds) and `PAYSTACK_SECRET_KEY=sk_live_…`.
+
+> ⚠️ Hubtel documents a **5 requests/minute** rate limit on the SMS endpoints. That
+> covers OTP logins plus the critical-notification SMS fallback, so confirm your
+> account's production limit with Hubtel before the pilot.
 
 ---
 
