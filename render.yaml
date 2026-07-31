@@ -115,24 +115,26 @@ services:
       - key: PAYSTACK_SECRET_KEY
         sync: false
 
-      # SMS + OTP — pick ONE gateway via SMS_SENDER (`arkesel` or `hubtel`) and set
-      # only that gateway's credentials. Both default to `log` (dev, code printed to
-      # the logs) until set. Real SMS is needed to log in on device.
+      # SMS + OTP — pick ONE gateway via SMS_SENDER and set only that gateway's
+      # credentials. Both default to `log` (dev, code printed to the logs) until
+      # set. Real SMS is needed to log in on device.
       - key: OTP_SENDER
         sync: false # set to: sms
       - key: SMS_SENDER
-        sync: false # set to: arkesel (self-serve) or hubtel
-      # Arkesel
-      - key: ARKESEL_API_KEY
-        sync: false
-      - key: ARKESEL_SENDER_ID
-        sync: false
-      # Hubtel (also the callback shape the tier-3 USSD endpoint expects)
+        sync: false # set to: hubtel (default) or arkesel
+      # Hubtel — "Regular Send" endpoint; also the shape the USSD callback expects
+      - key: HUBTEL_SMS_URL
+        value: https://smsc.hubtel.com/v1/messages/send
       - key: HUBTEL_CLIENT_ID
         sync: false
       - key: HUBTEL_CLIENT_SECRET
         sync: false
       - key: HUBTEL_SENDER_ID
+        sync: false
+      # Arkesel — only if SMS_SENDER=arkesel
+      - key: ARKESEL_API_KEY
+        sync: false
+      - key: ARKESEL_SENDER_ID
         sync: false
 
       # Push (FCM) — set to `fcm` + creds for real push (needs a dev/prod build).

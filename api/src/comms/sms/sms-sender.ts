@@ -36,8 +36,16 @@ export class LogSmsSender implements SmsSender {
 }
 
 /**
- * Hubtel SMS. POSTs JSON to the Hubtel send endpoint with HTTP Basic auth
- * (clientId:clientSecret). Uses global fetch — no new dependency.
+ * Hubtel SMS — the documented **Regular Send** endpoint:
+ * `POST https://smsc.hubtel.com/v1/messages/send`, HTTP Basic auth
+ * (clientId:clientSecret), JSON body `{ from, to, content }`. Uses global fetch —
+ * no new dependency.
+ *
+ * Regular Send (not Quick Send) is deliberate: Quick Send is a GET that puts the
+ * client secret in the query string, where it leaks into proxy/access logs.
+ *
+ * `to` must be full international format (E.164); `from` is the approved Sender ID
+ * (≤11 alphanumeric characters).
  */
 @Injectable()
 export class HubtelSmsSender implements SmsSender {
@@ -56,17 +64,25 @@ export class HubtelSmsSender implements SmsSender {
     const res = await fetch(HUBTEL_SMS_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Basic ${auth}` },
-      body: JSON.stringify({ From: HUBTEL_SENDER_ID, To: toE164, Content: body }),
+      body: JSON.stringify({ from: HUBTEL_SENDER_ID, to: toE164, content: body }),
     });
+    const json = (await res.json().catch(() => ({}))) as {
+      messageId?: string;
+      status?: number;
+      statusDescription?: string | null;
+    };
     if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`Hubtel SMS failed (${res.status}): ${text}`);
+      throw new Error(`Hubtel SMS failed (${res.status}): ${JSON.stringify(json)}`);
     }
-    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    const providerRef =
-      (json.messageId as string) ?? (json.MessageId as string) ?? (json.rate ? undefined : undefined);
-    this.logger.log(`SMS sent via Hubtel to ${maskPhone(toE164)} (ref ${providerRef ?? 'n/a'})`);
-    return { providerRef };
+    // Hubtel returns `status: 0` on acceptance. Anything else is a rejection that
+    // would otherwise look like success and silently strand the OTP.
+    if (typeof json.status === 'number' && json.status !== 0) {
+      throw new Error(
+        `Hubtel SMS rejected (status ${json.status}): ${json.statusDescription ?? 'no description'}`,
+      );
+    }
+    this.logger.log(`SMS sent via Hubtel to ${maskPhone(toE164)} (ref ${json.messageId ?? 'n/a'})`);
+    return { providerRef: json.messageId };
   }
 }
 

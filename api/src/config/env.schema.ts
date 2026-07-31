@@ -87,7 +87,8 @@ export const envSchema = z.object({
   NOTIFICATION_DISPATCH_BATCH_SIZE: z.coerce.number().int().positive().default(100),
   // SMS gateway. log = dev sender (no send); hubtel / arkesel = live delivery.
   SMS_SENDER: z.enum(['log', 'hubtel', 'arkesel']).default('log'),
-  HUBTEL_SMS_URL: z.string().default('https://sms.hubtel.com/v1/messages/send'),
+  // Hubtel "Regular Send" (POST + Basic auth). Host is smsc.hubtel.com.
+  HUBTEL_SMS_URL: z.string().default('https://smsc.hubtel.com/v1/messages/send'),
   HUBTEL_CLIENT_ID: z.string().optional().default(''),
   HUBTEL_CLIENT_SECRET: z.string().optional().default(''),
   HUBTEL_SENDER_ID: z.string().default('Sua'),
