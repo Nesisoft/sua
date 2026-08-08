@@ -23,6 +23,19 @@ describe('ArkeselSmsSender', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
   });
 
+  it('trims a pasted API key so whitespace cannot corrupt the header', async () => {
+    const padded = {
+      env: { ...env, ARKESEL_API_KEY: ' test-key\n', ARKESEL_SENDER_ID: ' Sua ' },
+    } as unknown as AppConfigService;
+    fetchMock.mockResolvedValue(jsonResponse(200, { status: 'success', data: { id: 'm1' } }));
+
+    await new ArkeselSmsSender(padded).send('+233240000000', 'hi');
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect((init.headers as Record<string, string>)['api-key']).toBe('test-key');
+    expect(JSON.parse(init.body as string).sender).toBe('Sua');
+  });
+
   it('posts the documented v2 payload and returns the provider ref', async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { status: 'success', data: { id: 'msg_123', credits_used: 1 } }));
 
