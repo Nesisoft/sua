@@ -1,5 +1,6 @@
 import { Injectable, Logger, Provider } from '@nestjs/common';
 import { AppConfigService } from '../../config/app-config.service';
+import { maskPhone } from '../../common/mask-phone';
 
 /**
  * Outbound SMS gateway abstraction (Phase 6). Real impl = Hubtel; the dev/test
@@ -19,8 +20,14 @@ export interface SmsSender {
 
 export const SMS_SENDER = Symbol('SMS_SENDER');
 
-function maskPhone(phone: string): string {
-  return phone.length <= 4 ? '***' : `${phone.slice(0, 4)}****${phone.slice(-3)}`;
+/**
+ * Credentials are pasted into a hosting dashboard by hand, and a stray trailing
+ * newline or space silently corrupts the Basic-auth header / API-key header —
+ * surfacing as an opaque "invalid api key credentials" rejection from the
+ * gateway. Trim on read so a copy-paste artefact can't cost an outage.
+ */
+function cred(value: string): string {
+  return value.trim();
 }
 
 /** Development / test sender. Logs the message and never sends a real SMS. */
@@ -55,16 +62,17 @@ export class HubtelSmsSender implements SmsSender {
   constructor(private readonly config: AppConfigService) {}
 
   async send(toE164: string, body: string): Promise<SmsResult> {
-    const { HUBTEL_SMS_URL, HUBTEL_CLIENT_ID, HUBTEL_CLIENT_SECRET, HUBTEL_SENDER_ID } =
-      this.config.env;
-    if (!HUBTEL_CLIENT_ID || !HUBTEL_CLIENT_SECRET) {
+    const env = this.config.env;
+    const clientId = cred(env.HUBTEL_CLIENT_ID);
+    const clientSecret = cred(env.HUBTEL_CLIENT_SECRET);
+    if (!clientId || !clientSecret) {
       throw new Error('Hubtel SMS credentials are not configured (HUBTEL_CLIENT_ID/SECRET).');
     }
-    const auth = Buffer.from(`${HUBTEL_CLIENT_ID}:${HUBTEL_CLIENT_SECRET}`).toString('base64');
-    const res = await fetch(HUBTEL_SMS_URL, {
+    const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const res = await fetch(cred(env.HUBTEL_SMS_URL), {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Basic ${auth}` },
-      body: JSON.stringify({ from: HUBTEL_SENDER_ID, to: toE164, content: body }),
+      body: JSON.stringify({ from: cred(env.HUBTEL_SENDER_ID), to: toE164, content: body }),
     });
     const json = (await res.json().catch(() => ({}))) as {
       messageId?: string;
@@ -101,16 +109,21 @@ export class ArkeselSmsSender implements SmsSender {
   constructor(private readonly config: AppConfigService) {}
 
   async send(toE164: string, body: string): Promise<SmsResult> {
-    const { ARKESEL_SMS_URL, ARKESEL_API_KEY, ARKESEL_SENDER_ID } = this.config.env;
-    if (!ARKESEL_API_KEY) {
+    const env = this.config.env;
+    const apiKey = cred(env.ARKESEL_API_KEY);
+    if (!apiKey) {
       throw new Error('Arkesel SMS credentials are not configured (ARKESEL_API_KEY).');
     }
     // Arkesel documents Ghana recipients as `233XXXXXXXXX`; drop the E.164 "+".
     const recipient = toE164.startsWith('+') ? toE164.slice(1) : toE164;
-    const res = await fetch(ARKESEL_SMS_URL, {
+    const res = await fetch(cred(env.ARKESEL_SMS_URL), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'api-key': ARKESEL_API_KEY },
-      body: JSON.stringify({ sender: ARKESEL_SENDER_ID, message: body, recipients: [recipient] }),
+      headers: { 'content-type': 'application/json', 'api-key': apiKey },
+      body: JSON.stringify({
+        sender: cred(env.ARKESEL_SENDER_ID),
+        message: body,
+        recipients: [recipient],
+      }),
     });
     const json = (await res.json().catch(() => ({}))) as {
       status?: string;

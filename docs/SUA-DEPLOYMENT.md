@@ -35,6 +35,7 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
 - **Paystack** (live): business verified, **Transfers enabled** (teacher payouts), live secret key, webhook + public key configured in their dashboard.
 - **SMS gateway** — pick one (**Hubtel** is the default):
   - **Hubtel**: API **Client ID + Secret** and an approved **Sender ID** (≤11 alphanumeric chars). Sua calls the documented **Regular Send** endpoint (`POST https://smsc.hubtel.com/v1/messages/send`, Basic auth) for OTP codes *and* every other SMS — not Quick Send, which would put the client secret in the query string.
+    > The Client ID/Secret are the **Programmable SMS API keys**, not your Hubtel login and not another Hubtel product's keys: dashboard → **Messaging → Manage → Programmable SMS → API Keys** → open a key to reveal its Client ID + Client Secret. The **SMS account must also be funded** and the Sender ID approved before anything sends. See the troubleshooting entry in §11 for what a wrong key looks like in the logs.
   - **Arkesel** (alternative, self-serve signup): API key + registered **Sender ID**.
   - **USSD short code** (tier-3, optional for launch): the `POST /ussd` endpoint expects **Hubtel's** callback shape, so USSD still needs Hubtel (or an adapter) regardless of which SMS gateway you choose.
 - **Firebase**: a project + a **service-account JSON** for FCM (HTTP v1).
@@ -192,6 +193,34 @@ Serve `admin/dist/` from any static host / CDN. (Default without the var is
   `BLIND_INDEX_KEY` backed up separately** — a DB restore is useless without them.
 - **Monitoring:** set `SENTRY_DSN`; alert on `/health/ready` failing, stuck-session
   and failed-payout counters from `/admin/metrics`.
+
+### Troubleshooting: nobody can log in / no OTP arrives
+
+`POST /auth/otp/request` returns **502** and the log line from `OtpService` reads
+`OTP delivery failed for +233****567`. The nested cause names the gateway and its
+verbatim response — read that first, it is almost always self-describing:
+
+| Cause in the log | What it means | Fix |
+| --- | --- | --- |
+| `Hubtel SMS failed (400): … "status":100,"statusDescription":"invalid api key credentials"` | The Client ID/Secret are wrong, from the wrong Hubtel product, or the SMS account isn't provisioned. | Re-copy the **Programmable SMS** API keys (§2), reset `HUBTEL_CLIENT_ID`/`HUBTEL_CLIENT_SECRET`, redeploy. |
+| `Hubtel SMS rejected (status N): …` (HTTP 200) | Gateway accepted the request but refused the message — commonly an **unfunded account**, an **unapproved Sender ID**, or a bad destination. | Top up the SMS account / get the Sender ID approved; check `HUBTEL_SENDER_ID` is ≤11 alphanumeric chars. |
+| `Hubtel SMS credentials are not configured` | `SMS_SENDER=hubtel` with an empty (or whitespace-only) key. | Set the credentials, or fall back to `OTP_SENDER=log` to unblock. |
+| `SMS rate limit reached` | This minute's `SMS_RATE_LIMIT_PER_MINUTE` budget is spent — including by *failed* attempts, which still cost a gateway request. | Wait a minute; raise the budget to your account's real limit. |
+
+Notes:
+
+- **Credentials are trimmed on read**, so a trailing newline from a dashboard
+  paste can't corrupt the Basic header — if the gateway still says the key is
+  invalid, the key really is wrong.
+- **A failed send does not spend the caller's daily OTP allowance**
+  (`OTP_MAX_REQUESTS_PER_DAY`); an outage can't lock a number out for 24h. The
+  60-second cooldown *is* kept, and the issued code stays valid for its TTL —
+  a "failure" can be a timeout on a message that actually went out.
+- **Emergency unblock without a working gateway:** set `OTP_SENDER=log` and read
+  the code from the API logs. Dev/staging only — it prints login codes in plaintext.
+- **Swapping gateway is config-only:** `SMS_SENDER=arkesel` + `ARKESEL_API_KEY`
+  (self-serve signup). `OTP_SENDER=sms` follows whichever gateway is selected.
+  USSD stays Hubtel-shaped regardless.
 
 ---
 

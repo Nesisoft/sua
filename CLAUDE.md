@@ -1734,3 +1734,38 @@ sua/
   - **Tests:** `sms-rate-limiter.spec.ts` (4 — notification cap, OTP reserve survives a notification burst, no
     budget leak on refusal, reserve==limit blocks notifications entirely) + a deferral case in
     `notifications.dispatch.spec` asserting the row stays `queued` with `failed: 0`. api unit **62 → 67**.
+
+- **Live OTP failure triage + delivery-failure hardening (DONE).** The deployed API 500'd on
+  `POST /auth/otp/request` from the Android test build, so **nobody could register or log in**. Root cause was
+  **configuration, not code**: Hubtel replied `HTTP 400 … {"status":100,"statusDescription":"invalid api key
+  credentials"}` — the `HUBTEL_CLIENT_ID`/`HUBTEL_CLIENT_SECRET` on Render were not valid **Programmable SMS**
+  API keys. The gateway-rejection guard added with the Regular-Send fix did its job (a rejection can't look like
+  success); everything below is the hardening that tracing the failure exposed.
+  - **A failed send no longer spends the caller's daily allowance.** `OtpService.requestOtp` increments the
+    daily counter + sets the cooldown **before** delivery, and nothing rolled them back — so a bad credential
+    burned all `OTP_MAX_REQUESTS_PER_DAY` (10) attempts and locked that number out for **24h even after the
+    credentials were fixed**. Delivery is now wrapped: on failure the daily counter is **decremented**.
+    **Deliberately NOT rolled back:** the 60s cooldown and the stored challenge — a failure can be ambiguous (a
+    timeout may still have delivered), so we neither re-fire immediately nor invalidate a code that may have
+    arrived. Flagged as the conservative reading of the anti-abuse policy; say so if you want it looser.
+  - **502, not 500.** An upstream gateway rejection now returns `BAD_GATEWAY` with "Could not send the
+    verification code right now…" instead of a generic 500 — the provider's response is logged (with a masked
+    MSISDN + the sender class) and never sent to the client.
+  - **Credentials are trimmed on read** (`cred()` in `sms-sender.ts`, both Hubtel + Arkesel, incl. URL + sender
+    ID). A trailing newline from a dashboard paste corrupts the Basic header and surfaces as exactly this
+    "invalid api key credentials" — cheap defence against a very common ops slip. Whitespace-only now counts as
+    unset (fails fast, no call out).
+  - **Deliberately NOT "fixed": the SMS minute-budget is not refunded on failure.** A rejected request still hit
+    the gateway and counts against its requests/minute, so refunding would push us over the real limit. Repeated
+    failures legitimately surface "SMS rate limit reached" as a secondary error — documented rather than papered
+    over.
+  - **De-dup:** the two copies of `maskPhone` (comms + identity) are now one `api/src/common/mask-phone.ts`.
+  - **Docs:** `SUA-DEPLOYMENT.md` §2 names the exact Hubtel key location (Messaging → Manage → Programmable SMS
+    → API Keys; account must be **funded**, Sender ID approved) and §11 gains a **"nobody can log in / no OTP
+    arrives"** troubleshooting table mapping each log line → cause → fix, plus the `OTP_SENDER=log` emergency
+    unblock.
+  - **Verified:** api unit **67 → 73** (2 trim/whitespace cases on Hubtel, 1 on Arkesel, 3 on the OTP failure
+    path: 502 without leaking the provider error, allowance intact across 5 failures then a recovered gateway,
+    cooldown retained) · `pnpm -r typecheck` (all 6 build-scoped pkgs) · api `lint` green. **e2e not run locally**
+    (Docker daemon down) — unaffected by design: every e2e suite injects `RecordingOtpSender`, which never
+    throws; CI covers the suite.

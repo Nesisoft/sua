@@ -3,15 +3,19 @@ import {
   Injectable,
   HttpException,
   HttpStatus,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHash, randomInt, timingSafeEqual } from 'crypto';
 import { AppConfigService } from '../../config/app-config.service';
+import { maskPhone } from '../../common/mask-phone';
 import { RedisService } from '../../redis/redis.service';
 import { OTP_SENDER, type OtpSender } from './otp-sender';
 
 @Injectable()
 export class OtpService {
+  private readonly logger = new Logger(OtpService.name);
+
   constructor(
     private readonly redis: RedisService,
     private readonly config: AppConfigService,
@@ -85,7 +89,28 @@ export class OtpService {
       );
     }
 
-    await this.sender.send(phone, code);
+    try {
+      await this.sender.send(phone, code);
+    } catch (err) {
+      // Nothing was delivered, so don't let the failure eat the caller's daily
+      // allowance: an outage would otherwise burn all OTP_MAX_REQUESTS_PER_DAY
+      // attempts and lock the number out for 24h even after the gateway is fixed.
+      await this.redis.client.decr(this.dailyCountKey(phone));
+      // The short cooldown is deliberately KEPT, and the challenge is left in
+      // place: a delivery failure can be ambiguous (a timeout may still have sent
+      // the SMS), so we neither re-fire immediately nor invalidate a code that
+      // might have arrived.
+      this.logger.error(
+        `OTP delivery failed for ${maskPhone(phone)} via ${this.sender.constructor.name}`,
+        err instanceof Error ? err.stack : String(err),
+      );
+      // An upstream gateway rejection is not our bug — say so honestly, without
+      // leaking the provider's response to the client.
+      throw new HttpException(
+        'Could not send the verification code right now. Please try again shortly.',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
   }
 
   /**

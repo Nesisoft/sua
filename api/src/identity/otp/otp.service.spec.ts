@@ -1,3 +1,4 @@
+import { HttpException, HttpStatus } from '@nestjs/common';
 import { AppConfigService } from '../../config/app-config.service';
 import { RedisService } from '../../redis/redis.service';
 import { OtpService } from './otp.service';
@@ -14,6 +15,11 @@ class FakeRedis {
   }
   async incr(key: string): Promise<number> {
     const next = Number(this.store.get(key) ?? '0') + 1;
+    this.store.set(key, String(next));
+    return next;
+  }
+  async decr(key: string): Promise<number> {
+    const next = Number(this.store.get(key) ?? '0') - 1;
     this.store.set(key, String(next));
     return next;
   }
@@ -36,8 +42,25 @@ class CapturingSender implements OtpSender {
   }
 }
 
-function makeService(overrides: Partial<Record<string, number | string>> = {}) {
-  const redis = { client: new FakeRedis() } as unknown as RedisService;
+/** Stands in for a gateway outage / rejected credentials. */
+class FailingSender implements OtpSender {
+  calls = 0;
+  async send(): Promise<void> {
+    this.calls++;
+    throw new Error('Hubtel SMS failed (400): invalid api key credentials');
+  }
+}
+
+type Overrides = Partial<Record<string, number | string>>;
+
+function buildService(
+  sender: OtpSender,
+  overrides: Overrides = {},
+  // Share a store across services to simulate the same phone hitting a recovered
+  // gateway (the state that matters is the daily counter, which lives in Redis).
+  store: FakeRedis = new FakeRedis(),
+): OtpService {
+  const redis = { client: store } as unknown as RedisService;
   const config = {
     env: {
       OTP_LENGTH: 6,
@@ -48,8 +71,12 @@ function makeService(overrides: Partial<Record<string, number | string>> = {}) {
       ...overrides,
     },
   } as unknown as AppConfigService;
+  return new OtpService(redis, config, sender);
+}
+
+function makeService(overrides: Overrides = {}) {
   const sender = new CapturingSender();
-  return { service: new OtpService(redis, config, sender), sender };
+  return { service: buildService(sender, overrides), sender };
 }
 
 const PHONE = '+233241234567';
@@ -107,5 +134,51 @@ describe('OtpService', () => {
     await service.requestOtp(PHONE);
     await service.requestOtp(PHONE);
     await expect(service.requestOtp(PHONE)).rejects.toThrow();
+  });
+
+  describe('when SMS delivery fails', () => {
+    /** Asserts a 502 and hands back the error for further inspection. */
+    async function expectBadGateway(promise: Promise<unknown>): Promise<HttpException> {
+      const err: unknown = await promise.then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(HttpException);
+      expect((err as HttpException).getStatus()).toBe(HttpStatus.BAD_GATEWAY);
+      return err as HttpException;
+    }
+
+    it('reports 502 rather than surfacing the gateway error as a 500', async () => {
+      const err = await expectBadGateway(buildService(new FailingSender()).requestOtp(PHONE));
+      // The provider's response must not reach the client.
+      expect(err.message).not.toMatch(/Hubtel|api key/i);
+      expect(err.message).toMatch(/verification code/i);
+    });
+
+    it('does not spend the daily allowance on an undelivered code', async () => {
+      // The real-world failure this guards: a misconfigured gateway would burn all
+      // OTP_MAX_REQUESTS_PER_DAY attempts, locking the number out for 24h even
+      // after the credentials were fixed.
+      const store = new FakeRedis();
+      const failing = new FailingSender();
+      const service = buildService(failing, { OTP_MAX_REQUESTS_PER_DAY: 2 }, store);
+
+      for (let i = 0; i < 5; i++) {
+        await expectBadGateway(service.requestOtp(PHONE));
+      }
+      expect(failing.calls).toBe(5);
+
+      // Gateway recovers: the full daily allowance is still intact.
+      const recovered = buildService(new CapturingSender(), { OTP_MAX_REQUESTS_PER_DAY: 2 }, store);
+      await expect(recovered.requestOtp(PHONE)).resolves.toBeUndefined();
+      await expect(recovered.requestOtp(PHONE)).resolves.toBeUndefined();
+      await expect(recovered.requestOtp(PHONE)).rejects.toThrow(/Daily OTP request limit/);
+    });
+
+    it('keeps the short cooldown, since a failed send may still have delivered', async () => {
+      const service = buildService(new FailingSender(), { OTP_REQUEST_COOLDOWN_SECONDS: 60 });
+      await expectBadGateway(service.requestOtp(PHONE));
+      await expect(service.requestOtp(PHONE)).rejects.toThrow(/wait before requesting/);
+    });
   });
 });

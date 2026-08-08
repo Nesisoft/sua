@@ -54,6 +54,38 @@ describe('HubtelSmsSender (Regular Send)', () => {
     });
   });
 
+  it('trims credentials so a pasted newline cannot corrupt the Basic header', async () => {
+    // Dashboard copy-paste routinely appends whitespace; untrimmed it produces an
+    // opaque `status 100 — invalid api key credentials` rejection from Hubtel.
+    const padded = {
+      env: {
+        ...env,
+        HUBTEL_SMS_URL: ' https://smsc.hubtel.com/v1/messages/send\n',
+        HUBTEL_CLIENT_ID: ' client-id\n',
+        HUBTEL_CLIENT_SECRET: 'client-secret \n',
+        HUBTEL_SENDER_ID: ' Sua ',
+      },
+    } as unknown as AppConfigService;
+    fetchMock.mockResolvedValue(jsonResponse(200, { messageId: 'm1', status: 0 }));
+
+    await new HubtelSmsSender(padded).send('+233240000000', 'hi');
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://smsc.hubtel.com/v1/messages/send');
+    expect((init.headers as Record<string, string>).authorization).toBe(
+      `Basic ${Buffer.from('client-id:client-secret').toString('base64')}`,
+    );
+    expect(JSON.parse(init.body as string).from).toBe('Sua');
+  });
+
+  it('treats whitespace-only credentials as unset', async () => {
+    const blank = { env: { ...env, HUBTEL_CLIENT_SECRET: '   ' } } as unknown as AppConfigService;
+    await expect(new HubtelSmsSender(blank).send('+233240000000', 'hi')).rejects.toThrow(
+      /HUBTEL_CLIENT_ID\/SECRET/,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('throws on a non-2xx response', async () => {
     fetchMock.mockResolvedValue(jsonResponse(401, { message: 'Unauthorized' }));
     await expect(new HubtelSmsSender(config).send('+233240000000', 'hi')).rejects.toThrow(/401/);
