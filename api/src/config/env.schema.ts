@@ -85,15 +85,18 @@ export const envSchema = z.object({
 
   // Comms (Phase 6): notification fan-out + SMS/push providers (log-only by default).
   NOTIFICATION_DISPATCH_BATCH_SIZE: z.coerce.number().int().positive().default(100),
-  // Outbound SMS budget per minute, shared by OTP + notification fallback (Hubtel
-  // documents ~5/min). SMS_OTP_RESERVE_PER_MINUTE is held back for interactive
-  // logins so a notification burst can't stop people signing in.
+  // Outbound SMS budget per minute, shared by OTP + notification fallback (Hubtel's
+  // retail docs state ~5/min; the business docs state none — raise this to the
+  // account's real ceiling). SMS_OTP_RESERVE_PER_MINUTE is held back for
+  // interactive logins so a notification burst can't stop people signing in.
   SMS_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(5),
   SMS_OTP_RESERVE_PER_MINUTE: z.coerce.number().int().min(0).default(2),
   // SMS gateway. log = dev sender (no send); hubtel / arkesel = live delivery.
   SMS_SENDER: z.enum(['log', 'hubtel', 'arkesel']).default('log'),
-  // Hubtel "Regular Send" (POST + Basic auth). Host is smsc.hubtel.com.
-  HUBTEL_SMS_URL: z.string().default('https://smsc.hubtel.com/v1/messages/send'),
+  // Hubtel **SMS for Business** (POST + Basic auth). Host is sms.hubtel.com — NOT
+  // the retail smsc.hubtel.com, which rejects business API keys as "invalid api
+  // key credentials". See HubtelSmsSender for the full note.
+  HUBTEL_SMS_URL: z.string().default('https://sms.hubtel.com/v1/messages/send'),
   HUBTEL_CLIENT_ID: z.string().optional().default(''),
   HUBTEL_CLIENT_SECRET: z.string().optional().default(''),
   HUBTEL_SENDER_ID: z.string().default('Sua'),

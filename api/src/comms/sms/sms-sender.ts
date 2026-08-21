@@ -30,6 +30,27 @@ function cred(value: string): string {
   return value.trim();
 }
 
+/**
+ * Hubtel's documented body-level status codes. Only used when the response omits
+ * `statusDescription`, so an operator never has to look a bare number up.
+ */
+const HUBTEL_STATUS: Record<number, string> = {
+  1: 'invalid destination address (recipient number)',
+  2: 'invalid source address (check the Sender ID is approved and ≤11 chars)',
+  3: 'message body too long',
+  4: 'message not routable on the Hubtel gateway',
+  5: 'invalid delivery time',
+  6: 'message content rejected or invalid',
+  7: 'one or more parameters are not allowed',
+  8: 'one or more parameters are not valid',
+  12: 'payment required — fund the Hubtel account',
+  100: 'general invalid request (malformed or empty body)',
+};
+
+function hubtelStatusHint(status: number): string {
+  return HUBTEL_STATUS[status] ?? 'no description';
+}
+
 /** Development / test sender. Logs the message and never sends a real SMS. */
 @Injectable()
 export class LogSmsSender implements SmsSender {
@@ -43,15 +64,24 @@ export class LogSmsSender implements SmsSender {
 }
 
 /**
- * Hubtel SMS — the documented **Regular Send** endpoint:
- * `POST https://smsc.hubtel.com/v1/messages/send`, HTTP Basic auth
- * (clientId:clientSecret), JSON body `{ from, to, content }`. Uses global fetch —
+ * Hubtel **SMS for Business** — "Simple SEND SMS POST":
+ * `POST https://sms.hubtel.com/v1/messages/send`, HTTP Basic auth
+ * (clientId:clientSecret), JSON body `{ From, To, Content }`. Uses global fetch —
  * no new dependency.
  *
- * Regular Send (not Quick Send) is deliberate: Quick Send is a GET that puts the
- * client secret in the query string, where it leaks into proxy/access logs.
+ * ⚠️ Hubtel publishes TWO different SMS platforms, and the accounts are NOT
+ * interchangeable. The retail/consumer docs describe `smsc.hubtel.com` with a
+ * lowercase `{ from, to, content }` body; the **business** platform (the one our
+ * Programmable SMS API keys belong to) is `sms.hubtel.com` with a **PascalCase**
+ * body. Sending business credentials to the retail host is rejected as
+ * `status 100 — "invalid api key credentials"`, which reads like a bad key but is
+ * really the wrong platform. Do not "fix" the host or the casing back.
  *
- * `to` must be full international format (E.164); `from` is the approved Sender ID
+ * POST (not the GET variant) is deliberate: the GET form puts the client secret in
+ * the query string, where it leaks into proxy/access logs.
+ *
+ * The documented success is **HTTP 201** with `status: 0`; `To` is the MSISDN
+ * WITHOUT a leading "+" (`233XXXXXXXXX`), and `From` is the approved Sender ID
  * (≤11 alphanumeric characters).
  */
 @Injectable()
@@ -69,24 +99,30 @@ export class HubtelSmsSender implements SmsSender {
       throw new Error('Hubtel SMS credentials are not configured (HUBTEL_CLIENT_ID/SECRET).');
     }
     const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    // Documented as `233XXXXXXXXX` — the business platform takes a bare MSISDN.
+    const to = toE164.startsWith('+') ? toE164.slice(1) : toE164;
     const res = await fetch(cred(env.HUBTEL_SMS_URL), {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Basic ${auth}` },
-      body: JSON.stringify({ from: cred(env.HUBTEL_SENDER_ID), to: toE164, content: body }),
+      body: JSON.stringify({ From: cred(env.HUBTEL_SENDER_ID), To: to, Content: body }),
     });
     const json = (await res.json().catch(() => ({}))) as {
       messageId?: string;
       status?: number;
       statusDescription?: string | null;
     };
+    // Success is 200 or **201 Created** — both are res.ok.
     if (!res.ok) {
       throw new Error(`Hubtel SMS failed (${res.status}): ${JSON.stringify(json)}`);
     }
-    // Hubtel returns `status: 0` on acceptance. Anything else is a rejection that
-    // would otherwise look like success and silently strand the OTP.
+    // Hubtel returns `status: 0` on acceptance, but a 201 can still carry a
+    // rejection (100 malformed, 1 bad destination, 2 bad sender ID, 12 unfunded).
+    // Without this it would look like success and silently strand the OTP.
     if (typeof json.status === 'number' && json.status !== 0) {
       throw new Error(
-        `Hubtel SMS rejected (status ${json.status}): ${json.statusDescription ?? 'no description'}`,
+        `Hubtel SMS rejected (status ${json.status}): ${
+          json.statusDescription ?? hubtelStatusHint(json.status)
+        }`,
       );
     }
     this.logger.log(`SMS sent via Hubtel to ${maskPhone(toE164)} (ref ${json.messageId ?? 'n/a'})`);

@@ -2,14 +2,18 @@ import { AppConfigService } from '../../config/app-config.service';
 import { HubtelSmsSender } from './sms-sender';
 
 /**
- * Unit coverage for the Hubtel SMS gateway, pinned to the documented
- * **Regular Send** contract (POST /v1/messages/send on smsc.hubtel.com, Basic
- * auth, lowercase `{from, to, content}`). `fetch` is stubbed so the request shape
- * and the failure modes are verified without touching the network.
+ * Unit coverage for the Hubtel gateway, pinned to the documented **SMS for
+ * Business** contract (POST /v1/messages/send on **sms.hubtel.com**, Basic auth,
+ * **PascalCase** `{From, To, Content}`, success = 200/201 with `status: 0`).
+ *
+ * These assertions exist because we once "fixed" this to the retail platform's
+ * contract (smsc.hubtel.com + lowercase keys) from the wrong doc, and every send
+ * came back `status 100 — invalid api key credentials`. `fetch` is stubbed so the
+ * request shape and the failure modes are verified without touching the network.
  */
-describe('HubtelSmsSender (Regular Send)', () => {
+describe('HubtelSmsSender (SMS for Business)', () => {
   const env = {
-    HUBTEL_SMS_URL: 'https://smsc.hubtel.com/v1/messages/send',
+    HUBTEL_SMS_URL: 'https://sms.hubtel.com/v1/messages/send',
     HUBTEL_CLIENT_ID: 'client-id',
     HUBTEL_CLIENT_SECRET: 'client-secret',
     HUBTEL_SENDER_ID: 'Sua',
@@ -20,62 +24,71 @@ describe('HubtelSmsSender (Regular Send)', () => {
   const jsonResponse = (status: number, body: unknown) =>
     ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response;
 
+  /** The real 201 body observed from sms.hubtel.com. */
+  const accepted = {
+    rate: 0.0243,
+    messageId: '5ceaf307-f749-41be-8e92-2245461ab9e5',
+    status: 0,
+    networkId: '62001',
+    clientReference: null,
+    statusDescription: 'request submitted successfully',
+  };
+
   beforeEach(() => {
     fetchMock = jest.fn();
     global.fetch = fetchMock as unknown as typeof fetch;
   });
 
-  it('posts the documented Regular Send payload with Basic auth', async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse(200, {
-        rate: 0.03,
-        messageId: 'c9d729d6-a802-425e-9862-9fe4c0f09d63',
-        status: 0,
-        statusDescription: null,
-        networkId: '',
-      }),
-    );
+  it('posts the documented business payload with Basic auth', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(201, accepted));
 
     const res = await new HubtelSmsSender(config).send('+233240000000', 'Your Sua code is 123456');
 
-    expect(res.providerRef).toBe('c9d729d6-a802-425e-9862-9fe4c0f09d63');
+    expect(res.providerRef).toBe('5ceaf307-f749-41be-8e92-2245461ab9e5');
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('https://smsc.hubtel.com/v1/messages/send');
+    // Business host — NOT the retail smsc.hubtel.com.
+    expect(url).toBe('https://sms.hubtel.com/v1/messages/send');
     expect(init.method).toBe('POST');
-    // Basic base64(clientId:clientSecret)
     expect((init.headers as Record<string, string>).authorization).toBe(
       `Basic ${Buffer.from('client-id:client-secret').toString('base64')}`,
     );
-    // Documented keys are lowercase, and `to` stays full E.164.
+    // PascalCase keys, and `To` is a bare MSISDN with the E.164 "+" stripped.
     expect(JSON.parse(init.body as string)).toEqual({
-      from: 'Sua',
-      to: '+233240000000',
-      content: 'Your Sua code is 123456',
+      From: 'Sua',
+      To: '233240000000',
+      Content: 'Your Sua code is 123456',
+    });
+  });
+
+  it('accepts HTTP 200 as well as the documented 201', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { ...accepted, messageId: 'm200' }));
+    await expect(new HubtelSmsSender(config).send('+233240000000', 'hi')).resolves.toEqual({
+      providerRef: 'm200',
     });
   });
 
   it('trims credentials so a pasted newline cannot corrupt the Basic header', async () => {
     // Dashboard copy-paste routinely appends whitespace; untrimmed it produces an
-    // opaque `status 100 — invalid api key credentials` rejection from Hubtel.
+    // opaque `status 100` rejection that looks identical to a wrong key.
     const padded = {
       env: {
         ...env,
-        HUBTEL_SMS_URL: ' https://smsc.hubtel.com/v1/messages/send\n',
+        HUBTEL_SMS_URL: ' https://sms.hubtel.com/v1/messages/send\n',
         HUBTEL_CLIENT_ID: ' client-id\n',
         HUBTEL_CLIENT_SECRET: 'client-secret \n',
         HUBTEL_SENDER_ID: ' Sua ',
       },
     } as unknown as AppConfigService;
-    fetchMock.mockResolvedValue(jsonResponse(200, { messageId: 'm1', status: 0 }));
+    fetchMock.mockResolvedValue(jsonResponse(201, accepted));
 
     await new HubtelSmsSender(padded).send('+233240000000', 'hi');
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('https://smsc.hubtel.com/v1/messages/send');
+    expect(url).toBe('https://sms.hubtel.com/v1/messages/send');
     expect((init.headers as Record<string, string>).authorization).toBe(
       `Basic ${Buffer.from('client-id:client-secret').toString('base64')}`,
     );
-    expect(JSON.parse(init.body as string).from).toBe('Sua');
+    expect(JSON.parse(init.body as string).From).toBe('Sua');
   });
 
   it('treats whitespace-only credentials as unset', async () => {
@@ -91,20 +104,20 @@ describe('HubtelSmsSender (Regular Send)', () => {
     await expect(new HubtelSmsSender(config).send('+233240000000', 'hi')).rejects.toThrow(/401/);
   });
 
-  it('throws when a 200 carries a non-zero status (rejected, not delivered)', async () => {
+  it('throws when a 201 carries a non-zero status (rejected, not delivered)', async () => {
+    // The trap this guards: the business platform returns rejections on a 201.
     fetchMock.mockResolvedValue(
-      jsonResponse(200, { status: 1, statusDescription: 'Invalid Destination Address' }),
+      jsonResponse(201, { status: 1, statusDescription: 'Invalid Destination Address' }),
     );
     await expect(new HubtelSmsSender(config).send('+233240000000', 'hi')).rejects.toThrow(
       /Invalid Destination Address/,
     );
   });
 
-  it('fails fast when credentials are unset rather than calling out', async () => {
-    const noCreds = { env: { ...env, HUBTEL_CLIENT_ID: '' } } as unknown as AppConfigService;
-    await expect(new HubtelSmsSender(noCreds).send('+233240000000', 'hi')).rejects.toThrow(
-      /HUBTEL_CLIENT_ID/,
+  it('explains a bare status code when the response omits a description', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(201, { status: 12 }));
+    await expect(new HubtelSmsSender(config).send('+233240000000', 'hi')).rejects.toThrow(
+      /fund the Hubtel account/,
     );
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
