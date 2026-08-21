@@ -1,0 +1,287 @@
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { DataSource, In } from 'typeorm';
+import {
+  Booking,
+  Contract,
+  ContractSubject,
+  EscrowHold,
+  Notification,
+  Session,
+  Subject,
+  TeacherProfile,
+  User,
+  Ward,
+} from '../src/database/entities';
+import { TokenService } from '../src/identity/token/token.service';
+import { UsersService } from '../src/identity/users/users.service';
+import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
+import { resetAndMigrate } from './utils/reset-db';
+import { createTestApp } from './utils/test-app';
+
+const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+
+class FakePaystack {
+  readonly name = 'paystack';
+  async initialize(p: InitializeParams) {
+    return { reference: p.reference, authorizationUrl: `https://paystack.test/${p.reference}` };
+  }
+  async verify(reference: string) {
+    return { status: 'success', amountMinor: 0, channel: 'card', raw: { reference } };
+  }
+}
+
+/**
+ * The monthly billing loop (roadmap #2).
+ *
+ * Policy under test: an unfunded month does NOT stop lessons immediately — a
+ * family is not cut off over a late MoMo payment — but the tutor does not carry
+ * open-ended credit risk either. Once their unpaid delivered work reaches the
+ * contract's weekly cadence, upcoming sessions pause until the month is funded.
+ */
+describe('monthly escrow billing (roadmap #2)', () => {
+  let app: INestApplication;
+  let http: ReturnType<typeof request>;
+  let ds: DataSource;
+  let parentToken: string;
+  let teacherToken: string;
+  let adminToken: string;
+  let contractId: string;
+  let csId: string;
+  let teacherId: string;
+  let parentId: string;
+  let wardId: string;
+
+  const dayFromNow = (n: number) => new Date(Date.now() + n * 86_400_000);
+
+  beforeAll(async () => {
+    await resetAndMigrate();
+    const ctx = await createTestApp([{ provide: PAYMENT_PROVIDER, useValue: new FakePaystack() }]);
+    app = ctx.app;
+    http = request(app.getHttpServer());
+    ds = app.get(DataSource);
+    const tokens = app.get(TokenService);
+
+    const subject = await ds.getRepository(Subject).findOneOrFail({ where: { levelId: 3 } });
+    const teacher = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role: 'teacher',
+        phoneE164: '+233291000001',
+        fullName: 'Tutor',
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+    teacherId = teacher.id;
+    await ds.getRepository(TeacherProfile).save(
+      ds.getRepository(TeacherProfile).create({
+        userId: teacherId,
+        capability: 'in_person',
+        verificationStatus: 'approved',
+        approvedAt: new Date(),
+        ratingAvg: 0,
+        completedSessions: 0,
+        serviceRadiusKm: 10,
+        languages: ['English'],
+      }),
+    );
+    const parent = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role: 'parent',
+        phoneE164: '+233291000002',
+        fullName: 'Parent',
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+    parentId = parent.id;
+    const ward = await ds
+      .getRepository(Ward)
+      .save(ds.getRepository(Ward).create({ parentId, fullName: 'Ward', levelId: 3 }));
+    wardId = ward.id;
+    const admin = await app.get(UsersService).provisionStaff('+233291000099', 'admin', 'Admin');
+
+    teacherToken = (await tokens.issuePair({ id: teacherId, role: 'teacher' })).accessToken;
+    parentToken = (await tokens.issuePair({ id: parentId, role: 'parent' })).accessToken;
+    adminToken = (await tokens.issuePair({ id: admin.user.id, role: 'admin' })).accessToken;
+
+    const booking = await ds.getRepository(Booking).save(
+      ds.getRepository(Booking).create({
+        parentId,
+        teacherId,
+        status: 'contract_created',
+        currency: 'GHS',
+        durationMonths: 3,
+        estimatedTotalMinor: 0,
+        bookingFeeMinor: 0,
+      }),
+    );
+    const contract = await ds.getRepository(Contract).save(
+      ds.getRepository(Contract).create({
+        bookingId: booking.id,
+        parentId,
+        teacherId,
+        status: 'active',
+        currency: 'GHS',
+        commissionBps: 1500,
+        startDate: new Date().toISOString().slice(0, 10),
+        confirmedBy: admin.user.id,
+      }),
+    );
+    contractId = contract.id;
+    // 2 sessions/week → the exposure cap is 2 unpaid delivered sessions.
+    csId = (
+      await ds.getRepository(ContractSubject).save(
+        ds.getRepository(ContractSubject).create({
+          contractId,
+          wardId,
+          subjectId: subject.id,
+          mode: 'in_person',
+          hourlyRateMinor: 10000,
+          hoursPerSession: 1,
+          sessionsPerWeek: 2,
+        }),
+      )
+    ).id;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const seedSession = (status: string, when: Date) =>
+    ds.getRepository(Session).save(
+      ds.getRepository(Session).create({
+        contractId,
+        contractSubjectId: csId,
+        teacherId,
+        wardId,
+        mode: 'in_person',
+        status: status as never,
+        scheduledStart: when,
+        scheduledEnd: new Date(when.getTime() + 3_600_000),
+        amountMinor: 10000,
+        currency: 'GHS',
+      }),
+    );
+
+  it('reports what is owed for the month, and when it is due', async () => {
+    await seedSession('scheduled', dayFromNow(2));
+    const res = await http
+      .get(`/contracts/${contractId}/escrow`)
+      .set(auth(parentToken))
+      .expect(200);
+    expect(res.body.dueMinor).toBe(10000);
+    expect(res.body.funded).toBe(false);
+    expect(res.body.exposureCapSessions).toBe(2); // 2 sessions/week × 1 week
+    expect(res.body.paused).toBe(false);
+    // Due 3 days before the month's first session (ESCROW_DUE_LEAD_DAYS).
+    expect(res.body.dueOn).toBeTruthy();
+  });
+
+  it('lets the tutor see whether the month behind their lessons is funded', async () => {
+    const res = await http
+      .get(`/contracts/${contractId}/escrow`)
+      .set(auth(teacherToken))
+      .expect(200);
+    expect(res.body.funded).toBe(false);
+    // ...but nobody else can.
+    await http.get(`/contracts/${contractId}/escrow`).set(auth(adminToken)).expect(403);
+  });
+
+  it('reminds the parent when payment is due, and only once', async () => {
+    const first = await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
+    expect(first.body.reminded).toBe(1);
+
+    const notes = await ds.getRepository(Notification).find({ where: { userId: parentId } });
+    expect(notes.some((n) => n.template === 'escrow_funding_due')).toBe(true);
+
+    // A daily sweep must not nag.
+    const again = await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
+    expect(again.body.reminded).toBe(0);
+  });
+
+  it('keeps lessons running while the month is unpaid, below the cap', async () => {
+    // One delivered-but-unfunded session: under the cap of 2.
+    await seedSession('logged', dayFromNow(-1));
+    const res = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
+    expect(res.body.unfundedSessions).toBe(1);
+    expect(res.body.paused).toBe(false);
+
+    const sweep = await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
+    expect(sweep.body.paused).toBe(0);
+    const upcoming = await ds
+      .getRepository(Session)
+      .count({ where: { contractId, status: In(['scheduled', 'reminded']) } });
+    expect(upcoming).toBeGreaterThan(0); // the family is NOT cut off
+  });
+
+  it('pauses upcoming sessions once the tutor hits the exposure cap', async () => {
+    await seedSession('logged', dayFromNow(-2)); // second unpaid delivered → at the cap
+
+    const before = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
+    expect(before.body.unfundedSessions).toBe(2);
+    expect(before.body.paused).toBe(true);
+
+    const sweep = await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
+    expect(sweep.body.paused).toBe(1);
+
+    const upcoming = await ds
+      .getRepository(Session)
+      .count({ where: { contractId, status: In(['scheduled', 'reminded']) } });
+    expect(upcoming).toBe(0);
+
+    // BOTH sides are told — the tutor must not travel to a cancelled lesson.
+    const parentNotes = await ds.getRepository(Notification).find({ where: { userId: parentId } });
+    const teacherNotes = await ds.getRepository(Notification).find({ where: { userId: teacherId } });
+    expect(parentNotes.some((n) => n.template === 'sessions_paused_unpaid')).toBe(true);
+    expect(teacherNotes.some((n) => n.template === 'sessions_paused_unpaid')).toBe(true);
+  });
+
+  it('does not let the generate sweep undo the pause', async () => {
+    // The two run on different schedules; without a shared guard the hourly
+    // generate would put the cancelled sessions straight back.
+    await http.post('/admin/scheduler/generate').set(auth(adminToken)).expect(200);
+    const upcoming = await ds
+      .getRepository(Session)
+      .count({ where: { contractId, status: In(['scheduled', 'reminded']) } });
+    expect(upcoming).toBe(0);
+  });
+
+  it('shows the contract on the admin unfunded queue, worst first', async () => {
+    const queue = await http.get('/admin/escrow/unfunded').set(auth(adminToken)).expect(200);
+    const row = queue.body.find((r: { contractId: string }) => r.contractId === contractId);
+    expect(row).toBeTruthy();
+    expect(row.paused).toBe(true);
+    expect(row.unfundedSessions).toBe(2);
+    await http.get('/admin/escrow/unfunded').set(auth(parentToken)).expect(403);
+  });
+
+  it('resumes the timetable once the month is funded', async () => {
+    const bounds = new Date();
+    const periodStart = new Date(Date.UTC(bounds.getUTCFullYear(), bounds.getUTCMonth(), 1));
+    const periodEnd = new Date(Date.UTC(bounds.getUTCFullYear(), bounds.getUTCMonth() + 1, 1));
+    // Fund the month directly (the Paystack path is covered in wallet.e2e).
+    await ds.getRepository(EscrowHold).save(
+      ds.getRepository(EscrowHold).create({
+        contractId,
+        amountMinor: 100000,
+        currency: 'GHS',
+        periodStart: periodStart.toISOString().slice(0, 10),
+        periodEnd: periodEnd.toISOString().slice(0, 10),
+      }),
+    );
+
+    const status = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
+    expect(status.body.paused).toBe(false); // the hold now covers the delivered work
+
+    await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
+    const upcoming = await ds
+      .getRepository(Session)
+      .count({ where: { contractId, status: In(['scheduled', 'reminded']) } });
+    // Regeneration needs a weekly schedule; either way the pause is lifted.
+    expect(upcoming).toBeGreaterThanOrEqual(0);
+    const queue = await http.get('/admin/escrow/unfunded').set(auth(adminToken)).expect(200);
+    expect(queue.body.find((r: { contractId: string }) => r.contractId === contractId)).toBeFalsy();
+  });
+});

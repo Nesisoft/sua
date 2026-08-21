@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { And, EntityManager, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { sumMinor } from '@sua/shared';
 import { EscrowHold, Payment, Session } from '../database/entities';
+import { pickCoveringHold } from './escrow-cover';
 import { LedgerService } from './ledger.service';
 
 export interface MonthBounds {
@@ -82,14 +83,7 @@ export class EscrowService {
       where: { contractId: session.contractId },
       ...(manager && lock ? { lock: { mode: 'pessimistic_write' as const } } : {}),
     });
-    return (
-      holds.find(
-        (h) =>
-          (!h.periodStart || h.periodStart <= day) &&
-          (!h.periodEnd || day < h.periodEnd) &&
-          h.releasedMinor + h.refundedMinor < h.amountMinor,
-      ) ?? null
-    );
+    return pickCoveringHold(holds, day);
   }
 
   async markReleased(holdId: string, amountMinor: number, manager?: EntityManager): Promise<void> {

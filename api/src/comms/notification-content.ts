@@ -34,6 +34,18 @@ const TEMPLATES: Record<string, RenderedNotification> = {
     title: 'Welfare concern reported',
     body: 'A tutor has reported a child-welfare concern. Review it today in the Sua admin console.',
   },
+  escrow_funding_due: {
+    title: 'Payment due for next month',
+    body: 'Your next month of Sua lessons is due. Fund it in the app to keep your child’s sessions running without interruption.',
+  },
+  escrow_overdue: {
+    title: 'Payment overdue',
+    body: 'Your Sua lessons are continuing, but this month has not been paid for yet. Please fund it in the app soon so your child’s sessions are not paused.',
+  },
+  sessions_paused_unpaid: {
+    title: 'Sessions paused — payment needed',
+    body: 'Your child’s Sua sessions are paused until this month is paid for. Fund the month in the app and they resume straight away.',
+  },
   sessions_resumed: {
     title: 'Sessions resumed',
     body: 'Good news — your Sua sessions have resumed and will continue as scheduled.',

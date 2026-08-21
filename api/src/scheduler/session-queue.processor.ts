@@ -5,6 +5,7 @@ import { NotificationsService } from '../comms/notifications.service';
 import { ProgressSummaryService } from '../comms/progress-summary.service';
 import { RetentionService } from '../compliance/retention.service';
 import { ContractLifecycleService } from '../contracts/contract-lifecycle.service';
+import { EscrowLifecycleService } from '../wallet/escrow-lifecycle.service';
 import { MonitoringService } from '../observability/monitoring.service';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
 import { PayoutService } from '../wallet/payout.service';
@@ -28,6 +29,7 @@ export class SessionQueueProcessor extends WorkerHost {
     private readonly monitoring: MonitoringService,
     private readonly retention: RetentionService,
     private readonly contractLifecycle: ContractLifecycleService,
+    private readonly escrowLifecycle: EscrowLifecycleService,
   ) {
     super();
   }
@@ -74,6 +76,9 @@ export class SessionQueueProcessor extends WorkerHost {
         break;
       case 'advance-contracts':
         await this.contractLifecycle.advanceDue(now);
+        break;
+      case 'escrow-billing':
+        await this.escrowLifecycle.sweep(now);
         break;
       default:
         this.logger.warn(`unknown job ${job.name}`);

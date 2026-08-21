@@ -1,20 +1,20 @@
 import { NavLink, Outlet } from 'react-router-dom';
 import {
-  BarChart3,
   Banknote,
+  BarChart3,
+  BookOpenCheck,
   CalendarClock,
+  Clock,
   CreditCard,
+  FileLock2,
   Handshake,
-  Scale,
   HeartPulse,
+  Library,
+  LogOut,
+  MessagesSquare,
+  Scale,
   ShieldAlert,
   ShieldCheck,
-  BookOpenCheck,
-  Library,
-  Clock,
-  FileLock2,
-  MessagesSquare,
-  LogOut,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
@@ -28,6 +28,7 @@ const NAV = [
   { to: '/disputes', label: 'Disputes', icon: Scale },
   { to: '/safeguarding', label: 'Safeguarding', icon: ShieldAlert },
   { to: '/welfare-reports', label: 'Welfare reports', icon: HeartPulse },
+  { to: '/unfunded', label: 'Unfunded months', icon: Banknote },
   { to: '/payouts', label: 'Payouts', icon: Banknote },
   { to: '/payments', label: 'Payments', icon: CreditCard },
   { to: '/reconciliation', label: 'Reconciliation', icon: BookOpenCheck },

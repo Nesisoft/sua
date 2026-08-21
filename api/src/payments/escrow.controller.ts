@@ -1,4 +1,14 @@
-import { Body, Controller, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -6,16 +16,31 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { FundEscrowDto } from './dto/fund-escrow.dto';
 import { PaymentsService } from './payments.service';
+import { EscrowLifecycleService } from '../wallet/escrow-lifecycle.service';
 
-/** Parent funds a contract's monthly escrow (Paystack hosted checkout). */
+/**
+ * A contract's monthly escrow: what is owed, what is funded, and paying it.
+ *
+ * The read is open to BOTH parties — a tutor needs to know whether the month
+ * behind their upcoming lessons is actually funded, not just the parent.
+ */
 @Controller('contracts/:id/escrow')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('parent')
+@Roles('parent', 'teacher')
 export class EscrowController {
-  constructor(private readonly payments: PaymentsService) {}
+  constructor(
+    private readonly payments: PaymentsService,
+    private readonly lifecycle: EscrowLifecycleService,
+  ) {}
+
+  @Get()
+  status(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.lifecycle.statusForParty(id, user.userId);
+  }
 
   @Post('fund')
   @HttpCode(HttpStatus.OK)
+  @Roles('parent')
   fund(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,

@@ -387,3 +387,13 @@ describe('SuaAdminApi welfare reports', () => {
     expect(calls[1].body).toEqual({ outcome: 'supported', note: 'contacted family' });
   });
 });
+
+describe('SuaAdminApi escrow billing', () => {
+  it('fetches the unfunded-months chase list', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listUnfundedContracts();
+    expect(calls[0].method).toBe('GET');
+    expect(calls[0].url).toBe('http://api/admin/escrow/unfunded');
+  });
+});

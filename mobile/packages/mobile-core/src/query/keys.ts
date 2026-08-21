@@ -29,5 +29,7 @@ export const qk = {
   teacher: (id: string) => ['teachers', id] as const,
   bookings: ['bookings'] as const,
   booking: (id: string) => ['bookings', id] as const,
+  // Under the wallet prefix so a funding/settlement invalidation refreshes it too.
+  contractEscrow: (contractId: string) => ['wallet', 'escrow', contractId] as const,
   payments: ['payments'] as const,
 };

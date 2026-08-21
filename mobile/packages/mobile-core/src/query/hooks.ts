@@ -176,6 +176,16 @@ export function useBooking(id: string | undefined) {
   return useQuery({ queryKey: qk.booking(id ?? ''), queryFn: () => api.getBooking(id as string), enabled: !!id });
 }
 
+/** Monthly billing state for a contract — both parties may read it. */
+export function useContractEscrow(contractId: string | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.contractEscrow(contractId ?? ''),
+    queryFn: () => api.getContractEscrow(contractId as string),
+    enabled: !!contractId,
+  });
+}
+
 export function usePayments() {
   const api = useApi();
   return useQuery({ queryKey: qk.payments, queryFn: () => api.listMyPayments() });
