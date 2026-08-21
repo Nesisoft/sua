@@ -19,6 +19,7 @@ import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
 import { PAYOUT_PROVIDER, type TransferParams } from '../src/wallet/payout-provider';
+import { RedisService } from '../src/redis/redis.service';
 import { LedgerService } from '../src/wallet/ledger.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp } from './utils/test-app';
@@ -323,5 +324,112 @@ describe('money engine (Phase 4)', () => {
     expect(await balanceOf('teacher_wallet', teacherId)).toBe(16000);
     const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
     expect(rec.body.ok).toBe(true);
+  });
+
+  let poisonSessionId: string;
+
+  it('one unsettleable session does not stop every other teacher being paid', async () => {
+    // The failure this guards: settleDueSessions used to `await settleSession(s)`
+    // with no try/catch, so ONE session whose month was never funded threw out of
+    // the loop and halted settlement platform-wide — silently, and forever, since
+    // the hourly job re-hit the same row.
+    const sRepo = ds.getRepository(Session);
+    const good = await sRepo.findOneByOrFail({ contractId });
+    const funded = await ds.getRepository(Contract).findOneByOrFail({ id: contractId });
+
+    // Poison row: a contract with no escrow hold at all (an unfunded month).
+    const poisonBooking = await ds.getRepository(Booking).save(
+      ds.getRepository(Booking).create({
+        parentId: funded.parentId,
+        teacherId,
+        status: 'contract_created',
+        currency: 'GHS',
+        durationMonths: 1,
+        estimatedTotalMinor: 0,
+        bookingFeeMinor: 0,
+      }),
+    );
+    const poisonContract = await ds.getRepository(Contract).save(
+      ds.getRepository(Contract).create({
+        bookingId: poisonBooking.id,
+        parentId: funded.parentId,
+        teacherId,
+        status: 'trial',
+        currency: 'GHS',
+        commissionBps: 1500,
+        startDate: new Date().toISOString().slice(0, 10),
+      }),
+    );
+    const poisonCs = await ds.getRepository(ContractSubject).save(
+      ds.getRepository(ContractSubject).create({
+        contractId: poisonContract.id,
+        wardId: good.wardId,
+        subjectId: (await ds.getRepository(Subject).findOneOrFail({ where: { levelId: 3 } })).id,
+        mode: 'in_person',
+        hourlyRateMinor: 10000,
+        hoursPerSession: 1,
+        sessionsPerWeek: 1,
+      }),
+    );
+    const verifiedAt = new Date(Date.now() - 30 * 86_400_000); // long past the release window
+    const [poison, payable] = await sRepo.save([
+      sRepo.create({
+        contractId: poisonContract.id,
+        contractSubjectId: poisonCs.id,
+        teacherId,
+        wardId: good.wardId,
+        mode: 'in_person' as const,
+        status: 'verified',
+        scheduledStart: new Date(),
+        scheduledEnd: new Date(Date.now() + 3_600_000),
+        amountMinor: 10000,
+        currency: 'GHS',
+        verifiedAt,
+      }),
+      // Payable row on the funded contract — 5000 fits the 6000 still held.
+      sRepo.create({
+        contractId,
+        contractSubjectId: csId,
+        teacherId,
+        wardId: good.wardId,
+        mode: 'in_person' as const,
+        status: 'verified',
+        scheduledStart: new Date(),
+        scheduledEnd: new Date(Date.now() + 3_600_000),
+        amountMinor: 5000,
+        currency: 'GHS',
+        verifiedAt,
+      }),
+    ]);
+    poisonSessionId = poison.id;
+
+    const walletBefore = await balanceOf('teacher_wallet', teacherId);
+    // The sweep must SUCCEED despite the poison row, not 500.
+    const sweep = await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
+    expect(sweep.body.settled).toBe(1); // the payable one, not the poison one
+
+    expect((await sRepo.findOneByOrFail({ id: payable.id })).status).toBe('settled');
+    expect((await sRepo.findOneByOrFail({ id: poison.id })).status).toBe('verified'); // untouched
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(walletBefore + 4250); // 5000 − 15%
+
+    // And the books still balance with a failure mid-sweep.
+    const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+    expect(rec.body.ok).toBe(true);
+  });
+
+  it('quarantines a persistently failing session instead of retrying it forever', async () => {
+    const redis = app.get(RedisService).client;
+    const key = `settle:fail:${poisonSessionId}`;
+    expect(Number(await redis.get(key))).toBe(1); // one failure from the previous test
+
+    // Drive it to the cap; each sweep must still return 200.
+    for (let i = 0; i < 4; i++) {
+      await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
+    }
+    expect(Number(await redis.get(key))).toBe(5);
+
+    // Quarantined: further sweeps skip it entirely, burning no more attempts.
+    await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
+    expect(Number(await redis.get(key))).toBe(5);
   });
 });
