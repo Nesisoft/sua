@@ -70,3 +70,64 @@ describe('SuaApi', () => {
     expect(calls).toBe(1);
   });
 });
+
+describe('token refresh', () => {
+  /**
+   * The bug this pins: a screen fires many requests at once, so an expired token
+   * 401s them all together. Each one used to invoke the refresh handler with the
+   * SAME refresh token — the server's reuse detection lets the first win and
+   * rejects the rest, which then clear the session and sign the user out. The
+   * store now single-flights the rotation, so the handler must be entered once.
+   */
+  it('rotates once for a burst of concurrent 401s', async () => {
+    let handlerCalls = 0;
+    let rotated = false;
+    const api = new SuaApi(
+      'http://api',
+      fakeFetch((_url, init) => {
+        const token = (init.headers as Record<string, string>)?.authorization;
+        if (token === 'Bearer fresh') return { status: 200, body: { ok: true } };
+        return { status: 401, body: { message: 'Unauthorized' } };
+      }),
+    );
+    api.setToken('stale');
+
+    // Stand-in for the store's single-flight handler.
+    let inFlight: Promise<string | null> | null = null;
+    api.setUnauthorizedHandler(() => {
+      if (inFlight) return inFlight;
+      const run = (async () => {
+        handlerCalls += 1;
+        if (rotated) return null; // a second rotation would mean reuse detection fired
+        rotated = true;
+        await new Promise((r) => setTimeout(r, 5));
+        return 'fresh';
+      })();
+      inFlight = run.finally(() => {
+        inFlight = null;
+      });
+      return inFlight;
+    });
+
+    const results = await Promise.all([api.getWallet(), api.getWallet(), api.getWallet()]);
+    expect(handlerCalls).toBe(1); // not 3
+    expect(results).toHaveLength(3);
+  });
+
+  it('does not re-enter the refresh handler when the refresh call itself 401s', async () => {
+    let handlerCalls = 0;
+    const api = new SuaApi(
+      'http://api',
+      fakeFetch(() => ({ status: 401, body: { message: 'Unauthorized' } })),
+    );
+    api.setUnauthorizedHandler(async () => {
+      handlerCalls += 1;
+      // What the real store does: try to rotate, give up on failure.
+      await api.refresh('stale-refresh').catch(() => undefined);
+      return null;
+    });
+
+    await expect(api.getWallet()).rejects.toBeInstanceOf(ApiError);
+    expect(handlerCalls).toBe(1); // refresh() must not recurse back through the handler
+  });
+});

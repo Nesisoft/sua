@@ -192,8 +192,13 @@ export class SuaApi {
     return session;
   }
 
+  /**
+   * Rotate the token pair. `retry: false` is load-bearing — the refresh call is
+   * what `onUnauthorized` itself invokes, so letting a 401 here re-enter the
+   * handler would recurse into an expired-token loop instead of logging out.
+   */
   refresh(refreshToken: string): Promise<{ accessToken: string; refreshToken: string }> {
-    return this.request('POST', '/auth/refresh', { refreshToken });
+    return this.request('POST', '/auth/refresh', { refreshToken }, false);
   }
 
   logout(refreshToken: string): Promise<void> {

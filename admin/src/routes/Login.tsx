@@ -11,7 +11,7 @@ import suaMark from '@/assets/sua-mark.png';
 
 export function Login() {
   const api = useApi();
-  const { login } = useAuth();
+  const { login, signedOutReason, clearSignedOutReason } = useAuth();
   const [step, setStep] = useState<'phone' | 'code'>('phone');
   const [phone, setPhone] = useState('+233');
   const [code, setCode] = useState('');
@@ -21,6 +21,7 @@ export function Login() {
   async function sendOtp() {
     setBusy(true);
     setError(null);
+    clearSignedOutReason();
     try {
       await api.requestOtp(phone);
       setStep('code');
@@ -89,6 +90,9 @@ export function Login() {
             </div>
           )}
           {error && <p className="text-sm text-destructive">{error}</p>}
+          {!error && signedOutReason && (
+            <p className="text-sm text-muted-foreground">{signedOutReason}</p>
+          )}
         </CardContent>
       </Card>
     </div>
