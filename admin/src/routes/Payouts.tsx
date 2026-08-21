@@ -39,21 +39,25 @@ export function Payouts() {
     <>
       <PageHeader
         title="Payouts"
-        description="Manual fallback queue — payouts that exhausted their automatic retries. Re-trigger a fresh transfer attempt once the cause is cleared."
+        description="Payouts that need a human: failed transfers, and transfers still in flight at the gateway hours after they were requested. Both mean a teacher has not been paid. Retry checks with the gateway first, so it never sends the same withdrawal twice."
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <Stat label="Failed payouts" value={rows.length || '—'} />
-        <Stat label="Amount stuck" value={rows.length ? money(stuck) : '—'} hint="Sum of failed transfers" />
-        <Stat label="Queue" value="Manual" hint="After PAYOUT_MAX_ATTEMPTS" />
+        <Stat label="Needs attention" value={rows.length || '—'} />
+        <Stat label="Amount stuck" value={rows.length ? money(stuck) : '—'} hint="Owed but not received" />
+        <Stat
+          label="Still in flight"
+          value={rows.filter((r) => r.status === 'processing').length || '—'}
+          hint="Accepted by the gateway, unresolved"
+        />
       </div>
 
       {q.isLoading ? (
-        <Loading label="Loading failed payouts…" />
+        <Loading label="Loading the payout queue…" />
       ) : q.isError ? (
         <ErrorState>Couldn’t load the payout fallback queue.</ErrorState>
       ) : rows.length === 0 ? (
-        <EmptyState>No failed payouts — the fallback queue is clear.</EmptyState>
+        <EmptyState>Nothing needs attention — every payout has settled.</EmptyState>
       ) : (
         <Card>
           <CardContent className="p-0">

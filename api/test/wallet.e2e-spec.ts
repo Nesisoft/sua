@@ -9,6 +9,7 @@ import {
   EscrowHold,
   LedgerAccount,
   LedgerTransaction,
+  Payout,
   Session,
   Subject,
   TeacherProfile,
@@ -37,20 +38,58 @@ class FakePaystack {
   }
 }
 
+/**
+ * Stands in for Paystack Transfers, and — unlike a stub that just returns a
+ * status — REMEMBERS what the gateway now holds for each reference. That is what
+ * makes a duplicate send observable: the bug being guarded is one withdrawal
+ * leaving the bank several times under different references while the ledger,
+ * posted once, still reconciles to zero.
+ */
 class FakePayout {
   readonly name = 'paystack';
+  /** every reference the gateway was asked to send, in order */
+  readonly sent: string[] = [];
+  private readonly outcomes = new Map<string, 'success' | 'pending' | 'failed'>();
+
+  /** How many real transfers this payout has caused. Should never exceed 1 for a
+   *  withdrawal that the gateway accepted. */
+  sentFor(payoutId: string): number {
+    return this.sent.filter((r) => r.startsWith(`payout:${payoutId}:`)).length;
+  }
+  lastRefFor(payoutId: string): string {
+    return [...this.sent].reverse().find((r) => r.startsWith(`payout:${payoutId}:`)) as string;
+  }
+  /** Simulate the gateway finishing an in-flight transfer. */
+  resolve(reference: string, status: 'success' | 'failed'): void {
+    this.outcomes.set(reference, status);
+  }
+
   async transfer(p: TransferParams) {
-    if (p.momoNumber === 'FAIL') throw new Error('forced transfer failure');
-    // 'PENDING' stays in-flight (processing) without posting the ledger debit —
-    // exercises the in-flight reservation guard against over-withdraw.
+    this.sent.push(p.reference);
+    if (p.momoNumber === 'FAIL') {
+      // Rejected outright. The throw is all the caller sees, but the gateway does
+      // hold a failed record — which is what verify must report.
+      this.outcomes.set(p.reference, 'failed');
+      throw new Error('forced transfer failure');
+    }
     if (p.momoNumber === 'PENDING') {
+      // The normal Ghana MoMo case: accepted, resolved minutes later.
+      this.outcomes.set(p.reference, 'pending');
       return { status: 'pending' as const, providerRef: `tr_${p.reference}`, raw: {} };
     }
+    this.outcomes.set(p.reference, 'success');
     return { status: 'success' as const, providerRef: `tr_${p.reference}`, raw: {} };
+  }
+
+  async verifyTransfer(reference: string) {
+    const status = this.outcomes.get(reference);
+    if (!status) return null; // never reached the gateway
+    return { status, providerRef: `tr_${reference}`, raw: {} };
   }
 }
 
 describe('money engine (Phase 4)', () => {
+  const payoutProvider = new FakePayout();
   let app: INestApplication;
   let http: ReturnType<typeof request>;
   let ds: DataSource;
@@ -75,7 +114,7 @@ describe('money engine (Phase 4)', () => {
     await resetAndMigrate();
     const ctx = await createTestApp([
       { provide: PAYMENT_PROVIDER, useValue: new FakePaystack() },
-      { provide: PAYOUT_PROVIDER, useValue: new FakePayout() },
+      { provide: PAYOUT_PROVIDER, useValue: payoutProvider },
     ]);
     app = ctx.app;
     http = request(app.getHttpServer());
@@ -254,8 +293,12 @@ describe('money engine (Phase 4)', () => {
       .set(auth(teacherToken))
       .send({ amountMinor: 1000, momoNumber: 'FAIL' })
       .expect(200);
-    expect(bad.body.status).toBe('processing'); // attempt 1 failed
-    await http.post('/admin/scheduler/auto-payouts').set(auth(adminToken)).expect(200); // retry → attempt 2
+    expect(bad.body.status).toBe('processing'); // attempt 1 threw — outcome unknown
+    // Two sweeps, not one: a thrown transfer is AMBIGUOUS (the gateway may still
+    // have created it), so each attempt is confirmed dead by verify before the
+    // next is sent. Slower to reach the queue, but it cannot double-send.
+    await http.post('/admin/scheduler/auto-payouts').set(auth(adminToken)).expect(200);
+    await http.post('/admin/scheduler/auto-payouts').set(auth(adminToken)).expect(200);
     const failedQueue = await http.get('/admin/payouts/failed').set(auth(adminToken)).expect(200);
     expect(failedQueue.body.some((p: { id: string }) => p.id === bad.body.id)).toBe(true);
     // a failed payout moved no money
@@ -327,6 +370,104 @@ describe('money engine (Phase 4)', () => {
   });
 
   let poisonSessionId: string;
+
+  // --- Payout safety (roadmap #3) ---
+
+  it('never re-sends a pending transfer, and resolves it by asking the gateway', async () => {
+    // The bug: Paystack reports normal Ghana MoMo transfers as `pending`, and the
+    // hourly retry job re-issued transfer() for every `processing` payout under a
+    // NEW reference (payout:<id>:<attemptCount>). Real cash left the bank once an
+    // hour while the ledger — posted once under the stable payout:<id> — showed a
+    // single debit and reconciliation stayed green.
+    const req = await http
+      .post('/wallet/me/payouts')
+      .set(auth(teacherToken))
+      .send({ amountMinor: 1000, momoNumber: 'PENDING' })
+      .expect(200);
+    expect(req.body.status).toBe('processing');
+    expect(payoutProvider.sentFor(req.body.id)).toBe(1);
+
+    // Three retry sweeps must send NOTHING further while it is pending.
+    for (let i = 0; i < 3; i++) {
+      await http.post('/admin/scheduler/auto-payouts').set(auth(adminToken)).expect(200);
+    }
+    expect(payoutProvider.sentFor(req.body.id)).toBe(1); // NOT 4
+
+    // The gateway finally reports success → the sweep settles it, once.
+    payoutProvider.resolve(payoutProvider.lastRefFor(req.body.id), 'success');
+    const walletBefore = await balanceOf('teacher_wallet', teacherId);
+    await http.post('/admin/scheduler/auto-payouts').set(auth(adminToken)).expect(200);
+
+    const paid = await ds.getRepository(Payout).findOneByOrFail({ id: req.body.id });
+    expect(paid.status).toBe('paid');
+    expect(payoutProvider.sentFor(req.body.id)).toBe(1); // still exactly one transfer
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(walletBefore - 1000);
+
+    const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+    expect(rec.body.ok).toBe(true);
+  });
+
+  it('settles a payout from a transfer.success webhook', async () => {
+    const req = await http
+      .post('/wallet/me/payouts')
+      .set(auth(teacherToken))
+      .send({ amountMinor: 1000, momoNumber: 'PENDING' })
+      .expect(200);
+    const ref = payoutProvider.lastRefFor(req.body.id);
+    const walletBefore = await balanceOf('teacher_wallet', teacherId);
+
+    const body = JSON.stringify({
+      event: 'transfer.success',
+      data: { reference: ref, transfer_code: `tr_${ref}` },
+    });
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(body))
+      .send(body)
+      .expect(200);
+
+    const paid = await ds.getRepository(Payout).findOneByOrFail({ id: req.body.id });
+    expect(paid.status).toBe('paid');
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(walletBefore - 1000);
+
+    // Replaying the same webhook must not debit twice.
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(body))
+      .send(body)
+      .expect(200);
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(walletBefore - 1000);
+  });
+
+  it('returns the money to the teacher when the gateway reverses a paid transfer', async () => {
+    const req = await http
+      .post('/wallet/me/payouts')
+      .set(auth(teacherToken))
+      .send({ amountMinor: 1000, momoNumber: '0241112222' })
+      .expect(200);
+    expect(req.body.status).toBe('paid');
+    const ref = payoutProvider.lastRefFor(req.body.id);
+    const afterPaid = await balanceOf('teacher_wallet', teacherId);
+
+    const body = JSON.stringify({ event: 'transfer.reversed', data: { reference: ref } });
+    await http
+      .post('/payments/paystack/webhook')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', signWebhook(body))
+      .send(body)
+      .expect(200);
+
+    // The teacher never received it, so the debit is undone and it goes to ops.
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(afterPaid + 1000);
+    const reversed = await ds.getRepository(Payout).findOneByOrFail({ id: req.body.id });
+    expect(reversed.status).toBe('failed');
+    expect(reversed.lastError).toMatch(/reversed/i);
+
+    const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+    expect(rec.body.ok).toBe(true);
+  });
 
   it('one unsettleable session does not stop every other teacher being paid', async () => {
     // The failure this guards: settleDueSessions used to `await settleSession(s)`
