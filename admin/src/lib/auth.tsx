@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SuaAdminApi, type AuthSession } from '@/api';
 import { API_BASE_URL } from '@/config';
 
@@ -8,7 +8,10 @@ interface AuthContextValue {
   session: AuthSession | null;
   api: SuaAdminApi;
   login: (session: AuthSession) => void;
-  logout: () => void;
+  logout: (reason?: string) => void;
+  /** Set when the session ended on its own (expiry) rather than by choice. */
+  signedOutReason: string | null;
+  clearSignedOutReason: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -24,20 +27,87 @@ function loadSession(): AuthSession | null {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(loadSession);
+  const [signedOutReason, setSignedOutReason] = useState<string | null>(null);
 
-  const api = useMemo(() => new SuaAdminApi(API_BASE_URL, undefined, session?.accessToken), [session]);
+  // The live session, readable from the refresh handler without re-creating the
+  // client on every rotation (which would remount every query in the console).
+  const sessionRef = useRef<AuthSession | null>(session);
+  sessionRef.current = session;
 
-  const login = useCallback((next: AuthSession) => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    setSession(next);
+  // Shared in-flight rotation. The console fires several queries per screen, so
+  // an expired token 401s them together; each rotating the same refresh token
+  // would trip the server's reuse detection and sign the operator out.
+  const refreshInFlight = useRef<Promise<string | null> | null>(null);
+
+  const persist = useCallback((next: AuthSession | null) => {
+    if (next) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } else {
+      localStorage.removeItem(STORAGE_KEY);
+    }
   }, []);
 
-  const logout = useCallback(() => {
-    localStorage.removeItem(STORAGE_KEY);
-    setSession(null);
-  }, []);
+  // Built once. Rotations mutate the client's token in place rather than
+  // producing a new client, so in-flight screens keep working.
+  const api = useMemo(() => {
+    const client = new SuaAdminApi(API_BASE_URL, undefined, sessionRef.current?.accessToken);
+    client.setUnauthorizedHandler(() => {
+      if (refreshInFlight.current) return refreshInFlight.current;
+      const run = (async (): Promise<string | null> => {
+        const current = sessionRef.current;
+        if (!current?.refreshToken) return null;
+        try {
+          const rotated = await client.refresh(current.refreshToken);
+          const next: AuthSession = { ...current, ...rotated };
+          persist(next);
+          sessionRef.current = next;
+          setSession(next);
+          return next.accessToken;
+        } catch {
+          persist(null);
+          sessionRef.current = null;
+          setSession(null);
+          client.setToken(undefined);
+          setSignedOutReason('Your session expired. Please sign in again.');
+          return null;
+        }
+      })();
+      refreshInFlight.current = run.finally(() => {
+        refreshInFlight.current = null;
+      });
+      return refreshInFlight.current;
+    });
+    return client;
+  }, [persist]);
 
-  const value = useMemo(() => ({ session, api, login, logout }), [session, api, login, logout]);
+  const login = useCallback(
+    (next: AuthSession) => {
+      persist(next);
+      sessionRef.current = next;
+      setSignedOutReason(null);
+      api.setToken(next.accessToken);
+      setSession(next);
+    },
+    [api, persist],
+  );
+
+  const logout = useCallback(
+    (reason?: string) => {
+      persist(null);
+      sessionRef.current = null;
+      api.setToken(undefined);
+      setSignedOutReason(reason ?? null);
+      setSession(null);
+    },
+    [api, persist],
+  );
+
+  const clearSignedOutReason = useCallback(() => setSignedOutReason(null), []);
+
+  const value = useMemo(
+    () => ({ session, api, login, logout, signedOutReason, clearSignedOutReason }),
+    [session, api, login, logout, signedOutReason, clearSignedOutReason],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

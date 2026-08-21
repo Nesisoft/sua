@@ -137,6 +137,7 @@ export class ApiError extends Error {
 /** Thin, fully-typed client for the Sua admin endpoints. */
 export class SuaAdminApi {
   private token?: string;
+  private onUnauthorized?: () => Promise<string | null>;
 
   constructor(
     private readonly baseUrl: string,
@@ -150,7 +151,20 @@ export class SuaAdminApi {
     this.token = token;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /**
+   * Register a callback that rotates the access token on a 401 (returns the new
+   * token, or null to give up and sign out).
+   *
+   * Without this an operator is hard-locked out mid-shift: JWT_ACCESS_TTL is 15
+   * minutes and re-login is an SMS OTP capped per day, so verifications,
+   * disputes, payouts and safeguarding all become unreachable after a couple of
+   * hours of work.
+   */
+  setUnauthorizedHandler(handler?: () => Promise<string | null>): void {
+    this.onUnauthorized = handler;
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, retry = true): Promise<T> {
     const headers: Record<string, string> = {};
     if (body !== undefined) {
       headers['content-type'] = 'application/json';
@@ -164,6 +178,13 @@ export class SuaAdminApi {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
 
+    if (res.status === 401 && retry && this.onUnauthorized) {
+      const refreshed = await this.onUnauthorized();
+      if (refreshed) {
+        this.token = refreshed;
+        return this.request<T>(method, path, body, false);
+      }
+    }
     if (!res.ok) {
       throw new ApiError(res.status, await extractError(res));
     }
@@ -171,6 +192,14 @@ export class SuaAdminApi {
       return undefined as T;
     }
     return (await res.json()) as T;
+  }
+
+  /**
+   * Rotate the token pair. `retry: false` is load-bearing — this is the call the
+   * 401 handler itself makes, so allowing a re-entry would loop.
+   */
+  refresh(refreshToken: string): Promise<{ accessToken: string; refreshToken: string }> {
+    return this.request('POST', '/auth/refresh', { refreshToken }, false);
   }
 
   // --- auth ---

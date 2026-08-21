@@ -25,23 +25,44 @@ export function createAuthStore(api: SuaApi, storage: TokenStorage) {
     api.setToken(session?.accessToken);
   };
 
+  /**
+   * In-flight refresh, shared by every caller that 401s at the same moment.
+   *
+   * A screen fires many requests in parallel, so an expired access token 401s
+   * them all together. Without this they each rotate the SAME refresh token —
+   * the server's reuse detection lets the first win and rejects the rest, which
+   * then clear the session and sign the user out mid-use. Every spurious logout
+   * also costs an SMS OTP against a per-day cap, so this is not just an
+   * annoyance.
+   */
+  let refreshInFlight: Promise<string | null> | null = null;
+
   const useStore = create<AuthState>((set, get) => {
     // Refresh handler: rotate tokens on a 401; persist the new pair or log out.
-    api.setUnauthorizedHandler(async () => {
-      const current = get().session;
-      if (!current) return null;
-      try {
-        const rotated = await api.refresh(current.refreshToken);
-        const next: PersistedSession = { ...current, ...rotated };
-        await storage.save(next);
-        set({ session: next });
-        return next.accessToken;
-      } catch {
-        await storage.clear();
-        set({ session: null });
-        api.setToken(undefined);
-        return null;
-      }
+    api.setUnauthorizedHandler(() => {
+      if (refreshInFlight) return refreshInFlight;
+      const run = (async (): Promise<string | null> => {
+        const current = get().session;
+        if (!current) return null;
+        try {
+          const rotated = await api.refresh(current.refreshToken);
+          const next: PersistedSession = { ...current, ...rotated };
+          await storage.save(next);
+          set({ session: next });
+          return next.accessToken;
+        } catch {
+          await storage.clear();
+          set({ session: null });
+          api.setToken(undefined);
+          return null;
+        }
+      })();
+      // Cleared only after the rotation settles, so late 401s join this attempt
+      // rather than starting a competing one.
+      refreshInFlight = run.finally(() => {
+        refreshInFlight = null;
+      });
+      return refreshInFlight;
     });
 
     return {

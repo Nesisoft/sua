@@ -278,3 +278,74 @@ describe('SuaAdminApi', () => {
     ]);
   });
 });
+
+describe('SuaAdminApi token refresh', () => {
+  /**
+   * Why this matters: JWT_ACCESS_TTL is 15 minutes and admin re-login is an SMS
+   * OTP with a daily cap, so without a silent rotation an operator is locked out
+   * of verifications, disputes, payouts and safeguarding mid-shift.
+   */
+  function sequenceFetch(steps: Array<{ status: number; json?: unknown }>, sink: Call[]): typeof fetch {
+    let i = 0;
+    return (async (url: string, init?: RequestInit) => {
+      sink.push({
+        url,
+        method: init?.method,
+        headers: (init?.headers as Record<string, string>) ?? {},
+        body: init?.body ? JSON.parse(init.body as string) : undefined,
+      });
+      const step = steps[Math.min(i++, steps.length - 1)];
+      return { ok: step.status >= 200 && step.status < 300, status: step.status, json: async () => step.json } as Response;
+    }) as unknown as typeof fetch;
+  }
+
+  it('rotates on a 401 and replays the original request with the new token', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi(
+      'http://api',
+      sequenceFetch(
+        [
+          { status: 401, json: { message: 'Unauthorized' } }, // original
+          { status: 200, json: { ok: true } }, // replay
+        ],
+        calls,
+      ),
+      'stale',
+    );
+    api.setUnauthorizedHandler(async () => 'fresh');
+
+    await api.getReconciliation();
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0].headers.authorization).toBe('Bearer stale');
+    expect(calls[1].headers.authorization).toBe('Bearer fresh'); // replayed, not failed
+  });
+
+  it('surfaces the 401 when rotation gives up, without looping', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', sequenceFetch([{ status: 401, json: {} }], calls), 'stale');
+    let handlerCalls = 0;
+    api.setUnauthorizedHandler(async () => {
+      handlerCalls += 1;
+      return null; // refresh failed → sign out
+    });
+
+    await expect(api.getReconciliation()).rejects.toBeInstanceOf(ApiError);
+    expect(handlerCalls).toBe(1);
+    expect(calls).toHaveLength(1); // no replay
+  });
+
+  it('does not re-enter the handler for the refresh call itself', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', sequenceFetch([{ status: 401, json: {} }], calls), 'stale');
+    let handlerCalls = 0;
+    api.setUnauthorizedHandler(async () => {
+      handlerCalls += 1;
+      await api.refresh('rt').catch(() => undefined);
+      return null;
+    });
+
+    await expect(api.getReconciliation()).rejects.toBeInstanceOf(ApiError);
+    expect(handlerCalls).toBe(1);
+  });
+});

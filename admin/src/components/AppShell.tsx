@@ -70,7 +70,7 @@ export function AppShell() {
             <div className="font-medium">{session?.fullName ?? 'Admin'}</div>
             <div className="text-xs text-muted-foreground">{session?.role}</div>
           </div>
-          <Button variant="ghost" size="sm" className="w-full justify-start" onClick={logout}>
+          <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => logout()}>
             <LogOut className="size-4" /> Sign out
           </Button>
         </div>
@@ -82,7 +82,7 @@ export function AppShell() {
           <span className="flex items-center gap-2 font-display font-semibold">
             <img src={suaMark} alt="" className="size-6 object-contain" /> Sua Ops
           </span>
-          <Button variant="ghost" size="sm" onClick={logout}>
+          <Button variant="ghost" size="sm" onClick={() => logout()}>
             <LogOut className="size-4" />
           </Button>
         </div>
