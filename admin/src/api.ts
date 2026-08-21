@@ -49,6 +49,10 @@ import type {
   VerificationDecisionRequest,
   VerificationDetailDto,
   VerificationQueueItemDto,
+  WelfareReportDetailDto,
+  WelfareReportDto,
+  WelfareReportStatus,
+  ResolveWelfareReportRequest,
 } from '@sua/shared';
 
 export interface AuthSession {
@@ -331,6 +335,20 @@ export class SuaAdminApi {
    */
   fileComplaint(body: CreateComplaintRequest): Promise<ConductComplaintDto> {
     return this.request('POST', '/conduct/complaints', body);
+  }
+
+  // --- welfare reports (a concern about a child or household) ---
+  listWelfareReports(status?: WelfareReportStatus): Promise<WelfareReportDto[]> {
+    return this.request('GET', `/admin/welfare-reports${status ? `?status=${status}` : ''}`);
+  }
+
+  /** The only place the narrative is decrypted — need-to-know. */
+  getWelfareReport(id: string): Promise<WelfareReportDetailDto> {
+    return this.request('GET', `/admin/welfare-reports/${id}`);
+  }
+
+  resolveWelfareReport(id: string, body: ResolveWelfareReportRequest): Promise<WelfareReportDto> {
+    return this.request('POST', `/admin/welfare-reports/${id}/resolve`, body);
   }
 
   // --- payouts (failed-payout fallback queue) ---

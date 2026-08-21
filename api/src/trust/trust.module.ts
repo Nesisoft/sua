@@ -13,12 +13,20 @@ import {
   SessionLog,
   TeacherProfile,
   User,
+  Ward,
+  WelfareReport,
 } from '../database/entities';
 import { SessionsModule } from '../sessions/sessions.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminDisputesController } from './admin-disputes.controller';
 import { AdminSafeguardingController } from './admin-safeguarding.controller';
 import { ComplaintsController } from './complaints.controller';
+import {
+  AdminWelfareReportsController,
+  WelfareReportsController,
+} from './welfare-reports.controller';
+import { WelfareReportsService } from './welfare-reports.service';
+import { ComplianceModule } from '../compliance/compliance.module';
 import { ComplaintsService } from './complaints.service';
 import { DisputesController } from './disputes.controller';
 import { DisputesService } from './disputes.service';
@@ -40,6 +48,8 @@ import { SafeguardingService } from './safeguarding.service';
       DisputeEvidence,
       ConductComplaint,
       SafeguardingCase,
+      WelfareReport,
+      Ward,
       Session,
       SessionEvent,
       SessionLog,
@@ -50,16 +60,25 @@ import { SafeguardingService } from './safeguarding.service';
     WalletModule,
     SessionsModule,
     CommsModule,
+    ComplianceModule, // CryptoService — the welfare narrative is encrypted at rest
   ],
   controllers: [
     ReviewsController,
     PublicReviewsController,
     DisputesController,
     ComplaintsController,
+    WelfareReportsController,
+    AdminWelfareReportsController,
     AdminDisputesController,
     AdminSafeguardingController,
   ],
-  providers: [ReviewsService, DisputesService, ComplaintsService, SafeguardingService],
+  providers: [
+    ReviewsService,
+    DisputesService,
+    ComplaintsService,
+    SafeguardingService,
+    WelfareReportsService,
+  ],
   exports: [SafeguardingService],
 })
 export class TrustModule {}

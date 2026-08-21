@@ -7,10 +7,12 @@ import type {
   CancelBookingResponse,
   CheckinTokenResponse,
   ConductComplaintDto,
+  WelfareReportDto,
   ContractAmendmentDto,
   ConversationListItem,
   CreateBookingRequest,
   CreateComplaintRequest,
+  CreateWelfareReportRequest,
   CreateWardDeviceResponse,
   CreateWardRequest,
   DataExportDto,
@@ -334,6 +336,19 @@ export class SuaApi {
   }
   fileComplaint(body: CreateComplaintRequest): Promise<ConductComplaintDto> {
     return this.request('POST', '/conduct/complaints', body);
+  }
+
+  /**
+   * Report a welfare concern about a CHILD or HOUSEHOLD — the path the tutor's
+   * signed child-safety declaration promises. Distinct from fileComplaint, which
+   * reports a concern ABOUT A TUTOR.
+   */
+  createWelfareReport(body: CreateWelfareReportRequest): Promise<WelfareReportDto> {
+    return this.request('POST', '/welfare-reports', body);
+  }
+
+  listMyWelfareReports(): Promise<WelfareReportDto[]> {
+    return this.request('GET', '/welfare-reports/me');
   }
 
   // --- discovery (public) ---

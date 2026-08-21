@@ -223,3 +223,13 @@ export const CONSENT_TYPES = [
   'marketing',
 ] as const;
 export type ConsentType = (typeof CONSENT_TYPES)[number];
+
+/** Categories for a welfare concern raised BY a tutor/parent ABOUT a child or household. */
+export const WELFARE_REPORT_CATEGORIES = ['welfare', 'safety', 'neglect', 'other'] as const;
+export type WelfareReportCategory = (typeof WELFARE_REPORT_CATEGORIES)[number];
+
+export const WELFARE_REPORT_STATUSES = ['open', 'reviewing', 'resolved'] as const;
+export type WelfareReportStatus = (typeof WELFARE_REPORT_STATUSES)[number];
+
+export const WELFARE_REPORT_OUTCOMES = ['no_action', 'supported', 'referred_externally'] as const;
+export type WelfareReportOutcome = (typeof WELFARE_REPORT_OUTCOMES)[number];

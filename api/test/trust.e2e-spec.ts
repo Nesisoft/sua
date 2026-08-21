@@ -557,6 +557,72 @@ describe('trust & operations (Phase 5)', () => {
     });
   });
 
+  // --- welfare reports (concern about a child/household) --------------------
+
+  describe('welfare reports', () => {
+    let reportId: string;
+
+    it('lets a tutor report a concern about a child, alerting admins only', async () => {
+      // The path the signed child-safety declaration promises. Before this the
+      // teacher app had no button, form, number or email — and the complaint
+      // tables are teacher-as-subject, so a concern about a HOME had nowhere to
+      // go at all.
+      const res = await http
+        .post('/welfare-reports')
+        .set(auth(teacherAToken))
+        .send({ category: 'welfare', detail: 'Child came to the lesson hungry and withdrawn.' })
+        .expect(201);
+      reportId = res.body.id;
+      expect(res.body.status).toBe('open');
+
+      // Alert-only triage: admins are paged, nothing is auto-paused.
+      const teacher = await ds.getRepository(User).findOneByOrFail({ id: teacherAId });
+      expect(teacher.status).toBe('active');
+      const cases = await ds.getRepository(SafeguardingCase).count({ where: { teacherId: teacherAId } });
+      expect(cases).toBe(0);
+    });
+
+    it('never returns the narrative in the queue listing', async () => {
+      const queue = await http.get('/admin/welfare-reports').set(auth(adminToken)).expect(200);
+      const row = queue.body.find((r: { id: string }) => r.id === reportId);
+      expect(row).toBeTruthy();
+      expect(row.detail).toBeUndefined(); // need-to-know only
+      expect(row.reporterName).toBeTruthy();
+    });
+
+    it('decrypts the narrative only on the admin detail view', async () => {
+      const detail = await http
+        .get(`/admin/welfare-reports/${reportId}`)
+        .set(auth(adminToken))
+        .expect(200);
+      expect(detail.body.detail).toBe('Child came to the lesson hungry and withdrawn.');
+
+      // Stored encrypted at rest, not as plaintext.
+      const raw = await ds.query('SELECT detail FROM welfare_reports WHERE id = $1', [reportId]);
+      expect(raw[0].detail).not.toContain('hungry');
+    });
+
+    it('resolves with an outcome', async () => {
+      const res = await http
+        .post(`/admin/welfare-reports/${reportId}/resolve`)
+        .set(auth(adminToken))
+        .send({ outcome: 'supported', note: 'Spoke with the family; support arranged.' })
+        .expect(200);
+      expect(res.body.status).toBe('resolved');
+      expect(res.body.outcome).toBe('supported');
+    });
+
+    it('rejects an empty concern and keeps the queue admin-only', async () => {
+      await http
+        .post('/welfare-reports')
+        .set(auth(teacherAToken))
+        .send({ category: 'welfare', detail: 'bad' })
+        .expect(400);
+      await http.get('/admin/welfare-reports').set(auth(teacherAToken)).expect(403);
+      await http.get('/admin/welfare-reports').expect(401);
+    });
+  });
+
   // --- KPIs + reconciliation ------------------------------------------------
 
   describe('KPIs & reconciliation', () => {

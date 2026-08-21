@@ -1883,3 +1883,41 @@ sua/
     move money) · trust e2e **16 → 18** (freeze leaves zero future sessions + parent notified; removal cancels,
     notifies and still reconciles to zero) · admin unit **32 → 33** · 57 e2e green across trust/wallet/comms/
     sessions/contract-cancel · `pnpm -r typecheck` + `pnpm lint` + admin build clean.
+
+- **Pre-pilot roadmap — #5 part 3: the tutor's welfare-reporting path (DONE).** Closes the last gap in #5 — the
+  path every verified tutor's signed child-safety declaration promises ("report it to Sua immediately through
+  the app"), which had no button, form, number or email anywhere. Two user decisions (2026-08) drove the design:
+  - **Decision: a separate `welfare_reports` table** (migration **`0010`**), not a relaxed `conduct_complaints`.
+    That pipeline is strictly teacher-as-subject (`teacher_id NOT NULL`) and drives the tutor auto-pause;
+    a tutor reporting what they saw in a home is the **opposite** subject relationship, and recording it there
+    would make the **reporter** the subject of a safeguarding case. Different subjects, evidence and outcomes →
+    different tables. Columns: `reporter_id`, optional `contract_id`/`ward_id` (a tutor must never be blocked
+    from reporting by a field they can't fill), `category`, `detail`, `status`, `assigned_to`, `outcome`,
+    `resolution_note`.
+  - **Decision: triage is ALERT-ONLY.** Filing pages the admins (`ops_welfare_report`, critical → SMS fallback)
+    for same-day review and changes nothing else. **No auto-pause** — suspending a family's tutoring on one
+    unverified report could cut a child off from the adult who noticed something. **The parent is NOT notified**
+    — in a genuine child-protection case they may be the subject of the concern, and telling them first can put
+    the child at greater risk (standard safeguarding practice).
+  - **The narrative is encrypted at rest** (AES-256-GCM via the existing `CryptoService`, same helper as Ghana
+    Card numbers): it is the most sensitive free text in the product and can contain a minor's personal data.
+    **The queue listing deliberately omits it** — `GET /admin/welfare-reports` returns metadata only, and the
+    per-report detail call is the only path that decrypts (need-to-know + Act 843 minimisation). The audit row
+    records *that* a report was filed, never its contents. Ward names in the queue are **first name only**.
+  - **Endpoints:** `POST /welfare-reports` + `GET /welfare-reports/me` (teacher/parent) and
+    `GET /admin/welfare-reports[?status=]`, `GET /admin/welfare-reports/:id`,
+    `POST /admin/welfare-reports/:id/resolve`. `TrustModule` now imports `ComplianceModule` for `CryptoService`
+    (leaf, no cycle). `detail` is validated `MinLength(10)` — an empty "concern" burns a same-day escalation and
+    tells the reviewer nothing.
+  - **Clients:** shared `ReportWelfareConcernButton` in `@sua/mobile-core/trust` (mirrors `ReportConcernButton`,
+    which reports about a *tutor*) — surfaced on the teacher **session** screen (contextual: this child, this
+    contract) **and** on **Profile** under a "Child safety" section, so it is reachable outside a session. Copy
+    tells the tutor the family isn't told and their sessions carry on, and points them to the police/DOVVSU
+    first if a child is in immediate danger. Admin gains a **Welfare reports** route + nav with a queue and a
+    one-report-at-a-time detail dialog that resolves with an outcome.
+  - **Verified:** trust e2e **18 → 23** (tutor files → admins alerted, tutor NOT suspended and no case opened;
+    queue omits the narrative; detail decrypts and the DB column does not contain the plaintext; resolve;
+    too-short 400 + 403/401 guards) · api unit 76 · admin unit **33 → 35** · **full e2e 22 suites / 142 tests**
+    green (incl. `migrations` + `schema-drift` validating `0010`) · `pnpm -r typecheck` (6) + `pnpm lint` + admin
+    build clean. **Migration 0010 not yet applied to the running dev DB** (the Sua compose stack was down) — it
+    applies on the next `db:migrate`; additive, safe.

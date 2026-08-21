@@ -47,6 +47,7 @@ import {
   DisputeEvidence,
   Review,
   SafeguardingCase,
+  WelfareReport,
 } from './trust.entities';
 import { EscrowHold, Payout, PayoutPreference } from './wallet.entities';
 import { WardDevice } from './ward-device.entities';
@@ -120,4 +121,5 @@ export const ALL_ENTITIES = [
   DisputeEvidence,
   ConductComplaint,
   SafeguardingCase,
+  WelfareReport,
 ];

@@ -30,6 +30,10 @@ const TEMPLATES: Record<string, RenderedNotification> = {
     title: 'Tutoring ended',
     body: 'Your Sua tutoring arrangement has ended. Any money held for lessons not delivered is being refunded. Contact Sua support if you have any questions.',
   },
+  ops_welfare_report: {
+    title: 'Welfare concern reported',
+    body: 'A tutor has reported a child-welfare concern. Review it today in the Sua admin console.',
+  },
   sessions_resumed: {
     title: 'Sessions resumed',
     body: 'Good news — your Sua sessions have resumed and will continue as scheduled.',

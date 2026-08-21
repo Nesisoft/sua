@@ -11,6 +11,7 @@ import { Disputes } from '@/routes/Disputes';
 import { DisputeDetail } from '@/routes/DisputeDetail';
 import { Safeguarding } from '@/routes/Safeguarding';
 import { SafeguardingDetail } from '@/routes/SafeguardingDetail';
+import { WelfareReports } from '@/routes/WelfareReports';
 import { Payouts } from '@/routes/Payouts';
 import { Payments } from '@/routes/Payments';
 import { Reconciliation } from '@/routes/Reconciliation';
@@ -37,6 +38,7 @@ export function App() {
         <Route path="/disputes/:disputeId" element={<DisputeDetail />} />
         <Route path="/safeguarding" element={<Safeguarding />} />
         <Route path="/safeguarding/:caseId" element={<SafeguardingDetail />} />
+        <Route path="/welfare-reports" element={<WelfareReports />} />
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/payments" element={<Payments />} />
         <Route path="/reconciliation" element={<Reconciliation />} />
