@@ -22,6 +22,7 @@ import { AppConfigService } from '../config/app-config.service';
 import { Booking, Contract, ParentProfile, Payment, User } from '../database/entities';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
 import { EscrowService } from '../wallet/escrow.service';
+import { PayoutService } from '../wallet/payout.service';
 import { LedgerService } from '../wallet/ledger.service';
 import { paymentEmail } from './payment-email';
 import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider';
@@ -43,6 +44,7 @@ export class PaymentsService {
     private readonly scheduling: SessionSchedulingService,
     private readonly config: AppConfigService,
     private readonly audit: AuditService,
+    private readonly payouts: PayoutService,
   ) {}
 
   /** A Paystack-valid customer email (phone-first users get a placeholder). See paymentEmail. */
@@ -223,8 +225,19 @@ export class PaymentsService {
     }
     const event = JSON.parse(rawBody.toString('utf8')) as {
       event?: string;
-      data?: { reference?: string; amount?: number; channel?: string };
+      data?: { reference?: string; amount?: number; channel?: string; transfer_code?: string };
     };
+    // Outbound transfers (teacher payouts) report on their own events. Without
+    // these a pending MoMo payout is only ever resolved by the hourly verify
+    // sweep, and a gateway reversal is never noticed at all.
+    if (event.event?.startsWith('transfer.') && event.data?.reference) {
+      await this.payouts.applyTransferWebhook(
+        event.event,
+        event.data.reference,
+        event.data.transfer_code,
+      );
+      return;
+    }
     if (event.event !== 'charge.success' || !event.data?.reference) {
       return; // not a success event we act on — acknowledge
     }

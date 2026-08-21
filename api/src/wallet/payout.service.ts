@@ -103,7 +103,28 @@ export class PayoutService {
     return balance - Number(row?.sum ?? 0);
   }
 
-  /** Attempt a payout once; settle the ledger on success, else retry/fallback. */
+  /**
+   * The gateway reference for a payout's CURRENT attempt.
+   *
+   * Deterministic on purpose: it is how an attempt is found again after a crash,
+   * a timeout or a missed webhook. The attempt number only advances when the
+   * previous attempt is known to be dead, so a given reference maps to at most
+   * one real transfer.
+   */
+  private referenceFor(payout: Payout): string {
+    return `payout:${payout.id}:${payout.attemptCount}`;
+  }
+
+  /**
+   * Start ONE new transfer attempt.
+   *
+   * Only call this when the payout has no live attempt at the gateway. A payout
+   * already in flight is resolved by `reconcileInFlight`, never re-sent: Paystack
+   * reports normal Ghana MoMo transfers as `pending`, so re-sending on a timer is
+   * how one withdrawal leaves the bank several times while the ledger — posted
+   * once under the stable `payout:<id>` reference — still reconciles to zero and
+   * hides it.
+   */
   async process(payout: Payout): Promise<void> {
     payout.status = 'processing';
     payout.attemptCount += 1;
@@ -111,13 +132,32 @@ export class PayoutService {
     await this.payouts.save(payout);
     try {
       const result = await this.provider.transfer({
-        reference: `payout:${payout.id}:${payout.attemptCount}`,
+        reference: this.referenceFor(payout),
         amountMinor: payout.amountMinor,
         currency: payout.currency,
         momoNumber: payout.momoNumber,
         channel: payout.channel,
       });
-      if (result.status === 'success') {
+      await this.applyResult(payout, result.status, result.providerRef ?? null);
+    } catch (err) {
+      // AMBIGUOUS: the gateway may or may not have created the transfer before
+      // this threw. Never treat it as a clean failure — leave it in flight and
+      // let reconcileInFlight ask the gateway what actually happened.
+      payout.lastError = err instanceof Error ? err.message : 'Transfer error';
+      await this.payouts.save(payout);
+      this.logger.warn(`payout ${payout.id} attempt ${payout.attemptCount} unresolved: ${payout.lastError}`);
+    }
+  }
+
+  /** Apply a known gateway outcome to a payout. Idempotent on the ledger reference. */
+  private async applyResult(
+    payout: Payout,
+    status: 'success' | 'pending' | 'failed',
+    providerRef: string | null,
+  ): Promise<void> {
+    if (providerRef) payout.providerRef = providerRef;
+    if (status === 'success') {
+      if (payout.status !== 'paid') {
         await this.ledger.post(
           `payout:${payout.id}`,
           [
@@ -126,19 +166,18 @@ export class PayoutService {
           ],
           { description: 'Teacher payout', currency: payout.currency },
         );
-        payout.status = 'paid';
-        payout.completedAt = new Date();
-        payout.providerRef = result.providerRef ?? null;
-        await this.payouts.save(payout);
-      } else if (result.status === 'pending') {
-        payout.providerRef = result.providerRef ?? null;
-        await this.payouts.save(payout); // stays 'processing' until reconciled
-      } else {
-        await this.fail(payout, 'Provider reported a failed transfer');
       }
-    } catch (err) {
-      await this.fail(payout, err instanceof Error ? err.message : 'Transfer error');
+      payout.status = 'paid';
+      payout.completedAt = new Date();
+      payout.lastError = null;
+      await this.payouts.save(payout);
+      return;
     }
+    if (status === 'failed') {
+      await this.fail(payout, 'Provider reported a failed transfer');
+      return;
+    }
+    await this.payouts.save(payout); // pending — stays 'processing' until reconciled
   }
 
   private async fail(payout: Payout, message: string): Promise<void> {
@@ -151,13 +190,92 @@ export class PayoutService {
     }
   }
 
-  /** Re-attempt all in-flight ('processing') payouts (BullMQ retry job). */
-  async retryDue(): Promise<number> {
-    const due = await this.payouts.find({ where: { status: 'processing' } });
-    for (const p of due) {
-      await this.process(p);
+  /**
+   * Resolve every in-flight payout by ASKING the gateway, and only re-attempt the
+   * ones it has no record of (BullMQ retry job).
+   *
+   * This replaces a loop that blindly re-issued `transfer()` for every
+   * `processing` row every hour.
+   */
+  async reconcileInFlight(): Promise<number> {
+    const inFlight = await this.payouts.find({ where: { status: 'processing' } });
+    let resolved = 0;
+    for (const p of inFlight) {
+      try {
+        const result = await this.provider.verifyTransfer(this.referenceFor(p));
+        if (!result) {
+          // The gateway never saw this reference, so no money is in motion and a
+          // fresh attempt cannot duplicate one.
+          if (p.attemptCount >= this.config.env.PAYOUT_MAX_ATTEMPTS) {
+            await this.fail(p, 'Transfer never reached the gateway');
+          } else {
+            await this.process(p);
+          }
+          resolved++;
+          continue;
+        }
+        if (result.status === 'pending') continue; // still moving — wait, never re-send
+        await this.applyResult(p, result.status, result.providerRef ?? null);
+        // A confirmed failure frees the payout for a new attempt under a new
+        // reference; `fail` keeps it `processing` until the attempt cap.
+        if (result.status === 'failed' && p.status === 'processing') {
+          await this.process(p);
+        }
+        resolved++;
+      } catch (err) {
+        this.logger.warn(
+          `could not verify payout ${p.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
-    return due.length;
+    return resolved;
+  }
+
+  /** @deprecated Name kept for the scheduler; reconciles rather than re-sending. */
+  retryDue(): Promise<number> {
+    return this.reconcileInFlight();
+  }
+
+  /**
+   * Apply a Paystack `transfer.*` webhook. The cheap path — without it a pending
+   * MoMo transfer is only resolved by the hourly verify sweep.
+   */
+  async applyTransferWebhook(event: string, reference: string, providerRef?: string): Promise<void> {
+    const payoutId = /^payout:([0-9a-f-]{36}):/i.exec(reference)?.[1];
+    if (!payoutId) return; // not one of ours
+    const payout = await this.payouts.findOne({ where: { id: payoutId } });
+    if (!payout) {
+      this.logger.warn(`transfer webhook for unknown payout ${payoutId}`);
+      return;
+    }
+    if (event === 'transfer.success') {
+      await this.applyResult(payout, 'success', providerRef ?? null);
+      return;
+    }
+    if (event === 'transfer.failed') {
+      await this.applyResult(payout, 'failed', providerRef ?? null);
+      return;
+    }
+    if (event === 'transfer.reversed') {
+      // Money came back. If the debit was already posted, post the inverse so the
+      // teacher's balance reflects funds they never received. There is no
+      // `reversed` payout status in the schema, so it lands in the manual queue.
+      if (payout.status === 'paid') {
+        await this.ledger.post(
+          `payout:reverse:${payout.id}`,
+          [
+            { account: { type: 'momo_clearing' }, amountMinor: -payout.amountMinor },
+            { account: { type: 'teacher_wallet', ownerId: payout.teacherId }, amountMinor: payout.amountMinor },
+          ],
+          { description: 'Teacher payout reversed by gateway', currency: payout.currency },
+        );
+      }
+      payout.status = 'failed';
+      payout.completedAt = null;
+      payout.lastError = 'Reversed by the gateway';
+      await this.payouts.save(payout);
+      this.logger.warn(`payout ${payout.id} was reversed by the gateway`);
+    }
   }
 
   /** Auto-withdraw for teachers over their threshold. */
@@ -192,17 +310,35 @@ export class PayoutService {
     return count;
   }
 
-  /** Manual fallback re-trigger (admin): fresh attempts on a stuck/failed payout. */
+  /**
+   * Manual fallback re-trigger (admin) on a stuck/failed payout.
+   *
+   * Checks with the gateway before sending anything. `attemptCount` is never
+   * reset — it is what makes each reference unique, so rewinding it would point a
+   * "retry" at a reference the gateway may already be holding, and pay the
+   * teacher twice.
+   */
   async adminRetry(payoutId: string): Promise<PayoutDto> {
     const payout = await this.payouts.findOne({ where: { id: payoutId } });
     if (!payout) throw new NotFoundException('Payout not found');
     if (payout.status === 'paid') {
       throw new BadRequestException('Payout already paid');
     }
-    payout.attemptCount = 0;
+    const existing = await this.provider.verifyTransfer(this.referenceFor(payout));
+    if (existing?.status === 'success') {
+      // It actually went through — record it rather than sending again.
+      await this.applyResult(payout, 'success', existing.providerRef ?? null);
+      return this.toDto(await this.payouts.findOneByOrFail({ id: payoutId }));
+    }
+    if (existing?.status === 'pending') {
+      throw new BadRequestException(
+        'This payout is still in flight at the gateway; wait for it to resolve before retrying',
+      );
+    }
     payout.lastError = null;
+    payout.status = 'processing';
     await this.payouts.save(payout);
-    await this.process(payout);
+    await this.process(payout); // advances attemptCount → a fresh reference
     return this.toDto(await this.payouts.findOneByOrFail({ id: payoutId }));
   }
 
@@ -212,10 +348,28 @@ export class PayoutService {
       .then((rows) => rows.map((p) => this.toDto(p)));
   }
 
+  /**
+   * The ops queue: payouts that need a human.
+   *
+   * Includes `processing` rows that have been in flight for hours as well as
+   * `failed` ones — a transfer stuck pending at the gateway is money the teacher
+   * has not received, and filtering to `failed` alone made exactly that case
+   * invisible to operators.
+   */
+  async listNeedingAttention(stuckAfterHours = 6): Promise<PayoutDto[]> {
+    const cutoff = new Date(Date.now() - stuckAfterHours * 3_600_000);
+    const rows = await this.payouts
+      .createQueryBuilder('p')
+      .where("p.status = 'failed'")
+      .orWhere("p.status = 'processing' AND p.requested_at < :cutoff", { cutoff })
+      .orderBy('p.requested_at', 'ASC')
+      .getMany();
+    return rows.map((p) => this.toDto(p));
+  }
+
+  /** @deprecated Use listNeedingAttention — kept for the existing admin route. */
   listFailed(): Promise<PayoutDto[]> {
-    return this.payouts
-      .find({ where: { status: 'failed' }, order: { requestedAt: 'ASC' } })
-      .then((rows) => rows.map((p) => this.toDto(p)));
+    return this.listNeedingAttention();
   }
 
   private toDto(p: Payout): PayoutDto {

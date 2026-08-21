@@ -41,6 +41,9 @@ class FakePayout {
   async transfer(p: TransferParams) {
     return { status: 'success' as const, providerRef: `tr_${p.reference}`, raw: {} };
   }
+  async verifyTransfer() {
+    return null;
+  }
 }
 
 describe('trust & operations (Phase 5)', () => {

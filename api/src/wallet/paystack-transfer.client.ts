@@ -46,6 +46,40 @@ export class PaystackTransferClient implements PayoutProvider {
     return { status, providerRef: transfer.transfer_code, raw: transfer as Record<string, unknown> };
   }
 
+  /**
+   * `GET /transfer/verify/:reference`. A 404 (or Paystack's `status:false` for an
+   * unknown reference) means the transfer was never created — reported as `null`
+   * so the caller may safely start a fresh attempt.
+   */
+  async verifyTransfer(reference: string): Promise<TransferResult | null> {
+    const res = await fetch(
+      `${this.config.env.PAYSTACK_BASE_URL}/transfer/verify/${encodeURIComponent(reference)}`,
+      { headers: { authorization: `Bearer ${this.secret()}` } },
+    );
+    let json: { status: boolean; message?: string; data?: { status?: string; transfer_code?: string } };
+    try {
+      json = (await res.json()) as typeof json;
+    } catch {
+      throw new BadGatewayException('Paystack returned a non-JSON response');
+    }
+    if (res.status === 404 || (!json.status && !json.data)) {
+      return null; // no such transfer — never reached the gateway
+    }
+    if (!res.ok) {
+      throw new BadGatewayException(json.message ?? `Paystack transfer verify failed (${res.status})`);
+    }
+    const raw = json.data ?? {};
+    // Paystack transfer states: success | failed | reversed | abandoned are
+    // terminal; otherwise (pending, otp, received) it is still in flight.
+    const status =
+      raw.status === 'success'
+        ? 'success'
+        : raw.status === 'failed' || raw.status === 'reversed' || raw.status === 'abandoned'
+          ? 'failed'
+          : 'pending';
+    return { status, providerRef: raw.transfer_code, raw: raw as Record<string, unknown> };
+  }
+
   private async call<T>(path: string, body: unknown): Promise<T> {
     const res = await fetch(`${this.config.env.PAYSTACK_BASE_URL}${path}`, {
       method: 'POST',

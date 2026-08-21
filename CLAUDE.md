@@ -1807,3 +1807,43 @@ sua/
     `+` stripped, 201 **and** 200 accepted, non-zero-status-on-201 throws, bare-code hint, trim, unset creds) — 7
     cases; api unit **73 → 74**. Verified end-to-end by invoking the **compiled `HubtelSmsSender`** against the
     live gateway (not just curl): real SMS delivered, `SMS sent via Hubtel to +233****068 (ref …)`.
+
+- **Pre-pilot roadmap — #3 payout idempotency + transfer webhooks (DONE).** The one place real cash could leave
+  the bank **repeatedly for a single withdrawal**. Root cause: `process()` built its gateway reference as
+  `payout:<id>:<attemptCount>` while the ledger posted under the stable `payout:<id>`, and `retryDue()` blindly
+  re-issued `transfer()` for **every** `processing` row every hour. Paystack reports normal Ghana MoMo transfers
+  as **`pending`** (so the row legitimately sits in `processing`), which means the dangerous path was the
+  *default* one, not a rare retry — and because the ledger debited once, **reconciliation stayed green while N
+  real transfers went out**. No schema change (the reference is derivable from `id` + `attemptCount`).
+  - **The rule now: once a transfer has been sent for a reference, that attempt is owned by reconcile and is
+    never re-sent.** `PayoutProvider` gains **`verifyTransfer(reference)`** (Paystack `GET /transfer/verify/:ref`;
+    `null` = the gateway has no record, the only case where a fresh attempt cannot double-send).
+    `reconcileInFlight()` replaces the blind retry loop: verify each in-flight row → `success` settles it,
+    `pending` **waits** (never re-sends), `failed`/`null` frees it for a new attempt under the next reference.
+    `retryDue()` is kept as a thin alias so the scheduler/BullMQ call sites are untouched.
+  - **A thrown `transfer()` is AMBIGUOUS, not a failure** — the gateway may have created it before the timeout.
+    It no longer calls `fail()`; the row stays in flight and verify decides. Cost: a hard-failing payout takes
+    one extra sweep per attempt to reach the manual queue (the e2e was updated to two sweeps, with the reason
+    in a comment). Deliberate — safety over speed.
+  - **`adminRetry` no longer resets `attemptCount`.** Rewinding it pointed a "retry" at a reference the gateway
+    may already hold. It now verifies first: an already-successful transfer is recorded rather than re-sent, a
+    still-pending one is refused with a clear 400, and only a dead attempt advances to a fresh reference.
+  - **Webhooks:** `handleWebhook` returned early on anything but `charge.success`, so `transfer.*` was ignored
+    entirely. `PaymentsService` now routes `transfer.success|failed|reversed` to
+    `PayoutService.applyTransferWebhook` (payout id parsed from the reference; `PaymentsModule → WalletModule`
+    already existed, no cycle). **`transfer.reversed` posts the compensating ledger entry**
+    (`momo_clearing −X / teacher_wallet +X`, reference `payout:reverse:<id>`) so a teacher isn't debited for
+    money that came back; there is no `reversed` payout status in the SQL enum, so it lands in the ops queue as
+    `failed` with `lastError`.
+  - **Ops visibility:** `listFailed` (status `failed` only) hid transfers stuck `pending` — money the teacher
+    hasn't received. Replaced by **`listNeedingAttention(stuckAfterHours = 6)`** = failed **+** `processing`
+    older than the window; the route is unchanged and the admin **Payouts** screen was recopied ("Needs
+    attention", "Still in flight") since it is no longer a failed-only queue.
+  - **Test fake rewritten to model gateway memory:** `FakePayout` now records every reference it was asked to
+    send and what the gateway holds for it, so a duplicate send is *observable* — `sentFor(payoutId)` is the
+    assertion that fails against the old code (it would read 4 after three sweeps instead of 1). A stub that
+    only returns a status could not have caught this.
+  - **Verified:** wallet e2e **10 → 13** (pending never re-sent then resolved by verify; `transfer.success`
+    webhook settles once and is replay-safe; `transfer.reversed` returns the money and reconciles to zero) +
+    55 tests green across wallet/earnings/trust/booking/booking-cancel/per-session-booking/payments-reconcile/
+    contract-cancel; `pnpm -r typecheck` + `pnpm lint` clean.
