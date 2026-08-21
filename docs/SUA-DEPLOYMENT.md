@@ -34,8 +34,9 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
 
 - **Paystack** (live): business verified, **Transfers enabled** (teacher payouts), live secret key, webhook + public key configured in their dashboard.
 - **SMS gateway** — pick one (**Hubtel** is the default):
-  - **Hubtel**: API **Client ID + Secret** and an approved **Sender ID** (≤11 alphanumeric chars). Sua calls the documented **Regular Send** endpoint (`POST https://smsc.hubtel.com/v1/messages/send`, Basic auth) for OTP codes *and* every other SMS — not Quick Send, which would put the client secret in the query string.
-    > The Client ID/Secret are the **Programmable SMS API keys**, not your Hubtel login and not another Hubtel product's keys: dashboard → **Messaging → Manage → Programmable SMS → API Keys** → open a key to reveal its Client ID + Client Secret. The **SMS account must also be funded** and the Sender ID approved before anything sends. See the troubleshooting entry in §11 for what a wrong key looks like in the logs.
+  - **Hubtel**: API **Client ID + Secret** and an approved **Sender ID** (≤11 alphanumeric chars). Sua calls the **SMS for Business** endpoint (`POST https://sms.hubtel.com/v1/messages/send`, Basic auth, PascalCase `{From,To,Content}`) for OTP codes *and* every other SMS — not the GET variant, which would put the client secret in the query string.
+    > ⚠️ **Hubtel runs two separate SMS platforms and the accounts are not interchangeable.** The retail/consumer docs describe `smsc.hubtel.com` with a lowercase `{from,to,content}` body; **business** accounts live on `sms.hubtel.com` with a **PascalCase** body. Presenting business API keys to the retail host is rejected as `status 100 — "invalid api key credentials"`, which reads like a bad key but means *wrong platform*. Sua targets the business API; do not switch the host or the casing.
+    > The Client ID/Secret are the **Programmable SMS API keys**: dashboard → **Messaging → Manage → Programmable SMS → API Keys** → open a key to reveal its Client ID + Client Secret. The **SMS account must also be funded** and the Sender ID approved before anything sends. See the troubleshooting entry in §11.
   - **Arkesel** (alternative, self-serve signup): API key + registered **Sender ID**.
   - **USSD short code** (tier-3, optional for launch): the `POST /ussd` endpoint expects **Hubtel's** callback shape, so USSD still needs Hubtel (or an adapter) regardless of which SMS gateway you choose.
 - **Firebase**: a project + a **service-account JSON** for FCM (HTTP v1).
@@ -74,7 +75,8 @@ without them): `OTP_SENDER=sms` plus **one** SMS gateway — `SMS_SENDER=hubtel`
 `SMS_SENDER=arkesel` (+ `ARKESEL_API_KEY`/`ARKESEL_SENDER_ID`) — then
 `PUSH_SENDER=fcm` (+ FCM creds) and `PAYSTACK_SECRET_KEY=sk_live_…`.
 
-> **SMS throughput.** Hubtel documents ~**5 requests/minute**, and that ceiling is
+> **SMS throughput.** Hubtel's *retail* docs state ~**5 requests/minute** (the
+> SMS-for-Business docs state no explicit limit), and that conservative ceiling is
 > shared by OTP logins *and* the critical-notification SMS fallback. The API enforces
 > its own budget so it never blows past the gateway:
 > `SMS_RATE_LIMIT_PER_MINUTE` (default 5) with `SMS_OTP_RESERVE_PER_MINUTE`
@@ -202,16 +204,21 @@ verbatim response — read that first, it is almost always self-describing:
 
 | Cause in the log | What it means | Fix |
 | --- | --- | --- |
-| `Hubtel SMS failed (400): … "status":100,"statusDescription":"invalid api key credentials"` | The Client ID/Secret are wrong, from the wrong Hubtel product, or the SMS account isn't provisioned. | Re-copy the **Programmable SMS** API keys (§2), reset `HUBTEL_CLIENT_ID`/`HUBTEL_CLIENT_SECRET`, redeploy. |
-| `Hubtel SMS rejected (status N): …` (HTTP 200) | Gateway accepted the request but refused the message — commonly an **unfunded account**, an **unapproved Sender ID**, or a bad destination. | Top up the SMS account / get the Sender ID approved; check `HUBTEL_SENDER_ID` is ≤11 alphanumeric chars. |
+| `Hubtel SMS failed (400/401): … "status":100,"statusDescription":"invalid api key credentials"` | **Usually the wrong platform, not a wrong key.** Business API keys were sent to the retail host `smsc.hubtel.com`. | Confirm `HUBTEL_SMS_URL=https://sms.hubtel.com/v1/messages/send`. If it is already correct, re-copy the Programmable SMS keys (§2). |
+| `Hubtel SMS rejected (status 2): invalid source address` | Sender ID not approved, or longer than 11 alphanumeric chars. | Get `HUBTEL_SENDER_ID` approved by Hubtel. |
+| `Hubtel SMS rejected (status 12): payment required` | Account out of messaging credit. | Top the Hubtel account up. |
+| `Hubtel SMS rejected (status 1): invalid destination address` | Recipient MSISDN malformed. | Should not happen — the API validates Ghana E.164 and strips the `+` itself. |
+| `Hubtel SMS rejected (status 100): general invalid request` | Malformed/empty body reaching the gateway. | Check nothing rewrites the request; the body must be PascalCase `{From,To,Content}`. |
 | `Hubtel SMS credentials are not configured` | `SMS_SENDER=hubtel` with an empty (or whitespace-only) key. | Set the credentials, or fall back to `OTP_SENDER=log` to unblock. |
 | `SMS rate limit reached` | This minute's `SMS_RATE_LIMIT_PER_MINUTE` budget is spent — including by *failed* attempts, which still cost a gateway request. | Wait a minute; raise the budget to your account's real limit. |
 
 Notes:
 
+- **Check the host before you suspect the key.** `invalid api key credentials`
+  most often means the request went to the wrong Hubtel platform (§2), not that
+  the credential is bad.
 - **Credentials are trimmed on read**, so a trailing newline from a dashboard
-  paste can't corrupt the Basic header — if the gateway still says the key is
-  invalid, the key really is wrong.
+  paste can't corrupt the Basic header.
 - **A failed send does not spend the caller's daily OTP allowance**
   (`OTP_MAX_REQUESTS_PER_DAY`); an outage can't lock a number out for 24h. The
   60-second cooldown *is* kept, and the issued code stays valid for its TTL —

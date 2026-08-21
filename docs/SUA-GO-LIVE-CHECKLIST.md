@@ -18,7 +18,7 @@ detailed how-to lives in two runbooks:
 ## 0. Prerequisites — external accounts & legal (start early; several have lead time)
 
 - [ ] **Paystack** live account — business verified, **Transfers enabled** (payouts), live keys.
-- [ ] **SMS gateway** — **Hubtel** (default: Client ID + Secret + approved Sender ID; confirm the 5 req/min limit) *or* **Arkesel** (self-serve). A **USSD short code** is tier-3/optional and expects Hubtel's callback shape.
+- [ ] **SMS gateway** — **Hubtel** (default: Client ID + Secret + approved Sender ID; confirm your account's req/min limit) *or* **Arkesel** (self-serve). A **USSD short code** is tier-3/optional and expects Hubtel's callback shape.
 - [ ] **Firebase** project — FCM service-account JSON (HTTP v1).
 - [ ] **Object storage** — S3-compatible **private** bucket (e.g. Cloudflare R2) + keys.
 - [ ] **Host + domain + TLS** — public HTTPS (needed for the Paystack webhook + USSD callback).

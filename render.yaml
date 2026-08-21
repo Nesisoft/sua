@@ -128,9 +128,10 @@ services:
         value: "5"
       - key: SMS_OTP_RESERVE_PER_MINUTE
         value: "2"
-      # Hubtel — "Regular Send" endpoint; also the shape the USSD callback expects
+      # Hubtel — "SMS for Business" endpoint (sms.hubtel.com, NOT the retail
+      # smsc.hubtel.com, which rejects business keys). Also the USSD callback shape.
       - key: HUBTEL_SMS_URL
-        value: https://smsc.hubtel.com/v1/messages/send
+        value: https://sms.hubtel.com/v1/messages/send
       - key: HUBTEL_CLIENT_ID
         sync: false
       - key: HUBTEL_CLIENT_SECRET

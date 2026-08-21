@@ -1680,7 +1680,7 @@ sua/
   - **Verified:** `pnpm -r typecheck` (all 6 build-scoped pkgs) · `pnpm lint` · api unit 58. Full e2e ran in
     **CI** (`build-test`) — the local Docker daemon was down at the time.
 
-- **Reverted to Hubtel + fixed the SMS contract to the documented "Regular Send" (DONE).** User supplied Hubtel's
+- **[SUPERSEDED — see "Hubtel SMS-for-Business" below; the host + body casing here are WRONG] Reverted to Hubtel + fixed the SMS contract to the documented "Regular Send" (DONE).** User supplied Hubtel's
   official SMS + OTP PDFs and asked to switch back from Arkesel, using **Regular Send** for OTP codes and all
   other SMS. Reading the docs found the existing `HubtelSmsSender` had **three real deviations** that would have
   broken live sending:
@@ -1769,3 +1769,41 @@ sua/
     cooldown retained) · `pnpm -r typecheck` (all 6 build-scoped pkgs) · api `lint` green. **e2e not run locally**
     (Docker daemon down) — unaffected by design: every e2e suite injects `RecordingOtpSender`, which never
     throws; CI covers the suite.
+
+- **Hubtel SMS-for-Business — the SMS contract corrected, live-verified (DONE). Supersedes the "Regular Send"
+  entry above.** Root cause of the whole OTP outage: **Hubtel runs TWO separate SMS platforms with
+  non-interchangeable accounts**, and we were pointed at the wrong one. The earlier "fix" (PR #91) switched the
+  host `sms.hubtel.com → smsc.hubtel.com` and the body PascalCase → lowercase, based on Hubtel's **retail**
+  developer docs. Our Programmable SMS keys are **business** keys, so every send came back
+  `status 100 — "invalid api key credentials"` — which reads like a bad key but actually means *wrong platform*.
+  The original pre-#91 implementation had been right.
+  - **The contract (from Hubtel's "SMS for Business" doc, live-verified):** `POST
+    https://sms.hubtel.com/v1/messages/send` · Basic `base64(clientId:clientSecret)` · **PascalCase**
+    `{From, To, Content}` · `To` is a **bare MSISDN** (`233XXXXXXXXX`, no `+`) · success is **HTTP 201** (200 also
+    accepted) with `status: 0`. Confirmed against the live gateway: `201 {"rate":0.0243,"status":0,
+    "statusDescription":"request submitted successfully","networkId":"62001"}` and a real SMS delivered.
+  - **Non-zero status still throws** (unchanged, and now more valuable): the business platform returns rejections
+    **on a 201**, so without the guard a refusal looks like success. Added `HUBTEL_STATUS` to name the documented
+    codes when the response omits a description (1 bad destination, 2 bad/unapproved Sender ID, 12 unfunded
+    account, 100 malformed request, …) so an operator never has to look a bare number up.
+  - **Diagnosis method worth reusing:** the retail **status-check** endpoint (`GET /v1/messages/{id}`) returns the
+    same body with a deliberately wrong secret — it validates nothing, so it is **not** a credential test. What
+    actually discriminated: `api-otp.hubtel.com/otp/send` echoed the clientId back
+    (`Could not find account with clientId "…"`), byte-identical to a fabricated id — proving the Basic header
+    parsed correctly and the *account* was unknown **on that platform**.
+  - **Hubtel's managed OTP API stays NOT adopted** (`api-otp.hubtel.com` 401s for this account anyway, and Sua
+    owns OTP end-to-end). Note `VerifyOtpDto.code` already accepts 4–8 digits, so their 4-digit codes would fit
+    if we ever revisit.
+  - **Rate limit corrected:** the ~5 req/min figure came from the **retail** doc; the business doc states **no
+    explicit limit**. `SMS_RATE_LIMIT_PER_MINUTE` stays 5 as a deliberately conservative default — **raise it to
+    the account's real ceiling** (too low only slows notifications). Comments in env.schema/rate-limiter/env
+    templates/deployment doc now say where the number came from.
+  - **Config:** `HUBTEL_SMS_URL` default → `sms.hubtel.com`; updated in `.env.example`,
+    `.env.production.example`, `render.yaml`, local `api/.env`. **Render must be updated too** — an explicit
+    `HUBTEL_SMS_URL` there overrides the new default.
+  - **Docs:** `SUA-DEPLOYMENT.md` §2 now carries a two-platforms warning, and the §11 troubleshooting table leads
+    with "check the host before you suspect the key" + a row per documented status code.
+  - **Tests:** `hubtel-sms-sender.spec.ts` rewritten to pin the **business** contract (sms host, PascalCase body,
+    `+` stripped, 201 **and** 200 accepted, non-zero-status-on-201 throws, bare-code hint, trim, unset creds) — 7
+    cases; api unit **73 → 74**. Verified end-to-end by invoking the **compiled `HubtelSmsSender`** against the
+    live gateway (not just curl): real SMS delivered, `SMS sent via Hubtel to +233****068 (ref …)`.

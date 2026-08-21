@@ -8,7 +8,9 @@ export type SmsPurpose = 'otp' | 'notification';
 /**
  * Fixed-window rate limiter for outbound SMS, shared by every sender.
  *
- * SMS gateways cap throughput (Hubtel documents ~5 requests/minute), while the
+ * SMS gateways cap throughput (Hubtel's retail docs state ~5 requests/minute; the
+ * SMS-for-Business docs state no explicit limit, so the default is deliberately
+ * conservative and should be raised to the account's real ceiling), while the
  * notification sweep drains a batch of up to `NOTIFICATION_DISPATCH_BATCH_SIZE`
  * every 60s. Without a budget, one burst of critical notifications would blow the
  * gateway limit — and, worse, starve interactive **OTP logins**, which share the
