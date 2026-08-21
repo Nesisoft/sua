@@ -9,6 +9,7 @@ import {
   type SessionStatus,
 } from '@sua/shared';
 import { Contract, EscrowHold, FeeRule, Session, SessionLog, TeacherProfile } from '../database/entities';
+import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { EscrowService } from './escrow.service';
 import { LedgerService, type LedgerLeg } from './ledger.service';
@@ -19,6 +20,16 @@ export interface ContractCancellationResult {
   penaltyMinor: number;
   cancelledSessions: number;
 }
+
+/**
+ * Consecutive failures before a session is quarantined out of the sweeps. The
+ * sweeps run hourly, so this is ~5 hours of automatic retry before a human is
+ * asked to look — long enough to ride out a transient gateway/DB blip, short
+ * enough that a genuinely poisoned row stops burning attempts.
+ */
+const SETTLE_MAX_ATTEMPTS = 5;
+/** Failure counters self-expire, so a fixed row heals without manual cleanup. */
+const SETTLE_FAILURE_TTL_SECONDS = 7 * 86_400;
 
 @Injectable()
 export class SettlementService {
@@ -33,7 +44,60 @@ export class SettlementService {
     private readonly escrow: EscrowService,
     private readonly events: SessionEventsService,
     private readonly dataSource: DataSource,
+    private readonly redis: RedisService,
   ) {}
+
+  private failureKey(sessionId: string): string {
+    return `settle:fail:${sessionId}`;
+  }
+
+  /**
+   * Run one session's settlement in isolation.
+   *
+   * The sweeps below are shared by EVERY teacher on the platform, so an uncaught
+   * throw from one row (most often an unfunded escrow month) would abort the
+   * whole loop and silently stop all payouts — and the hourly job would re-hit
+   * the same row forever. So: each row is isolated, failures are counted in
+   * Redis (no schema for this, mirroring MonitoringService's alert de-dupe), and
+   * a row that keeps failing is quarantined out of the sweep with a durable
+   * `alert.*` line rather than burning attempts indefinitely.
+   *
+   * Returns true only if the row actually settled.
+   */
+  private async guardRow(
+    kind: string,
+    session: Session,
+    run: () => Promise<void>,
+  ): Promise<boolean> {
+    const key = this.failureKey(session.id);
+    const priorFailures = Number((await this.redis.client.get(key)) ?? 0);
+    if (priorFailures >= SETTLE_MAX_ATTEMPTS) {
+      return false; // quarantined — already alerted; needs an operator
+    }
+    try {
+      await run();
+      // Recovered after a transient failure: clear the counter so the row is
+      // never quarantined for failures it has since outlived.
+      if (priorFailures > 0) {
+        await this.redis.client.del(key);
+      }
+      return true;
+    } catch (err) {
+      const attempts = await this.redis.client.incr(key);
+      if (attempts === 1) {
+        await this.redis.client.expire(key, SETTLE_FAILURE_TTL_SECONDS);
+      }
+      const detail = `kind=${kind} session=${session.id} attempt=${attempts}: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+      if (attempts >= SETTLE_MAX_ATTEMPTS) {
+        this.logger.error(`alert.settlement_quarantined ${detail}`);
+      } else {
+        this.logger.warn(`alert.settlement_failed ${detail}`);
+      }
+      return false;
+    }
+  }
 
   /**
    * Lock the session row FOR UPDATE and re-read its status inside the current
@@ -62,11 +126,12 @@ export class SettlementService {
     for (const s of logged) {
       const log = await this.logs.findOne({ where: { sessionId: s.id } });
       const since = (log?.submittedAt ?? s.updatedAt).getTime();
-      if (now.getTime() - since >= windowMs) {
+      if (now.getTime() - since < windowMs) continue;
+      const ok = await this.guardRow('verify', s, async () => {
         s.verifiedAt = now;
         await this.events.transition(s, 'verified', { eventType: 'verified' });
-        verified++;
-      }
+      });
+      if (ok) verified++;
     }
     return verified;
   }
@@ -79,18 +144,16 @@ export class SettlementService {
 
     const verified = await this.sessions.find({ where: { status: 'verified' } });
     for (const s of verified) {
-      if (s.verifiedAt && now.getTime() - s.verifiedAt.getTime() >= windowMs) {
-        await this.settleSession(s);
-        settled++;
-      }
+      if (!s.verifiedAt || now.getTime() - s.verifiedAt.getTime() < windowMs) continue;
+      const ok = await this.guardRow('settle', s, () => this.settleSession(s));
+      if (ok) settled++;
     }
 
     const noAccess = await this.sessions.find({ where: { status: 'no_access' } });
     for (const s of noAccess) {
-      if (now.getTime() - s.updatedAt.getTime() >= windowMs) {
-        await this.settleNoAccess(s);
-        settled++;
-      }
+      if (now.getTime() - s.updatedAt.getTime() < windowMs) continue;
+      const ok = await this.guardRow('no_access', s, () => this.settleNoAccess(s));
+      if (ok) settled++;
     }
     return settled;
   }
