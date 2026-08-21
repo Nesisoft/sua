@@ -130,3 +130,46 @@ export interface ReconciliationReportDto {
   checkedAt: string;
   accounts: ReconciliationAccountDto[];
 }
+
+// --- monthly escrow billing -------------------------------------------------
+
+/** The billing picture for one contract's current month. */
+export interface ContractEscrowDto {
+  contractId: string;
+  /** 'YYYY-MM' */
+  period: string;
+  /** What this month's scheduled sessions come to. */
+  dueMinor: number;
+  /** Funded for THIS period. */
+  fundedMinor: number;
+  /** Still held across all periods (funded, not yet released or refunded). */
+  heldMinor: number;
+  currency: string;
+  funded: boolean;
+  /** When the parent is asked to pay: lead days before the month's first session. */
+  dueOn: string | null;
+  firstSessionOn: string | null;
+  overdue: boolean;
+  /** Delivered sessions with no funded hold behind them — the tutor's exposure. */
+  unfundedSessions: number;
+  unfundedMinor: number;
+  /** How many unpaid delivered sessions are tolerated before sessions pause. */
+  exposureCapSessions: number;
+  /** Derived, never stored: upcoming sessions are paused until the month is funded. */
+  paused: boolean;
+}
+
+/** A row in the admin unfunded-contracts queue. */
+export interface UnfundedContractDto {
+  contractId: string;
+  parentId: string;
+  teacherId: string;
+  period: string;
+  dueMinor: number;
+  fundedMinor: number;
+  currency: string;
+  overdue: boolean;
+  paused: boolean;
+  unfundedSessions: number;
+  unfundedMinor: number;
+}

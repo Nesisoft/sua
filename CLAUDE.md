@@ -1921,3 +1921,47 @@ sua/
     green (incl. `migrations` + `schema-drift` validating `0010`) · `pnpm -r typecheck` (6) + `pnpm lint` + admin
     build clean. **Migration 0010 not yet applied to the running dev DB** (the Sua compose stack was down) — it
     applies on the next `db:migrate`; additive, safe.
+
+- **Pre-pilot roadmap — #2 monthly escrow billing lifecycle (DONE).** The last of the top five, and the one that
+  makes the revenue model actually run. Sua's model is monthly prepay, but **nothing in the product ever ASKED a
+  parent to pay** — `computeMonthAmount` had exactly one caller, the parent-initiated pull — so non-funding was
+  the default failure mode, invisible until settlement died. **No schema change.** Policy decided by the user
+  (2026-08): **capped exposure**, due **3 days before the month's first session**.
+  - **`EscrowLifecycleService`** (wallet): `statusFor(contract)` = due / funded / held / dueOn / overdue /
+    unfunded-delivered / cap / paused; `sweep()` = the daily billing loop (remind → chase → pause/resume);
+    `listUnfunded()` = the ops chase list, worst-first (paused, then overdue, then size of the hole). Driven by
+    a repeatable daily BullMQ **`escrow-billing`** job + `POST /admin/scheduler/escrow-billing`.
+  - **The policy, precisely:** an unfunded month does **not** stop lessons — a family is not cut off over a late
+    MoMo payment, and the child keeps learning. But the tutor doesn't carry open-ended credit risk: once their
+    **unpaid delivered work** reaches **`ESCROW_EXPOSURE_WEEKS` × the contract's own `sessionsPerWeek`**
+    (default 1 week, min 1), upcoming sessions pause until the month is funded. Scaling the cap to the
+    contract's cadence means the promise reads the same for everyone — "about a week" — whether they sit once
+    or five times a week.
+  - **"Paused" is DERIVED, never stored.** There is no non-safeguarding suspended contract state, and inventing
+    one would let a flag drift out of step with the money. Everything keys off the *same* question settlement
+    asks — is there a funded hold covering this session? — via a new shared pure predicate
+    **`wallet/escrow-cover.ts`** (`pickCoveringHold`), now used by `EscrowService.findHoldForSession`, the
+    lifecycle service, **and** the scheduling guard. An "unfunded delivered session" is therefore *exactly* a
+    session that would fail settlement, which ties this to the #1 fault-isolation work.
+  - **The pause is enforced on BOTH sides.** The billing sweep is daily but `generate` runs hourly, so
+    `SessionSchedulingService.generate` gained the same check (`pausedForNonPayment`) — otherwise the two would
+    fight and churn sessions every day. Only the *pure predicate* crosses the module boundary (WalletModule
+    already imports SessionsModule, so the service can't be injected the other way).
+  - **Pausing cancels upcoming sessions and tells BOTH parties** (`sessions_paused_unpaid`, critical → SMS):
+    the family so they can pay, the tutor so they don't travel to a lesson that isn't happening. Funding
+    regenerates the timetable and notifies both (`sessions_resumed`). Reminders (`escrow_funding_due`,
+    `escrow_overdue`) are **Redis-deduped per contract+period+kind** so a daily sweep can't nag.
+  - **`WalletModule` now imports `CommsModule`** (leaf — no cycle; caught by a DI failure in e2e, not by
+    typecheck, which is exactly what e2e is for).
+  - **Reads:** `GET /contracts/:id/escrow` is open to **both parties** — a tutor needs to know whether the month
+    behind their upcoming lessons is funded, not just the parent (admin gets 403; it's a party-scoped read).
+    `GET /admin/escrow/unfunded` is the ops queue. Parent **booking detail** now shows paid/due state, the due
+    date, an amber "N lessons taught unpaid — lessons continue for up to X, then pause" warning, and a red
+    paused banner; the Fund button hides once the month is paid. New admin **Unfunded months** route + nav
+    (owed this month, tutor work at risk, paused count).
+  - **Env:** `ESCROW_DUE_LEAD_DAYS` (3) + `ESCROW_EXPOSURE_WEEKS` (1), added to both env templates + `render.yaml`.
+  - **Verified:** new e2e **`escrow-billing.e2e-spec` (8)** walking the whole policy — owed/due reported; tutor
+    can read it and a non-party can't; reminder fires once and only once; **lessons keep running below the cap**;
+    **pause at the cap with both parties notified**; **the generate sweep does not undo the pause**; the contract
+    appears on the admin queue; funding lifts the pause and clears the queue. Full sweep: `pnpm -r typecheck` (6)
+    + `pnpm lint` (6) + unit (api 76, shared 32, admin 36, mobile-core 13) + admin build.

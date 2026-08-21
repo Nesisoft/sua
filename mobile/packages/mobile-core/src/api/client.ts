@@ -7,6 +7,7 @@ import type {
   CancelBookingResponse,
   CheckinTokenResponse,
   ConductComplaintDto,
+  ContractEscrowDto,
   WelfareReportDto,
   ContractAmendmentDto,
   ConversationListItem,
@@ -412,6 +413,11 @@ export class SuaApi {
   }
 
   // --- escrow (monthly funding) ---
+  /** What this month costs, what is funded, and whether sessions are paused. */
+  getContractEscrow(contractId: string): Promise<ContractEscrowDto> {
+    return this.request('GET', `/contracts/${contractId}/escrow`);
+  }
+
   fundEscrow(contractId: string, body: FundEscrowRequest = {}): Promise<FundEscrowResponse> {
     return this.request('POST', `/contracts/${contractId}/escrow/fund`, body);
   }

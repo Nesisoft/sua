@@ -18,6 +18,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { RequestPayoutDto } from './dto/request-payout.dto';
 import { UpdatePayoutPreferenceDto } from './dto/update-payout-preference.dto';
 import { EarningsService } from './earnings.service';
+import { EscrowLifecycleService } from './escrow-lifecycle.service';
 import { EscrowService } from './escrow.service';
 import { LedgerService } from './ledger.service';
 import { PayoutService } from './payout.service';
@@ -75,7 +76,14 @@ export class AdminMoneyController {
     private readonly reconciliation: ReconciliationService,
     private readonly payouts: PayoutService,
     private readonly escrow: EscrowService,
+    private readonly escrowLifecycle: EscrowLifecycleService,
   ) {}
+
+  /** Live contracts whose current month has not been paid for — the chase list. */
+  @Get('escrow/unfunded')
+  unfunded() {
+    return this.escrowLifecycle.listUnfunded();
+  }
 
   @Get('reconciliation')
   reconcile() {

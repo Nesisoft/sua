@@ -22,6 +22,7 @@ import {
   styles,
   useApi,
   useBooking,
+  useContractEscrow,
   useConfirm,
   usePayments,
   useTeacher,
@@ -43,6 +44,7 @@ export default function BookingDetail() {
 
   const booking = useBooking(id);
   const contractId = booking.data?.contractId ?? undefined;
+  const esc = useContractEscrow(contractId);
   const teacher = useTeacher(booking.data?.teacherId);
   const payments = usePayments();
 
@@ -276,13 +278,34 @@ export default function BookingDetail() {
           <SectionTitle>This month’s escrow</SectionTitle>
           <Card>
             <View style={styles.row}>
-              <IconTile icon="shield-check" tone="brand" />
+              <IconTile icon={esc.data?.funded ? 'shield-check' : 'shield-alert'} tone={esc.data?.funded ? 'brand' : 'accent'} />
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.h3}>Fund this month</Text>
-                <Muted>≈ {money(monthEscrow, b.currency)} · released to your tutor per verified session.</Muted>
+                <Text style={styles.h3}>{esc.data?.funded ? 'This month is paid' : 'Fund this month'}</Text>
+                <Muted>
+                  {esc.data
+                    ? `${money(esc.data.dueMinor, esc.data.currency)} for ${esc.data.period}` +
+                      (esc.data.funded ? ' · paid' : esc.data.dueOn ? ` · due ${esc.data.dueOn}` : '')
+                    : `≈ ${money(monthEscrow, b.currency)}`}{' '}
+                  · released to your tutor per verified session.
+                </Muted>
               </View>
             </View>
-            <Button title="Fund with MoMo / card" primary icon="lock" loading={fund.isPending} onPress={() => fund.mutate()} />
+
+            {esc.data && !esc.data.funded && esc.data.paused ? (
+              <AlertNote tone="danger" icon="pause-circle">
+                Sessions are paused until this month is paid. Fund it and they resume straight away.
+              </AlertNote>
+            ) : esc.data && !esc.data.funded && esc.data.unfundedSessions > 0 ? (
+              <AlertNote tone="warn" icon="clock-alert-outline">
+                {esc.data.unfundedSessions} lesson{esc.data.unfundedSessions === 1 ? ' has' : 's have'} already
+                been taught without payment. Lessons continue for up to{' '}
+                {esc.data.exposureCapSessions} unpaid, then pause.
+              </AlertNote>
+            ) : null}
+
+            {!esc.data?.funded && (
+              <Button title="Fund with MoMo / card" primary icon="lock" loading={fund.isPending} onPress={() => fund.mutate()} />
+            )}
           </Card>
 
           {/* amendments (shared panel) */}

@@ -8,8 +8,10 @@ import {
   Contract,
   ContractSchedule,
   ContractSubject,
+  EscrowHold,
   Session,
 } from '../database/entities';
+import { pickCoveringHold } from '../wallet/escrow-cover';
 import { NotificationsService } from '../comms/notifications.service';
 import { SessionEventsService } from './session-events.service';
 
@@ -29,16 +31,47 @@ export class SessionSchedulingService {
     private readonly contractSchedules: Repository<ContractSchedule>,
     @InjectRepository(CalendarException)
     private readonly calendarExceptions: Repository<CalendarException>,
+    @InjectRepository(EscrowHold) private readonly holds: Repository<EscrowHold>,
     private readonly events: SessionEventsService,
     private readonly notifications: NotificationsService,
     private readonly config: AppConfigService,
   ) {}
+
+  /**
+   * Has this contract's tutor delivered more unpaid work than the exposure cap
+   * allows? Derived from the same question settlement asks — is there a funded
+   * hold covering this session? — so the timetable and the money can never
+   * disagree. Duplicated here rather than injected because WalletModule already
+   * imports SessionsModule; only the pure predicate crosses the boundary.
+   */
+  private async pausedForNonPayment(contractId: string): Promise<boolean> {
+    const [delivered, holds, lines] = await Promise.all([
+      this.sessions.find({
+        where: { contractId, status: In(['closed', 'logged', 'verified']) },
+      }),
+      this.holds.find({ where: { contractId } }),
+      this.contractSubjects.find({ where: { contractId } }),
+    ]);
+    if (delivered.length === 0) return false;
+    const unfunded = delivered.filter(
+      (s) => !pickCoveringHold(holds, s.scheduledStart.toISOString().slice(0, 10)),
+    ).length;
+    const perWeek = lines.reduce((n, l) => n + (l.sessionsPerWeek ?? 0), 0);
+    const cap = Math.max(1, perWeek * this.config.env.ESCROW_EXPOSURE_WEEKS);
+    return unfunded >= cap;
+  }
 
   /** Materialise concrete sessions from a contract's schedules within [from, to]. */
   async generate(contractId: string, from: Date, to: Date): Promise<number> {
     const contract = await this.contracts.findOne({ where: { id: contractId } });
     if (!contract || !contract.confirmedBy || !contract.startDate) {
       return 0; // not a confirmed, started contract
+    }
+    if (await this.pausedForNonPayment(contractId)) {
+      // The billing sweep pauses a contract by cancelling its upcoming sessions.
+      // Without this guard the hourly generate sweep would put them straight
+      // back and the two would fight, so the same check lives on both sides.
+      return 0;
     }
     const windowFrom = maxDay(from, new Date(`${contract.startDate}T00:00:00Z`));
     const windowTo = contract.endDate

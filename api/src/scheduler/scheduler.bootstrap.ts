@@ -22,6 +22,8 @@ export class SchedulerBootstrap implements OnModuleInit {
     await this.queue.add('monitor', {}, { repeat: { every: 3_600_000 }, jobId: 'monitor', ...opts });
     await this.queue.add('retention', {}, { repeat: { every: 86_400_000 }, jobId: 'retention', ...opts });
     await this.queue.add('advance-contracts', {}, { repeat: { every: 86_400_000 }, jobId: 'advance-contracts', ...opts });
+    // Monthly billing: remind, chase, and pause/resume against the exposure cap.
+    await this.queue.add('escrow-billing', {}, { repeat: { every: 86_400_000 }, jobId: 'escrow-billing', ...opts });
     this.logger.log('repeatable money + session + comms + ops jobs registered');
   }
 }

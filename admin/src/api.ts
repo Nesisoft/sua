@@ -48,6 +48,7 @@ import type {
   TeacherVerifStatus,
   VerificationDecisionRequest,
   VerificationDetailDto,
+  UnfundedContractDto,
   VerificationQueueItemDto,
   WelfareReportDetailDto,
   WelfareReportDto,
@@ -349,6 +350,11 @@ export class SuaAdminApi {
 
   resolveWelfareReport(id: string, body: ResolveWelfareReportRequest): Promise<WelfareReportDto> {
     return this.request('POST', `/admin/welfare-reports/${id}/resolve`, body);
+  }
+
+  /** Live contracts whose current month has not been paid for — the chase list. */
+  listUnfundedContracts(): Promise<UnfundedContractDto[]> {
+    return this.request('GET', '/admin/escrow/unfunded');
   }
 
   // --- payouts (failed-payout fallback queue) ---

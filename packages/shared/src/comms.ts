@@ -97,6 +97,9 @@ export const NOTIFICATION_TEMPLATES = [
   'ward_joined_session',
   'ops_stuck_session',
   'ops_welfare_report',
+  'escrow_funding_due',
+  'escrow_overdue',
+  'sessions_paused_unpaid',
 ] as const;
 export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
 
@@ -124,6 +127,11 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'ops_stuck_session',
   // A child-welfare concern must reach an on-call admin even with no push token.
   'ops_welfare_report',
+  // Money and continuity: a family must know a payment is due before lessons
+  // stop, and both sides must know the moment they do.
+  'escrow_funding_due',
+  'escrow_overdue',
+  'sessions_paused_unpaid',
 ];
 
 export function isCriticalTemplate(template: string): boolean {
