@@ -13,6 +13,7 @@ import {
   Loading,
   money,
   Muted,
+  ReportWelfareConcernButton,
   Screen,
   SectionTitle,
   Toggle,
@@ -187,6 +188,16 @@ export default function Profile() {
 
       <Card onPress={() => router.push('/disputes')}>
         <ListRow icon="scale-balance" iconTone="brandSoft" title="Disputes" subtitle="Report or track a session issue" onPress={() => router.push('/disputes')} />
+      </Card>
+
+      <SectionTitle>Child safety</SectionTitle>
+      <Card>
+        <Muted style={{ marginBottom: 12 }}>
+          You signed a declaration to report any concern about a child&apos;s welfare. Reports go
+          straight to our safeguarding team, the family is not told you reported, and your sessions
+          carry on as normal.
+        </Muted>
+        <ReportWelfareConcernButton />
       </Card>
 
       <SectionTitle>Privacy (Act 843)</SectionTitle>

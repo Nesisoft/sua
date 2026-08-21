@@ -367,3 +367,23 @@ describe('SuaAdminApi safeguarding actions', () => {
     });
   });
 });
+
+describe('SuaAdminApi welfare reports', () => {
+  it('lists by status and never asks for the narrative', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listWelfareReports('open');
+    expect(calls[0].url).toBe('http://api/admin/welfare-reports?status=open');
+  });
+
+  it('fetches one report to decrypt it, and resolves with an outcome', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');
+    await api.getWelfareReport('r1');
+    await api.resolveWelfareReport('r1', { outcome: 'supported', note: 'contacted family' });
+    expect(calls[0].url).toBe('http://api/admin/welfare-reports/r1');
+    expect(calls[1].method).toBe('POST');
+    expect(calls[1].url).toBe('http://api/admin/welfare-reports/r1/resolve');
+    expect(calls[1].body).toEqual({ outcome: 'supported', note: 'contacted family' });
+  });
+});

@@ -96,6 +96,7 @@ export const NOTIFICATION_TEMPLATES = [
   'sessions_resumed',
   'ward_joined_session',
   'ops_stuck_session',
+  'ops_welfare_report',
 ] as const;
 export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
 
@@ -121,6 +122,8 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'contract_ended_safeguarding',
   'sessions_resumed',
   'ops_stuck_session',
+  // A child-welfare concern must reach an on-call admin even with no push token.
+  'ops_welfare_report',
 ];
 
 export function isCriticalTemplate(template: string): boolean {

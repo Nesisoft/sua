@@ -167,3 +167,50 @@ export class SafeguardingCase {
   @Column({ name: 'resolved_at', type: 'timestamptz', nullable: true })
   resolvedAt!: Date | null;
 }
+
+/**
+ * A welfare concern raised BY a tutor (or parent) ABOUT a child or household —
+ * the opposite subject relationship to `conduct_complaints`, which is strictly
+ * teacher-as-subject and drives the tutor auto-pause. Migration 0010.
+ *
+ * `detail` is stored AES-256-GCM encrypted (see WelfareReportsService): it is a
+ * free-text narrative that can contain a minor's personal data.
+ */
+@Entity({ name: 'welfare_reports' })
+export class WelfareReport {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'reporter_id', type: 'uuid' })
+  reporterId!: string;
+
+  @Column({ name: 'contract_id', type: 'uuid', nullable: true })
+  contractId!: string | null;
+
+  @Column({ name: 'ward_id', type: 'uuid', nullable: true })
+  wardId!: string | null;
+
+  @Column({ type: 'text' })
+  category!: string;
+
+  @Column({ type: 'text' })
+  detail!: string;
+
+  @Column({ type: 'text', default: 'open' })
+  status!: string;
+
+  @Column({ name: 'assigned_to', type: 'uuid', nullable: true })
+  assignedTo!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  outcome!: string | null;
+
+  @Column({ name: 'resolution_note', type: 'text', nullable: true })
+  resolutionNote!: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @Column({ name: 'resolved_at', type: 'timestamptz', nullable: true })
+  resolvedAt!: Date | null;
+}

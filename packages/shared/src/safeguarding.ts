@@ -9,6 +9,9 @@ import type {
   SafeguardingOutcome,
   SafeguardingSeverity,
   SafeguardingStatus,
+  WelfareReportCategory,
+  WelfareReportOutcome,
+  WelfareReportStatus,
 } from './enums';
 
 export interface ConductComplaintDto {
@@ -51,5 +54,41 @@ export interface AssignCaseRequest {
 
 export interface ResolveSafeguardingRequest {
   outcome: SafeguardingOutcome;
+  note?: string;
+}
+
+// --- welfare reports (a concern about a child or household) -----------------
+
+export interface CreateWelfareReportRequest {
+  category: WelfareReportCategory;
+  /** Free-text narrative. Encrypted at rest; only shown on the admin detail view. */
+  detail: string;
+  contractId?: string;
+  wardId?: string;
+}
+
+export interface WelfareReportDto {
+  id: string;
+  reporterId: string;
+  reporterName: string | null;
+  contractId: string | null;
+  wardId: string | null;
+  wardName: string | null;
+  category: WelfareReportCategory;
+  status: WelfareReportStatus;
+  assignedTo: string | null;
+  outcome: WelfareReportOutcome | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+/** The queue listing deliberately omits `detail` — it is need-to-know only. */
+export interface WelfareReportDetailDto extends WelfareReportDto {
+  detail: string;
+  resolutionNote: string | null;
+}
+
+export interface ResolveWelfareReportRequest {
+  outcome: WelfareReportOutcome;
   note?: string;
 }

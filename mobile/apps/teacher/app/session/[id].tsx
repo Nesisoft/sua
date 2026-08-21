@@ -17,6 +17,7 @@ import {
   Muted,
   QrView,
   ReportProblemButton,
+  ReportWelfareConcernButton,
   Screen,
   StatusBadge,
   colors,
@@ -245,6 +246,9 @@ export default function SessionDetail() {
       <Button title="Contract changes" tone="ghost" icon="swap-horizontal" onPress={() => router.push(`/amendments/${session.contractId}`)} />
 
       {['logged', 'verified'].includes(s) && <ReportProblemButton sessionId={id} />}
+
+      {/* The child-safety declaration every tutor signs promises this path. */}
+      <ReportWelfareConcernButton wardId={session.wardId ?? undefined} contractId={session.contractId} />
 
       {s === 'disputed' && (
         <>
