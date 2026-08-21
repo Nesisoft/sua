@@ -91,6 +91,9 @@ export const NOTIFICATION_TEMPLATES = [
   'amendment_responded',
   'contract_cancelled',
   'session_cancelled',
+  'sessions_paused_safeguarding',
+  'contract_ended_safeguarding',
+  'sessions_resumed',
   'ward_joined_session',
   'ops_stuck_session',
 ] as const;
@@ -112,6 +115,11 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'account_safeguarding_action',
   'safeguarding_complaint_threshold',
   'safeguarding_welfare_escalation',
+  // A family must not send their child to, or wait at home for, a session that
+  // is no longer happening — these reach them even with no push token.
+  'sessions_paused_safeguarding',
+  'contract_ended_safeguarding',
+  'sessions_resumed',
   'ops_stuck_session',
 ];
 

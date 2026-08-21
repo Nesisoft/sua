@@ -5,7 +5,10 @@ import { SYSTEM_SENTINEL_USER_ID, type SafeguardingCaseDetailDto, type Safeguard
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
-import { ConductComplaint, Contract, SafeguardingCase, User } from '../database/entities';
+import { ConductComplaint, Contract, SafeguardingCase, Session, User } from '../database/entities';
+import { SessionEventsService } from '../sessions/session-events.service';
+import { SessionSchedulingService } from '../sessions/session-scheduling.service';
+import { SettlementService } from '../wallet/settlement.service';
 import { AssignCaseDto } from './dto/assign-case.dto';
 import { ResolveSafeguardingDto } from './dto/resolve-safeguarding.dto';
 import { toCaseDto, toComplaintDto } from './trust-view';
@@ -25,9 +28,13 @@ export class SafeguardingService {
     @InjectRepository(ConductComplaint) private readonly complaints: Repository<ConductComplaint>,
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(Session) private readonly sessions: Repository<Session>,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
     private readonly config: AppConfigService,
+    private readonly settlement: SettlementService,
+    private readonly sessionEvents: SessionEventsService,
+    private readonly scheduling: SessionSchedulingService,
   ) {}
 
   /** Evaluate the triggers after a complaint is recorded. Idempotent per open case. */
@@ -138,10 +145,19 @@ export class SafeguardingService {
       const frozen = await this.contracts.find({
         where: { teacherId: c.teacherId, status: 'suspended' },
       });
+      const now = new Date();
+      const horizon = new Date(now.getTime() + 28 * 86_400_000);
       for (const contract of frozen) {
         const restored =
           contract.trialEndsOn && contract.trialEndsOn >= today ? 'trial' : 'active';
         await this.contracts.update({ id: contract.id }, { status: restored });
+        // The freeze cancelled this contract's future sessions, so put them back.
+        await this.scheduling.generate(contract.id, now, horizon);
+        await this.notifications.record({
+          userId: contract.parentId,
+          template: 'sessions_resumed',
+          payload: { contractId: contract.id },
+        });
       }
       await this.notifications.record({
         userId: c.teacherId,
@@ -149,16 +165,27 @@ export class SafeguardingService {
         payload: { caseId: c.id },
       });
     } else {
-      // suspended | legally_referred → keep the user suspended, cancel frozen contracts.
-      await this.contracts.update(
-        { teacherId: c.teacherId, status: 'suspended' },
-        {
-          status: 'cancelled',
-          cancelledBy: 'admin',
-          cancelReason: `Safeguarding: ${dto.outcome}`,
-          cancelledAt: new Date(),
-        },
-      );
+      // suspended | legally_referred → keep the user suspended and END the
+      // contracts. This must SETTLE, not just set a status: a bare update left
+      // every family's prepaid escrow stranded in escrow_holding with no refund
+      // and no notification, which is the worst outcome the pilot could produce.
+      // No penalty — the family did not cause this (mirrors a teacher-initiated
+      // cancellation under the Phase-D policy).
+      const affected = await this.contracts.find({
+        where: { teacherId: c.teacherId, status: 'suspended' },
+      });
+      for (const contract of affected) {
+        await this.settlement.settleContractCancellation(contract, {
+          cancelledBy: 'teacher',
+          penaltyMinor: 0,
+          reason: `Safeguarding: ${dto.outcome}`,
+        });
+        await this.notifications.record({
+          userId: contract.parentId,
+          template: 'contract_ended_safeguarding',
+          payload: { contractId: contract.id },
+        });
+      }
       await this.notifications.record({
         userId: c.teacherId,
         template: 'account_safeguarding_action',
@@ -204,11 +231,46 @@ export class SafeguardingService {
     });
   }
 
+  /**
+   * Freeze the tutor's live contracts AND stop the sessions they generate.
+   *
+   * Marking the contract `suspended` alone left every future session in place:
+   * reminders kept firing, families kept expecting a tutor who would be 403'd at
+   * check-in, and nobody told them. Money is deliberately NOT moved here — the
+   * case may be dismissed and the contract reinstated, so escrow stays held until
+   * the outcome is known.
+   */
   private async freezeContracts(teacherId: string): Promise<void> {
+    const live = await this.contracts.find({
+      where: { teacherId, status: In(['trial', 'active']) },
+    });
+    if (live.length === 0) return;
     await this.contracts.update(
       { teacherId, status: In(['trial', 'active']) },
       { status: 'suspended' },
     );
+    for (const contract of live) {
+      await this.cancelFutureSessions(contract.id, 'Paused pending a safeguarding review');
+      await this.notifications.record({
+        userId: contract.parentId,
+        template: 'sessions_paused_safeguarding',
+        payload: { contractId: contract.id },
+      });
+    }
+  }
+
+  /** Cancel a contract's not-yet-delivered sessions (delivered ones are untouched). */
+  private async cancelFutureSessions(contractId: string, reason: string): Promise<number> {
+    const future = await this.sessions.find({
+      where: { contractId, status: In(['scheduled', 'reminded']) },
+    });
+    for (const session of future) {
+      await this.sessionEvents.transition(session, 'cancelled', {
+        eventType: 'cancelled',
+        payload: { reason },
+      });
+    }
+    return future.length;
   }
 
   private async notifyAdmins(template: string, teacherId: string): Promise<void> {

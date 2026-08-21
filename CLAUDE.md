@@ -1847,3 +1847,39 @@ sua/
     webhook settles once and is replay-safe; `transfer.reversed` returns the money and reconciles to zero) +
     55 tests green across wallet/earnings/trust/booking/booking-cancel/per-session-booking/payments-reconcile/
     contract-cancel; `pnpm -r typecheck` + `pnpm lint` clean.
+
+- **Pre-pilot roadmap — #5 child-safety loop, operator + family ends (DONE; tutor-reporting end BLOCKED on a
+  schema decision).** Two of the three gaps are closed. **No schema change.**
+  - **The family end — the worst failure the pilot could produce.** `freezeContracts` set
+    `contract.status='suspended'` and nothing else: every future session stayed in place, so reminders kept
+    firing and families kept expecting a tutor who would be 403'd at check-in — and **nobody ever told them**.
+    Worse, `resolve()` for a non-reinstated outcome did a bare `contracts.update({status:'cancelled'})`, so the
+    family's prepaid escrow **stayed stranded in `escrow_holding` forever** with no refund and no notice.
+    Now: freezing also **cancels the contract's future `scheduled`/`reminded` sessions** and notifies the parent;
+    removal runs **`settleContractCancellation`** per contract (refunds undelivered escrow, **`penaltyMinor: 0`**
+    — the family did not cause this, mirroring the Phase-D teacher-initiated rule) and notifies the parent;
+    reinstatement **regenerates** the sessions the freeze cancelled and tells the family they resume.
+  - **Money is deliberately NOT moved at freeze time.** A case may be dismissed and the contract reinstated, so
+    escrow stays held until the outcome is known — refund-then-reinstate would be far messier. Unit-tested
+    explicitly (`settleContractCancellation` must NOT be called on freeze).
+  - **Notification wording is deliberately neutral** (`sessions_paused_safeguarding`,
+    `contract_ended_safeguarding`, `sessions_resumed` — all **critical**, so they fall back to SMS): an
+    allegation is not a finding, and a family must not be told anything that identifies a concern or prejudges
+    a review. **Flagged for legal review before the pilot.**
+  - **The operator end:** filing a complaint is the *only* mechanism that suspends a tutor
+    (`grep suspend api/src --include=*.controller.ts` returns nothing) and it was unreachable from the console —
+    an ops person taking a child-safety phone call could do **nothing**. Added `SuaAdminApi.fileComplaint` and a
+    **"Log a concern"** dialog on the admin Safeguarding queue: category picker that spells out which categories
+    suspend immediately, a destructive-styled confirm for welfare/safety, and a free-text record of what was
+    reported (becomes case evidence). Takes a tutor UUID for now — user lookup is the tier-2 roadmap item.
+  - **⚠️ STILL OPEN — the tutor's reporting path needs a schema decision.** Every verified tutor signs a
+    declaration promising to report concerns "immediately through the app", and there is no button, form, number
+    or email anywhere in the teacher app. It cannot be built as-is: **`conduct_complaints.teacher_id` and
+    `safeguarding_cases.teacher_id` are both `NOT NULL`**, so the entire safeguarding model is *teacher-as-subject*
+    — a tutor reporting a concern about **a child or a household** has nowhere to go. Recording it against the
+    reporting tutor's own id would wrongly make them the subject of a case. Needs migration `0010` (nullable
+    subject + a subject type, or a separate `welfare_reports` table) — **do not invent it; ask.**
+  - **Verified:** api unit safeguarding **6 → 8** (freeze cancels sessions + notifies the parent; freeze does not
+    move money) · trust e2e **16 → 18** (freeze leaves zero future sessions + parent notified; removal cancels,
+    notifies and still reconciles to zero) · admin unit **32 → 33** · 57 e2e green across trust/wallet/comms/
+    sessions/contract-cancel · `pnpm -r typecheck` + `pnpm lint` + admin build clean.

@@ -9,7 +9,9 @@ import type {
   ContractAmendmentDto,
   SessionDto,
   AssignCaseRequest,
+  ConductComplaintDto,
   ConsentCoverageDto,
+  CreateComplaintRequest,
   CreateCurrencyRequest,
   CreateFeeRuleRequest,
   CreateLevelRequest,
@@ -319,6 +321,16 @@ export class SuaAdminApi {
 
   resolveCase(caseId: string, body: ResolveSafeguardingRequest): Promise<SafeguardingCaseDto> {
     return this.request('POST', `/admin/safeguarding-cases/${caseId}/resolve`, body);
+  }
+
+  /**
+   * Log a conduct/welfare concern against a tutor — the ONLY mechanism that
+   * suspends one. A welfare or safety category takes the tutor offline
+   * immediately and freezes their contracts; conduct counts toward the
+   * three-in-thirty-days auto-pause.
+   */
+  fileComplaint(body: CreateComplaintRequest): Promise<ConductComplaintDto> {
+    return this.request('POST', '/conduct/complaints', body);
   }
 
   // --- payouts (failed-payout fallback queue) ---

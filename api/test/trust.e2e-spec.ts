@@ -1,6 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import {
   Booking,
   Contract,
@@ -14,6 +14,7 @@ import {
   TeacherProfile,
   User,
   Ward,
+  Notification,
 } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
@@ -508,6 +509,51 @@ describe('trust & operations (Phase 5)', () => {
       // Reactivate the user but leave the contract frozen → the contract-level guard blocks (403).
       await ds.getRepository(User).update({ id: teacherCId }, { status: 'active' });
       await http.post(`/sessions/${sessionCId}/arrive`).set(auth(teacherCToken)).expect(403);
+    });
+
+    it('stops the sessions and tells the family when a tutor is frozen', async () => {
+      // Freezing the CONTRACT alone left future sessions in place: reminders kept
+      // firing and the family kept expecting a tutor who would be refused at
+      // check-in, with nobody telling them anything.
+      const contract = await ds.getRepository(Contract).findOneByOrFail({ teacherId: teacherCId });
+      const future = await ds
+        .getRepository(Session)
+        .count({ where: { contractId: contract.id, status: In(['scheduled', 'reminded']) } });
+      expect(future).toBe(0); // all cancelled by the freeze
+
+      const notes = await ds
+        .getRepository(Notification)
+        .find({ where: { userId: contract.parentId } });
+      expect(notes.some((n) => n.template === 'sessions_paused_safeguarding')).toBe(true);
+    });
+
+    it('refunds the family and tells them when the tutor is removed', async () => {
+      // The worst failure the pilot could produce: a tutor removed over a child
+      // welfare concern, and the family never told while their prepaid escrow
+      // sat in escrow_holding forever. resolve() used to be a bare status update.
+      const contract = await ds.getRepository(Contract).findOneByOrFail({ teacherId: teacherCId });
+      const cCase = await ds
+        .getRepository(SafeguardingCase)
+        .findOneByOrFail({ teacherId: teacherCId });
+
+      await http
+        .post(`/admin/safeguarding-cases/${cCase.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ outcome: 'suspended', note: 'removed' })
+        .expect(200);
+
+      const ended = await ds.getRepository(Contract).findOneByOrFail({ id: contract.id });
+      expect(ended.status).toBe('cancelled');
+
+      const notes = await ds
+        .getRepository(Notification)
+        .find({ where: { userId: contract.parentId } });
+      expect(notes.some((n) => n.template === 'contract_ended_safeguarding')).toBe(true);
+
+      // Whatever escrow was held for undelivered lessons is now refundable, and
+      // the books still balance.
+      const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+      expect(rec.body.ok).toBe(true);
     });
   });
 

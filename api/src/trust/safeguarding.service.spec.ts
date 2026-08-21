@@ -27,6 +27,10 @@ describe('SafeguardingService.evaluate (unit)', () => {
       update: jest.fn().mockResolvedValue(undefined),
       find: jest.fn().mockResolvedValue([{ id: 'admin-1' }]),
     };
+    const sessions = { find: jest.fn().mockResolvedValue([]) };
+    const settlement = { settleContractCancellation: jest.fn() };
+    const sessionEvents = { transition: jest.fn() };
+    const scheduling = { generate: jest.fn() };
     const notifications = { record: jest.fn(), recordMany: jest.fn() };
     const audit = { record: jest.fn() };
     const config = {
@@ -40,11 +44,26 @@ describe('SafeguardingService.evaluate (unit)', () => {
       complaints as never,
       contracts as never,
       users as never,
+      sessions as never,
       notifications as never,
       audit as never,
       config as never,
+      settlement as never,
+      sessionEvents as never,
+      scheduling as never,
     );
-    return { service, cases, complaints, contracts, users, notifications, audit };
+    return {
+      service,
+      cases,
+      complaints,
+      contracts,
+      users,
+      sessions,
+      notifications,
+      audit,
+      settlement,
+      sessionEvents,
+    };
   };
 
   it('does nothing below the complaint threshold', async () => {
@@ -65,8 +84,43 @@ describe('SafeguardingService.evaluate (unit)', () => {
     expect(contracts.update).not.toHaveBeenCalled(); // volume tier must NOT freeze contracts
   });
 
+  it('stops the sessions and tells the families when a tutor is frozen', async () => {
+    // The gap this closes: freezing the CONTRACT alone left every future session
+    // in place, so reminders kept firing and families kept expecting a tutor who
+    // would be refused at check-in — and nobody ever told them.
+    const { service, contracts, sessions, sessionEvents, notifications } = makeService();
+    contracts.find.mockResolvedValue([
+      { id: 'contract-1', parentId: 'parent-1', teacherId: 'teacher-1', status: 'active' },
+    ]);
+    sessions.find.mockResolvedValue([{ id: 'session-1', contractId: 'contract-1' }]);
+
+    await service.evaluate('teacher-1', { welfare: true });
+
+    expect(sessionEvents.transition).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'session-1' }),
+      'cancelled',
+      expect.anything(),
+    );
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'parent-1', template: 'sessions_paused_safeguarding' }),
+    );
+  });
+
+  it('holds the money at freeze time — the case may still be dismissed', async () => {
+    const { service, contracts, settlement } = makeService();
+    contracts.find.mockResolvedValue([
+      { id: 'contract-1', parentId: 'parent-1', teacherId: 'teacher-1', status: 'active' },
+    ]);
+    await service.evaluate('teacher-1', { welfare: true });
+    // Refunding now then reinstating would be far messier than holding.
+    expect(settlement.settleContractCancellation).not.toHaveBeenCalled();
+  });
+
   it('escalates + freezes contracts on a welfare complaint', async () => {
     const { service, cases, contracts, users } = makeService({ complaintCount: 0 });
+    contracts.find.mockResolvedValue([
+      { id: 'contract-1', parentId: 'parent-1', teacherId: 'teacher-1', status: 'active' },
+    ]);
     await service.evaluate('teacher-1', { welfare: true });
     expect(cases.create).toHaveBeenCalledWith(
       expect.objectContaining({ trigger: 'welfare_report', severity: 'senior_escalation' }),
