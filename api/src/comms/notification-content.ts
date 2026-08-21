@@ -20,6 +20,20 @@ const TEMPLATES: Record<string, RenderedNotification> = {
   dispute_withdrawn: { title: 'Dispute withdrawn', body: 'A dispute was withdrawn.' },
   dispute_resolved: { title: 'Dispute resolved', body: 'A dispute on your session has been resolved.' },
   account_suspended: { title: 'Account suspended', body: 'Your Sua account has been suspended pending review.' },
+  // Deliberately neutral: an allegation is not a finding, and a family must not
+  // be told anything that would identify a concern or prejudge a review.
+  sessions_paused_safeguarding: {
+    title: 'Sessions paused',
+    body: 'Your upcoming Sua sessions are paused while we complete a review. You will not be charged for paused sessions and your funds stay protected. We will be in touch.',
+  },
+  contract_ended_safeguarding: {
+    title: 'Tutoring ended',
+    body: 'Your Sua tutoring arrangement has ended. Any money held for lessons not delivered is being refunded. Contact Sua support if you have any questions.',
+  },
+  sessions_resumed: {
+    title: 'Sessions resumed',
+    body: 'Good news — your Sua sessions have resumed and will continue as scheduled.',
+  },
   account_reinstated: { title: 'Account reinstated', body: 'Your Sua account has been reinstated.' },
   account_safeguarding_action: { title: 'Account update', body: 'There has been a safeguarding decision on your account.' },
   safeguarding_complaint_threshold: { title: 'Safeguarding alert', body: 'A teacher reached the complaint threshold.' },

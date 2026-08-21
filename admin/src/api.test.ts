@@ -349,3 +349,21 @@ describe('SuaAdminApi token refresh', () => {
     expect(handlerCalls).toBe(1);
   });
 });
+
+describe('SuaAdminApi safeguarding actions', () => {
+  it('files a concern against a tutor', async () => {
+    // Filing a complaint is the ONLY mechanism that suspends a tutor, and it was
+    // unreachable from the console — an operator taking a child-safety phone call
+    // could do nothing at all.
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { id: 'c1' } }, calls), 'tok');
+    await api.fileComplaint({ teacherId: 't1', category: 'welfare', detail: 'reported by school' });
+    expect(calls[0].method).toBe('POST');
+    expect(calls[0].url).toBe('http://api/conduct/complaints');
+    expect(calls[0].body).toEqual({
+      teacherId: 't1',
+      category: 'welfare',
+      detail: 'reported by school',
+    });
+  });
+});
