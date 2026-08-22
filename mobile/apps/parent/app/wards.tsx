@@ -24,11 +24,12 @@ import {
   qk,
   styles,
   useApi,
+  useConfirm,
   useLevels,
   useToast,
   useWards,
 } from '@sua/mobile-core';
-import type { WardDeviceStrategy } from '@sua/shared';
+import type { WardDto, WardDeviceStrategy } from '@sua/shared';
 import { messageOf } from '../src/errors';
 
 const DEVICE_LABEL: Record<WardDeviceStrategy, string> = {
@@ -43,6 +44,14 @@ export default function Wards() {
   const toast = useToast();
   const wards = useWards();
   const levels = useLevels();
+
+  const confirm = useConfirm();
+  // The child being edited. Null = the edit sheet is closed.
+  const [editing, setEditing] = useState<WardDto | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editAge, setEditAge] = useState('');
+  const [editLevel, setEditLevel] = useState<number | null>(null);
+  const [editSchool, setEditSchool] = useState('');
 
   const [name, setName] = useState('');
   const [age, setAge] = useState('');
@@ -83,6 +92,41 @@ export default function Wards() {
     onError: (err) => toast.error(messageOf(err)),
   });
 
+  const save = useMutation({
+    mutationFn: () =>
+      api.updateWard(editing!.id, {
+        fullName: editName.trim(),
+        age: editAge ? Number(editAge) : undefined,
+        levelId: editLevel ?? undefined,
+        schoolName: editSchool.trim() || undefined,
+      }),
+    onSuccess: async () => {
+      toast.success('Saved');
+      setEditing(null);
+      await qc.invalidateQueries({ queryKey: qk.wards });
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
+  const remove = useMutation({
+    mutationFn: (wardId: string) => api.deleteWard(wardId),
+    onSuccess: async () => {
+      toast.success('Child removed');
+      await qc.invalidateQueries({ queryKey: qk.wards });
+    },
+    // The server refuses (409) while any booking or contract still references
+    // the child, so their lesson history can never be orphaned. Say why.
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
+  const openEdit = (w: WardDto) => {
+    setEditName(w.fullName);
+    setEditAge(w.age != null ? String(w.age) : '');
+    setEditLevel(w.levelId ?? null);
+    setEditSchool(w.schoolName ?? '');
+    setEditing(w);
+  };
+
   return (
     <Screen header={<GreenHeader title="Your children" subtitle="Family" onBack={() => router.back()} compact />}>
       {wards.isLoading && <Loading />}
@@ -99,17 +143,47 @@ export default function Wards() {
             </View>
             <Badge label={DEVICE_LABEL[w.deviceStrategy]} tone="neutral" />
           </View>
-          {w.deviceStrategy !== 'parent_device' && (
+          {!w.levelId && (
+            // Find filters tutors by the child's level, so without one this
+            // child cannot be booked at all.
+            <AlertNote tone="warn" icon="alert-circle-outline">
+              No class set — add one so you can book tutors for {w.fullName.split(' ')[0]}.
+            </AlertNote>
+          )}
+          <View style={[styles.row, { gap: 8 }]}>
+            <Button title="Edit" tone="ghost" icon="pencil" compact full={false} onPress={() => openEdit(w)} />
+            {w.deviceStrategy !== 'parent_device' && (
+              <Button
+                title="Pair a device"
+                tone="ghost"
+                icon="cellphone-link"
+                compact
+                full={false}
+                loading={pair.isPending && pair.variables === w.id}
+                onPress={() => pair.mutate(w.id)}
+              />
+            )}
             <Button
-              title="Pair a device"
-              tone="ghost"
-              icon="cellphone-link"
+              title="Remove"
+              tone="danger"
+              icon="trash-can-outline"
               compact
               full={false}
-              loading={pair.isPending && pair.variables === w.id}
-              onPress={() => pair.mutate(w.id)}
+              loading={remove.isPending && remove.variables === w.id}
+              onPress={() => {
+                void (async () => {
+                  const ok = await confirm({
+                    title: `Remove ${w.fullName}?`,
+                    message:
+                      'This deletes their details from Sua. It is only possible while they have no bookings or lessons on record.',
+                    confirmLabel: 'Remove',
+                    danger: true,
+                  });
+                  if (ok) remove.mutate(w.id);
+                })();
+              }}
             />
-          )}
+          </View>
         </Card>
       ))}
 
@@ -134,13 +208,62 @@ export default function Wards() {
         />
         <AlertNote tone="info" icon="shield-lock">We store only what’s needed — never more of a minor’s data than the service requires.</AlertNote>
         {error ? <AlertNote tone="danger">{error}</AlertNote> : null}
-        <Button title="Add child" primary loading={add.isPending} disabled={!name.trim() || !consent} onPress={() => add.mutate()} />
+        {levelId === null ? (
+          <Muted>Pick a class so we can match tutors who teach at that level.</Muted>
+        ) : null}
+        <Button
+          title="Add child"
+          primary
+          loading={add.isPending}
+          disabled={!name.trim() || !consent || levelId === null}
+          onPress={() => add.mutate()}
+        />
       </Card>
       <Text style={{ textAlign: 'center', color: colors.faint, fontFamily: fonts.body, fontSize: 12, marginTop: 4 }}>
         Add each child once — you’ll pick who a booking is for at checkout.
       </Text>
 
       <Portal>
+        <Dialog
+          visible={!!editing}
+          onDismiss={() => setEditing(null)}
+          style={{ borderRadius: 20, backgroundColor: colors.card }}
+        >
+          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>
+            Edit {editing?.fullName.split(' ')[0]}
+          </Dialog.Title>
+          <Dialog.Content style={{ gap: 12 }}>
+            <Field label="Full name" value={editName} onChangeText={setEditName} />
+            <Field label="Age" value={editAge} onChangeText={setEditAge} keyboardType="number-pad" />
+            <View style={{ gap: 8 }}>
+              <Label>Class / level</Label>
+              <View style={styles.row}>
+                {(levels.data ?? []).map((l) => (
+                  <Chip
+                    key={l.id}
+                    label={l.name}
+                    active={editLevel === l.id}
+                    onPress={() => setEditLevel(l.id)}
+                  />
+                ))}
+              </View>
+            </View>
+            <Field label="School (optional)" value={editSchool} onChangeText={setEditSchool} />
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button title="Cancel" tone="ghost" compact full={false} onPress={() => setEditing(null)} />
+            <Button
+              title="Save"
+              primary
+              compact
+              full={false}
+              loading={save.isPending}
+              disabled={!editName.trim()}
+              onPress={() => save.mutate()}
+            />
+          </Dialog.Actions>
+        </Dialog>
+
         <Dialog visible={!!pairing} onDismiss={() => setPairing(null)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
           <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>Pair {pairing?.ward}’s device</Dialog.Title>
           <Dialog.Content style={{ gap: 12, alignItems: 'center' }}>

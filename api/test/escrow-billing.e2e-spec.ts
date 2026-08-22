@@ -257,6 +257,44 @@ describe('monthly escrow billing (roadmap #2)', () => {
     await http.get('/admin/escrow/unfunded').set(auth(parentToken)).expect(403);
   });
 
+  it('lets a parent edit a child, and refuses to delete one with lessons on record', async () => {
+    // The Children screen now exposes Edit and Remove, so the guard that stops a
+    // parent deleting a child who already has lessons — which would orphan the
+    // contract and session history — needs pinning.
+    const created = await http
+      .post('/parents/me/wards')
+      .set(auth(parentToken))
+      .send({ fullName: 'Adwoa Mensah', age: 11, levelId: 3, acceptChildDataConsent: true })
+      .expect(201);
+
+    // Edit: correcting a name and moving the child up a class.
+    const edited = await http
+      .put(`/parents/me/wards/${created.body.id}`)
+      .set(auth(parentToken))
+      .send({ fullName: 'Adwoa Mensah-Boateng', levelId: 4, schoolName: 'Ridge School' })
+      .expect(200);
+    expect(edited.body.fullName).toBe('Adwoa Mensah-Boateng');
+    expect(edited.body.levelId).toBe(4);
+
+    // A child with no history can be removed.
+    await http.delete(`/parents/me/wards/${created.body.id}`).set(auth(parentToken)).expect(204);
+    const after = await http.get('/parents/me/wards').set(auth(parentToken)).expect(200);
+    expect(after.body.find((w: { id: string }) => w.id === created.body.id)).toBeFalsy();
+
+    // ...but the child on this suite's live contract cannot be, because removing
+    // them would orphan that history.
+    await http.delete(`/parents/me/wards/${wardId}`).set(auth(parentToken)).expect(409);
+    const still = await http.get('/parents/me/wards').set(auth(parentToken)).expect(200);
+    expect(still.body.find((w: { id: string }) => w.id === wardId)).toBeTruthy();
+
+    // And another family cannot touch this child at all.
+    await http
+      .put(`/parents/me/wards/${wardId}`)
+      .set(auth(teacherToken))
+      .send({ fullName: 'Not mine' })
+      .expect(403);
+  });
+
   it('resumes the timetable once the month is funded', async () => {
     const bounds = new Date();
     const periodStart = new Date(Date.UTC(bounds.getUTCFullYear(), bounds.getUTCMonth(), 1));

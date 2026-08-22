@@ -2094,3 +2094,28 @@ sua/
     wrong code still rejected) · `sessions.e2e` **7 → 8** (a hand-typed dashed lower-case code opens the
     session) · api unit **85 → 89** · full sweep: `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (shared 36,
     admin 38, mobile-core 16) + **full e2e 24 suites / 159 tests**.
+
+- **A parent can edit and remove a child (DONE) — and `removeWard` never actually worked.** The last blocker on
+  the pre-pilot roadmap. `updateWard`/`deleteWard` existed on the client with **zero callers**, and under the
+  per-session/per-level model a child with no class is **unbookable** (Find filters tutors by the child's level)
+  **and** undeletable. **No schema change.**
+  - **The real find: `removeWard` 500'd for every ward, always.** `consents.on_behalf_of_ward` REFERENCES
+    `wards(id)` with no `ON DELETE`, and adding a ward **always** records a child-data consent against it — so
+    the `DELETE` hit a foreign-key violation every single time. That is *why* the endpoint had no callers:
+    nobody could have used it successfully. Wiring the button without this fix would have shipped a 500 to
+    every parent who pressed it.
+  - **Fix:** the consent row is **kept** (proof consent was given) but its pointer to the deleted child is
+    cleared and `withdrawn_at` is stamped — so the audit trail survives with no dangling FK.
+  - **The guard was also incomplete.** It checked `contract_wards` + `contract_subjects` but not `sessions` or
+    `progress_summaries`, so a child with lesson history would have reached the DELETE and failed as a **500 on
+    the FK instead of a clean 409**. Both are now counted, with a message that says what to do
+    ("cancel the arrangement first"). `ward_devices` cascades, so it is correctly ignored.
+  - **Client (parent `wards.tsx`):** each child card gains **Edit** (Paper dialog — name, age, class, school →
+    `updateWard`) and **Remove** (`useConfirm`, danger-styled; the 409 surfaces as a readable toast). A child
+    with no class now shows an inline warning explaining they can't be booked, and the **add form is gated on
+    picking a class** with a line saying why — Find already told parents to "add their class on the Children
+    screen", which the screen could not do.
+  - **Verified:** `escrow-billing.e2e` **8 → 9** (edit changes name + level; a history-free child deletes 204
+    and disappears from the list; the contract's child is refused **409** and survives; another party gets 403).
+    Full sweep: `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 89, shared 36, admin 38, mobile-core 16) +
+    **full e2e 24 suites / 160 tests**.

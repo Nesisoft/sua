@@ -11,10 +11,13 @@ import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
 import { ConsentService } from '../compliance/consent.service';
 import {
+  Consent,
   ContractSubject,
   ContractWard,
   CurriculumLevel,
   ParentProfile,
+  ProgressSummary,
+  Session,
   User,
   Ward,
 } from '../database/entities';
@@ -32,6 +35,10 @@ export class ParentsService {
     @InjectRepository(ContractWard) private readonly contractWards: Repository<ContractWard>,
     @InjectRepository(ContractSubject)
     private readonly contractSubjects: Repository<ContractSubject>,
+    @InjectRepository(Session) private readonly sessions: Repository<Session>,
+    @InjectRepository(ProgressSummary)
+    private readonly progressSummaries: Repository<ProgressSummary>,
+    @InjectRepository(Consent) private readonly consentRows: Repository<Consent>,
     private readonly consents: ConsentService,
     private readonly audit: AuditService,
     private readonly config: AppConfigService,
@@ -148,12 +155,30 @@ export class ParentsService {
     if (!ward) {
       throw new NotFoundException('Ward not found');
     }
+    // Everything that would be orphaned by the delete. `sessions` and
+    // `progress_summaries` were missing here, so a child with lesson history
+    // reached the DELETE and failed as a 500 on the foreign key instead of a
+    // clean 409.
     const referenced =
       (await this.contractWards.count({ where: { wardId } })) > 0 ||
-      (await this.contractSubjects.count({ where: { wardId } })) > 0;
+      (await this.contractSubjects.count({ where: { wardId } })) > 0 ||
+      (await this.sessions.count({ where: { wardId } })) > 0 ||
+      (await this.progressSummaries.count({ where: { wardId } })) > 0;
     if (referenced) {
-      throw new ConflictException('Ward is referenced by a booking or contract and cannot be removed');
+      throw new ConflictException(
+        'This child has bookings or lessons on record and cannot be removed. Cancel the arrangement first.',
+      );
     }
+
+    // The child-data consent is recorded against the ward the moment it is
+    // added, and the FK has no ON DELETE — so without this EVERY delete failed
+    // on a constraint violation, which is why this endpoint had no callers.
+    // The consent record itself is kept as proof it was given and then ended;
+    // only the pointer to the deleted child is cleared.
+    await this.consentRows.update(
+      { onBehalfOfWard: wardId },
+      { onBehalfOfWard: null, withdrawnAt: new Date() },
+    );
     await this.wards.delete({ id: wardId, parentId: userId });
     await this.audit.record({
       actorId: userId,
