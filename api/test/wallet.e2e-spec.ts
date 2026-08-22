@@ -9,6 +9,7 @@ import {
   EscrowHold,
   LedgerAccount,
   LedgerTransaction,
+  Notification,
   Payment,
   Payout,
   Session,
@@ -560,6 +561,22 @@ describe('money engine (Phase 4)', () => {
 
     const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
     expect(rec.body.ok).toBe(true);
+  });
+
+  it('tells both sides when money moves', async () => {
+    // Neither wallet/ nor payments/ imported NotificationsService at all: a family
+    // sent GHS 400 by mobile money and Sua said nothing back, and a tutor learned
+    // a lesson had been paid only by opening their wallet.
+    const parent = await ds.getRepository(Contract).findOneByOrFail({ id: contractId });
+    const parentNotes = await ds
+      .getRepository(Notification)
+      .find({ where: { userId: parent.parentId } });
+    expect(parentNotes.some((n) => n.template === 'payment_received')).toBe(true);
+
+    const teacherNotes = await ds.getRepository(Notification).find({ where: { userId: teacherId } });
+    expect(teacherNotes.some((n) => n.template === 'session_earned')).toBe(true);
+    expect(teacherNotes.some((n) => n.template === 'payout_paid')).toBe(true);
+    expect(teacherNotes.some((n) => n.template === 'payout_failed')).toBe(true);
   });
 
   it('one unsettleable session does not stop every other teacher being paid', async () => {

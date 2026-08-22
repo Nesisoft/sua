@@ -2186,3 +2186,32 @@ sua/
     `no_access`) · `wallet.e2e` + `migrations.e2e` balance assertions updated for 30% · `SUA-ARCHITECTURE.md`
     updated. Full sweep: typecheck (6) + lint (6) + unit (api 89, shared 36, admin 38, mobile-core 16) +
     **full e2e 24 suites / 164 tests**.
+
+- **Money and lifecycle events now tell people (DONE).** The last pilot blocker. Sua recorded notifications for
+  reminders, disputes, safeguarding and progress — but **not for money**, and not for the two decisions that
+  gate whether someone can earn at all. Neither `payments/`, `teachers/` nor `booking/` imported `CommsModule`
+  *at all*, so a family sent GHS 400 by mobile money and Sua said nothing back, a tutor's first signal of a new
+  family was a reminder 24h before they were due at a stranger's house, and an approved tutor found out by
+  opening the app on the off-chance. **No schema change.**
+  - **Nine templates** added to `NOTIFICATION_TEMPLATES`: `payment_received`, `session_earned`, `payout_paid`,
+    `payout_failed`, `booking_matched`, `booking_rejected`, `verification_approved`, `verification_rejected`,
+    `verification_more_info`.
+  - **Eight of the nine are `CRITICAL_NOTIFICATION_TEMPLATES`** (→ Hubtel SMS fallback when push is
+    unavailable, which on the pilot's Android-only push and no-iOS-token position is most of the time).
+    **`session_earned` is deliberately NOT critical** — it fires once per lesson and the tutor sees it in their
+    wallet; SMS-ing every session would burn the same gateway minute-budget that **OTP logins** share
+    (`SMS_OTP_RESERVE_PER_MINUTE` exists precisely so notifications can't starve sign-in).
+  - **Firing points:** `PaymentsService.settleSucceeded` → `payment_received` (parent, both booking-fee and
+    escrow); `SettlementService.settleSession` → `session_earned` (tutor) — recorded **outside** the settlement
+    transaction, so a notification write can never roll back money that has already settled;
+    `PayoutService.applyResult`/`fail` → `payout_paid`/`payout_failed`; `BookingMatchService.confirm` →
+    `booking_matched` to **both** parties (the tutor's only other route to this news was the session list),
+    `reject` → `booking_rejected`; `AdminVerificationService` → the three verification templates.
+  - **`CommsModule` added to `PaymentsModule` + `AdminModule`** (leaf, no cycle — `WalletModule` already had it
+    from the escrow-billing work). Missing module edges are a **DI failure caught only by e2e**, not typecheck.
+  - **Verified:** `wallet.e2e` **15 → 16** (parent gets `payment_received`; tutor gets `session_earned`,
+    `payout_paid` and `payout_failed` — placed after the payout tests, since Jest runs `it` blocks in
+    declaration order and an earlier position asserted on notifications that had not fired yet) ·
+    `booking.e2e` asserts `booking_matched` reaches **both** userIds · `teachers.e2e` asserts
+    `verification_approved`. Full sweep: `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 89, shared 36,
+    admin 38, mobile-core 16) + **full e2e 24 suites / 165 tests**.

@@ -9,6 +9,7 @@ import {
   type SessionStatus,
 } from '@sua/shared';
 import { Contract, EscrowHold, FeeRule, Session, SessionLog, TeacherProfile } from '../database/entities';
+import { NotificationsService } from '../comms/notifications.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { EscrowService } from './escrow.service';
@@ -45,6 +46,7 @@ export class SettlementService {
     private readonly events: SessionEventsService,
     private readonly dataSource: DataSource,
     private readonly redis: RedisService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private failureKey(sessionId: string): string {
@@ -192,6 +194,14 @@ export class SettlementService {
       session.netToTeacherMinor = netMinor;
       session.settledAt = new Date();
       await this.events.transition(session, 'settled', { eventType: 'settled', manager: m });
+    });
+
+    // Outside the transaction: a notification must never be able to roll back a
+    // settled payment, and a failure to notify must not un-pay the tutor.
+    await this.notifications.record({
+      userId: session.teacherId,
+      template: 'session_earned',
+      payload: { sessionId: session.id, netMinor },
     });
   }
 

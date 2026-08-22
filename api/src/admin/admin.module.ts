@@ -28,10 +28,12 @@ import { AdminKpiService } from './admin-kpi.service';
 import { AdminVerificationController } from './admin-verification.controller';
 import { AdminVerificationService } from './admin-verification.service';
 import { BookingMatchController } from './booking-match.controller';
+import { CommsModule } from '../comms/comms.module';
 import { BookingMatchService } from './booking-match.service';
 
 @Module({
   imports: [
+    CommsModule,
     TypeOrmModule.forFeature([
       TeacherProfile,
       TeacherDocument,

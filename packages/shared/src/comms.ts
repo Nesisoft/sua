@@ -100,6 +100,15 @@ export const NOTIFICATION_TEMPLATES = [
   'escrow_funding_due',
   'escrow_overdue',
   'sessions_paused_unpaid',
+  'payment_received',
+  'session_earned',
+  'payout_paid',
+  'payout_failed',
+  'booking_matched',
+  'booking_rejected',
+  'verification_approved',
+  'verification_rejected',
+  'verification_more_info',
 ] as const;
 export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
 
@@ -132,6 +141,18 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'escrow_funding_due',
   'escrow_overdue',
   'sessions_paused_unpaid',
+  // Money leaving or arriving, and the decisions that gate someone earning at
+  // all. `session_earned` is deliberately NOT here — it fires per session and
+  // the tutor sees it in their wallet; SMS-ing every lesson would burn the
+  // gateway budget that OTP logins share.
+  'payment_received',
+  'payout_paid',
+  'payout_failed',
+  'booking_matched',
+  'booking_rejected',
+  'verification_approved',
+  'verification_rejected',
+  'verification_more_info',
 ];
 
 export function isCriticalTemplate(template: string): boolean {
