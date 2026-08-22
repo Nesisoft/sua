@@ -40,6 +40,9 @@ export * from './account';
 // Unified inbox (messages + alerts)
 export * from './inbox';
 
+// Published legal documents (Terms, Privacy) — readable in-app.
+export * from './legal';
+
 // Device adapters
 export * from './devices/uploader';
 export { QrView, CheckinScanner } from './devices/qr';

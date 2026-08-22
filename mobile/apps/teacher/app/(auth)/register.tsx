@@ -115,11 +115,27 @@ export default function Register() {
             value={terms}
             onToggle={() => setTerms((v) => !v)}
           />
+          {/* Agreeing to a document you cannot read is not informed consent
+              under Act 843 — and both app stores reject it. */}
+          <Button
+            title="Read the Terms of Service"
+            tone="ghost"
+            compact
+            icon="file-document-outline"
+            onPress={() => router.push('/legal/terms')}
+          />
           <CheckCard
             title="Privacy Policy"
             description="I understand how my data is stored, encrypted and retained."
             value={privacy}
             onToggle={() => setPrivacy((v) => !v)}
+          />
+          <Button
+            title="Read the Privacy Policy"
+            tone="ghost"
+            compact
+            icon="shield-lock-outline"
+            onPress={() => router.push('/legal/privacy')}
           />
           <AlertNote tone="info" icon="lock">
             Your Ghana Card and documents are encrypted. You’ll complete identity verification after signing up.

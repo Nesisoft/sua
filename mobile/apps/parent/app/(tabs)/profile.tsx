@@ -11,6 +11,7 @@ import {
   Field,
   H1,
   ListRow,
+  LegalLinks,
   Loading,
   Muted,
   Screen,
@@ -171,6 +172,8 @@ export default function Profile() {
           <ListRow icon="inbox" iconTone="brandSoft" title="Inbox" subtitle="Messages & alerts" onPress={() => router.push('/(tabs)/inbox')} />
         </View>
       </Card>
+
+      <LegalLinks onOpen={(type) => router.push(`/legal/${type}`)} />
 
       <SectionTitle>Privacy (Act 843)</SectionTitle>
       <Card>
