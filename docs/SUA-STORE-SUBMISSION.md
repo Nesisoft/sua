@@ -30,9 +30,24 @@ a separate store listing with its own identifiers:
 | **Google Play Console** | **$25 one-time** | Enroll as an **organization** account (see the closed-testing note in §7). |
 | **Store credentials for `eas submit`** | — | iOS: an **App Store Connect API key** (`.p8`). Android: a **Google Play service-account JSON** with the *Release Manager* role. |
 
-You also need the **published legal URLs** — a public **Privacy Policy** and **Terms
-of Service** (the same versions set in `POLICY_VERSION_PRIVACY` / `POLICY_VERSION_TERMS`).
-Both stores hard-require a reachable privacy-policy URL.
+**Published legal URLs — already served by the API.** Both stores hard-require a
+reachable privacy-policy URL, and the API publishes both documents without a login:
+
+| Use | URL |
+| --- | --- |
+| Privacy Policy (store listings) | `https://<your-api-domain>/legal/privacy` |
+| Terms of Service | `https://<your-api-domain>/legal/terms` |
+| Machine-readable (used in-app) | `GET /policies` · `GET /policies/{terms,privacy}` |
+
+The text lives in [`docs/legal/`](legal/) and the version the API reports is
+`POLICY_VERSION_PRIVACY` / `POLICY_VERSION_TERMS` — the same value stamped on each
+consent record. The API logs a warning at boot if the document's own front-matter
+version and the env var disagree, which is how you catch wording edited without a
+version bump.
+
+> ⚠️ **Both documents still need review by a qualified Ghanaian lawyer before the
+> pilot.** They were drafted to describe the platform's actual behaviour accurately,
+> which is a starting point, not sign-off. Each carries a review checklist at the end.
 
 ---
 

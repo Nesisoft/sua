@@ -7,6 +7,9 @@ import type {
   CancelBookingResponse,
   CheckinTokenResponse,
   ConductComplaintDto,
+  PolicyDocumentDto,
+  PolicySummaryDto,
+  PolicyType,
   ContractEscrowDto,
   WelfareReportDto,
   ContractAmendmentDto,
@@ -171,6 +174,15 @@ export class SuaApi {
     if (!res.ok) throw new ApiError(res.status, await extractError(res));
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
+  }
+
+  // --- legal policies (public) ---
+  listPolicies(): Promise<PolicySummaryDto[]> {
+    return this.request('GET', '/policies');
+  }
+
+  getPolicy(type: PolicyType): Promise<PolicyDocumentDto> {
+    return this.request('GET', `/policies/${type}`);
   }
 
   // --- auth ---

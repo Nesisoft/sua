@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import type { PolicyType } from '@sua/shared';
 import { useApi } from '../provider';
 import { qk } from './keys';
 
@@ -183,6 +184,17 @@ export function useContractEscrow(contractId: string | undefined) {
     queryKey: qk.contractEscrow(contractId ?? ''),
     queryFn: () => api.getContractEscrow(contractId as string),
     enabled: !!contractId,
+  });
+}
+
+/** A published legal document. Public — works before sign-in. */
+export function usePolicy(type: PolicyType | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.policy(type ?? ''),
+    queryFn: () => api.getPolicy(type as PolicyType),
+    enabled: !!type,
+    staleTime: 60 * 60 * 1000, // legal text doesn't change mid-session
   });
 }
 

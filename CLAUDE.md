@@ -1965,3 +1965,43 @@ sua/
     **pause at the cap with both parties notified**; **the generate sweep does not undo the pause**; the contract
     appears on the admin queue; funding lifts the pause and clears the queue. Full sweep: `pnpm -r typecheck` (6)
     + `pnpm lint` (6) + unit (api 76, shared 32, admin 36, mobile-core 13) + admin build.
+
+- **Legal documents published (Terms + Privacy) — DONE.** The pre-pilot gap that was a hard legal *and*
+  store-submission gate: `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` were stamped onto every consent record
+  while **the documents they name existed nowhere**, and both apps asked users to tick "I agree" with no way to
+  read anything. Consent to an unreadable document is not informed consent under Act 843, and both stores
+  reject that flow outright. **No schema change.**
+  - **The text lives in `docs/legal/*.md`** — plain files a lawyer can review and diff, with `title` + `version`
+    front matter. Drafted to describe what the platform *actually* does (coarse geohash only, PII-masked chat,
+    encrypted Ghana Card / KYC / welfare narratives, 90-day check-in-GPS scrub, anonymise-don't-delete erasure,
+    escrow + the exposure-cap pause, the booking-fee-to-credit rule, 15% commission, no-access compensation).
+    **Each ends with an explicit "NOT YET LEGALLY REVIEWED" checklist** — Bank of Ghana escrow authorisation,
+    DPC registration, liability cap, contractor status.
+  - **New `policies` module** reads them at boot (same `resolve(__dirname, '../../../docs/legal')` pattern as
+    the SQL schema, and the Dockerfile already ships `docs/`). Unauthenticated by design — controllers here have
+    no `@UseGuards`, and someone deciding whether to sign up must be able to read the terms first.
+    `GET /policies`, `GET /policies/:type` (JSON) and **`GET /legal/:type` (a real HTML page)** — the store
+    listings need a URL, not an API response, and there is no marketing site.
+  - **Version drift is caught at boot.** The version *served* (and stamped on consents) is the env var; the
+    version the *text* declares is its front matter. If they disagree someone edited the wording without bumping
+    the version, so existing consents point at different text — an Act 843 problem, so it logs a warning. An
+    e2e also asserts the two agree.
+  - **⚠️ The hand-written markdown renderer had an infinite loop** and hung `/legal/privacy` for 292s before it
+    was caught. The table-separator check was `startsWith('|---')` but the docs write `| --- | --- |` with
+    spaces, so the table fell through to the paragraph branch, whose `while` rejects any line starting with `|`
+    — pushing an empty paragraph and **never advancing the cursor**. On a public unauthenticated endpoint that
+    is a DoS, not a formatting bug. Fixed the separator regex *and* added an unconditional
+    "if nothing was consumed, consume one line" guard. **Rule: every branch of a hand-rolled parser must
+    advance the cursor.** `policy-page.spec.ts` (5, each with a 2s timeout so a hang fails rather than stalls CI).
+  - **Clients:** `SuaApi.listPolicies`/`getPolicy` + `usePolicy` (1h staleTime) and a shared
+    `@sua/mobile-core/legal` module — `PolicyDocument` (a small RN renderer for the same subset; **tables become
+    stacked label/value rows**, since a two-column table is unreadable on a phone) and `LegalLinks` for Profile.
+    Both apps get `app/legal/[type].tsx`, a **"Read the …" button under each consent CheckCard** on register, and
+    a **Legal** card on Profile. The text is fetched, not bundled, so it can't drift from the version stamped on
+    the consent.
+  - **Docs:** `SUA-STORE-SUBMISSION.md` now names the two live URLs; `SUA-GO-LIVE-CHECKLIST.md` reframed from
+    "publish the legal docs" to "get the drafts lawyer-reviewed".
+  - **Verified:** `policies.e2e-spec` (5 — public read, 404, HTML page with no script injection, consent stamped
+    with the same version the API serves, text-declares-what-it-serves) + `policy-page.spec` (5) → api unit
+    **76 → 81**; `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (shared 32, admin 36, mobile-core 13) + e2e
+    policies/auth/comms (27) green; the rendered page checked visually in the browser.

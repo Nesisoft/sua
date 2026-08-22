@@ -83,3 +83,21 @@ export interface AccountDeletionCheckDto {
   canDelete: boolean;
   blockers: AccountDeletionBlocker[];
 }
+
+// --- published legal documents ----------------------------------------------
+
+/** The documents a user is asked to agree to at registration. */
+export const POLICY_TYPES = ['terms', 'privacy'] as const;
+export type PolicyType = (typeof POLICY_TYPES)[number];
+
+export interface PolicySummaryDto {
+  type: PolicyType;
+  title: string;
+  /** The version stamped onto consent records for this document. */
+  version: string;
+}
+
+export interface PolicyDocumentDto extends PolicySummaryDto {
+  /** Markdown. */
+  body: string;
+}

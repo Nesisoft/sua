@@ -10,6 +10,7 @@ import {
   Divider,
   H1,
   ListRow,
+  LegalLinks,
   Loading,
   money,
   Muted,
@@ -199,6 +200,8 @@ export default function Profile() {
         </Muted>
         <ReportWelfareConcernButton />
       </Card>
+
+      <LegalLinks onOpen={(type) => router.push(`/legal/${type}`)} />
 
       <SectionTitle>Privacy (Act 843)</SectionTitle>
       <Card>
