@@ -25,6 +25,25 @@ const PHONE_CANDIDATE_RE = /[+(]?\d[\d\s().-]{7,}\d/g;
 const MIN_PHONE_DIGITS = 9;
 const MAX_PHONE_DIGITS = 15;
 
+/**
+ * URLs are exempt from redaction.
+ *
+ * A video-call link is the ONE contact detail the two parties are supposed to
+ * exchange — and a Zoom link carries an 11-digit meeting id
+ * (`https://zoom.us/j/98765432101`) that the phone rule above would otherwise
+ * eat, silently turning a working link into `••••`. Links are matched first and
+ * held aside, so no masking ever runs over them.
+ */
+const URL_RE = /(?:https?:\/\/|www\.)[^\s<>"']+/gi;
+
+/**
+ * Placeholder for a held-aside URL. The delimiter is a Unicode private-use
+ * codepoint, which cannot appear in a real message body — so a user typing
+ * something like "URL0" can never collide with a slot.
+ */
+const URL_SLOT = (i: number): string => `\uE000URL${i}\uE000`;
+const URL_SLOT_RE = /\uE000URL(\d+)\uE000/g;
+
 export interface MaskResult {
   masked: string;
   /** Number of substitutions made (emails + phone numbers). */
@@ -38,8 +57,16 @@ export interface MaskResult {
 export function maskPii(text: string): MaskResult {
   let redactions = 0;
 
-  // Emails first (they can contain digits that would otherwise trip the phone rule).
-  let masked = text.replace(EMAIL_RE, () => {
+  // Hold URLs aside before anything else runs; they are restored verbatim at the
+  // end, so neither the email nor the phone rule can touch them.
+  const urls: string[] = [];
+  let masked = text.replace(URL_RE, (url) => {
+    urls.push(url);
+    return URL_SLOT(urls.length - 1);
+  });
+
+  // Emails next (they can contain digits that would otherwise trip the phone rule).
+  masked = masked.replace(EMAIL_RE, () => {
     redactions += 1;
     return PII_REDACTION;
   });
@@ -53,6 +80,7 @@ export function maskPii(text: string): MaskResult {
     return candidate;
   });
 
+  masked = masked.replace(URL_SLOT_RE, (_slot, i: string) => urls[Number(i)]);
   return { masked, redactions };
 }
 

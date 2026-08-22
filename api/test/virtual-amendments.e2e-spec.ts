@@ -307,6 +307,54 @@ describe('virtual sessions & amendments (Phase 7)', () => {
   });
 
   describe('age-based device strategy', () => {
+  });
+
+  // --- meeting links -------------------------------------------------------
+
+  describe('virtual meeting link', () => {
+    it('carries the tutor’s link through the dual tap and shows it to both sides', async () => {
+      // The gap this closes: virtual was discoverable, priced, booked, billed and
+      // settled — and delivered no call. applyVirtualJoin accepted a link and
+      // both clients passed nothing, and the payload was only written on OPEN, so
+      // a tutor who joined first lost their link when the parent's join opened it.
+      const session = await makeFutureSession('virtual');
+      const link = 'https://zoom.us/j/98765432101';
+
+      await http
+        .post(`/sessions/${session.id}/join`)
+        .set(auth(teacherToken))
+        .send({ externalLink: link })
+        .expect(200);
+      // Parent joins WITHOUT a link — the tutor's must survive.
+      await http.post(`/sessions/${session.id}/join`).set(auth(parentToken)).send({}).expect(200);
+
+      for (const token of [teacherToken, parentToken]) {
+        const res = await http.get(`/sessions/${session.id}`).set(auth(token)).expect(200);
+        expect(res.body.status).toBe('open');
+        expect(res.body.externalLink).toBe(link);
+      }
+    });
+
+    it('a later session on the same contract inherits the room before it opens', async () => {
+      // Recurring lessons reuse one room, so the family can see where to go
+      // before the tutor taps join, and the tutor never re-types it.
+      const next = await makeFutureSession('virtual');
+      const res = await http.get(`/sessions/${next.id}`).set(auth(parentToken)).expect(200);
+      expect(res.body.status).toBe('scheduled'); // not opened yet
+      expect(res.body.externalLink).toBe('https://zoom.us/j/98765432101');
+    });
+
+    it('rejects a link that is not an openable URL', async () => {
+      const session = await makeFutureSession('virtual');
+      await http
+        .post(`/sessions/${session.id}/join`)
+        .set(auth(teacherToken))
+        .send({ externalLink: 'zoom room 4' })
+        .expect(400);
+    });
+  });
+
+  describe('ward device strategy', () => {
     it('surfaces the ward device strategy from the level', async () => {
       const res = await http.get('/parents/me/wards').set(auth(parentToken)).expect(200);
       const shsWard = res.body.find((w: { id: string }) => w.id === wardId);

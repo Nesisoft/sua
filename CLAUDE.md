@@ -2034,3 +2034,36 @@ sua/
     same lesson as the markdown-renderer hang. api unit **81 → 85**, mobile-core **13 → 16**, admin **36 → 38**.
   - **Verified:** `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 85, shared 32, admin 38, mobile-core 16)
     + **full e2e 24 suites / 155 tests** green.
+
+- **Virtual sessions get a meeting place (DONE).** Virtual was discoverable, priced, booked, billed and
+  settled — and delivered **no call and no link**. `applyVirtualJoin` already accepted an `externalLink` and
+  **both client call sites passed nothing**; worse, the payload is only written when the session OPENS, so a
+  tutor who joined first lost their link the moment the parent's join was what opened it. **No schema change.**
+  - **Why no migration:** `session_event_type` is a fixed Postgres ENUM, so there is no `meeting_link_set` event
+    to add, and there is no column for a link. CLAUDE.md already records that external video links live in
+    `session_events.payload`, so that decision is honoured rather than reopened.
+  - **The link survives the dual tap** via a short-lived Redis key (`vjoin:<id>:link`, same TTL as the join
+    window), then lands on the `session_opened` payload. Resolution order on open: this caller's link → the
+    other side's link from this join window → **the contract's most recent link**.
+  - **Inheritance is contract-scoped, deliberately.** Recurring lessons reuse one room, so the family sees where
+    to go *before* the tutor taps join and the tutor never re-types it. **Not teacher-scoped** — one shared room
+    per tutor would let two different families walk into each other's lesson.
+  - **`SessionDto.externalLink`** is resolved in `enrich` via one batched query per contract set
+    (`meetingLinks`), so a session list stays O(1). `VirtualOpenDto` now validates a real http(s) URL — an
+    unopenable string is worse than none, because the family taps it, nothing happens, and the lesson is missed.
+  - **Clients:** new `@sua/mobile-core/meeting` — `MeetingLinkField` (tutor, prefilled from the inherited room,
+    "Change link" when one already exists) and `MeetingLinkCard` (tap to `Linking.openURL`). Wired into both
+    session screens **before join and while the session is open**, since the live lesson is when the link
+    matters most.
+  - **⚠️ `maskPii` was eating Zoom links** — `https://zoom.us/j/98765432101` has an 11-digit meeting id that
+    matched the phone rule, so the one contact detail the two parties are *supposed* to exchange was redacted to
+    `••••`, breaking the obvious chat workaround too. URLs are now matched first and held aside behind a
+    private-use-codepoint placeholder (NUL tripped eslint's `no-control-regex`), then restored verbatim; phones
+    and emails outside a URL still redact. shared tests **32 → 36**.
+  - **Verified:** `virtual-amendments.e2e` **10 → 13** (link carried through the dual tap and visible to both
+    sides; a later session on the same contract inherits the room *before* it opens; a non-URL is rejected 400).
+    Full sweep: `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 85, shared 36, admin 38, mobile-core 16) +
+    **full e2e 24 suites / 158 tests**.
+  - **Possible follow-up (not done):** a `contracts.meeting_link` column would make the room explicit and
+    editable outside a join, rather than inferred from the last opened session. That is a migration, so it was
+    not taken unilaterally — the event-payload approach delivers the outcome today.
