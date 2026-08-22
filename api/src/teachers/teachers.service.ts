@@ -227,6 +227,19 @@ export class TeachersService {
     if (!subject || !subject.isActive) {
       throw new BadRequestException('Unknown or inactive subject');
     }
+    // A strength must sit at a level the teacher actually prices. The catalog stores
+    // one subject row per level, so the same name recurs across levels — without this
+    // an SHS tutor can end up listing the Primary 'English Language' row, and their
+    // public profile advertises a level they neither price nor appear in discovery for.
+    const pricesLevel = await this.teacherLevels.findOne({
+      where: { teacherId: userId, levelId: subject.levelId },
+    });
+    if (!pricesLevel) {
+      const level = await this.levels.findOne({ where: { id: subject.levelId } });
+      throw new BadRequestException(
+        `Set a rate for ${level?.name ?? 'that class level'} before listing a subject there`,
+      );
+    }
     const rateMinor = dto.hourlyRateMinor ?? 0;
 
     const existing = await this.subjects.findOne({
