@@ -24,6 +24,7 @@ import { Booking, Contract, ParentProfile, Payment, User } from '../database/ent
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
 import { EscrowService } from '../wallet/escrow.service';
 import { PayoutService } from '../wallet/payout.service';
+import { NotificationsService } from '../comms/notifications.service';
 import { LedgerService } from '../wallet/ledger.service';
 import { paymentEmail } from './payment-email';
 import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider';
@@ -46,6 +47,7 @@ export class PaymentsService {
     private readonly config: AppConfigService,
     private readonly audit: AuditService,
     private readonly payouts: PayoutService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** A Paystack-valid customer email (phone-first users get a placeholder). See paymentEmail. */
@@ -346,6 +348,18 @@ export class PaymentsService {
     // Merge so the escrow period captured at init survives.
     payment.rawResponse = { ...(payment.rawResponse ?? {}), charge: opts.charge ?? {} };
     await this.payments.save(payment);
+
+    // Confirm the money landed. A family sending GHS 400 by mobile money and
+    // hearing nothing back is the fastest way to lose their trust in escrow.
+    await this.notifications.record({
+      userId: payment.parentId,
+      template: 'payment_received',
+      payload: {
+        paymentId: payment.id,
+        amountMinor: payment.amountMinor,
+        paymentType: payment.paymentType,
+      },
+    });
 
     if (payment.paymentType === 'booking_fee' && payment.bookingId) {
       // Booking fee is platform revenue (refunded into refund_clearing on a no-match).

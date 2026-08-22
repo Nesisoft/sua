@@ -37,6 +37,7 @@ import { GrantBadgeDto } from './dto/grant-badge.dto';
 import { LogReferenceContactDto } from './dto/log-reference-contact.dto';
 import { ReviewDocumentDto } from './dto/review-document.dto';
 import { VerificationDecisionDto } from './dto/verification-decision.dto';
+import { NotificationsService } from '../comms/notifications.service';
 
 const DEFAULT_CURRENCY = 'GHS';
 const ACTIVE_QUEUE_STATUSES: TeacherVerifStatus[] = [
@@ -61,6 +62,7 @@ export class AdminVerificationService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly teachers: TeachersService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // --- queue + detail -------------------------------------------------------
@@ -204,6 +206,13 @@ export class AdminVerificationService {
       profile.rejectedReason = dto.note ?? null;
     }
     await this.recordTransition(profile, dto.decision, adminId, dto.note ?? null);
+    // A rejected or held application is the tutor's whole livelihood on the
+    // platform; leaving them to guess is not acceptable.
+    await this.notifications.record({
+      userId: teacherId,
+      template: dto.decision === 'rejected' ? 'verification_rejected' : 'verification_more_info',
+      payload: { note: dto.note ?? null },
+    });
     await this.audit.record({
       actorId: adminId,
       action: `admin.teacher_${dto.decision}`,
@@ -234,6 +243,11 @@ export class AdminVerificationService {
     profile.rejectedReason = null;
     await this.profiles.save(profile);
     await this.recordReview(teacherId, 'under_review', 'approved', adminId, note);
+    await this.notifications.record({
+      userId: teacherId,
+      template: 'verification_approved',
+      payload: {},
+    });
 
     // Provision a zero-balance teacher wallet (no money moves until Phase 4).
     await this.provisionWallet(teacherId);

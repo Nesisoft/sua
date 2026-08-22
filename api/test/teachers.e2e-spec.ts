@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { LedgerAccount, Subject } from '../src/database/entities';
+import { LedgerAccount, Notification, Subject } from '../src/database/entities';
 import { UsersService } from '../src/identity/users/users.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp, RecordingOtpSender } from './utils/test-app';
@@ -177,6 +177,12 @@ describe('teacher onboarding & verification (Phase 1)', () => {
       'ges_licensed',
       'verified',
     ]);
+
+    // The decision that gates whether someone can earn at all is now told to them.
+    const decisionNotes = await ds
+      .getRepository(Notification)
+      .find({ where: { userId: teacher.userId } });
+    expect(decisionNotes.map((n) => n.template)).toContain('verification_approved');
 
     // Post-approval: the teacher sets availability to become bookable/discoverable.
     await http.get(`/teachers/${teacher.userId}`).expect(404); // not yet (no windows)

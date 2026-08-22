@@ -7,6 +7,7 @@ import type {
   BookingStatus,
 } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
+import { NotificationsService } from '../comms/notifications.service';
 import { BookingService } from '../booking/booking.service';
 import { Booking, Contract, FeeRule, Payment, User } from '../database/entities';
 import { LedgerService } from '../wallet/ledger.service';
@@ -25,6 +26,7 @@ export class BookingMatchService {
     private readonly bookingService: BookingService,
     private readonly ledger: LedgerService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async listQueue(status?: BookingStatus): Promise<AdminBookingQueueItemDto[]> {
@@ -86,6 +88,12 @@ export class BookingMatchService {
     booking.status = 'contract_created';
     await this.bookings.save(booking);
 
+    // Both sides need telling. A tutor's first signal of a new family used to be
+    // a session reminder 24h before they were due at a stranger's house.
+    await this.notifications.recordMany([
+      { userId: booking.parentId, template: 'booking_matched', payload: { bookingId, contractId: contract.id } },
+      { userId: booking.teacherId, template: 'booking_matched', payload: { bookingId, contractId: contract.id } },
+    ]);
     await this.audit.record({
       actorId: adminId,
       action: 'admin.match_confirmed',
@@ -132,6 +140,11 @@ export class BookingMatchService {
       payment.status = 'reversed';
       await this.payments.save(payment);
     }
+    await this.notifications.record({
+      userId: booking.parentId,
+      template: 'booking_rejected',
+      payload: { bookingId, reason: reason ?? null },
+    });
     await this.audit.record({
       actorId: adminId,
       action: 'admin.match_rejected',

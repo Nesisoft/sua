@@ -46,6 +46,42 @@ const TEMPLATES: Record<string, RenderedNotification> = {
     title: 'Sessions paused — payment needed',
     body: 'Your child’s Sua sessions are paused until this month is paid for. Fund the month in the app and they resume straight away.',
   },
+  payment_received: {
+    title: 'Payment received',
+    body: 'Thank you — Sua has received your payment. Your money is held safely and released to your tutor only after each lesson is delivered.',
+  },
+  session_earned: {
+    title: 'Lesson paid',
+    body: 'A lesson has been confirmed and your share has been added to your Sua wallet.',
+  },
+  payout_paid: {
+    title: 'Withdrawal sent',
+    body: 'Your Sua withdrawal has been sent to your mobile money. It can take a few minutes to arrive.',
+  },
+  payout_failed: {
+    title: 'Withdrawal failed',
+    body: 'Your Sua withdrawal could not be completed. Check the mobile money number on your profile — your balance is safe and you can try again.',
+  },
+  booking_matched: {
+    title: 'You have been matched',
+    body: 'A Sua tutoring arrangement has been confirmed. Open the app to see the schedule and who you will be working with.',
+  },
+  booking_rejected: {
+    title: 'We could not match you',
+    body: 'Sua could not find a suitable tutor for your booking. Your booking fee has been credited to your account for your next booking.',
+  },
+  verification_approved: {
+    title: 'You are verified',
+    body: 'Your Sua tutor profile has been approved. Set your availability and rates so families can find and book you.',
+  },
+  verification_rejected: {
+    title: 'Verification not approved',
+    body: 'Your Sua tutor application was not approved. Open the app to see why and when you can apply again.',
+  },
+  verification_more_info: {
+    title: 'More information needed',
+    body: 'Sua needs more information to finish verifying you. Open the app to see what is missing.',
+  },
   sessions_resumed: {
     title: 'Sessions resumed',
     body: 'Good news — your Sua sessions have resumed and will continue as scheduled.',

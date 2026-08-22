@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import {
   Booking,
   Contract,
+  Notification,
   Payment,
   Session,
   Subject,
@@ -269,6 +270,14 @@ describe('discovery & booking (Phase 2)', () => {
     expect(contract.startDate).toEqual(expect.any(String));
     expect(contract.trialEndsOn).toEqual(expect.any(String));
     expect(contract.endDate).toEqual(expect.any(String));
+
+    // Both sides hear about the match. Before this, a tutor's first signal of a new
+    // family was a reminder 24h before they were due at a stranger's house.
+    const notes = await ds.getRepository(Notification).find();
+    const matched = notes.filter((n) => n.template === 'booking_matched');
+    expect(matched.map((n) => n.userId).sort()).toEqual(
+      [contract.parentId, contract.teacherId].sort(),
+    );
   });
 
   it('books with a weekly schedule → sessions generate → escrow is fundable', async () => {

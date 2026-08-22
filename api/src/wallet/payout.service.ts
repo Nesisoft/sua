@@ -4,6 +4,7 @@ import { EntityManager, Repository } from 'typeorm';
 import type { PayoutDto, PayoutPreferenceDto } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 import { Payout, PayoutPreference } from '../database/entities';
+import { NotificationsService } from '../comms/notifications.service';
 import { LedgerService } from './ledger.service';
 import { PAYOUT_PROVIDER, type PayoutProvider } from './payout-provider';
 import { RequestPayoutDto } from './dto/request-payout.dto';
@@ -20,6 +21,7 @@ export class PayoutService {
     private readonly ledger: LedgerService,
     private readonly config: AppConfigService,
     @Inject(PAYOUT_PROVIDER) private readonly provider: PayoutProvider,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // --- preferences ---
@@ -171,6 +173,11 @@ export class PayoutService {
       payout.completedAt = new Date();
       payout.lastError = null;
       await this.payouts.save(payout);
+      await this.notifications.record({
+        userId: payout.teacherId,
+        template: 'payout_paid',
+        payload: { payoutId: payout.id, amountMinor: payout.amountMinor },
+      });
       return;
     }
     if (status === 'failed') {
@@ -187,6 +194,13 @@ export class PayoutService {
     await this.payouts.save(payout);
     if (payout.status === 'failed') {
       this.logger.warn(`payout ${payout.id} moved to the manual fallback queue: ${message}`);
+      // The tutor's money is safe but it did not arrive — they need to know, and
+      // usually the fix (a wrong MoMo number) is theirs to make.
+      await this.notifications.record({
+        userId: payout.teacherId,
+        template: 'payout_failed',
+        payload: { payoutId: payout.id, amountMinor: payout.amountMinor },
+      });
     }
   }
 
