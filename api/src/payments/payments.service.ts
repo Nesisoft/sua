@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -9,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import type {
   FundEscrowResponse,
   PayBookingResponse,
@@ -75,6 +76,41 @@ export class PaymentsService {
         'No sessions scheduled for that month to fund. Confirm the contract has a weekly schedule.',
       );
     }
+    // Already paid for. A parent who is unsure whether their MoMo prompt landed
+    // taps again, and a second full month is roughly GHS 1,500-2,000 that only an
+    // admin refund plus a manual MoMo reversal can undo.
+    const funded = await this.escrow.holdForPeriod(contractId, bounds.startStr);
+    if (funded && funded.amountMinor >= amountMinor) {
+      throw new ConflictException('This month is already paid for.');
+    }
+
+    // A charge for this period is already in flight. Hand back the SAME checkout
+    // rather than opening a second one — the parent resumes where they left off,
+    // and if that charge already succeeded, `POST /me/payments/:id/reconcile`
+    // settles it without any new money moving.
+    const pending = await this.payments.findOne({
+      where: {
+        contractId,
+        paymentType: 'escrow_funding',
+        status: In(['initiated', 'pending'] as PaymentStatus[]),
+      },
+      order: { createdAt: 'DESC' },
+    });
+    const pendingPeriod = (pending?.rawResponse?.escrow as { periodStart?: string } | undefined)
+      ?.periodStart;
+    const pendingUrl = (pending?.rawResponse as { authorizationUrl?: string } | undefined)
+      ?.authorizationUrl;
+    if (pending && pendingPeriod === bounds.startStr && pendingUrl) {
+      return {
+        paymentId: pending.id,
+        reference: pending.providerRef as string,
+        authorizationUrl: pendingUrl,
+        amountMinor: pending.amountMinor,
+        periodStart: bounds.startStr,
+        periodEnd: bounds.endStr,
+      };
+    }
+
     const reference = `sua_${randomUUID()}`;
     const payment = await this.payments.save(
       this.payments.create({
@@ -98,6 +134,9 @@ export class PaymentsService {
       metadata: { contractId, paymentId: payment.id, kind: 'escrow_funding' },
     });
     payment.status = 'pending';
+    // Kept so a repeat tap can resume THIS checkout instead of opening a second
+    // charge for the same month.
+    payment.rawResponse = { ...(payment.rawResponse ?? {}), authorizationUrl: init.authorizationUrl };
     await this.payments.save(payment);
     return {
       paymentId: payment.id,

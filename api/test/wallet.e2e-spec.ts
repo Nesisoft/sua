@@ -9,6 +9,7 @@ import {
   EscrowHold,
   LedgerAccount,
   LedgerTransaction,
+  Payment,
   Payout,
   Session,
   Subject,
@@ -261,6 +262,98 @@ describe('money engine (Phase 4)', () => {
       .expect(200);
     expect(await ds.getRepository(EscrowHold).count({ where: { contractId } })).toBe(1);
     expect(await balanceOf('escrow_holding', null)).toBe(30000);
+  });
+
+  it('refuses a second charge for a month that is already paid for', async () => {
+    // A parent unsure whether their MoMo prompt landed taps again. A second full
+    // month is roughly GHS 1,500-2,000, recoverable only by an admin refund plus
+    // a manual MoMo reversal.
+    const period = new Date().toISOString().slice(0, 7);
+    await http
+      .post(`/contracts/${contractId}/escrow/fund`)
+      .set(auth(parentToken))
+      .send({ period })
+      .expect(409);
+
+    // ...and no second hold was created.
+    expect(await ds.getRepository(EscrowHold).count({ where: { contractId } })).toBe(1);
+  });
+
+  it('resumes the same checkout instead of opening a second charge', async () => {
+    // Before settlement there is no hold, so the "already paid" guard cannot
+    // fire — yet two rapid taps must still produce exactly ONE charge.
+    const funded = await ds.getRepository(Contract).findOneByOrFail({ id: contractId });
+    const booking2 = await ds.getRepository(Booking).save(
+      ds.getRepository(Booking).create({
+        parentId: funded.parentId,
+        teacherId,
+        status: 'contract_created',
+        currency: 'GHS',
+        durationMonths: 1,
+        estimatedTotalMinor: 0,
+        bookingFeeMinor: 0,
+      }),
+    );
+    const c2 = await ds.getRepository(Contract).save(
+      ds.getRepository(Contract).create({
+        bookingId: booking2.id,
+        parentId: funded.parentId,
+        teacherId,
+        status: 'trial',
+        currency: 'GHS',
+        commissionBps: 1500,
+        startDate: new Date().toISOString().slice(0, 10),
+        confirmedBy: funded.confirmedBy,
+      }),
+    );
+    const seed = await ds.getRepository(Session).findOneByOrFail({ contractId });
+    const cs2 = await ds.getRepository(ContractSubject).save(
+      ds.getRepository(ContractSubject).create({
+        contractId: c2.id,
+        wardId: seed.wardId,
+        subjectId: (await ds.getRepository(Subject).findOneOrFail({ where: { levelId: 3 } })).id,
+        mode: 'in_person',
+        hourlyRateMinor: 10000,
+        hoursPerSession: 1,
+        sessionsPerWeek: 1,
+      }),
+    );
+    await ds.getRepository(Session).save(
+      ds.getRepository(Session).create({
+        contractId: c2.id,
+        contractSubjectId: cs2.id,
+        teacherId,
+        wardId: seed.wardId,
+        mode: 'in_person',
+        status: 'scheduled',
+        scheduledStart: new Date(),
+        scheduledEnd: new Date(Date.now() + 3_600_000),
+        amountMinor: 10000,
+        currency: 'GHS',
+      }),
+    );
+
+    const period = new Date().toISOString().slice(0, 7);
+    const first = await http
+      .post(`/contracts/${c2.id}/escrow/fund`)
+      .set(auth(parentToken))
+      .send({ period })
+      .expect(200);
+    const second = await http
+      .post(`/contracts/${c2.id}/escrow/fund`)
+      .set(auth(parentToken))
+      .send({ period })
+      .expect(200);
+
+    // Same checkout handed back — not a second charge.
+    expect(second.body.paymentId).toBe(first.body.paymentId);
+    expect(second.body.reference).toBe(first.body.reference);
+    expect(second.body.authorizationUrl).toBe(first.body.authorizationUrl);
+    expect(
+      await ds
+        .getRepository(Payment)
+        .count({ where: { contractId: c2.id, paymentType: 'escrow_funding' } }),
+    ).toBe(1);
   });
 
   it('settles verified sessions and no-access escrow → wallet − commission', async () => {
