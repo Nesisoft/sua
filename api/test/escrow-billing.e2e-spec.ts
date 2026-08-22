@@ -257,6 +257,53 @@ describe('monthly escrow billing (roadmap #2)', () => {
     await http.get('/admin/escrow/unfunded').set(auth(parentToken)).expect(403);
   });
 
+  it('carries forward money paid for lessons that never happened, or refunds it on request', async () => {
+    // A no-show or cancellation leaves its value sitting in that month's hold.
+    // Holds are period-scoped, so it cannot pay for a later month by itself —
+    // without this it is simply stranded.
+    const lastMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 1));
+    const thisMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+    await ds.getRepository(EscrowHold).save(
+      ds.getRepository(EscrowHold).create({
+        contractId,
+        amountMinor: 12000,
+        currency: 'GHS',
+        periodStart: lastMonth.toISOString().slice(0, 10),
+        periodEnd: thisMonth.toISOString().slice(0, 10), // period has ENDED
+      }),
+    );
+
+    const status = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
+    expect(status.body.creditMinor).toBe(12000);
+
+    // On request it goes back instead — into refund_clearing, from which the
+    // MoMo reversal is a manual ops step.
+    const refunded = await http
+      .post(`/contracts/${contractId}/escrow/refund-credit`)
+      .set(auth(parentToken))
+      .expect(200);
+    expect(refunded.body.refundedMinor).toBe(12000);
+
+    const after = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
+    expect(after.body.creditMinor).toBe(0); // consumed
+
+    // Asking twice must not refund twice.
+    const again = await http
+      .post(`/contracts/${contractId}/escrow/refund-credit`)
+      .set(auth(parentToken))
+      .expect(200);
+    expect(again.body.refundedMinor).toBe(0);
+
+    const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+    expect(rec.body.ok).toBe(true);
+
+    // A tutor cannot ask for the family's money back.
+    await http
+      .post(`/contracts/${contractId}/escrow/refund-credit`)
+      .set(auth(teacherToken))
+      .expect(403);
+  });
+
   it('lets a parent edit a child, and refuses to delete one with lessons on record', async () => {
     // The Children screen now exposes Edit and Remove, so the guard that stops a
     // parent deleting a child who already has lessons — which would orphan the

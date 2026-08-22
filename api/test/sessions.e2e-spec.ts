@@ -333,6 +333,30 @@ describe('session lifecycle (Phase 3)', () => {
     expect(swept.status).toBe('teacher_no_show');
   });
 
+  it('resolves a tutor who checked in but was never scanned in', async () => {
+    // This state had NO sweep at all: the session sat in `teacher_arrived`
+    // forever, never reached a terminal status, and the family's money never
+    // moved. It now resolves the same way the tutor's own "Parent not home"
+    // button does, so the wasted trip is compensated and the escrow unfreezes.
+    const s = await insertSession({
+      scheduledStart: new Date(Date.now() - 60 * 60_000),
+      scheduledEnd: new Date(Date.now() - 30 * 60_000),
+    });
+    await http.post(`/sessions/${s.id}/arrive`).set(auth(teacherToken)).expect(200);
+    // Backdate the arrival EVENT past the waiting window. The sweep anchors on
+    // that event, not the row's updated_at, so a later touch of the session
+    // cannot restart the tutor's wait. Raw SQL because the column is managed.
+    await ds.query(
+      "UPDATE session_events SET created_at = now() - interval '2 hours' WHERE session_id = $1 AND event_type = 'teacher_arrived'",
+      [s.id],
+    );
+
+    await http.post('/admin/scheduler/timeouts').set(auth(adminToken)).expect(200);
+
+    const resolved = await ds.getRepository(Session).findOneByOrFail({ id: s.id });
+    expect(resolved.status).toBe('no_access');
+  });
+
   it('lets a paired ward device open a session, notifying the parent', async () => {
     // parent issues a pairing code, device redeems it
     const created = await http

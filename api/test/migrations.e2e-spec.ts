@@ -95,7 +95,7 @@ describe('migrations — 0001 engine init', () => {
     );
     expect(fee.rows[0]).toMatchObject({
       commission_bps: 1500,
-      no_access_fee_bps: 4000,
+      no_access_fee_bps: 3000, // 0012 moved the default from 40% to 30%
       min_contract_months: 3,
     });
 

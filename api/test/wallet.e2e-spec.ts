@@ -361,14 +361,14 @@ describe('money engine (Phase 4)', () => {
     expect(settled.body.verified).toBe(2);
     expect(settled.body.settled).toBe(3); // 2 verified + 1 no_access
 
-    // 2 × (net 8500) + no_access 40% of 10000 = 4000  →  21000
-    expect(await balanceOf('teacher_wallet', teacherId)).toBe(21000);
+    // 2 × (net 8500) + no_access 30% of 10000 = 3000  →  20000
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(20000);
     expect(await balanceOf('platform_revenue', null)).toBe(3000); // 2 × 1500 commission
-    // escrow: 30000 funded − (10000 + 10000 + 4000 released) = 6000 left
-    expect(await balanceOf('escrow_holding', null)).toBe(6000);
+    // escrow: 30000 funded − (10000 + 10000 + 3000 released) = 7000 left
+    expect(await balanceOf('escrow_holding', null)).toBe(7000);
 
     const wallet = await http.get('/wallet/me').set(auth(teacherToken)).expect(200);
-    expect(wallet.body.balanceMinor).toBe(21000);
+    expect(wallet.body.balanceMinor).toBe(20000);
   });
 
   it('pays out to MoMo, and a forced failure lands in the manual fallback queue', async () => {
@@ -378,7 +378,7 @@ describe('money engine (Phase 4)', () => {
       .send({ amountMinor: 5000, momoNumber: '0241112222' })
       .expect(200);
     expect(ok.body.status).toBe('paid');
-    expect(await balanceOf('teacher_wallet', teacherId)).toBe(16000);
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(15000);
 
     // forced failure → retries (max 2) → failed
     const bad = await http
@@ -395,11 +395,11 @@ describe('money engine (Phase 4)', () => {
     const failedQueue = await http.get('/admin/payouts/failed').set(auth(adminToken)).expect(200);
     expect(failedQueue.body.some((p: { id: string }) => p.id === bad.body.id)).toBe(true);
     // a failed payout moved no money
-    expect(await balanceOf('teacher_wallet', teacherId)).toBe(16000);
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(15000);
   });
 
   it('cannot over-withdraw: in-flight payouts are reserved against the balance', async () => {
-    const before = await balanceOf('teacher_wallet', teacherId); // 16000, no debit posted yet
+    const before = await balanceOf('teacher_wallet', teacherId); // 15000, no debit posted yet
     // A 'pending' payout stays in-flight (processing) without debiting the ledger,
     // so the raw balance is unchanged but that amount is now reserved.
     const pending = await http
@@ -457,7 +457,7 @@ describe('money engine (Phase 4)', () => {
     expect(again.body.verified).toBe(0);
     expect(again.body.settled).toBe(0);
     // Balances unchanged from the earlier settlement.
-    expect(await balanceOf('teacher_wallet', teacherId)).toBe(16000);
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(15000);
     const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
     expect(rec.body.ok).toBe(true);
   });
@@ -620,7 +620,7 @@ describe('money engine (Phase 4)', () => {
         currency: 'GHS',
         verifiedAt,
       }),
-      // Payable row on the funded contract — 5000 fits the 6000 still held.
+      // Payable row on the funded contract — 5000 fits the 7000 still held.
       sRepo.create({
         contractId,
         contractSubjectId: csId,

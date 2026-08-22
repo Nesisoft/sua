@@ -111,6 +111,31 @@ export class PaymentsService {
       };
     }
 
+    // Money already paid for lessons that never happened is carried forward
+    // rather than refunded by default: no cash leaves, no manual MoMo reversal,
+    // and for a continuing arrangement it is what a family would want. The
+    // carry-forward re-periodises the old holds so the new month's sessions stay
+    // fully backed — reducing the ask without that would leave the last lessons
+    // of the month unable to settle.
+    const credit = await this.escrow.creditMinor(contractId);
+    const dueMinor = Math.max(0, amountMinor - credit);
+    if (dueMinor === 0) {
+      const carried = await this.escrow.carryForward(contractId, bounds.endStr);
+      this.logger.log(
+        `contract ${contractId} period ${p} covered entirely by ${carried} carried forward`,
+      );
+      return {
+        paymentId: null,
+        reference: null,
+        authorizationUrl: null,
+        amountMinor: 0,
+        creditAppliedMinor: amountMinor,
+        settled: true,
+        periodStart: bounds.startStr,
+        periodEnd: bounds.endStr,
+      };
+    }
+
     const reference = `sua_${randomUUID()}`;
     const payment = await this.payments.save(
       this.payments.create({
@@ -118,7 +143,7 @@ export class PaymentsService {
         contractId,
         paymentType: 'escrow_funding',
         channel: 'card',
-        amountMinor,
+        amountMinor: dueMinor,
         currency: contract.currency,
         status: 'initiated',
         provider: this.provider.name,
@@ -128,7 +153,7 @@ export class PaymentsService {
     );
     const init = await this.provider.initialize({
       reference,
-      amountMinor,
+      amountMinor: dueMinor,
       currency: contract.currency,
       email: this.emailFor(parent),
       metadata: { contractId, paymentId: payment.id, kind: 'escrow_funding' },
@@ -138,11 +163,15 @@ export class PaymentsService {
     // charge for the same month.
     payment.rawResponse = { ...(payment.rawResponse ?? {}), authorizationUrl: init.authorizationUrl };
     await this.payments.save(payment);
+    // Carry the surplus onto this period now, so the sessions it is meant to
+    // back are covered the moment the (reduced) charge settles.
+    if (credit > 0) await this.escrow.carryForward(contractId, bounds.endStr);
     return {
       paymentId: payment.id,
       reference: init.reference,
       authorizationUrl: init.authorizationUrl,
-      amountMinor,
+      amountMinor: dueMinor,
+      creditAppliedMinor: credit,
       periodStart: bounds.startStr,
       periodEnd: bounds.endStr,
     };
