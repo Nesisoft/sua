@@ -2119,3 +2119,34 @@ sua/
     and disappears from the list; the contract's child is refused **409** and survives; another party gets 403).
     Full sweep: `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 89, shared 36, admin 38, mobile-core 16) +
     **full e2e 24 suites / 160 tests**.
+
+- **Escrow funding is idempotent per period (DONE).** A parent unsure whether their MoMo prompt landed taps
+  "Fund this month" again and is charged a **second full month** — roughly GHS 1,500–2,000, recoverable only by
+  an admin escrow-refund plus a manual MoMo reversal. Three layers now, because the bug has three distinct
+  windows. Migration **`0011`**.
+  - **After settlement (a hold exists):** `initializeEscrowFunding` returns **409 "This month is already paid
+    for."** rather than opening a second charge.
+  - **Before settlement (no hold yet — the guard above cannot fire):** a `pending`/`initiated` escrow payment for
+    the same period **hands back the SAME checkout** (payment id, reference, authorization URL) instead of
+    minting a second. `authorizationUrl` is now persisted on `payments.rawResponse` so the resumed call can
+    return it. If that charge in fact succeeded, the existing `POST /me/payments/:id/reconcile` settles it with
+    no new money moving.
+  - **The backstop:** migration `0011` adds a **partial unique index** on
+    `escrow_holds(contract_id, period_start) WHERE period_start IS NOT NULL` — partial because a null period is
+    an open-ended hold and several may legitimately exist. The migration comment carries the duplicate-detection
+    query and an explicit **"do not delete a row to make this pass"** (that would destroy the record of money
+    actually received; refund the surplus through the admin flow instead).
+  - **A second charge that really settles is never dropped.** `recordFunded` now **tops up** the existing hold
+    for that period instead of inserting a duplicate. The money genuinely arrived, so refusing to record it
+    would lose it; the contract simply reads as over-funded, which the billing view surfaces and an admin can
+    refund. This is also what keeps the new unique index from ever firing in normal operation — a constraint
+    violation inside the webhook would make Paystack retry it forever.
+  - **Client:** already correct from the billing work (#100) — the Fund button hides once the month is paid, and
+    the 409 surfaces through the existing `onError` toast.
+  - **Verified:** `wallet.e2e` **13 → 15** (a funded month is refused 409 with no second hold; two rapid taps
+    before settlement return the same checkout and leave exactly one payment row) + `migrations`/`schema-drift`
+    validating `0011`. Full sweep: `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 89, shared 36, admin 38,
+    mobile-core 16) + **full e2e 24 suites / 162 tests**. **Migration 0011 not yet applied to the running dev
+    DB** (the compose stack was down) — it applies on the next `db:migrate`.
+  - **Local e2e note:** Docker held port 5434 after a container was removed; the ephemeral pg/redis moved to
+    **5436 / 6383**.

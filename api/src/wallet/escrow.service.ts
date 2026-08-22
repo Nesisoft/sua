@@ -46,16 +46,28 @@ export class EscrowService {
       periodStart?: string;
       periodEnd?: string;
     };
-    const hold = await this.holds.save(
-      this.holds.create({
-        contractId: payment.contractId as string,
-        paymentId: payment.id,
-        amountMinor: payment.amountMinor,
-        currency: payment.currency,
-        periodStart: escrow.periodStart ?? null,
-        periodEnd: escrow.periodEnd ?? null,
-      }),
-    );
+    // If this period already has a hold, the money still arrived — a second
+    // charge that genuinely settled must never be dropped on the floor. Top the
+    // existing hold up rather than inserting a duplicate (which the unique index
+    // would reject anyway). The contract then reads as over-funded, which the
+    // billing view surfaces and an admin can refund.
+    const existing = escrow.periodStart
+      ? await this.holdForPeriod(payment.contractId as string, escrow.periodStart)
+      : null;
+    const hold = existing
+      ? await this.holds.save(
+          Object.assign(existing, { amountMinor: existing.amountMinor + payment.amountMinor }),
+        )
+      : await this.holds.save(
+          this.holds.create({
+            contractId: payment.contractId as string,
+            paymentId: payment.id,
+            amountMinor: payment.amountMinor,
+            currency: payment.currency,
+            periodStart: escrow.periodStart ?? null,
+            periodEnd: escrow.periodEnd ?? null,
+          }),
+        );
     await this.ledger.post(
       `escrow:fund:${payment.id}`,
       [
@@ -118,6 +130,11 @@ export class EscrowService {
       }
     }
     return total;
+  }
+
+  /** The hold covering an exact month, if the period has been funded at all. */
+  holdForPeriod(contractId: string, periodStart: string): Promise<EscrowHold | null> {
+    return this.holds.findOne({ where: { contractId, periodStart } });
   }
 
   listForContract(contractId: string): Promise<EscrowHold[]> {
