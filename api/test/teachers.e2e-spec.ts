@@ -74,16 +74,17 @@ describe('teacher onboarding & verification (Phase 1)', () => {
         serviceRadiusKm: 10,
       })
       .expect(200);
-    await http
-      .post('/teachers/me/subjects')
-      .set(auth(token))
-      .send({ subjectId, mode: 'in_person' })
-      .expect(200);
-    // Per-session model: a priced level is the pricing gate for submission.
+    // Per-session model: a priced level is the pricing gate for submission, and a
+    // subject is a strength AT one of those levels — so levels come first.
     await http
       .put('/teachers/me/levels')
       .set(auth(token))
       .send({ levels: [{ levelId: 3, hourlyRateMinor: 9000 }] })
+      .expect(200);
+    await http
+      .post('/teachers/me/subjects')
+      .set(auth(token))
+      .send({ subjectId, mode: 'in_person' })
       .expect(200);
     await http.put('/teachers/me/ghana-card').set(auth(token)).send({ number: card }).expect(200);
     for (const docType of ['ghana_card_front', 'ghana_card_back', 'academic_certificate']) {
@@ -238,6 +239,43 @@ describe('teacher onboarding & verification (Phase 1)', () => {
       .set(auth(teacher.token))
       .send({ subjectId, mode: 'in_person' })
       .expect(200);
+  });
+
+  it('only accepts a strength at a level the teacher prices', async () => {
+    const teacher = await registerUser('+233260000006', 'teacher');
+    // The catalog stores one subject row per level, so the same name recurs across
+    // levels. A tutor who prices SHS must not end up listing the Primary row — their
+    // profile would advertise a level they neither price nor appear in discovery for.
+    // Seeded by migration 0003 — 'Mathematics' exists at Primary AND at SHS.
+    const primaryMaths = await ds.getRepository(Subject).findOneByOrFail({ levelId: 1, name: 'Mathematics' });
+
+    // No levels priced yet: nothing is listable.
+    await http
+      .post('/teachers/me/subjects')
+      .set(auth(teacher.token))
+      .send({ subjectId, mode: 'in_person' })
+      .expect(400);
+
+    await http
+      .put('/teachers/me/levels')
+      .set(auth(teacher.token))
+      .send({ levels: [{ levelId: 3, hourlyRateMinor: 9000 }] })
+      .expect(200);
+
+    // SHS is priced, Primary is not.
+    const rejected = await http
+      .post('/teachers/me/subjects')
+      .set(auth(teacher.token))
+      .send({ subjectId: primaryMaths.id, mode: 'in_person' })
+      .expect(400);
+    expect(rejected.body.message).toContain('Primary');
+
+    const ok = await http
+      .post('/teachers/me/subjects')
+      .set(auth(teacher.token))
+      .send({ subjectId, mode: 'in_person' })
+      .expect(200);
+    expect(ok.body.subjects.map((s: { levelId: number }) => s.levelId)).toEqual([3]);
   });
 
   it('adds and removes referees', async () => {

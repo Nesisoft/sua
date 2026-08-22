@@ -254,9 +254,26 @@ export default function Onboarding() {
   const selectedLevel = levelsCatalog.find((l) => l.id === levelId) ?? null;
   const availableLevels = levelsCatalog.filter((l) => !myLevels.some((m) => m.levelId === l.id));
 
-  // Strengths (subjects) are optional and carry no rate under the per-session model.
+  // Strengths (subjects) are optional and carry no rate under the per-session model,
+  // and are scoped to the levels the tutor actually prices. The GES catalog stores a
+  // subject per level, so the same NAME recurs as distinct rows ('English Language'
+  // exists at Primary, JHS and SHS): an unscoped list renders identical chips and an
+  // SHS tutor can silently add the Primary row.
   const atSubjectCap = mySubjects.length >= MAX_SUBJECTS;
-  const availableSubjects = subjects.filter((s) => !mySubjects.some((m) => m.subjectId === s.id));
+  const pricedLevelIds = new Set(myLevels.map((l) => l.levelId));
+  const subjectsByLevel = [...myLevels]
+    .sort((a, b) => a.levelId - b.levelId)
+    .map((l) => ({
+      level: l,
+      options: subjects.filter(
+        (s) => s.levelId === l.levelId && !mySubjects.some((m) => m.subjectId === s.id),
+      ),
+    }))
+    .filter((g) => g.options.length > 0);
+  const availableSubjects = subjectsByLevel.flatMap((g) => g.options);
+  // A level can be removed after a subject was picked — drop the selection rather
+  // than adding a strength at a level the tutor no longer teaches.
+  const activeSubjectId = availableSubjects.some((s) => s.id === subjectId) ? subjectId : null;
 
   // setMyLevels is replace-all — persist the whole list on each add/remove.
   const persistLevels = async (nextLevels: TeacherLevelDto[]) => {
@@ -427,33 +444,58 @@ export default function Onboarding() {
           {/* --- Strengths (subjects, optional) --- */}
           <Label>Your strengths (optional)</Label>
           <Muted>
-            List a few subjects you’re strong in — up to {MAX_SUBJECTS}. Families see these on your profile;
-            they don’t change your price.
+            List a few subjects you’re strong in — up to {MAX_SUBJECTS}, from the class levels you teach.
+            Families see these on your profile; they don’t change your price.
           </Muted>
-          {!atSubjectCap && (
-            <>
-              <View style={styles.row}>
-                {availableSubjects.map((s) => (
-                  <Chip key={s.id} label={s.name} active={subjectId === s.id} onPress={() => setSubjectId(s.id)} />
+          {myLevels.length === 0 ? (
+            <AlertNote tone="info">
+              Add a class level and rate above first — your strengths are the subjects you teach at those
+              levels.
+            </AlertNote>
+          ) : (
+            !atSubjectCap && (
+              <>
+                {subjectsByLevel.map(({ level, options }) => (
+                  <View key={level.levelId} style={{ gap: 8 }}>
+                    {/* The level heading is load-bearing, not decoration: the same subject
+                        name exists at several levels, so the chips alone are ambiguous. */}
+                    {subjectsByLevel.length > 1 && <Muted>{level.levelName}</Muted>}
+                    <View style={styles.row}>
+                      {options.map((s) => (
+                        <Chip
+                          key={s.id}
+                          label={s.name}
+                          active={activeSubjectId === s.id}
+                          onPress={() => setSubjectId(s.id)}
+                        />
+                      ))}
+                    </View>
+                  </View>
                 ))}
-              </View>
-              <Button
-                title="Add strength"
-                tone="ghost"
-                icon="plus"
-                disabled={busy || !subjectId}
-                onPress={() =>
-                  run(
-                    async () => {
-                      const updated = await api.addSubject({ subjectId: subjectId as string, mode: capability });
-                      setMySubjects(updated.subjects);
-                      setSubjectId(null);
-                    },
-                    { done: 'Strength added' },
-                  )
-                }
-              />
-            </>
+                {availableSubjects.length === 0 && (
+                  <Muted>You’ve listed every subject available at your levels.</Muted>
+                )}
+                <Button
+                  title="Add strength"
+                  tone="ghost"
+                  icon="plus"
+                  disabled={busy || !activeSubjectId}
+                  onPress={() =>
+                    run(
+                      async () => {
+                        const updated = await api.addSubject({
+                          subjectId: activeSubjectId as string,
+                          mode: capability,
+                        });
+                        setMySubjects(updated.subjects);
+                        setSubjectId(null);
+                      },
+                      { done: 'Strength added' },
+                    )
+                  }
+                />
+              </>
+            )
           )}
 
           {mySubjects.length > 0 && (
@@ -464,7 +506,11 @@ export default function Onboarding() {
                   icon="book-check-outline"
                   iconTone="brandSoft"
                   title={`${s.subjectName}${s.levelCode ? ` · ${s.levelCode}` : ''}`}
-                  subtitle="Strength"
+                  subtitle={
+                    pricedLevelIds.has(s.levelId)
+                      ? 'Strength'
+                      : 'You no longer teach this level — remove it, or price the level above'
+                  }
                   right={
                     <Button
                       title=""
@@ -663,7 +709,9 @@ export default function Onboarding() {
       {step === 'review' && (
         <>
           <Card style={{ gap: 12 }}>
-            <ReviewItem ok={checklist.hasSubjects} label="Subjects added" />
+            {/* The submit gate is a priced LEVEL, not a subject — subjects are
+                optional strengths under the per-session model. */}
+            <ReviewItem ok={checklist.hasLevels} label="Class levels & rates set" />
             <ReviewItem ok={checklist.hasGhanaCard} label="Ghana Card saved" />
             <ReviewItem ok={checklist.kycConsentGranted} label="KYC consent granted" />
             <ReviewItem ok={checklist.requiredDocuments.every((d) => d.uploaded)} label="Required documents uploaded" />

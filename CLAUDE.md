@@ -2215,3 +2215,35 @@ sua/
     `booking.e2e` asserts `booking_matched` reaches **both** userIds · `teachers.e2e` asserts
     `verification_approved`. Full sweep: `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 89, shared 36,
     admin 38, mobile-core 16) + **full e2e 24 suites / 165 tests**.
+
+- **Teacher onboarding: strengths are scoped to the levels the tutor prices (bug fix; DONE).** At *Levels &
+  rates*, the "Your strengths" picker listed **every subject in the catalog** — all 47 across Primary, JHS,
+  SHS and Tertiary — regardless of which levels the tutor had priced.
+  - **This was worse than clutter.** `subjects` is level-scoped (migration `0003` seeds one row per level, and
+    the table has `UNIQUE(name, level_id)`), so the *same name recurs as distinct rows*: "English Language"
+    exists at Primary, JHS **and** SHS; "French" at three levels; "Mathematics" at two. An unscoped list
+    therefore rendered **visually identical chips**, and an SHS tutor tapping the first "English Language"
+    silently added the **Primary** row — a strength at a level they neither price nor appear in discovery for.
+    That is why the fix **groups by level** rather than only filtering.
+  - **Client** (`mobile/apps/teacher/app/(onboarding)/index.tsx`): `availableSubjects` is now built from
+    `subjectsByLevel` — the tutor's priced `myLevels`, each with that level's not-yet-added subjects — and the
+    group renders under a level heading **when more than one level is priced** (one level needs no heading).
+    With **no** level priced the chips are replaced by an `AlertNote` pointing at the block above, since
+    strengths are meaningless before a level exists. A selection is resolved through `activeSubjectId`, which
+    drops a pick that is no longer offered (a tutor can remove a level after choosing) — derived rather than an
+    effect, so there is no stale-state window. A strength left behind at a level the tutor later dropped is
+    **flagged, never auto-deleted** (silently destroying their data is worse than showing it).
+  - **Server is the real gate** (`TeachersService.addSubject`): a subject whose `level_id` the tutor does not
+    price is now a 400 naming the level. Mirrors the rate-band rule — the client filter only hides the option.
+  - **Also fixed here:** the Review step's checklist row read `hasSubjects` ("Subjects added") while
+    `canSubmit` gates on **`hasLevels`** — a leftover from the per-subject era that showed a red ✗ for
+    something optional and never showed the actual gate. Now "Class levels & rates set".
+  - **`teachers.e2e` `completeGates` reordered** (levels before subjects) to match both the UI and the new
+    rule; the old order only passed because nothing enforced it.
+  - **Verified live**, not just by compile: seeded a tutor with JHS + SHS priced and walked the real screen —
+    **27 of 47 subjects shown** (JHS 10 + SHS 17, exactly the 0003 counts) under two level headings, zero
+    Primary/Tertiary; removing JHS instantly dropped its subjects and collapsed the heading; removing the last
+    level swapped the chips for the note and hid *Add strength*. All API calls 200, no console errors from the
+    change. Plus `teachers.e2e` **7 → 8** (no levels → 400; SHS priced but Primary row → 400 naming 'Primary';
+    the SHS row → 200), `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 89, shared 36, admin 38,
+    mobile-core 16) + **full e2e 24 suites / 166 tests**.
