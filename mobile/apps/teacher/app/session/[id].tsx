@@ -16,6 +16,8 @@ import {
   Loading,
   Muted,
   QrView,
+  MeetingLinkCard,
+  MeetingLinkField,
   ReportProblemButton,
   ReportWelfareConcernButton,
   Screen,
@@ -50,6 +52,9 @@ export default function SessionDetail() {
   const [engagement, setEngagement] = useState<1 | 2 | 3>(3);
   const [homework, setHomework] = useState('');
   const [busy, setBusy] = useState(false);
+  // Prefilled with the room this contract already uses, so a recurring lesson is
+  // one tap and the tutor never re-types the link.
+  const [meetingLink, setMeetingLink] = useState('');
 
   // Invalidate the LIST key: ['sessions'] prefix-matches ['sessions', id], so
   // this refreshes both this detail AND the Sessions/"up next" list in one call
@@ -72,6 +77,12 @@ export default function SessionDetail() {
 
   // Auto-advance while waiting for the parent to scan is handled by useSession's
   // refetchInterval (polls the live check-in states), so no screen-local poll here.
+
+  // Seed the meeting link from whatever this contract is already using, once.
+  const inheritedLink = session?.externalLink;
+  useEffect(() => {
+    if (inheritedLink) setMeetingLink((v) => v || inheritedLink);
+  }, [inheritedLink]);
 
   // Live countdown on the check-in token.
   const [now, setNow] = useState(Date.now());
@@ -180,7 +191,21 @@ export default function SessionDetail() {
         <>
           <AlertNote tone="info" icon="clock-outline">Check-in opens 15 minutes before the session.</AlertNote>
           {virtual ? (
-            <Button title="Join session" primary loading={busy} icon="video" onPress={() => act(() => api.virtualJoin(id), 'Joined — waiting for the student')} />
+            <>
+              <MeetingLinkField session={session} value={meetingLink} onChange={setMeetingLink} />
+              <Button
+                title="Join session"
+                primary
+                loading={busy}
+                icon="video"
+                onPress={() =>
+                  act(
+                    () => api.virtualJoin(id, meetingLink.trim() || undefined),
+                    'Joined — waiting for the student',
+                  )
+                }
+              />
+            </>
           ) : (
             <Button
               title="I've arrived — check in"
@@ -201,7 +226,11 @@ export default function SessionDetail() {
 
       {/* virtual close */}
       {virtual && s === 'open' && (
-        <Button title="End session" primary loading={busy} onPress={() => act(() => api.virtualClose(id), 'Session closed — log it next')} />
+        <>
+          {/* The lesson is live — this is the moment the link matters most. */}
+          <MeetingLinkCard session={session} />
+          <Button title="End session" primary loading={busy} onPress={() => act(() => api.virtualClose(id), 'Session closed — log it next')} />
+        </>
       )}
 
       {/* log form */}

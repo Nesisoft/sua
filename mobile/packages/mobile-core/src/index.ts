@@ -43,6 +43,9 @@ export * from './inbox';
 // Published legal documents (Terms, Privacy) — readable in-app.
 export * from './legal';
 
+// Virtual sessions: where the lesson actually happens.
+export * from './meeting';
+
 // Device adapters
 export * from './devices/uploader';
 export { QrView, CheckinScanner } from './devices/qr';

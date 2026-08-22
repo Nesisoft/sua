@@ -14,6 +14,7 @@ import {
   Icon,
   IconTile,
   Loading,
+  MeetingLinkCard,
   Muted,
   QrView,
   ReportConcernButton,
@@ -167,6 +168,7 @@ export default function ParentSession() {
       {/* start (virtual) */}
       {virtual && OPENABLE.includes(s) && (
         <>
+          <MeetingLinkCard session={session} />
           <Button title="Join session" primary icon="video" loading={busy} onPress={() => act(() => api.virtualJoin(id), 'Joined — waiting for your tutor')} />
           <Card>
             <View style={styles.row}>
@@ -221,7 +223,10 @@ export default function ParentSession() {
 
       {/* open (virtual) */}
       {virtual && s === 'open' && (
-        <AlertNote tone="info" icon="video-check">Session is in progress. Your tutor will end and log it when you’re done.</AlertNote>
+        <>
+          <MeetingLinkCard session={session} />
+          <AlertNote tone="info" icon="video-check">Session is in progress. Your tutor will end and log it when you’re done.</AlertNote>
+        </>
       )}
 
       {/* done */}

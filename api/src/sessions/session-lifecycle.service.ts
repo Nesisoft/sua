@@ -234,12 +234,25 @@ export class SessionLifecycleService {
     }
     const windowSec = this.config.env.VIRTUAL_JOIN_WINDOW_MINUTES * 60;
     await this.redis.client.set(`vjoin:${session.id}:${role}`, '1', 'EX', windowSec);
+    // Hold the link across the two taps. The payload is only written when the
+    // session OPENS, so a tutor who joins first would otherwise lose their link
+    // the moment the parent's join is the one that opens it.
+    const linkKey = `vjoin:${session.id}:link`;
+    if (opts.externalLink) {
+      await this.redis.client.set(linkKey, opts.externalLink, 'EX', windowSec);
+    }
     const other = role === 'teacher' ? 'parent' : 'teacher';
     const bothJoined = (await this.redis.client.exists(`vjoin:${session.id}:${other}`)) === 1;
 
     if (bothJoined && session.status !== 'open') {
       session.openedAt = new Date();
-      const payload: Record<string, unknown> = { mode: 'virtual', externalLink: opts.externalLink };
+      // Whatever this caller supplied, else the other side's link from this
+      // join window, else the room this contract has been using all along.
+      const externalLink =
+        opts.externalLink ??
+        (await this.redis.client.get(linkKey)) ??
+        (await this.lastContractLink(session.contractId));
+      const payload: Record<string, unknown> = { mode: 'virtual', externalLink };
       if (opts.viaStudent) payload.viaStudent = true;
       await this.events.transition(session, 'open', {
         eventType: 'session_opened',
@@ -576,6 +589,7 @@ export class SessionLifecycleService {
     const teacherIds = [...new Set(rows.map((r) => r.teacherId))];
     const teachers = teacherIds.length ? await this.users.find({ where: { id: In(teacherIds) } }) : [];
     const teacherNameById = new Map(teachers.map((u) => [u.id, u.fullName ?? undefined]));
+    const linkBySession = await this.meetingLinks(rows);
 
     for (const r of rows) {
       const ids = subjectIdsByCs.get(r.contractSubjectId) ?? [];
@@ -590,7 +604,69 @@ export class SessionLifecycleService {
         levelName: level?.name,
         wardName: wardFirstNameById.get(r.wardId),
         teacherName: teacherNameById.get(r.teacherId),
+        externalLink: linkBySession.get(r.id),
       });
+    }
+    return out;
+  }
+
+  /**
+   * Where each virtual session actually happens.
+   *
+   * The link rides on the `session_opened` event payload — there is no column
+   * for it, and `session_event_type` is a fixed Postgres enum, so there is no
+   * new event type to add either. A session that has not opened yet inherits the
+   * most recent link used on the SAME CONTRACT: recurring lessons reuse one
+   * room, so the family can see where to go before the tutor taps join, and the
+   * tutor never re-types it.
+   *
+   * Contract-scoped rather than teacher-scoped on purpose — one shared room per
+   * tutor would let two different families meet each other.
+   *
+   * One query for every contract involved, so a session list stays O(1).
+   */
+  /** The most recent meeting link used on a contract, if any. */
+  private async lastContractLink(contractId: string): Promise<string | undefined> {
+    const row = await this.sessionEvents
+      .createQueryBuilder('e')
+      .innerJoin(Session, 's', 's.id = e.session_id')
+      .where('s.contract_id = :contractId', { contractId })
+      .andWhere("e.event_type = 'session_opened'")
+      .andWhere("e.payload ->> 'externalLink' IS NOT NULL")
+      .orderBy('e.created_at', 'DESC')
+      .select("e.payload ->> 'externalLink'", 'link')
+      .getRawOne<{ link: string }>();
+    return row?.link ?? undefined;
+  }
+
+  private async meetingLinks(rows: Session[]): Promise<Map<string, string>> {
+    const virtual = rows.filter((r) => r.mode === 'virtual');
+    const out = new Map<string, string>();
+    if (virtual.length === 0) return out;
+
+    const contractIds = [...new Set(virtual.map((r) => r.contractId))];
+    const opened = await this.sessionEvents
+      .createQueryBuilder('e')
+      .innerJoin(Session, 's', 's.id = e.session_id')
+      .where('s.contract_id IN (:...contractIds)', { contractIds })
+      .andWhere("e.event_type = 'session_opened'")
+      .andWhere("e.payload ->> 'externalLink' IS NOT NULL")
+      .orderBy('e.created_at', 'DESC')
+      .select('e.session_id', 'sessionId')
+      .addSelect('s.contract_id', 'contractId')
+      .addSelect("e.payload ->> 'externalLink'", 'link')
+      .getRawMany<{ sessionId: string; contractId: string; link: string }>();
+
+    const bySession = new Map<string, string>();
+    const latestByContract = new Map<string, string>();
+    for (const row of opened) {
+      if (!bySession.has(row.sessionId)) bySession.set(row.sessionId, row.link);
+      // Newest-first, so the first hit per contract is the latest.
+      if (!latestByContract.has(row.contractId)) latestByContract.set(row.contractId, row.link);
+    }
+    for (const r of virtual) {
+      const link = bySession.get(r.id) ?? latestByContract.get(r.contractId);
+      if (link) out.set(r.id, link);
     }
     return out;
   }
@@ -604,6 +680,7 @@ interface SessionNames {
   levelName?: string;
   wardName?: string;
   teacherName?: string;
+  externalLink?: string;
 }
 
 /** First whitespace-delimited token of a name, or undefined. */

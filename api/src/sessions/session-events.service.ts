@@ -81,6 +81,7 @@ export class SessionEventsService {
       levelName?: string;
       wardName?: string;
       teacherName?: string;
+      externalLink?: string;
     },
   ): SessionDto {
     return {
@@ -106,6 +107,7 @@ export class SessionEventsService {
       levelName: names?.levelName,
       wardName: names?.wardName,
       teacherName: names?.teacherName,
+      externalLink: names?.externalLink,
     };
   }
 
