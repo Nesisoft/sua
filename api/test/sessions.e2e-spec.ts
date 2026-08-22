@@ -216,7 +216,9 @@ describe('session lifecycle (Phase 3)', () => {
     // teacher arrives → open token (nonce)
     const arrive = await http.post(`/sessions/${session.id}/arrive`).set(auth(teacherToken)).expect(200);
     const nonce = arrive.body.nonce as string;
-    expect(nonce).toMatch(/^[0-9a-f]{32}$/);
+    // Crockford base32, short enough to read off a screen and type when the
+    // camera is blocked, cracked or the battery is flat.
+    expect(nonce).toMatch(/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8}$/);
 
     // wrong nonce rejected
     await http
@@ -278,6 +280,26 @@ describe('session lifecycle (Phase 3)', () => {
       .getRepository(Notification)
       .find({ where: { userId: parentId, template: 'session_log_submitted' } });
     expect(notes.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('accepts the code typed by hand, dashed and in any case', async () => {
+    // The camera is not always usable — a hard-denied permission, a cracked lens
+    // or a flat battery. Without a typed fallback a lesson that genuinely
+    // happened ends as a terminal teacher_no_show with the escrow trapped.
+    const session = await insertSession();
+    const arrive = await http
+      .post(`/sessions/${session.id}/arrive`)
+      .set(auth(teacherToken))
+      .expect(200);
+    const nonce = arrive.body.nonce as string;
+    const typed = `${nonce.slice(0, 4)}-${nonce.slice(4)}`.toLowerCase();
+
+    const opened = await http
+      .post(`/sessions/${session.id}/scan-open`)
+      .set(auth(parentToken))
+      .send({ nonce: typed })
+      .expect(200);
+    expect(opened.body.status).toBe('open');
   });
 
   it('rejects an expired check-in code', async () => {

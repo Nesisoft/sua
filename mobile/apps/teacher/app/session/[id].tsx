@@ -14,6 +14,7 @@ import {
   IconTile,
   Label,
   Loading,
+  ManualCodeEntry,
   Muted,
   QrView,
   MeetingLinkCard,
@@ -98,6 +99,7 @@ export default function SessionDetail() {
     const total = Math.floor(ms / 1000);
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
   }, [expiresAt, now]);
+  const expired = countdown === '0:00';
 
   if (isLoading || !session) {
     return (
@@ -121,10 +123,31 @@ export default function SessionDetail() {
           <View style={ui.qrCard}>
             <QrView value={nonce} />
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View style={ui.pulse} />
-            <Text style={ui.subWhite}>Waiting for parent · token expires in {countdown ?? '—'}</Text>
-          </View>
+          {expired ? (
+            // The token lasts 5 minutes and a real doorstep often takes longer.
+            // Without this the tutor is stranded on a dead code and the lesson
+            // ends as a terminal no-show with the escrow trapped.
+            <>
+              <Text style={ui.subWhite}>This code has expired.</Text>
+              <Button
+                title="Get a new code"
+                accent
+                loading={busy}
+                onPress={() =>
+                  act(async () => {
+                    const token = await api.arrive(id);
+                    setNonce(token.nonce);
+                    setExpiresAt(token.expiresAt);
+                  })
+                }
+              />
+            </>
+          ) : (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={ui.pulse} />
+              <Text style={ui.subWhite}>Waiting for parent · code expires in {countdown ?? '—'}</Text>
+            </View>
+          )}
         </GreenScreen>
       </>
     );
@@ -143,6 +166,18 @@ export default function SessionDetail() {
               onScan={(data) => {
                 setScanning(false);
                 void act(() => api.scanClose(id, data), 'Session closed — log it next');
+              }}
+            />
+          </View>
+          {/* Same fallback on the way out: a session that cannot be closed never
+              gets logged, verified or paid. */}
+          <View style={ui.qrCard}>
+            <ManualCodeEntry
+              busy={busy}
+              label="Enter the code on the parent’s screen"
+              onSubmit={(code) => {
+                setScanning(false);
+                void act(() => api.scanClose(id, code), 'Session closed — log it next');
               }}
             />
           </View>
