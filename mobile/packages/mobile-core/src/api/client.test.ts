@@ -1,5 +1,5 @@
 import { SuaApi } from './client';
-import { ApiError } from './errors';
+import { ApiError, isTimeoutError } from './errors';
 
 function fakeFetch(handler: (url: string, init: RequestInit) => { status: number; body?: unknown }) {
   return (async (url: string, init: RequestInit) => {
@@ -130,4 +130,57 @@ describe('token refresh', () => {
     await expect(api.getWallet()).rejects.toBeInstanceOf(ApiError);
     expect(handlerCalls).toBe(1); // refresh() must not recurse back through the handler
   });
+});
+
+describe('request timeouts', () => {
+  /**
+   * The hazard: React Native's fetch never rejects on a half-open socket, so
+   * without a deadline the promise never settles — TanStack's retry never fires
+   * and the user cannot tell whether their payment or check-in went through.
+   * These use a tiny timeout so a regression fails instead of hanging CI.
+   */
+  // A socket that accepts the request and then says nothing — the exact case a
+  // plain `fetch` never recovers from.
+  const neverResolves = (() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+
+  it('gives up on a request that never answers', async () => {
+    const api = new SuaApi('http://api', neverResolves, 50);
+    const err = await api.getWallet().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(0);
+    expect((err as ApiError).message).toMatch(/timed out/i);
+  }, 2000);
+
+  it('reports a timeout distinctly from an HTTP failure', async () => {
+    const timedOut = await new SuaApi('http://api', neverResolves, 50)
+      .getWallet()
+      .catch((e: unknown) => e);
+    const httpError = await new SuaApi(
+      'http://api',
+      fakeFetch(() => ({ status: 500, body: { message: 'boom' } })),
+    )
+      .getWallet()
+      .catch((e: unknown) => e);
+
+    expect(isTimeoutError(timedOut)).toBe(true);
+    expect(isTimeoutError(httpError)).toBe(false); // a 500 is an answer, not silence
+  }, 2000);
+
+  it('passes an abort signal to fetch and clears the timer on success', async () => {
+    let sawSignal = false;
+    const api = new SuaApi(
+      'http://api',
+      (async (_url: string, init: RequestInit) => {
+        sawSignal = !!init.signal;
+        return { ok: true, status: 200, json: async () => ({ ok: true }) } as Response;
+      }) as unknown as typeof fetch,
+      50,
+    );
+    await api.getWallet();
+    expect(sawSignal).toBe(true);
+    // A timer left running would abort a later request; wait past the deadline
+    // and confirm a second call still succeeds.
+    await new Promise((r) => setTimeout(r, 80));
+    await expect(api.getWallet()).resolves.toBeDefined();
+  }, 2000);
 });

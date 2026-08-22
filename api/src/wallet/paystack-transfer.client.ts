@@ -1,6 +1,7 @@
 import { BadGatewayException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { AppConfigService } from '../config/app-config.service';
 import type { PayoutProvider, TransferParams, TransferResult } from './payout-provider';
+import { fetchWithTimeout } from '../common/fetch-with-timeout';
 
 const CHANNEL_BANK_CODE: Record<string, string> = {
   mtn_momo: 'MTN',
@@ -52,9 +53,11 @@ export class PaystackTransferClient implements PayoutProvider {
    * so the caller may safely start a fresh attempt.
    */
   async verifyTransfer(reference: string): Promise<TransferResult | null> {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `${this.config.env.PAYSTACK_BASE_URL}/transfer/verify/${encodeURIComponent(reference)}`,
       { headers: { authorization: `Bearer ${this.secret()}` } },
+      undefined,
+      'Paystack',
     );
     let json: { status: boolean; message?: string; data?: { status?: string; transfer_code?: string } };
     try {
@@ -81,11 +84,11 @@ export class PaystackTransferClient implements PayoutProvider {
   }
 
   private async call<T>(path: string, body: unknown): Promise<T> {
-    const res = await fetch(`${this.config.env.PAYSTACK_BASE_URL}${path}`, {
+    const res = await fetchWithTimeout(`${this.config.env.PAYSTACK_BASE_URL}${path}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${this.secret()}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
-    });
+    }, undefined, 'Paystack');
     let json: { status: boolean; message?: string; data: T };
     try {
       json = (await res.json()) as { status: boolean; message?: string; data: T };

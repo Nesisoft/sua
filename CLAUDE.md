@@ -2005,3 +2005,32 @@ sua/
     with the same version the API serves, text-declares-what-it-serves) + `policy-page.spec` (5) → api unit
     **76 → 81**; `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (shared 32, admin 36, mobile-core 13) + e2e
     policies/auth/comms (27) green; the rendered page checked visually in the browser.
+
+- **Request timeouts everywhere (DONE).** Roadmap item: *"put a timeout on every request"* — there were **zero
+  occurrences of `AbortController` in the repo**. Neither React Native's fetch nor **Node's** fetch has a default
+  timeout, so a half-open socket hangs forever. **No schema change.**
+  - **Scope widened from the finding, deliberately.** The audit named the two clients; a grep found **7
+    unprotected outbound `fetch` calls in the API** as well — Paystack (charges *and* transfers), Hubtel, Arkesel
+    and FCM. The Hubtel one sits directly on the OTP login path, so a dead socket there would hold a login
+    request open indefinitely. Same defect, worse blast radius, same one-line fix — so all three surfaces.
+  - **`api/src/common/fetch-with-timeout.ts`** wraps every server-side outbound call (15s default, per-call
+    override, `label` so the 504 names the service). Throws **`GatewayTimeoutException` (504)**, not an opaque
+    500 — the failure belongs to the upstream.
+  - **Both clients** (`SuaApi`, `SuaAdminApi`) take a 20s deadline — long enough for slow Ghanaian mobile data,
+    short enough to be actionable. A timeout surfaces as `ApiError` with **`status: 0`** (`NO_RESPONSE_STATUS`,
+    not a real HTTP code so it can't collide) plus an `isTimeoutError()` helper, so a screen can distinguish
+    "the server said no" from "the server never answered".
+  - **The design point worth keeping: `abort()` alone is not enough.** The first implementation just aborted the
+    controller and relied on fetch rejecting — which is exactly depending on the component that is already
+    misbehaving. The tests caught it (a stub that ignores the signal hung the suite). All three now **race the
+    fetch against a rejecting deadline**: `abort()` frees the socket, and the race settles *our* promise
+    regardless. The losing promise gets a no-op `.catch()` so it can't surface as an unhandled rejection.
+  - **Mutation retry pinned explicitly** in `runtime.ts` (`mutations: { retry: 0 }`). It is already TanStack's
+    default, but it is now load-bearing: a request that timed out **may still have been processed**, so
+    replaying a booking, a check-in or a payment would double it. Queries keep `retry: 1` — GETs are safe.
+  - **Every timer is cleared in a `finally`.** A stray timer would abort a later, unrelated request; both client
+    suites assert a second call still succeeds after the deadline would have fired.
+  - **Tests use tight per-test timeouts (2s)** so a regression *fails* instead of stalling CI for minutes — the
+    same lesson as the markdown-renderer hang. api unit **81 → 85**, mobile-core **13 → 16**, admin **36 → 38**.
+  - **Verified:** `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 85, shared 32, admin 38, mobile-core 16)
+    + **full e2e 24 suites / 155 tests** green.
