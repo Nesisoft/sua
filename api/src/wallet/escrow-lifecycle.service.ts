@@ -90,11 +90,12 @@ export class EscrowLifecycleService {
 
     const period = this.period(now);
     const bounds = this.escrow.monthBounds(period);
-    const [dueMinor, holds, unfunded, cap] = await Promise.all([
+    const [dueMinor, holds, unfunded, cap, creditMinor] = await Promise.all([
       this.escrow.computeMonthAmount(contractId, bounds),
       this.holds.find({ where: { contractId } }),
       this.unfundedDelivered(contractId),
       this.exposureCap(contractId),
+      this.escrow.creditMinor(contractId, now),
     ]);
 
     const monthHolds = holds.filter((h) => h.periodStart === bounds.startStr);
@@ -130,7 +131,10 @@ export class EscrowLifecycleService {
       fundedMinor,
       heldMinor,
       currency: contract.currency,
-      funded: dueMinor > 0 && fundedMinor >= dueMinor,
+      creditMinor,
+      // Credit counts toward the month: a family owing 200 with 200 carried
+      // forward is paid up, and must not be chased or paused.
+      funded: dueMinor > 0 && fundedMinor + creditMinor >= dueMinor,
       dueOn: dueOn ? dueOn.toISOString().slice(0, 10) : null,
       firstSessionOn: firstSessionOn ? firstSessionOn.toISOString() : null,
       overdue: !!(dueMinor > 0 && fundedMinor < dueMinor && firstSessionOn && firstSessionOn < now),

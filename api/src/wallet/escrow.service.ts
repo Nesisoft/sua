@@ -132,6 +132,79 @@ export class EscrowService {
     return total;
   }
 
+  /**
+   * Money the family has already paid that was never delivered against.
+   *
+   * A lesson that never happened — a tutor no-show, a cancellation, an expiry —
+   * leaves its value sitting in that month's hold. Holds are period-scoped, so
+   * it cannot pay for a later month by itself: without this it is simply
+   * stranded. Only holds whose period has ENDED count; the current month
+   * legitimately holds money for lessons still to come.
+   */
+  async surplusHolds(contractId: string, now: Date = new Date()): Promise<EscrowHold[]> {
+    const today = now.toISOString().slice(0, 10);
+    const holds = await this.holds.find({ where: { contractId } });
+    return holds.filter(
+      (h) =>
+        !!h.periodEnd &&
+        h.periodEnd <= today &&
+        h.amountMinor - h.releasedMinor - h.refundedMinor > 0,
+    );
+  }
+
+  /** Total of the above. */
+  async creditMinor(contractId: string, now: Date = new Date()): Promise<number> {
+    const holds = await this.surplusHolds(contractId, now);
+    return sumMinor(holds.map((h) => h.amountMinor - h.releasedMinor - h.refundedMinor));
+  }
+
+  /**
+   * Carry surplus forward so it actually backs the new month.
+   *
+   * Reducing what the family is asked to pay is only half of a credit — the new
+   * month's sessions must still be fully covered or settlement fails on them.
+   * Extending the old hold's period is what makes `findHoldForSession` reach it.
+   * No ledger movement: the money is already sitting in `escrow_holding`.
+   */
+  async carryForward(contractId: string, toPeriodEnd: string, now: Date = new Date()): Promise<number> {
+    const holds = await this.surplusHolds(contractId, now);
+    let carried = 0;
+    for (const h of holds) {
+      carried += h.amountMinor - h.releasedMinor - h.refundedMinor;
+      h.periodEnd = toPeriodEnd;
+      await this.holds.save(h);
+    }
+    return carried;
+  }
+
+  /**
+   * Hand the carried-forward surplus back instead of applying it to next month.
+   *
+   * Only touches holds whose period has ended — the current month's money is
+   * still backing lessons yet to come. Lands in `refund_clearing`; the MoMo
+   * reversal itself remains a manual ops step, so this creates the obligation
+   * rather than moving cash.
+   */
+  async refundSurplus(contractId: string, now: Date = new Date()): Promise<number> {
+    const holds = await this.surplusHolds(contractId, now);
+    let total = 0;
+    for (const h of holds) {
+      const remaining = h.amountMinor - h.releasedMinor - h.refundedMinor;
+      if (remaining <= 0) continue;
+      await this.ledger.post(
+        `escrow:refund:${h.id}`,
+        [
+          { account: { type: 'escrow_holding' }, amountMinor: -remaining },
+          { account: { type: 'refund_clearing' }, amountMinor: remaining },
+        ],
+        { description: 'Escrow surplus refunded on request', currency: h.currency },
+      );
+      await this.markRefunded(h.id, remaining);
+      total += remaining;
+    }
+    return total;
+  }
+
   /** The hold covering an exact month, if the period has been funded at all. */
   holdForPeriod(contractId: string, periodStart: string): Promise<EscrowHold | null> {
     return this.holds.findOne({ where: { contractId, periodStart } });

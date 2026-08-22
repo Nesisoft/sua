@@ -105,10 +105,16 @@ export interface FundEscrowRequest {
 }
 
 export interface FundEscrowResponse {
-  paymentId: string;
-  reference: string;
-  authorizationUrl: string;
+  /** Null when the month was covered entirely by carried-forward credit. */
+  paymentId: string | null;
+  reference: string | null;
+  authorizationUrl: string | null;
+  /** What is actually due now, after credit. */
   amountMinor: number;
+  /** Money carried forward from lessons that were paid for but never happened. */
+  creditAppliedMinor?: number;
+  /** True when nothing needs paying — credit covered the whole month. */
+  settled?: boolean;
   periodStart: string;
   periodEnd: string;
 }
@@ -150,6 +156,8 @@ export interface ContractEscrowDto {
   dueOn: string | null;
   firstSessionOn: string | null;
   overdue: boolean;
+  /** Paid for but never delivered — carried forward against the next month. */
+  creditMinor: number;
   /** Delivered sessions with no funded hold behind them — the tutor's exposure. */
   unfundedSessions: number;
   unfundedMinor: number;

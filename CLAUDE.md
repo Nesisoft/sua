@@ -2150,3 +2150,39 @@ sua/
     DB** (the compose stack was down) — it applies on the next `db:migrate`.
   - **Local e2e note:** Docker held port 5434 after a container was removed; the ephemeral pg/redis moved to
     **5436 / 6383**.
+
+- **Undelivered sessions get a money path (DONE).** A lesson the family prepaid for that never happened left its
+  value **stranded**: holds are period-scoped (`findHoldForSession` matches by month), so January's surplus can
+  never pay for a February session, and `settleContractCancellation` only refunds the value of *future*
+  sessions so it never swept it up either. Two user decisions (2026-08) drove this. Migration **`0012`**.
+  - **Decision: credit by default, refund on request.** Surplus is carried forward and reduces next month's ask;
+    the family can ask for it back instead. Credit avoids a manual MoMo reversal per no-show, which on a
+    3×/week contract would be several a month.
+  - **Reducing the ask is only half a credit.** The new month's sessions must still be *backed* or settlement
+    fails on them, so `carryForward` **re-periodises** the old holds (extends `period_end`) — that is what makes
+    `findHoldForSession` reach them. No ledger movement: the money is already in `escrow_holding`.
+    `creditMinor` counts only holds whose period has **ended**; the current month legitimately holds money for
+    lessons still to come. When credit covers the whole month, funding returns `settled: true` with **no
+    Paystack charge at all** (`FundEscrowResponse` widened — `paymentId`/`reference`/`authorizationUrl` nullable).
+  - **Refund on request** — `POST /contracts/:id/escrow/refund-credit` (parent-only) posts
+    `escrow_holding → refund_clearing` for the surplus and marks the holds refunded. Idempotent on the existing
+    `escrow:refund:<holdId>` reference, so asking twice refunds once. The MoMo reversal stays a manual ops step:
+    this creates the obligation, it does not move cash.
+  - **Decision: a tutor stuck in `teacher_arrived` auto-resolves to `no_access`** (the same outcome as their own
+    "Parent not home" button), so the trip is compensated and the escrow unfreezes. Nothing swept this state
+    before, so those sessions never reached a terminal status at all.
+    - **Anchored on the immutable `teacher_arrived` EVENT, not `sessions.updated_at`** — that is an
+      `@UpdateDateColumn`, so any later touch of the row would silently restart the tutor's waiting window.
+      Caught by the e2e, which could not backdate `updatedAt` at all.
+  - **No-access compensation 40% → 30%** (migration `0012`, user's call). It was **already** admin-editable
+    (`fee_rules.no_access_fee_bps` is in both fee-rule DTOs and the Catalog → Fee rules dialog), so only the
+    default moved; rows an operator has already tuned away from 4000 are left alone. `sua_engine_init.sql` was
+    **not** touched — it is migration `0001` and the runner is checksum-guarded, so editing it would break every
+    existing database.
+  - **Client:** the parent booking detail shows the credit, offers "Refund my credit instead", and handles the
+    covered-entirely-by-credit case (no checkout to open).
+  - **Verified:** `escrow-billing.e2e` **9 → 10** (credit reported; refunded on request; asking twice refunds
+    once; ledger reconciles; a tutor gets 403) · `sessions.e2e` **8 → 9** (a tutor stuck at arrived resolves to
+    `no_access`) · `wallet.e2e` + `migrations.e2e` balance assertions updated for 30% · `SUA-ARCHITECTURE.md`
+    updated. Full sweep: typecheck (6) + lint (6) + unit (api 89, shared 36, admin 38, mobile-core 16) +
+    **full e2e 24 suites / 164 tests**.

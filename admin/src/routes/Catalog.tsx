@@ -381,7 +381,7 @@ function FeeRuleDialog({ entity, currencies, onClose }: { entity?: CatalogFeeRul
   const [commission, setCommission] = useState(entity ? toPct(entity.commissionBps) : '15');
   const [ward2, setWard2] = useState(entity ? toPct(entity.ward2DiscountBps) : '10');
   const [ward3, setWard3] = useState(entity ? toPct(entity.ward3plusDiscountBps) : '15');
-  const [noAccess, setNoAccess] = useState(entity ? toPct(entity.noAccessFeeBps) : '40');
+  const [noAccess, setNoAccess] = useState(entity ? toPct(entity.noAccessFeeBps) : '30');
   const [trial, setTrial] = useState(entity ? String(entity.trialDays) : '14');
   const [minMonths, setMinMonths] = useState(entity ? String(entity.minContractMonths) : '3');
   const [escrowH, setEscrowH] = useState(entity ? String(entity.escrowAutoreleaseHours) : '72');

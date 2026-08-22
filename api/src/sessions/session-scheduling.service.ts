@@ -10,6 +10,7 @@ import {
   ContractSubject,
   EscrowHold,
   Session,
+  SessionEvent,
 } from '../database/entities';
 import { pickCoveringHold } from '../wallet/escrow-cover';
 import { NotificationsService } from '../comms/notifications.service';
@@ -32,6 +33,7 @@ export class SessionSchedulingService {
     @InjectRepository(CalendarException)
     private readonly calendarExceptions: Repository<CalendarException>,
     @InjectRepository(EscrowHold) private readonly holds: Repository<EscrowHold>,
+    @InjectRepository(SessionEvent) private readonly sessionEvents: Repository<SessionEvent>,
     private readonly events: SessionEventsService,
     private readonly notifications: NotificationsService,
     private readonly config: AppConfigService,
@@ -178,6 +180,35 @@ export class SessionSchedulingService {
       await this.notifyBoth(s, 'teacher_no_show');
     }
 
+    // A tutor who checked in but was never scanned in used to sit in
+    // `teacher_arrived` forever — no sweep touched it, so the session never
+    // reached a terminal state and the family's money never moved.
+    //
+    // It now resolves as `no_access`, the same outcome as the tutor's own
+    // "Parent not home" button, which releases the configured compensation for
+    // the wasted trip. Measured from WHEN THEY ARRIVED, not the scheduled start,
+    // so a tutor who turns up late still gets the full waiting window.
+    // Anchored on the immutable `teacher_arrived` EVENT, not the row's
+    // updated_at: that is an @UpdateDateColumn, so any later touch of the
+    // session would silently restart the tutor's waiting window.
+    const arrived = await this.sessions.find({ where: { status: 'teacher_arrived' } });
+    const arrivalAt = new Map<string, Date>();
+    if (arrived.length > 0) {
+      const rows = await this.sessionEvents.find({
+        where: { sessionId: In(arrived.map((a) => a.id)), eventType: 'teacher_arrived' },
+        order: { createdAt: 'DESC' },
+      });
+      for (const r of rows) if (!arrivalAt.has(r.sessionId)) arrivalAt.set(r.sessionId, r.createdAt);
+    }
+    const arrivedStuck = arrived.filter((a) => (arrivalAt.get(a.id) ?? a.updatedAt) <= noShowBefore);
+    for (const s of arrivedStuck) {
+      await this.events.transition(s, 'no_access', {
+        eventType: 'parent_not_available',
+        payload: { auto: true, reason: 'No check-in scan after the tutor arrived' },
+      });
+      await this.notifyBoth(s, 'session_no_access');
+    }
+
     const lateCandidates = await this.sessions.find({
       where: {
         status: In(['scheduled', 'reminded']),
@@ -191,7 +222,7 @@ export class SessionSchedulingService {
       await this.notifyBoth(s, 'teacher_late');
       late++;
     }
-    return { late, noShow: noShow.length };
+    return { late, noShow: noShow.length + arrivedStuck.length };
   }
 
   private async notifyBoth(session: Session, template: string): Promise<void> {

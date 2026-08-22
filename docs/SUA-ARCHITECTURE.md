@@ -36,7 +36,7 @@ This is the Meko escrow pattern and reuses your installment-engine settlement ma
 ### 2.2 (High) No-access compensation for teachers — ADOPTED
 §6.3 says a no-access event is logged and "the system records the session did not proceed" — i.e. teacher earns nothing despite having travelled and arrived. This silently punishes reliable teachers for the parent's failure, and **teacher retention is a tracked KPI** (§8.4). High-quality teachers will churn fastest.
 
-**Decision (adopted) — no-access compensation:** when a teacher logs a verified arrival (GPS + timestamp) and the parent does not appear within the grace window, charge the parent a **partial no-access fee** (default 40% of the session rate) released to the teacher. This is funded from the same escrow. It converts an unfair edge case into a fair, rule-based outcome, and discourages casual parent absence. *Encoded in:* `fee_rules.no_access_fee_bps` (default 4000 bps); applied in Phase 4 settlement.
+**Decision (adopted) — no-access compensation:** when a teacher logs a verified arrival (GPS + timestamp) and the parent does not appear within the grace window, charge the parent a **partial no-access fee** (default **30%** of the session rate, migration `0012`; was 40%) released to the teacher. This is funded from the same escrow. It converts an unfair edge case into a fair, rule-based outcome, and discourages casual parent absence. *Encoded in:* `fee_rules.no_access_fee_bps` (default 3000 bps); applied in Phase 4 settlement. Also the outcome the timeout sweep assigns when a tutor checks in and no scan ever follows.
 
 ### 2.3 (High) In-app messaging — ADOPTED
 §3 flagged "no messaging system" as a gap; §5–9 never returns to it. Yet the entire reliability premise ("communicate schedule changes without sharing personal phone numbers") depends on it.
@@ -89,7 +89,7 @@ Sua handles **children's data** plus **Ghana Card numbers** — both sensitive u
 - **Booking fee is a rule, not a guess.** "GHS 80–150 depending on contract value" is a `fee_rules` row with a min, max, and optional basis-point scaling (`booking_fee_pct_bps`) — adjustable without a deploy.
 - **Pricing bands are versioned.** §7.4 says "reviewed quarterly," so bands carry `effective_from` / `effective_to` rather than being overwritten.
 - **Mode is locked at the contract-subject level, not the contract level.** §9.3's example (Maths in-person, English virtual for the same ward) means mode lives on `contract_subjects`, which the schema reflects.
-- **No-access fee is configurable.** The 40% default lives in `fee_rules.no_access_fee_bps`, reviewable alongside commission and bands.
+- **No-access fee is configurable.** The 30% default lives in `fee_rules.no_access_fee_bps`, editable in Catalog → Fee rules alongside commission and bands.
 
 ---
 
@@ -202,7 +202,7 @@ Contract: SHS Maths, GHS 100/hr, 1 session = GHS 100, commission 15%.
 | Parent funds monthly escrow (GHS 400 for 4 sessions) | `momo_clearing −40000`, `escrow_holding +40000` |
 | Session 1 verified & settled | `escrow_holding −10000`, `teacher_wallet +8500`, `platform_revenue +1500` |
 | Teacher withdraws GHS 85 to MoMo | `teacher_wallet −8500`, `momo_clearing +8500` (then payout to MoMo) |
-| No-access event (40% fee) | `escrow_holding −4000`, `teacher_wallet +4000` |
+| No-access event (30% fee) | `escrow_holding −3000`, `teacher_wallet +3000` |
 | Dispute → full refund | `escrow_holding −10000`, `refund_clearing +10000` |
 
 Amounts are integer pesewas. `ledger_accounts.balance_minor` is denormalised for speed and reconciled against the sum of entries by a periodic check job.

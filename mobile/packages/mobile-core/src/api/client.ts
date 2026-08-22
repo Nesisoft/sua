@@ -474,6 +474,11 @@ export class SuaApi {
     return this.request('GET', `/contracts/${contractId}/escrow`);
   }
 
+  /** Ask for carried-forward credit back instead of it covering next month. */
+  refundEscrowCredit(contractId: string): Promise<{ refundedMinor: number }> {
+    return this.request('POST', `/contracts/${contractId}/escrow/refund-credit`, {});
+  }
+
   fundEscrow(contractId: string, body: FundEscrowRequest = {}): Promise<FundEscrowResponse> {
     return this.request('POST', `/contracts/${contractId}/escrow/fund`, body);
   }

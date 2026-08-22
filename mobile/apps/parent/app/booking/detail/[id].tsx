@@ -51,8 +51,26 @@ export default function BookingDetail() {
   const fund = useMutation({
     mutationFn: () => api.fundEscrow(contractId as string),
     onSuccess: async (res) => {
+      // Money carried forward from lessons that never happened can cover the
+      // whole month, in which case there is nothing to pay and no checkout.
+      if (res.settled || !res.authorizationUrl) {
+        toast.success('Covered by your credit — nothing to pay this month.');
+        await qc.invalidateQueries({ queryKey: qk.wallet });
+        return;
+      }
       toast.success(`Funding ${money(res.amountMinor)} — opening checkout…`);
       await Linking.openURL(res.authorizationUrl).catch(() => toast.error('Could not open the payment page.'));
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
+  const refundCredit = useMutation({
+    mutationFn: () => api.refundEscrowCredit(contractId as string),
+    onSuccess: async (res) => {
+      toast.success(
+        `${money(res.refundedMinor)} will be returned to your mobile money — this can take a few working days.`,
+      );
+      await qc.invalidateQueries({ queryKey: qk.wallet });
     },
     onError: (err) => toast.error(messageOf(err)),
   });
@@ -290,6 +308,23 @@ export default function BookingDetail() {
                 </Muted>
               </View>
             </View>
+
+            {esc.data && esc.data.creditMinor > 0 ? (
+              <>
+                <AlertNote tone="info" icon="cash-refund">
+                  {money(esc.data.creditMinor, esc.data.currency)} credit from lessons that didn’t
+                  happen will be applied to this month.
+                </AlertNote>
+                <Button
+                  title="Refund my credit instead"
+                  tone="ghost"
+                  compact
+                  icon="cash-refund"
+                  loading={refundCredit.isPending}
+                  onPress={() => refundCredit.mutate()}
+                />
+              </>
+            ) : null}
 
             {esc.data && !esc.data.funded && esc.data.paused ? (
               <AlertNote tone="danger" icon="pause-circle">
