@@ -1,14 +1,86 @@
 import { useState } from 'react';
-import { useWindowDimensions, View } from 'react-native';
+import { Linking, Text, useWindowDimensions, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import QRCode from 'react-native-qrcode-svg';
-import { Button, Muted } from '../ui';
+import { AlertNote, Button, Field, Muted } from '../ui';
+import { colors, fonts } from '../theme';
 
-/** Renders a check-in nonce as a QR code for the counter-party to scan. */
-export function QrView({ value, size = 220 }: { value: string; size?: number }) {
+/** `ABCD-EFGH` — how a check-in code is shown so it can be read aloud or typed. */
+export function formatCheckinCode(nonce: string): string {
+  return nonce.length === 8 ? `${nonce.slice(0, 4)}-${nonce.slice(4)}` : nonce;
+}
+
+/**
+ * Renders a check-in nonce as a QR code, with the code printed underneath.
+ *
+ * The printed code is not decoration: it is the fallback when the other phone's
+ * camera is hard-denied, cracked or flat. Without it, a lesson that genuinely
+ * happened ends as a terminal `teacher_no_show` with the escrow trapped.
+ */
+export function QrView({
+  value,
+  size = 220,
+  showCode = true,
+}: {
+  value: string;
+  size?: number;
+  showCode?: boolean;
+}) {
   return (
-    <View style={{ alignItems: 'center', padding: 12 }}>
+    <View style={{ alignItems: 'center', padding: 12, gap: 10 }}>
       <QRCode value={value} size={size} />
+      {showCode ? (
+        <View style={{ alignItems: 'center', gap: 2 }}>
+          <Muted>Can’t scan? Enter this code</Muted>
+          <Text
+            selectable
+            style={{
+              fontFamily: fonts.displaySemi,
+              fontSize: 26,
+              letterSpacing: 3,
+              color: colors.ink,
+            }}
+          >
+            {formatCheckinCode(value)}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Type the code off the other phone's screen when the camera won't do it. */
+export function ManualCodeEntry({
+  onSubmit,
+  busy,
+  label = 'Enter the code shown on their screen',
+}: {
+  onSubmit: (code: string) => void;
+  busy?: boolean;
+  label?: string;
+}) {
+  const [code, setCode] = useState('');
+  // The server normalises case, dashes and Crockford look-alikes, so anything
+  // roughly the right length is worth submitting.
+  const ready = code.replace(/[\s-]/g, '').length >= 8;
+  return (
+    <View style={{ gap: 8 }}>
+      <Field
+        label={label}
+        value={code}
+        onChangeText={setCode}
+        placeholder="ABCD-EFGH"
+        autoCapitalize="characters"
+        autoCorrect={false}
+      />
+      <Button
+        title="Check in with code"
+        primary
+        disabled={!ready}
+        loading={busy}
+        icon="keyboard-outline"
+        onPress={() => onSubmit(code)}
+      />
     </View>
   );
 }
@@ -30,10 +102,25 @@ export function CheckinScanner({ onScan }: { onScan: (data: string) => void }) {
     return <Muted>Preparing camera…</Muted>;
   }
   if (!permission.granted) {
+    // A hard denial cannot be re-prompted — `requestPermission()` silently
+    // no-ops forever, which is a dead end in the middle of a lesson. Send them
+    // to Settings, and make sure the typed code is offered either way.
+    const hardDenied = permission.canAskAgain === false;
     return (
       <View style={{ gap: 8 }}>
-        <Muted>Camera access is needed to scan the check-in code.</Muted>
-        <Button title="Allow camera" primary onPress={requestPermission} />
+        <AlertNote tone="warn" icon="camera-off-outline">
+          {hardDenied
+            ? 'Camera access is blocked for Sua. Turn it on in Settings, or type the code instead.'
+            : 'Camera access is needed to scan the check-in code.'}
+        </AlertNote>
+        <Button
+          title={hardDenied ? 'Open settings' : 'Allow camera'}
+          primary
+          onPress={() => {
+            if (hardDenied) void Linking.openSettings();
+            else void requestPermission();
+          }}
+        />
       </View>
     );
   }

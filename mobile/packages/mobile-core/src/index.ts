@@ -48,5 +48,5 @@ export * from './meeting';
 
 // Device adapters
 export * from './devices/uploader';
-export { QrView, CheckinScanner } from './devices/qr';
+export { QrView, CheckinScanner, ManualCodeEntry, formatCheckinCode } from './devices/qr';
 export { registerForPush } from './devices/push';

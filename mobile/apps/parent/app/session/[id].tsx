@@ -14,6 +14,7 @@ import {
   Icon,
   IconTile,
   Loading,
+  ManualCodeEntry,
   MeetingLinkCard,
   Muted,
   QrView,
@@ -110,6 +111,17 @@ export default function ParentSession() {
               onScan={(nonce) => {
                 setScanning(false);
                 void act(() => api.scanOpen(id, nonce), 'Checked in — session open');
+              }}
+            />
+          </View>
+          {/* The camera is not always available — blocked permission, cracked
+              lens, flat battery. Typing the code keeps a real lesson alive. */}
+          <View style={ui.qrCard}>
+            <ManualCodeEntry
+              busy={busy}
+              onSubmit={(code) => {
+                setScanning(false);
+                void act(() => api.scanOpen(id, code), 'Checked in — session open');
               }}
             />
           </View>

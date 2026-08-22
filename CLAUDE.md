@@ -2067,3 +2067,30 @@ sua/
   - **Possible follow-up (not done):** a `contracts.meeting_link` column would make the room explicit and
     editable outside a join, rather than inferred from the last opened session. That is a migration, so it was
     not taken unilaterally — the event-payload approach delivers the outcome today.
+
+- **Check-in survives the real world (DONE).** Every in-person session passes through the mutual-scan screen,
+  and three ordinary failures — an expired token, a hard-denied camera, a flat battery — each ended in the
+  **terminal `teacher_no_show`**, escrow trapped and the tutor unpaid for a lesson they actually taught.
+  **No schema change.**
+  - **The nonce is now typable.** It was `randomBytes(16).toString('hex')` — 32 hex characters, hopeless to type
+    under pressure on a doorstep, so a "type it instead" fallback was impossible. Now 8 **Crockford base32**
+    characters (no I/L/O/U), shown as `ABCD-EFGH`. `normaliseNonce` accepts lower case, the dash, stray spaces
+    and the look-alikes Crockford folds (I/L→1, O→0), so "typed O for zero" still works.
+  - **Why ~40 bits is enough here:** the nonce is **not a secret from either party** — the tutor generates it and
+    shows it to the family. Its job is to prove the family *saw the tutor's screen*, and it is single-use, bound
+    to one session, five-minute expiry, behind the global 60/min throttle. Guessing is infeasible; the alternative
+    (a code nobody can type) was costing real lessons. `checkin_tokens` stores only `token_hash`, which is why
+    shortening the nonce was the no-schema route — a separate short code would have needed a column.
+  - **Re-mint when the code dies:** the QR screen now detects the countdown hitting `0:00` and offers **"Get a
+    new code"**. `arrive` already accepted `teacher_arrived` and re-minted — it was simply never offered, so the
+    tutor sat on a dead code.
+  - **Hard-denied camera is no longer a dead end:** `CheckinScanner` checks `permission.canAskAgain === false`
+    and switches to **`Linking.openSettings()`**. Previously the "Allow camera" button called
+    `requestPermission()`, which **silently no-ops forever** once denied twice.
+  - **Typed fallback on BOTH legs.** `QrView` prints the code under the QR (`formatCheckinCode`), and a new
+    `ManualCodeEntry` sits beside the scanner on the parent's open-scan *and* the tutor's close-scan. A session
+    that cannot be closed is never logged, verified or paid, so the exit needed it as much as the entry.
+  - **Verified:** `checkin-token.spec` **3 → 7** (alphabet, dashed/lower-case/spaced input, Crockford folding,
+    wrong code still rejected) · `sessions.e2e` **7 → 8** (a hand-typed dashed lower-case code opens the
+    session) · api unit **85 → 89** · full sweep: `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (shared 36,
+    admin 38, mobile-core 16) + **full e2e 24 suites / 159 tests**.
