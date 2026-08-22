@@ -2,6 +2,7 @@ import { createSign } from 'node:crypto';
 import { Injectable, Logger, Provider } from '@nestjs/common';
 import { AppConfigService } from '../../config/app-config.service';
 import { RedisService } from '../../redis/redis.service';
+import { fetchWithTimeout } from '../../common/fetch-with-timeout';
 
 /**
  * Outbound push gateway abstraction (Phase 6). Real impl = Firebase Cloud
@@ -71,7 +72,7 @@ export class FcmPushSender implements PushSender {
     }
     const accessToken = await this.accessToken();
     const url = `${FCM_BASE_URL}/v1/projects/${FCM_PROJECT_ID}/messages:send`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({
@@ -81,7 +82,7 @@ export class FcmPushSender implements PushSender {
           data: message.data ?? {},
         },
       }),
-    });
+    }, undefined, 'FCM');
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new Error(`FCM send failed (${res.status}): ${text}`);
@@ -99,14 +100,14 @@ export class FcmPushSender implements PushSender {
     const sa = this.serviceAccount();
     const tokenUri = sa.token_uri ?? DEFAULT_TOKEN_URI;
     const assertion = this.signJwt(sa, tokenUri);
-    const res = await fetch(tokenUri, {
+    const res = await fetchWithTimeout(tokenUri, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
         assertion,
       }).toString(),
-    });
+    }, undefined, 'FCM');
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new Error(`FCM token exchange failed (${res.status}): ${text}`);

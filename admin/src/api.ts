@@ -142,6 +142,18 @@ export class ApiError extends Error {
 }
 
 /** Thin, fully-typed client for the Sua admin endpoints. */
+/**
+ * Hard deadline for any single request. Without it a half-open socket leaves an
+ * operator staring at a spinner with no way to tell whether the action landed —
+ * which on this console can mean a refund or a suspension.
+ */
+const REQUEST_TIMEOUT_MS = 20_000;
+
+/** `status: 0` — the request never got an answer, so it is not an HTTP failure. */
+function timeoutError(): ApiError {
+  return new ApiError(0, 'The request timed out. Check your connection and try again.');
+}
+
 export class SuaAdminApi {
   private token?: string;
   private onUnauthorized?: () => Promise<string | null>;
@@ -150,6 +162,7 @@ export class SuaAdminApi {
     private readonly baseUrl: string,
     private readonly fetchImpl: typeof fetch = fetch.bind(globalThis),
     token?: string,
+    private readonly timeoutMs: number = REQUEST_TIMEOUT_MS,
   ) {
     this.token = token;
   }
@@ -179,26 +192,47 @@ export class SuaAdminApi {
     if (this.token) {
       headers.authorization = `Bearer ${this.token}`;
     }
-    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+    // abort() frees the socket; the raced rejection settles our promise even if
+    // the fetch implementation ignores the signal.
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(timeoutError());
+      }, this.timeoutMs);
     });
 
-    if (res.status === 401 && retry && this.onUnauthorized) {
-      const refreshed = await this.onUnauthorized();
-      if (refreshed) {
-        this.token = refreshed;
-        return this.request<T>(method, path, body, false);
+    try {
+      const call = this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+      call.catch(() => undefined); // the race loser must not go unhandled
+      const res = await Promise.race([call, deadline]);
+
+      if (res.status === 401 && retry && this.onUnauthorized) {
+        const refreshed = await this.onUnauthorized();
+        if (refreshed) {
+          this.token = refreshed;
+          return this.request<T>(method, path, body, false);
+        }
       }
+      if (!res.ok) {
+        throw new ApiError(res.status, await extractError(res));
+      }
+      if (res.status === 204) {
+        return undefined as T;
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      if (controller.signal.aborted) throw timeoutError();
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    if (!res.ok) {
-      throw new ApiError(res.status, await extractError(res));
-    }
-    if (res.status === 204) {
-      return undefined as T;
-    }
-    return (await res.json()) as T;
   }
 
   /**

@@ -397,3 +397,24 @@ describe('SuaAdminApi escrow billing', () => {
     expect(calls[0].url).toBe('http://api/admin/escrow/unfunded');
   });
 });
+
+describe('SuaAdminApi request timeouts', () => {
+  // A socket that accepts the request and then says nothing.
+  const neverResolves = (() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+
+  it('gives up rather than leaving an operator on a spinner', async () => {
+    const api = new SuaAdminApi('http://api', neverResolves, 'tok', 50);
+    const err = await api.getReconciliation().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(0); // no HTTP answer, not an HTTP error
+    expect((err as ApiError).message).toMatch(/timed out/i);
+  }, 2000);
+
+  it('does not let a fired timer abort a later request', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { ok: true } }, calls), 'tok', 50);
+    await api.getReconciliation();
+    await new Promise((r) => setTimeout(r, 80));
+    await expect(api.getReconciliation()).resolves.toBeDefined();
+  }, 2000);
+});

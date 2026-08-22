@@ -60,7 +60,18 @@ import type {
   WalletDto,
   WardDto,
 } from '@sua/shared';
-import { ApiError, extractError } from './errors';
+import { ApiError, extractError, NO_RESPONSE_STATUS } from './errors';
+
+/**
+ * Hard deadline for any single request.
+ *
+ * React Native's fetch never rejects on a half-open socket — a real hazard on
+ * intermittent 3G — so without this a check-in or a payment call spins forever,
+ * TanStack's retry never fires because the promise never settles, and the user
+ * has no idea whether anything happened. 20s is long enough for a slow mobile
+ * network and short enough to be actionable.
+ */
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export interface AuthSession {
   accessToken: string;
@@ -142,6 +153,7 @@ export class SuaApi {
   constructor(
     private readonly baseUrl: string,
     private readonly fetchImpl: typeof fetch = fetch.bind(globalThis),
+    private readonly timeoutMs: number = REQUEST_TIMEOUT_MS,
   ) {}
 
   setToken(token?: string): void {
@@ -158,22 +170,54 @@ export class SuaApi {
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (this.token) headers.authorization = `Bearer ${this.token}`;
 
-    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+    // Two mechanisms, deliberately. `abort()` frees the socket, and the raced
+    // rejection settles OUR promise even if the fetch implementation ignores the
+    // signal — which is the whole failure mode being defended against, so it
+    // would be careless to depend on the thing that is misbehaving.
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(this.timeoutError());
+      }, this.timeoutMs);
     });
 
-    if (res.status === 401 && retry && this.onUnauthorized) {
-      const refreshed = await this.onUnauthorized();
-      if (refreshed) {
-        this.token = refreshed;
-        return this.request<T>(method, path, body, false);
+    try {
+      const call = this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+      // The loser of the race must not surface as an unhandled rejection.
+      call.catch(() => undefined);
+      const res = await Promise.race([call, deadline]);
+
+      if (res.status === 401 && retry && this.onUnauthorized) {
+        const refreshed = await this.onUnauthorized();
+        if (refreshed) {
+          this.token = refreshed;
+          return this.request<T>(method, path, body, false);
+        }
       }
+      if (!res.ok) throw new ApiError(res.status, await extractError(res));
+      if (res.status === 204) return undefined as T;
+      return (await res.json()) as T;
+    } catch (err) {
+      if (controller.signal.aborted) throw this.timeoutError();
+      throw err;
+    } finally {
+      // Always clear — a stray timer would abort a later, unrelated retry.
+      if (timer) clearTimeout(timer);
     }
-    if (!res.ok) throw new ApiError(res.status, await extractError(res));
-    if (res.status === 204) return undefined as T;
-    return (await res.json()) as T;
+  }
+
+  private timeoutError(): ApiError {
+    return new ApiError(
+      NO_RESPONSE_STATUS,
+      'The request timed out. Check your connection and try again.',
+    );
   }
 
   // --- legal policies (public) ---

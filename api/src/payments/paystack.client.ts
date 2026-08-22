@@ -6,6 +6,7 @@ import type {
   PaymentProvider,
   VerifyResult,
 } from './payment-provider';
+import { fetchWithTimeout } from '../common/fetch-with-timeout';
 
 interface PaystackEnvelope<T> {
   status: boolean;
@@ -53,14 +54,14 @@ export class PaystackClient implements PaymentProvider {
   }
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${this.config.env.PAYSTACK_BASE_URL}${path}`, {
+    const res = await fetchWithTimeout(`${this.config.env.PAYSTACK_BASE_URL}${path}`, {
       method,
       headers: {
         authorization: `Bearer ${this.secret()}`,
         ...(body ? { 'content-type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-    });
+    }, undefined, 'Paystack');
     let json: PaystackEnvelope<T>;
     try {
       json = (await res.json()) as PaystackEnvelope<T>;

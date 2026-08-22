@@ -1,3 +1,14 @@
+/**
+ * `status` for a request that never got an HTTP response — it timed out or the
+ * network dropped. Not a real status code, so it can't collide with one.
+ */
+export const NO_RESPONSE_STATUS = 0;
+
+/** Did this fail without the server ever answering? */
+export function isTimeoutError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === NO_RESPONSE_STATUS;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,

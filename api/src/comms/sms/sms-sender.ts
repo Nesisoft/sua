@@ -1,6 +1,7 @@
 import { Injectable, Logger, Provider } from '@nestjs/common';
 import { AppConfigService } from '../../config/app-config.service';
 import { maskPhone } from '../../common/mask-phone';
+import { fetchWithTimeout } from '../../common/fetch-with-timeout';
 
 /**
  * Outbound SMS gateway abstraction (Phase 6). Real impl = Hubtel; the dev/test
@@ -101,11 +102,11 @@ export class HubtelSmsSender implements SmsSender {
     const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
     // Documented as `233XXXXXXXXX` — the business platform takes a bare MSISDN.
     const to = toE164.startsWith('+') ? toE164.slice(1) : toE164;
-    const res = await fetch(cred(env.HUBTEL_SMS_URL), {
+    const res = await fetchWithTimeout(cred(env.HUBTEL_SMS_URL), {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Basic ${auth}` },
       body: JSON.stringify({ From: cred(env.HUBTEL_SENDER_ID), To: to, Content: body }),
-    });
+    }, undefined, 'Hubtel');
     const json = (await res.json().catch(() => ({}))) as {
       messageId?: string;
       status?: number;
@@ -152,7 +153,7 @@ export class ArkeselSmsSender implements SmsSender {
     }
     // Arkesel documents Ghana recipients as `233XXXXXXXXX`; drop the E.164 "+".
     const recipient = toE164.startsWith('+') ? toE164.slice(1) : toE164;
-    const res = await fetch(cred(env.ARKESEL_SMS_URL), {
+    const res = await fetchWithTimeout(cred(env.ARKESEL_SMS_URL), {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'api-key': apiKey },
       body: JSON.stringify({
@@ -160,7 +161,7 @@ export class ArkeselSmsSender implements SmsSender {
         message: body,
         recipients: [recipient],
       }),
-    });
+    }, undefined, 'Arkesel');
     const json = (await res.json().catch(() => ({}))) as {
       status?: string;
       message?: string;
