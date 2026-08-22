@@ -2,10 +2,13 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ComplianceModule } from '../compliance/compliance.module';
 import {
+  Consent,
   ContractSubject,
   ContractWard,
   CurriculumLevel,
   ParentProfile,
+  ProgressSummary,
+  Session,
   User,
   Ward,
   WardDevice,
@@ -25,6 +28,9 @@ import { WardDeviceService } from './ward-device.service';
       ContractWard,
       ContractSubject,
       WardDevice,
+      Session,
+      ProgressSummary,
+      Consent,
     ]),
     ComplianceModule,
   ],
