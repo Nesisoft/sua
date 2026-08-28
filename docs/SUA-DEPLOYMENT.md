@@ -125,12 +125,47 @@ exposes `:3000`).
 - **Webhook body:** the app boots with `rawBody:true` for HMAC verification —
   don't strip the raw request body at a proxy for `POST /payments/paystack/webhook`.
 
+### One-off admin commands (Render)
+`api/Dockerfile`'s runtime stage copies the whole build, so the compiled CLIs ship
+inside the running image. On Render, open the **`sua-api` service → Shell** tab
+(available on every paid instance type; the Blueprint uses `plan: starter`). The
+shell runs *in the live container*, with `WORKDIR /repo` and the service's env
+vars — including `DATABASE_URL` — already set, so the commands below hit the
+production database with no extra configuration.
+
+Call the compiled entrypoints directly, exactly as `preDeployCommand` does. This
+avoids `pnpm`/`ts-node` and needs no `--` separator (that is a pnpm artifact):
+```
+node api/dist/identity/admin.cli.js       --phone +233241234567 --name "Ops Lead"
+node api/dist/identity/admin-phone.cli.js --list
+node api/dist/identity/admin-phone.cli.js --from +233241234567 --to +233553140807
+node api/dist/database/migrate.cli.js
+```
+A CLI added since the service last deployed is **not** in the running image —
+wait for the deploy of that commit to finish before reaching for it. If Shell is
+unavailable, a Render **one-off Job** on the same image runs the identical command.
+
 ### First admin
 Admins are provisioned out-of-band (public OTP only mints parent/teacher). Run once
-against the prod DB:
+against the prod DB, in the shell described above:
 ```
-pnpm --filter @sua/api admin:create   # or: node api/dist/identity/admin.cli.js
+node api/dist/identity/admin.cli.js --phone +233XXXXXXXXX --name "Ops Lead"
 ```
+Locally, the pnpm form is equivalent: `pnpm --filter @sua/api admin:create -- --phone …`.
+
+### Changing a staff phone number
+`admin:create` looks a user up **by phone**, so re-running it with a new number
+creates a **second** admin — splitting one operator's review history, confirmed
+contracts and safeguarding assignments across two user ids. To move an existing
+admin, rename in place (same user id, history intact):
+```
+node api/dist/identity/admin-phone.cli.js --list
+node api/dist/identity/admin-phone.cli.js --from <current +233…> --to <new +233…>
+```
+Staff only, and it refuses a number another user already holds. `phone_verified_at`
+is cleared and re-stamped at the next OTP login. Existing sessions are **not**
+revoked — if the number changed because it was compromised, suspend the account
+instead.
 
 ---
 
