@@ -106,7 +106,8 @@ sua/
     one-card-per-teacher (the random-IV ciphertext can't be). The raw number is never returned by any API.
   - **Auth refinement:** existing users (any role, incl. admins) log in via OTP **without** re-sending a
     role/consent; role + Act 843 consent are required only to *register* a new account. New
-    **`pnpm --filter @sua/api admin:create`** CLI provisions admin/super_admin.
+    **`pnpm --filter @sua/api admin:create`** CLI provisions admin/super_admin; **`admin:phone`**
+    moves an existing staff account to a new number (see the admin-phone entry at the end).
   - **Gate-2 requirements (defaults):** required docs = ghana_card_front, ghana_card_back,
     academic_certificate; **≥2 referees**; signed Child-Safety declaration (version via
     **`POLICY_VERSION_CHILD_SAFETY`** env); `kyc_processing` consent (captured when the card is saved).
@@ -2247,3 +2248,29 @@ sua/
     change. Plus `teachers.e2e` **7 → 8** (no levels → 400; SHS priced but Primary row → 400 naming 'Primary';
     the SHS row → 200), `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 89, shared 36, admin 38,
     mobile-core 16) + **full e2e 24 suites / 166 tests**.
+
+- **Changing a staff phone number (`admin:phone`) — DONE.** There was no way to move an admin to a new number.
+  `admin:create` looks the user up **by phone**, so running it with a new number **provisions a SECOND admin** —
+  splitting one operator's `verification_reviews.reviewer_id`, `contracts.confirmed_by`,
+  `safeguarding_cases.assigned_to` and `audit_log` rows across two ids. New
+  **`pnpm --filter @sua/api admin:phone`** CLI (`api/src/identity/admin-phone.cli.ts` +
+  `UsersService.changeStaffPhone`/`listStaff`) renames **in place**, keeping the user id so history stays
+  attached. **No schema/endpoint change** — deliberately a CLI, matching `admin:create`: staff identity is an
+  out-of-band operation and must not be reachable from the console.
+  - `--list` (staff accounts), `--from <current phone>` **or** `--id <uuid>`, `--to <new phone>`.
+  - **Guards:** staff-only (a parent/teacher number is tied to their consents and to the MSISDN the USSD tier
+    identifies them by — a separate decision, so it 400s); a number another user already holds is refused with
+    a readable message rather than a driver-level UNIQUE violation; same-number is a reported no-op; unknown
+    target 404s. `phone_verified_at` is **cleared** (the new number hasn't proved ownership) and re-stamped by
+    the next OTP login.
+  - **Sessions are deliberately NOT revoked.** The refresh allowlist is keyed by `jti`, not by user, so there is
+    no cheap revoke-all; access tokens are short-lived and re-validate user *status* every request. Locking an
+    operator out mid-task is the worse failure — if a number is being changed because it was compromised, that
+    is a `status='suspended'` job, not a rename.
+  - **Verified end-to-end against a scratch DB** (migrated 0001–0012): created an admin on the old number →
+    `admin:phone` moved it → `--list` shows the **same uuid** on the new number → **OTP login on the new number
+    returns `role=admin`, the same id, `created=false`** → the old number no longer resolves to an account
+    (falls through to "Registration requires a role", and public registration cannot mint admin, so it is dead
+    as a credential). All four guard paths print a readable error and exit non-zero. Unit spec
+    `change-staff-phone.spec.ts` (6) → api unit **89 → 95**; `pnpm -r typecheck` (6) + `pnpm lint` (6) green.
+    (Docker died locally before the e2e sweep — CI's `build-test` covers it; nothing in the request path changed.)

@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import type { PublicRegistrationRole } from '@sua/shared';
@@ -119,6 +124,60 @@ export class UsersService {
       status: 'active',
     });
     return { user: await this.users.save(user), created: true };
+  }
+
+  /**
+   * Move a STAFF account to a new phone number, keeping the same user id — so
+   * every `verification_reviews.reviewer_id`, `contracts.confirmed_by`,
+   * `safeguarding_cases.assigned_to` and `audit_log` row still points at the same
+   * person. Provisioning a second admin at the new number would instead split one
+   * operator's history across two ids.
+   *
+   * Staff only: a parent's or teacher's number is tied to consents and to the
+   * MSISDN the USSD tier identifies them by, so that is a separate decision.
+   */
+  async changeStaffPhone(
+    target: { phoneE164?: string; userId?: string },
+    newPhoneE164: string,
+  ): Promise<{ user: User; previousPhone: string | null; unchanged: boolean }> {
+    const user = target.userId
+      ? await this.users.findOne({ where: { id: target.userId } })
+      : await this.findByPhone(target.phoneE164 as string);
+    if (!user) {
+      throw new NotFoundException('No user found for that phone number or id');
+    }
+    if (user.role !== 'admin' && user.role !== 'super_admin') {
+      throw new BadRequestException(
+        `${user.id} is a ${user.role}, not staff — this tool only moves admin accounts`,
+      );
+    }
+
+    const previousPhone = user.phoneE164;
+    if (previousPhone === newPhoneE164) {
+      return { user, previousPhone, unchanged: true };
+    }
+
+    // phone_e164 is UNIQUE; catch the clash here so the operator gets a readable
+    // reason instead of a driver-level constraint error.
+    const taken = await this.findByPhone(newPhoneE164);
+    if (taken) {
+      throw new BadRequestException(
+        `${newPhoneE164} already belongs to ${taken.role} ${taken.id}`,
+      );
+    }
+
+    user.phoneE164 = newPhoneE164;
+    // The new number has not proved ownership yet; the next OTP login re-stamps it.
+    user.phoneVerifiedAt = null;
+    return { user: await this.users.save(user), previousPhone, unchanged: false };
+  }
+
+  /** Staff accounts, for the admin CLI's --list. */
+  async listStaff(): Promise<User[]> {
+    return this.users.find({
+      where: [{ role: 'admin' }, { role: 'super_admin' }],
+      order: { createdAt: 'ASC' },
+    });
   }
 
   async addDevice(userId: string, device?: DeviceInput): Promise<void> {
