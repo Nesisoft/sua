@@ -72,6 +72,8 @@ sua/
 - All:       lint `pnpm lint` · typecheck `pnpm typecheck` · unit tests `pnpm test` · build `pnpm build`
 - API:       `pnpm --filter @sua/api start:dev` · integration tests `pnpm --filter @sua/api test:e2e`
 - Admin:     `pnpm --filter @sua/admin dev`
+- Preview builds: `pnpm build:preview` (both apps → `mobile/dist/sua-{parent,tutor}-preview-v<ver>-<id>.apk`;
+             needs `npx eas-cli login`). `--app parent|tutor` · `--profile` · `--platform` · `--skip-build`.
 - Mobile:    `pnpm --filter @sua/teacher start` (Sua Tutor, Metro :8081) · `pnpm --filter @sua/parent start`
              (Sua Parent, Metro :8082) — distinct ports so **both apps run at once on two phones** against the one
              API (:3000). `start` runs **`mobile/scripts/start-expo.mjs`**, which **auto-detects this machine's
@@ -2403,3 +2405,29 @@ sua/
     → the combined message; fully set up → **no card**; self-paused → neutral "New bookings are paused";
     unverified → only "Finish your verification" (no double nudge). Sweep: `pnpm -r typecheck` (6) · `pnpm lint`
     (6) · unit (api 95, shared 36, admin 38, mobile-core **31**) · full e2e 24 suites / 172 tests.
+
+- **Preview builds with app-named artifacts (DONE).** `pnpm build:preview` builds both apps on EAS and saves each
+  artifact as `mobile/dist/sua-parent-preview-v1.0.0-<id>.apk` / `sua-tutor-preview-…apk`. Notes:
+  - **EAS cannot name a cloud build's file.** `eas build --output` is documented as *"Output path for local
+    build"* only, and `eas build:download` picks the name itself. So `mobile/scripts/build-preview.mjs` runs the
+    build, reads the artifact URL from `eas build:list --json`, and `curl`s it to a name built from app +
+    profile + version + short build id. **The file name is the whole reason the script exists.**
+  - **The build step is deliberately interactive** (no `--json`): `--json` implies `--non-interactive`, and a
+    first-ever build has to prompt to generate the Android keystore, so it would just fail. The JSON comes from
+    the separate `build:list` call afterwards.
+  - **`android.buildType: 'apk'` pinned on the `preview` profile of both `eas.json`s.** `distribution: internal`
+    probably defaults to APK, but `docs.expo.dev` is egress-blocked from the dev container so it could not be
+    confirmed — and an `.aab` can't be sideloaded, which is the entire point of a preview build. Explicit beats
+    inherited here.
+  - **The `build:list` JSON shape is not a public eas-cli contract**, so `findArtifactUrl` scans recursively for
+    the first `https` URL ending `.apk/.aab/.ipa/.tar.gz` (preferring `applicationArchiveUrl`/`buildUrl`) and
+    **prints the raw payload** if it finds none, rather than silently producing no file.
+  - **`--app tutor` is accepted for the `teacher` workspace** (the workspace name stays `teacher`; the app and
+    the file say tutor). Also `--profile`, `--platform`, `--out`, and `--skip-build` to re-download the latest
+    finished build without rebuilding.
+  - **Not runnable from this container** — EAS cloud builds need an Expo login and there is none here, so the
+    script fails fast with the exact `eas-cli login` / `EXPO_TOKEN` commands instead of dying mid-build.
+  - **Tests:** `mobile/scripts/build-preview.test.mjs` (7, node's built-in runner) covers the URL scan + every
+    filename case. `mobile/scripts` is not a workspace package so `pnpm -r test` never reached it — root `test`
+    is now `pnpm -r test && node --test mobile/scripts/build-preview.test.mjs` (an explicit path, not a glob:
+    cmd.exe doesn't expand globs and this repo has Windows contributors). `mobile/dist/` is gitignored.

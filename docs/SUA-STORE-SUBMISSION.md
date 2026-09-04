@@ -132,6 +132,48 @@ interactively the first time to let EAS store the credentials.)
 
 ---
 
+## 2b. Preview builds (share an installable app before submitting)
+
+The `preview` profile is `distribution: internal` — a sideloadable build for the
+team and pilot testers, not a store upload. Android is pinned to
+**`buildType: apk`** in both `eas.json`s: an `.aab` cannot be installed by hand,
+and the flag makes that explicit rather than relying on the platform default.
+
+```bash
+npx eas-cli login                # or: export EXPO_TOKEN=<expo.dev access token>
+pnpm build:preview               # both apps, Android, preview profile
+```
+
+`mobile/scripts/build-preview.mjs` builds each app and then **downloads each
+artifact under a name that says which app it is**:
+
+```
+mobile/dist/sua-parent-preview-v1.0.0-a1b2c3d4.apk
+mobile/dist/sua-tutor-preview-v1.0.0-ff001122.apk
+```
+
+The script exists because EAS gives you no way to name a *cloud* build's file:
+`eas build --output` applies only to `--local` builds, and `eas build:download`
+picks the name itself. So it reads the artifact URL from `eas build:list --json`
+and downloads it with `curl` under a name built from the app, profile, version
+and short build id.
+
+Options: `--app parent|tutor|all` (`tutor` is accepted for the `teacher`
+workspace) · `--profile <name>` · `--platform android|ios` · `--out <dir>` ·
+`--skip-build` to just re-download the latest finished build. Per-app equivalents:
+`pnpm --filter @sua/parent build:preview`, `pnpm --filter @sua/teacher build:preview`.
+
+> **The tutor app's Expo slug is still `sua-teacher`**, so expo.dev lists its
+> project and builds under that name even though the app and the downloaded file
+> say "tutor". The slug is tied to the EAS project — rename the project in the
+> Expo dashboard first if you want them to match (see the identifier note in §1).
+
+> **iOS preview** needs an ad-hoc provisioning profile and each tester's device
+> registered (`eas device:create`). Android is the default here because that is
+> what the pilot ships on — iOS push and its bundle id are still open (§1).
+
+---
+
 ## 3. Build the release binaries
 
 ```bash

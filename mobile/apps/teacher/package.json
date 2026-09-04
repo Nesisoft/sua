@@ -2,7 +2,7 @@
   "name": "@sua/teacher",
   "version": "0.0.0",
   "private": true,
-  "description": "Sua Teacher — Expo app (expo-router). The tutor's trust→earn journey.",
+  "description": "Sua Teacher \u2014 Expo app (expo-router). The tutor's trust\u2192earn journey.",
   "main": "expo-router/entry",
   "scripts": {
     "start": "node ../../scripts/start-expo.mjs --port 8081",
@@ -11,7 +11,8 @@
     "ios": "node ../../scripts/start-expo.mjs --port 8081 --ios",
     "web": "expo start --web",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:preview": "node ../../scripts/build-preview.mjs --app teacher"
   },
   "dependencies": {
     "@expo-google-fonts/bricolage-grotesque": "^0.4.1",
