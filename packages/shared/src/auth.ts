@@ -30,31 +30,20 @@ export function roleAllowedForApp(app: AuthApp, role: string): boolean {
   return (AUTH_APP_ROLES[app] as readonly string[]).includes(role);
 }
 
-/** Human label for a role, used in the "you're in the wrong app" message. */
-const ROLE_LABEL: Record<string, string> = {
-  parent: 'a parent',
-  teacher: 'a tutor',
-  admin: 'an administrator',
-  super_admin: 'an administrator',
-  system: 'a system account',
-};
-
-/** Which app an account holding `role` should be using instead. */
-const ROLE_APP_LABEL: Record<string, string> = {
-  parent: 'the Sua Parent app',
-  teacher: 'the Sua Teacher app',
-  admin: 'the Sua operations console',
-  super_admin: 'the Sua operations console',
-};
-
 /**
  * The message shown when an account signs in to the wrong app. Shared so the
  * server's 403 and the clients' own defence-in-depth check read identically.
+ *
+ * Deliberately says NOTHING about the account — not its role, not which app it
+ * belongs to. The rejection already tells the caller "this number is not a
+ * <this app> account", and that much is unavoidable; naming the actual role on
+ * top of that would hand an unrecognised caller a free account-type oracle
+ * (notably marking out staff numbers). The role IS recorded server-side, in the
+ * warn log and the `user.login_rejected_wrong_app` audit row, where ops needs it.
+ *
+ * Clients add their own static "which app is which" hint alongside this — that
+ * copy belongs to the client, not the server, and is role-blind either way.
  */
-export function wrongAppMessage(role: string): string {
-  const who = ROLE_LABEL[role] ?? 'a different kind of account';
-  const where = ROLE_APP_LABEL[role];
-  return where
-    ? `This number is registered as ${who}. Please sign in with ${where}.`
-    : `This number is registered as ${who} and cannot sign in here.`;
+export function wrongAppMessage(): string {
+  return 'This number can’t sign in here. Please check that you’re using the right Sua app.';
 }

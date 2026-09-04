@@ -75,7 +75,7 @@ export class AuthService {
         entityId: existing.id,
         changes: { app: dto.app, role: existing.role },
       });
-      throw new ForbiddenException(wrongAppMessage(existing.role));
+      throw new ForbiddenException(wrongAppMessage());
     }
 
     // Committed to logging in / registering — consume the single-use code now.

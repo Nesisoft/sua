@@ -2300,9 +2300,20 @@ sua/
     still hold a valid token and would otherwise 403 on every screen with no route back to login. The admin
     console does the same on `loadSession()` and now sends `app: 'admin'` (its login-time role check predates
     this and stays).
-  - **UX:** both login screens show an *info*-toned note ("This number is registered as a tutor. Please sign
-    in with the Sua Teacher app.") and hide **Log in** — retrying the same number cannot succeed —
-    via `isWrongAppError` (a 403 from `/auth/otp/verify` is unambiguous; that route has no guards).
+  - **The 403 message is deliberately ROLE-BLIND** (decision 2026-09): "This number can't sign in here.
+    Please check that you're using the right Sua app." The refusal already implies "not a *this app* account"
+    and that much is unavoidable, but naming the actual role on top would hand anyone holding the SIM a free
+    account-type oracle — marking out **staff numbers** in particular. The role IS recorded server-side (warn
+    log + the `user.login_rejected_wrong_app` audit row), where ops needs it. `wrongAppMessage()` therefore
+    takes **no argument**, so a role cannot be leaked back by accident, and `auth.e2e`'s
+    `expectGenericRejection` asserts the body matches /right Sua app/ and does **not** match
+    /tutor|teacher|parent|admin|console/.
+  - **UX:** both login screens show an *info*-toned note — the server's role-blind sentence plus a **static
+    client-side hint** ("Sua Parent is for families; Sua Teacher is for tutors"), which names both apps
+    without revealing which one this number is. That copy lives in the client on purpose: the server must
+    stay role-blind, so it cannot say which app to use. **Log in** is hidden once rejected — retrying the
+    same number cannot succeed — via `isWrongAppError` (a 403 from `/auth/otp/verify` is unambiguous; that
+    route has no guards).
   - **Verified against a live API + the real UI**, not just tests: registered a real tutor, drove the Parent
     web app through phone → OTP → Log in → got the message and stayed on `/login`; a real parent signs
     straight through to the Parent home. Plus `auth.e2e` **8 → 14** (both directions 403; each app's own

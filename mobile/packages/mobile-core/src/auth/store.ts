@@ -121,7 +121,7 @@ export function createAuthStore(api: SuaApi, storage: TokenStorage, app: AuthApp
         // already installed the token, so clear it too.
         if (!roleAllowedForApp(app, s.role)) {
           api.setToken(undefined);
-          throw new ApiError(WRONG_APP_STATUS, wrongAppMessage(s.role));
+          throw new ApiError(WRONG_APP_STATUS, wrongAppMessage());
         }
         const session: PersistedSession = {
           accessToken: s.accessToken,

@@ -205,6 +205,18 @@ describe('auth (phone OTP -> JWT)', () => {
   });
   // --- cross-app sign-in (a tutor must not get a session for the Parent app) ---
 
+  /**
+   * The rejection must issue no tokens AND say nothing about the account. The
+   * refusal itself already implies "not a <this app> account"; naming the actual
+   * role on top would be a free account-type oracle for anyone holding the SIM,
+   * and would mark out staff numbers in particular.
+   */
+  function expectGenericRejection(body: { message?: string; accessToken?: string }): void {
+    expect(body.accessToken).toBeUndefined();
+    expect(body.message).toMatch(/right Sua app/i);
+    expect(body.message).not.toMatch(/tutor|teacher|parent|admin|super_admin|console/i);
+  }
+
   it('refuses a tutor signing in to the Parent app, and a parent to the Teacher app', async () => {
     const tutor = '+233200000021';
     const parent = '+233200000022';
@@ -217,8 +229,7 @@ describe('auth (phone OTP -> JWT)', () => {
       .post('/auth/otp/verify')
       .send({ phoneE164: tutor, code: otpSender.lastCodeFor(tutor), app: 'parent' })
       .expect(403);
-    expect(res.body.message).toMatch(/registered as a tutor/i);
-    expect(res.body.accessToken).toBeUndefined();
+    expectGenericRejection(res.body);
 
     // parent -> Teacher app
     await http.post('/auth/otp/request').send({ phoneE164: parent }).expect(202);
@@ -226,8 +237,7 @@ describe('auth (phone OTP -> JWT)', () => {
       .post('/auth/otp/verify')
       .send({ phoneE164: parent, code: otpSender.lastCodeFor(parent), app: 'teacher' })
       .expect(403);
-    expect(res.body.message).toMatch(/registered as a parent/i);
-    expect(res.body.accessToken).toBeUndefined();
+    expectGenericRejection(res.body);
   });
 
   it('lets each account sign in to its OWN app', async () => {
@@ -288,7 +298,7 @@ describe('auth (phone OTP -> JWT)', () => {
       .post('/auth/otp/verify')
       .send({ phoneE164: staffPhone, code: staffCode, app: 'parent' })
       .expect(403);
-    expect(refused.body.message).toMatch(/operations console/i);
+    expectGenericRejection(refused.body);
 
     // ...and the same unspent code signs them in to the console
     await http

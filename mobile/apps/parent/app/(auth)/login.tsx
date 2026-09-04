@@ -107,7 +107,10 @@ export default function Login() {
               tone={needsRegister || wrongApp ? 'info' : 'danger'}
               icon={wrongApp ? 'cellphone-arrow-down' : needsRegister ? 'account-plus' : 'alert-circle'}
             >
-              {error}
+              {/* The server's message is deliberately role-blind, so it can't say
+                  which app to use. This static hint is client copy — it names both
+                  apps without revealing which one this number belongs to. */}
+              {wrongApp ? `${error} Sua Parent is for families; Sua Teacher is for tutors.` : error}
             </AlertNote>
           ) : null}
           {needsRegister ? (
