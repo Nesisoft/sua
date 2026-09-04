@@ -3,6 +3,7 @@ import type { AuthApp } from '@sua/shared';
 import { SuaApi } from './api/client';
 import { createAuthStore, type AuthStore } from './auth/store';
 import type { TokenStorage } from './auth/storage';
+import { applyAppTheme } from './theme';
 
 export interface Runtime {
   api: SuaApi;
@@ -20,6 +21,9 @@ export interface Runtime {
  * exactly how a tutor ended up able to sign in to the Parent app.
  */
 export function createRuntime(baseUrl: string, storage: TokenStorage, app: AuthApp): Runtime {
+  // Install this app's accent before anything renders. Each app's src/runtime.ts
+  // calls createRuntime at module load, so this always precedes the first paint.
+  applyAppTheme(app);
   const api = new SuaApi(baseUrl);
   const useAuth = createAuthStore(api, storage, app);
   const queryClient = new QueryClient({

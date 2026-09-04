@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Sua Teacher",
+    "name": "Sua Tutor",
     "slug": "sua-teacher",
-    "scheme": "suateacher",
+    "scheme": "suatutor",
     "version": "1.0.0",
     "orientation": "portrait",
     "platforms": [

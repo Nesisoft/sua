@@ -101,7 +101,7 @@ The recommendation is shaped deliberately by reuse against your existing portfol
 |---|---|---|
 | **Backend** | **NestJS (TypeScript) + PostgreSQL 16 + Redis 7 — locked** | Near-identical to the installment engine. Reuse the wallet ledger, MoMo retry flow, and settlement math directly. (Go via Chi/sqlc/pgx/asynq was the only alternative considered; not chosen. The schema is stack-agnostic regardless.) |
 | **Async / jobs** | **BullMQ on Redis** | Reminders, session generation, escrow auto-release, payout retries, notification fan-out. |
-| **Mobile apps** | **React Native (Expo) — two apps: Sua Parent + Sua Teacher over a shared core** (decision 2026-07; supersedes the single role-aware app) | Separate store presences and role-focused UX; native camera for QR scan, push, lightweight on 3G. Shared core package holds the API client, auth, and design system. UI/UX prototype: `docs/Sua Prototype.html`. |
+| **Mobile apps** | **React Native (Expo) — two apps: Sua Parent + Sua Tutor over a shared core** (decision 2026-07; supersedes the single role-aware app) | Separate store presences and role-focused UX; native camera for QR scan, push, lightweight on 3G. Shared core package holds the API client, auth, and design system. UI/UX prototype: `docs/Sua Prototype.html`. |
 | **Admin panel** | **React (web)** | Consistent with RN; the live-ops dashboard can use WebSockets for real-time session monitoring. |
 | **Payments** | **Paystack + Hubtel** | MoMo (MTN, Telecel, AirtelTigo) + card. Hubtel also covers SMS and USSD. |
 | **Messaging fallback** | **Hubtel SMS / USSD**, Arkesel or Termii as alternates | SMS fallback for all critical alerts; USSD for feature-phone session-status checks. |

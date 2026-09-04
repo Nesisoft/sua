@@ -3,10 +3,10 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import {
   AlertNote,
+  AuthBrand,
   Button,
   Field,
   H1,
-  Logo,
   Muted,
   PhoneField,
   Screen,
@@ -16,6 +16,7 @@ import {
   isWrongAppError,
   useAuth,
   useToast,
+  WrongAppHelp,
 } from '@sua/mobile-core';
 import { messageOf } from '../../src/errors';
 
@@ -60,8 +61,8 @@ export default function Login() {
       router.replace('/(tabs)');
     } catch (err) {
       const msg = messageOf(err);
-      // The number belongs to a different Sua app — say so plainly rather than
-      // showing a bare 403. (Guarded server-side; this is just the copy.)
+      // The number belongs to a different Sua app. Guarded server-side; here we
+      // just swap Log in for a way to reach the app they meant.
       if (isWrongAppError(err)) {
         setWrongApp(true);
         setError(msg);
@@ -79,7 +80,7 @@ export default function Login() {
 
   return (
     <Screen contentStyle={{ gap: 20 }}>
-      <Logo size={48} wordmark />
+      <AuthBrand size={48} />
 
       {!stepCode ? (
         <>
@@ -107,10 +108,7 @@ export default function Login() {
               tone={needsRegister || wrongApp ? 'info' : 'danger'}
               icon={wrongApp ? 'cellphone-arrow-down' : needsRegister ? 'account-plus' : 'alert-circle'}
             >
-              {/* The server's message is deliberately role-blind, so it can't say
-                  which app to use. This static hint is client copy — it names both
-                  apps without revealing which one this number belongs to. */}
-              {wrongApp ? `${error} Sua Parent is for families; Sua Teacher is for tutors.` : error}
+              {error}
             </AlertNote>
           ) : null}
           {needsRegister ? (
@@ -120,7 +118,12 @@ export default function Login() {
               icon="arrow-right"
               onPress={() => router.replace({ pathname: '/(auth)/register', params: { phone } })}
             />
-          ) : wrongApp ? null : (
+          ) : wrongApp ? (
+            /* The rejection is role-blind, so it cannot say which app to use;
+               WrongAppHelp offers every other Sua app instead. Log in is gone —
+               retrying the same number here cannot succeed. */
+            <WrongAppHelp />
+          ) : (
             <Button title="Log in" primary loading={busy} disabled={!code} onPress={verify} />
           )}
           <Button

@@ -16,7 +16,22 @@ import { colors, fonts } from './index';
 // into Bricolage explicitly at the component level (H1/H2, GreenHeader…).
 const fontConfig = configureFonts({ config: { fontFamily: fonts.body } });
 
-export const suaPaperTheme: MD3Theme = {
+/**
+ * Built LAZILY, not as a module-level const. The accent differs per app and is
+ * installed by applyAppTheme() from createRuntime — but this module is pulled in
+ * by the @sua/mobile-core barrel, which each app's _layout imports BEFORE its own
+ * src/runtime. A const here would therefore snapshot the default (gold) accent
+ * and the Parent app's Paper components would silently stay gold.
+ */
+let cached: MD3Theme | null = null;
+
+export function getPaperTheme(): MD3Theme {
+  if (!cached) cached = buildPaperTheme();
+  return cached;
+}
+
+function buildPaperTheme(): MD3Theme {
+  return {
   ...MD3LightTheme,
   roundness: 3, // 3 × 4 = 12 — matches radius.sm
   fonts: fontConfig,
@@ -27,7 +42,7 @@ export const suaPaperTheme: MD3Theme = {
     primaryContainer: colors.brandSoft,
     onPrimaryContainer: colors.brandDark,
     secondary: colors.accent,
-    onSecondary: '#3A2C08',
+    onSecondary: colors.accentInk,
     secondaryContainer: colors.accentSoft,
     onSecondaryContainer: colors.accentDark,
     tertiary: colors.accent,
@@ -55,9 +70,10 @@ export const suaPaperTheme: MD3Theme = {
       level3: colors.card,
       level4: colors.card,
       level5: colors.card,
+      },
     },
-  },
-};
+  };
+}
 
 /** Icon glyph name → Material Community icon element. */
 export type IconName = keyof typeof MaterialCommunityIcons.glyphMap;

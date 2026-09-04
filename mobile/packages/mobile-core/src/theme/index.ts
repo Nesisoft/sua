@@ -1,4 +1,5 @@
 import { StyleSheet } from 'react-native';
+import type { AuthApp } from '@sua/shared';
 
 /**
  * Sua design system — from the UI/UX prototype (docs/Sua Prototype.html).
@@ -23,10 +24,17 @@ export const colors = {
   brandDark: '#0B5740', // pressed / hover
   brandSoft: '#E9F2ED', // pale mint tint
   brandInk: '#FFFFFF',
-  // gold accent
+  // accent — the ONE token that differs per app (see APP_ACCENTS below).
+  // These defaults are Sua Teacher's gold; applyAppTheme() swaps them for the
+  // Parent app's coral at startup.
   accent: '#E0A33B',
   accentDark: '#9A7A3C',
   accentSoft: '#FBF1DC',
+  accentInk: '#3A2C08', // text/icon ON a solid accent fill
+  accentBorder: '#F1DFB0', // hairline on an accentSoft surface
+  // Star ratings are a universal signal, not brand accent — always gold, in
+  // both apps, so a coral-accented Parent app doesn't get coral stars.
+  rating: '#E0A33B',
   // status
   danger: '#B42318',
   dangerSoft: '#FBEAE6',
@@ -104,7 +112,6 @@ export const styles = StyleSheet.create({
     backgroundColor: '#fff',
   },
   btnPrimary: { backgroundColor: colors.brand, borderColor: colors.brand },
-  btnAccent: { backgroundColor: colors.accent, borderColor: colors.accent },
   btnText: { color: colors.ink, fontFamily: fonts.semibold, textAlign: 'center' },
   btnTextPrimary: { color: colors.brandInk, fontFamily: fonts.semibold, textAlign: 'center' },
   btnDisabled: { opacity: 0.5 },
@@ -128,3 +135,26 @@ export const styles = StyleSheet.create({
   },
   badgeText: { fontSize: 12, fontFamily: fonts.semibold },
 });
+
+import { APP_ACCENTS as APP_ACCENTS_DATA } from './app-accent';
+
+export { APP_ACCENTS, type AccentTokens } from './app-accent';
+
+/**
+ * Install an app's accent. Call ONCE, before the first render — `createRuntime`
+ * does it, and that runs at module load in each app's src/runtime.ts.
+ *
+ * This mutates the exported `colors` object rather than threading a theme through
+ * context, because `colors` is consumed by ~100 static `colors.x` reads across
+ * both apps and the accent is a build-time constant per app (they ship as
+ * separate binaries).
+ *
+ * The catch, and it has bitten once: this only reaches colours read at RENDER
+ * time. Anything that copies an accent token into a module-scope constant
+ * captures the default gold instead — see getPaperTheme() and tileBg()/tileFg()
+ * for the lazy shape to follow, and theme/app-accent.test.ts for the guard that
+ * fails the build if a new one appears.
+ */
+export function applyAppTheme(app: AuthApp): void {
+  Object.assign(colors, APP_ACCENTS_DATA[app]);
+}
