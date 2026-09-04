@@ -1,6 +1,6 @@
 # Sua — Mobile Store Submission Runbook
 
-How to get **Sua Teacher** and **Sua Parent** (Expo / React Native, built with
+How to get **Sua Tutor** and **Sua Parent** (Expo / React Native, built with
 **EAS**) onto the **Google Play Store** and **Apple App Store**.
 
 > **Read the [Deployment Runbook](SUA-DEPLOYMENT.md) first.** The apps talk to the
@@ -11,12 +11,22 @@ How to get **Sua Teacher** and **Sua Parent** (Expo / React Native, built with
 Both apps share one codebase (`mobile/`) and the `@sua/mobile-core` package; each is
 a separate store listing with its own identifiers:
 
-| | Sua Teacher | Sua Parent |
+| | Sua Tutor | Sua Parent |
 |---|---|---|
 | Expo slug | `sua-teacher` | `sua-parent` |
 | Expo owner | `nesisoft-inc` | `nesisoft-inc` |
 | Android package | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
+| Workspace / dir | `@sua/teacher`, `mobile/apps/teacher` | `@sua/parent`, `mobile/apps/parent` |
+| Expo slug | `sua-teacher` | `sua-parent` |
 | iOS bundle id | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
+
+> **The tutor app is named "Sua Tutor" but its identifiers still say `teacher`.** That is
+> deliberate. All user-facing copy says "tutor", so the store name follows it; the package
+> id, bundle id, Expo slug and workspace name do not, because a package/bundle id is
+> permanent once a store listing reserves it, the slug is tied to the EAS project
+> (`7cf75b32…`), and `users.role = 'teacher'` is the API's role name. None of those are
+> ever shown to a user. If you want the slug to match, rename the EAS project in the Expo
+> dashboard first, then change `app.json`.
 | EAS project | linked (`extra.eas.projectId`) | linked (`extra.eas.projectId`) |
 
 ---
@@ -144,7 +154,7 @@ Gather these before you submit — both stores block release until the listing i
 complete.
 
 **Text (per app):**
-- App name (`Sua Teacher` / `Sua Parent`), subtitle/short description, full description.
+- App name (`Sua Tutor` / `Sua Parent`), subtitle/short description, full description.
 - **Category:** Education.
 - Keywords (iOS), tags (Android).
 - Support URL + support email; marketing URL (optional).

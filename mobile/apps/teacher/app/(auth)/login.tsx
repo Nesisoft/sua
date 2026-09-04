@@ -3,18 +3,20 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import {
   AlertNote,
+  AuthBrand,
   Button,
   Field,
   H1,
-  Logo,
   Muted,
   PhoneField,
   Screen,
   colors,
   fonts,
   isValidGhanaPhone,
+  isWrongAppError,
   useAuth,
   useToast,
+  WrongAppHelp,
 } from '@sua/mobile-core';
 import { messageOf } from '../../src/errors';
 
@@ -28,6 +30,7 @@ export default function Login() {
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [needsRegister, setNeedsRegister] = useState(false);
+  const [wrongApp, setWrongApp] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function send() {
@@ -52,12 +55,18 @@ export default function Login() {
     setBusy(true);
     setError(null);
     setNeedsRegister(false);
+    setWrongApp(false);
     try {
       await login(phone, code); // no registration payload — existing users only
       router.replace('/(tabs)');
     } catch (err) {
       const msg = messageOf(err);
-      if (/registration requires/i.test(msg)) {
+      // The number belongs to a different Sua app. Guarded server-side; here we
+      // just swap Log in for a way to reach the app they meant.
+      if (isWrongAppError(err)) {
+        setWrongApp(true);
+        setError(msg);
+      } else if (/registration requires/i.test(msg)) {
         setNeedsRegister(true);
         setError('We couldn’t find an account for this number.');
       } else {
@@ -70,7 +79,7 @@ export default function Login() {
 
   return (
     <Screen contentStyle={{ gap: 20 }}>
-      <Logo size={48} wordmark />
+      <AuthBrand size={48} />
 
       {!stepCode ? (
         <>
@@ -94,7 +103,10 @@ export default function Login() {
           </View>
           <Field label="Verification code" value={code} onChangeText={setCode} keyboardType="number-pad" placeholder="123456" maxLength={8} />
           {error ? (
-            <AlertNote tone={needsRegister ? 'info' : 'danger'} icon={needsRegister ? 'account-plus' : 'alert-circle'}>
+            <AlertNote
+              tone={needsRegister || wrongApp ? 'info' : 'danger'}
+              icon={wrongApp ? 'cellphone-arrow-down' : needsRegister ? 'account-plus' : 'alert-circle'}
+            >
               {error}
             </AlertNote>
           ) : null}
@@ -105,6 +117,11 @@ export default function Login() {
               icon="arrow-right"
               onPress={() => router.replace({ pathname: '/(auth)/register', params: { phone } })}
             />
+          ) : wrongApp ? (
+            /* The rejection is role-blind, so it cannot say which app to use;
+               WrongAppHelp offers every other Sua app instead. Log in is gone —
+               retrying the same number here cannot succeed. */
+            <WrongAppHelp />
           ) : (
             <Button title="Log in" primary loading={busy} disabled={!code} onPress={verify} />
           )}
@@ -115,6 +132,7 @@ export default function Login() {
             onPress={() => {
               setStepCode(false);
               setNeedsRegister(false);
+              setWrongApp(false);
               setError(null);
             }}
           />

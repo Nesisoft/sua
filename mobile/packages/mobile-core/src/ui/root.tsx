@@ -3,7 +3,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PaperProvider } from 'react-native-paper';
 import { SuaProvider } from '../provider';
 import type { Runtime } from '../runtime';
-import { suaPaperIcon, suaPaperTheme } from '../theme/paper';
+import { getPaperTheme, suaPaperIcon } from '../theme/paper';
 import { ToastProvider } from './toast';
 import { DialogProvider } from './dialog';
 
@@ -16,7 +16,7 @@ import { DialogProvider } from './dialog';
 export function AppRoot({ runtime, children }: { runtime: Runtime; children: ReactNode }) {
   return (
     <SafeAreaProvider>
-      <PaperProvider theme={suaPaperTheme} settings={{ icon: suaPaperIcon }}>
+      <PaperProvider theme={getPaperTheme()} settings={{ icon: suaPaperIcon }}>
         <SuaProvider runtime={runtime}>
           <ToastProvider>
             <DialogProvider>{children}</DialogProvider>

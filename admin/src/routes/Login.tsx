@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { useApi, useAuth } from '@/lib/auth';
+import { ADMIN_ROLES, useApi, useAuth } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -37,7 +37,9 @@ export function Login() {
     setError(null);
     try {
       const session = await api.verifyOtp(phone, code);
-      if (session.role !== 'admin' && session.role !== 'super_admin') {
+      // Defence in depth — the server already refuses a non-staff number here
+      // (verifyOtp sends app: 'admin'). This catches an older API that ignores it.
+      if (!ADMIN_ROLES.includes(session.role)) {
         setError('This phone is not an admin account.');
         return;
       }

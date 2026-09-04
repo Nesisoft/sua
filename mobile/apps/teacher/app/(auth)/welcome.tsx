@@ -1,6 +1,6 @@
 import { View } from 'react-native';
 import { router } from 'expo-router';
-import { Button, Carousel, Logo, Screen, useAuth, type CarouselSlide } from '@sua/mobile-core';
+import { AuthBrand, Button, Carousel, Screen, useAuth, type CarouselSlide } from '@sua/mobile-core';
 
 const SLIDES: CarouselSlide[] = [
   {
@@ -31,7 +31,7 @@ export default function Welcome() {
   return (
     <Screen contentStyle={{ gap: 28 }}>
       <View style={{ alignItems: 'center', paddingTop: 8 }}>
-        <Logo size={52} wordmark />
+        <AuthBrand size={52} />
       </View>
       <Carousel slides={SLIDES} />
       <View style={{ gap: 10 }}>

@@ -186,7 +186,7 @@ export function Card({
 }) {
   const toneStyle =
     tone === 'accent'
-      ? { backgroundColor: colors.accentSoft, borderColor: '#F1DFB0' }
+      ? { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }
       : tone === 'brand'
         ? { backgroundColor: colors.brandSoft, borderColor: '#D5E7DE' }
         : tone === 'mint'
@@ -287,7 +287,7 @@ export function Button({
   const resolved: ButtonTone = tone ?? (primary ? 'primary' : accent ? 'accent' : 'ghost');
   const cfg: Record<ButtonTone, { mode: 'contained' | 'outlined' | 'text'; bg?: string; fg: string }> = {
     primary: { mode: 'contained', bg: colors.brand, fg: colors.brandInk },
-    accent: { mode: 'contained', bg: colors.accent, fg: '#3A2C08' },
+    accent: { mode: 'contained', bg: colors.accent, fg: colors.accentInk },
     white: { mode: 'contained', bg: colors.brandInk, fg: colors.brand },
     ghost: { mode: 'outlined', fg: colors.brand },
     danger: { mode: 'outlined', fg: colors.danger },
@@ -511,26 +511,37 @@ export function CheckCard({
 
 export type Tone = 'brand' | 'accent' | 'sand' | 'brandSoft' | 'danger';
 
-const TILE_BG: Record<Tone, string> = {
-  brand: colors.brand,
-  accent: colors.accent,
-  sand: colors.sand,
-  brandSoft: colors.brandSoft,
-  danger: colors.dangerSoft,
-};
-const TILE_FG: Record<Tone, string> = {
-  brand: colors.brandInk,
-  accent: '#FFFFFF',
-  sand: colors.muted,
-  brandSoft: colors.brand,
-  danger: colors.danger,
-};
+/**
+ * Resolved at RENDER time, not module scope. The accent differs per app and is
+ * installed by applyAppTheme() before the first paint but AFTER this module is
+ * evaluated — a module-level `Record` here would bake the default (gold) accent
+ * and the Parent app's accent tiles would silently stay gold. Same reason
+ * getPaperTheme() is lazy.
+ */
+function tileBg(tone: Tone): string {
+  return {
+    brand: colors.brand,
+    accent: colors.accent,
+    sand: colors.sand,
+    brandSoft: colors.brandSoft,
+    danger: colors.dangerSoft,
+  }[tone];
+}
+function tileFg(tone: Tone): string {
+  return {
+    brand: colors.brandInk,
+    accent: colors.accentInk,
+    sand: colors.muted,
+    brandSoft: colors.brand,
+    danger: colors.danger,
+  }[tone];
+}
 
 /** Rounded square icon tile used across cards and list rows. */
 export function IconTile({ icon, tone = 'sand', size = 44 }: { icon: IconName; tone?: Tone; size?: number }) {
   return (
-    <View style={[ui.tile, { width: size, height: size, backgroundColor: TILE_BG[tone] }]}>
-      <Icon name={icon} size={size * 0.46} color={TILE_FG[tone]} />
+    <View style={[ui.tile, { width: size, height: size, backgroundColor: tileBg(tone) }]}>
+      <Icon name={icon} size={size * 0.46} color={tileFg(tone)} />
     </View>
   );
 }
@@ -790,7 +801,7 @@ export function ProgressSteps({ total, current, onDark }: { total: number; curre
 }
 
 /** Star rating row. */
-export function Stars({ value, size = 15, color = colors.accent }: { value: number; size?: number; color?: string }) {
+export function Stars({ value, size = 15, color = colors.rating }: { value: number; size?: number; color?: string }) {
   return (
     <View style={{ flexDirection: 'row', gap: 1 }}>
       {[1, 2, 3, 4, 5].map((i) => (

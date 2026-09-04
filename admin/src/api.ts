@@ -248,10 +248,17 @@ export class SuaAdminApi {
     return this.request('POST', '/auth/otp/request', { phoneE164 });
   }
 
+  /**
+   * `app: 'admin'` tells the server this is the operations console, so it
+   * refuses a parent's or tutor's number here instead of issuing a valid session
+   * for a UI whose every call would 403. (The client-side role check in Login.tsx
+   * stays as defence in depth.)
+   */
   async verifyOtp(phoneE164: string, code: string): Promise<AuthSession> {
     const res = await this.request<VerifyOtpResponse>('POST', '/auth/otp/verify', {
       phoneE164,
       code,
+      app: 'admin',
     });
     return {
       accessToken: res.accessToken,

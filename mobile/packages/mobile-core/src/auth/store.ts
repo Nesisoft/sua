@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { roleAllowedForApp, wrongAppMessage, type AuthApp } from '@sua/shared';
+import { ApiError, WRONG_APP_STATUS } from '../api/errors';
 import type { AuthSession, Registration, SuaApi } from '../api/client';
 import type { PersistedSession, TokenStorage } from './storage';
 
@@ -19,8 +21,15 @@ export interface AuthState {
  * Session store shared by both apps. Persists tokens via the injected
  * TokenStorage, wires the access token into SuaApi, and installs a refresh
  * handler so a 401 silently rotates the token (reuse-detected server-side).
+ *
+ * `app` is the identity of the app this store is running inside — this package
+ * is shared by Sua Parent and Sua Teacher, so it must be told which one. It
+ * gates sign-in to accounts of the matching role. The server enforces the same
+ * rule (that is the real boundary); the checks here are defence in depth for two
+ * cases the server cannot cover: an older API that ignores the `app` field, and
+ * a session already persisted on-device from before this rule existed.
  */
-export function createAuthStore(api: SuaApi, storage: TokenStorage) {
+export function createAuthStore(api: SuaApi, storage: TokenStorage, app: AuthApp) {
   const apply = (session: PersistedSession | null) => {
     api.setToken(session?.accessToken);
   };
@@ -78,7 +87,15 @@ export function createAuthStore(api: SuaApi, storage: TokenStorage) {
        */
       async hydrate() {
         try {
-          const [session, welcomeSeen] = await Promise.all([storage.load(), storage.getFlag('welcomeSeen')]);
+          const [stored, welcomeSeen] = await Promise.all([storage.load(), storage.getFlag('welcomeSeen')]);
+          // Evict a session belonging to another app. Devices that signed in
+          // cross-app before this rule existed still hold a valid token, and it
+          // would otherwise 403 on every screen with no way back to the login.
+          let session = stored;
+          if (session && !roleAllowedForApp(app, session.role)) {
+            await storage.clear();
+            session = null;
+          }
           apply(session);
           set({ session, welcomeSeen, hydrated: true });
         } catch {
@@ -97,7 +114,15 @@ export function createAuthStore(api: SuaApi, storage: TokenStorage) {
       },
 
       async login(phoneE164, code, registration) {
-        const s: AuthSession = await api.verifyOtp(phoneE164, code, registration);
+        const s: AuthSession = await api.verifyOtp(phoneE164, code, registration, app);
+        // Defence in depth: an API old enough to ignore `app` would happily
+        // return a tutor's session to the Parent app. Drop it rather than
+        // persisting a session this app can do nothing with. verifyOtp has
+        // already installed the token, so clear it too.
+        if (!roleAllowedForApp(app, s.role)) {
+          api.setToken(undefined);
+          throw new ApiError(WRONG_APP_STATUS, wrongAppMessage());
+        }
         const session: PersistedSession = {
           accessToken: s.accessToken,
           refreshToken: s.refreshToken,

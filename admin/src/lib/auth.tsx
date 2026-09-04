@@ -16,10 +16,21 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+/** Staff roles admitted to the operations console. */
+export const ADMIN_ROLES = ['admin', 'super_admin'];
+
 function loadSession(): AuthSession | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as AuthSession) : null;
+    const session = raw ? (JSON.parse(raw) as AuthSession) : null;
+    // Drop a stored session that isn't staff. Login refuses these, but a session
+    // persisted before that check existed would otherwise rehydrate into a shell
+    // whose every /admin/* call 403s, with no obvious way back to the sign-in.
+    if (session && !ADMIN_ROLES.includes(session.role)) {
+      localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    return session;
   } catch {
     return null;
   }

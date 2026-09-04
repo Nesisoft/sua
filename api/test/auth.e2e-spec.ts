@@ -203,4 +203,146 @@ describe('auth (phone OTP -> JWT)', () => {
       .send({ phoneE164: phone, code, role: 'teacher', acceptTerms: true, acceptPrivacy: true })
       .expect(409);
   });
+  // --- cross-app sign-in (a tutor must not get a session for the Parent app) ---
+
+  /**
+   * The rejection must issue no tokens AND say nothing about the account. The
+   * refusal itself already implies "not a <this app> account"; naming the actual
+   * role on top would be a free account-type oracle for anyone holding the SIM,
+   * and would mark out staff numbers in particular.
+   */
+  function expectGenericRejection(body: { message?: string; accessToken?: string }): void {
+    expect(body.accessToken).toBeUndefined();
+    expect(body.message).toMatch(/right Sua app/i);
+    expect(body.message).not.toMatch(/tutor|teacher|parent|admin|super_admin|console/i);
+  }
+
+  it('refuses a tutor signing in to the Parent app, and a parent to the Teacher app', async () => {
+    const tutor = '+233200000021';
+    const parent = '+233200000022';
+    await register(tutor, 'teacher');
+    await register(parent, 'parent');
+
+    // tutor -> Parent app
+    await http.post('/auth/otp/request').send({ phoneE164: tutor }).expect(202);
+    let res = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: tutor, code: otpSender.lastCodeFor(tutor), app: 'parent' })
+      .expect(403);
+    expectGenericRejection(res.body);
+
+    // parent -> Teacher app
+    await http.post('/auth/otp/request').send({ phoneE164: parent }).expect(202);
+    res = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: parent, code: otpSender.lastCodeFor(parent), app: 'teacher' })
+      .expect(403);
+    expectGenericRejection(res.body);
+  });
+
+  it('lets each account sign in to its OWN app', async () => {
+    const tutor = '+233200000023';
+    const parent = '+233200000024';
+    await register(tutor, 'teacher');
+    await register(parent, 'parent');
+
+    await http.post('/auth/otp/request').send({ phoneE164: tutor }).expect(202);
+    let res = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: tutor, code: otpSender.lastCodeFor(tutor), app: 'teacher' })
+      .expect(200);
+    expect(res.body.user).toMatchObject({ role: 'teacher' });
+
+    await http.post('/auth/otp/request').send({ phoneE164: parent }).expect(202);
+    res = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: parent, code: otpSender.lastCodeFor(parent), app: 'parent' })
+      .expect(200);
+    expect(res.body.user).toMatchObject({ role: 'parent' });
+  });
+
+  it('does not consume the code when the app is wrong, so the right app can reuse it', async () => {
+    const tutor = '+233200000025';
+    await register(tutor, 'teacher');
+
+    await http.post('/auth/otp/request').send({ phoneE164: tutor }).expect(202);
+    const code = otpSender.lastCodeFor(tutor);
+
+    await http.post('/auth/otp/verify').send({ phoneE164: tutor, code, app: 'parent' }).expect(403);
+
+    // Same code, correct app -> succeeds. Consuming on rejection would strand the
+    // user behind the resend cooldown for a mistake that costs them nothing.
+    const res = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: tutor, code, app: 'teacher' })
+      .expect(200);
+    expect(res.body.user).toMatchObject({ role: 'teacher' });
+  });
+
+  it('keeps staff out of the mobile apps and non-staff out of the console', async () => {
+    const ds = app.get(DataSource);
+    const staffPhone = '+233200000026';
+    await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role: 'admin',
+        phoneE164: staffPhone,
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+
+    // an admin's number in the Parent app -> refused
+    await http.post('/auth/otp/request').send({ phoneE164: staffPhone }).expect(202);
+    const staffCode = otpSender.lastCodeFor(staffPhone);
+    const refused = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: staffPhone, code: staffCode, app: 'parent' })
+      .expect(403);
+    expectGenericRejection(refused.body);
+
+    // ...and the same unspent code signs them in to the console
+    await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: staffPhone, code: staffCode, app: 'admin' })
+      .expect(200);
+
+    // a parent's number in the console -> refused
+    const parent = '+233200000027';
+    await register(parent, 'parent');
+    await http.post('/auth/otp/request').send({ phoneE164: parent }).expect(202);
+    await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: parent, code: otpSender.lastCodeFor(parent), app: 'admin' })
+      .expect(403);
+  });
+
+  it('still signs in when the client sends no app (older installed clients)', async () => {
+    const tutor = '+233200000028';
+    await register(tutor, 'teacher');
+    await http.post('/auth/otp/request').send({ phoneE164: tutor }).expect(202);
+    const res = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: tutor, code: otpSender.lastCodeFor(tutor) })
+      .expect(200);
+    expect(res.body.user).toMatchObject({ role: 'teacher' });
+  });
+
+  it('rejects a registration whose role contradicts the app it came from', async () => {
+    const phone = '+233200000029';
+    await http.post('/auth/otp/request').send({ phoneE164: phone }).expect(202);
+    await http
+      .post('/auth/otp/verify')
+      .send({
+        phoneE164: phone,
+        code: otpSender.lastCodeFor(phone),
+        app: 'parent',
+        role: 'teacher',
+        acceptTerms: true,
+        acceptPrivacy: true,
+      })
+      .expect(400);
+    // nothing was created
+    const ds = app.get(DataSource);
+    expect(await ds.getRepository(User).findOneBy({ phoneE164: phone })).toBeNull();
+  });
 });

@@ -1,11 +1,13 @@
 // Config + runtime
 export * from './config';
 export * from './runtime';
+export * from './app-identity';
+export { AuthBrand, WrongAppHelp } from './brand';
 export { SuaProvider, useApi, useAuth } from './provider';
 
 // API client
 export { SuaApi } from './api/client';
-export { ApiError } from './api/errors';
+export { ApiError, isTimeoutError, isWrongAppError } from './api/errors';
 export type { AuthSession, Registration, CatalogSubject, SignedUpload, CatalogFeeRule, CatalogLevel, CatalogPricingBand } from './api/client';
 
 // Auth

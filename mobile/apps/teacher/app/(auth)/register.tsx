@@ -8,7 +8,7 @@ import {
   Field,
   H1,
   Label,
-  Logo,
+  AuthBrand,
   Muted,
   PhoneField,
   Screen,
@@ -83,7 +83,7 @@ export default function Register() {
 
   return (
     <Screen contentStyle={{ gap: 20 }}>
-      <Logo size={48} wordmark />
+      <AuthBrand size={48} />
 
       {!stepCode ? (
         <>

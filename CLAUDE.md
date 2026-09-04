@@ -3,7 +3,7 @@
 Sua is a verified home-tutoring marketplace for Ghana (built by Nesisoft).
 It has three delivery tiers:
 1. **Mobile apps** — React Native (Expo). **Two separate apps** (decision 2026-07):
-   **Sua Parent** and **Sua Teacher**, over a shared core package. (Supersedes the
+   **Sua Parent** and **Sua Tutor**, over a shared core package. (Supersedes the
    original single role-aware app; the Phase-1 mobile code is the seed to split.)
 2. **Web admin** (operations) — React (web).
 3. **Low-tech tier** (USSD + SMS fallback) — implemented INSIDE the API via Hubtel.
@@ -23,7 +23,8 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
 
 ## Locked technical decisions — do not change without explicit approval
 - Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: **BullMQ**.
-- Mobile: **React Native (Expo)** — **two apps** (**Sua Parent** + **Sua Teacher**) over a shared core (decision 2026-07). Build in the deferred UI phase.
+- Mobile: **React Native (Expo)** — **two apps** (**Sua Parent** + **Sua Tutor**) over a shared core (decision 2026-07). Build in the deferred UI phase.
+  The tutor app's **store name is "Sua Tutor"**; its workspace/dir/slug/package stay `teacher` (see the store-submission doc for why).
 - Admin: **React (web)**.
 - Payments: **Paystack + Hubtel** — MoMo (MTN, Telecel, AirtelTigo), card, bank. SMS + USSD via Hubtel.
 - Push: **Firebase Cloud Messaging**.
@@ -71,7 +72,7 @@ sua/
 - All:       lint `pnpm lint` · typecheck `pnpm typecheck` · unit tests `pnpm test` · build `pnpm build`
 - API:       `pnpm --filter @sua/api start:dev` · integration tests `pnpm --filter @sua/api test:e2e`
 - Admin:     `pnpm --filter @sua/admin dev`
-- Mobile:    `pnpm --filter @sua/teacher start` (Sua Teacher, Metro :8081) · `pnpm --filter @sua/parent start`
+- Mobile:    `pnpm --filter @sua/teacher start` (Sua Tutor, Metro :8081) · `pnpm --filter @sua/parent start`
              (Sua Parent, Metro :8082) — distinct ports so **both apps run at once on two phones** against the one
              API (:3000). `start` runs **`mobile/scripts/start-expo.mjs`**, which **auto-detects this machine's
              current LAN IPv4** (skipping WSL/Hyper-V/virtual adapters) and sets `REACT_NATIVE_PACKAGER_HOSTNAME`
@@ -2274,3 +2275,100 @@ sua/
     as a credential). All four guard paths print a readable error and exit non-zero. Unit spec
     `change-staff-phone.spec.ts` (6) → api unit **89 → 95**; `pnpm -r typecheck` (6) + `pnpm lint` (6) green.
     (Docker died locally before the e2e sweep — CI's `build-test` covers it; nothing in the request path changed.)
+
+- **Cross-app login closed — an account can only sign in to its OWN app (DONE).** A tutor's number signed in
+  to the **Sua Parent** app and a parent's to **Sua Teacher**. Root cause: the two apps ship as separate
+  binaries but share ONE endpoint, and `POST /auth/otp/verify` was never told which app was asking — it found
+  the phone, saw a valid account, and issued a real JWT. The user landed in the wrong UI where every
+  role-guarded call then 403s. **No schema change.** Notes:
+  - **The register path was already safe and hid the hole:** `register.tsx` sends `role`, and
+    `UsersService.registerOrVerify` throws 409 on a role mismatch. Only **login** was unguarded, because the
+    P2 auth split deliberately stopped sending `role` on login (it means "register as", not "I am").
+  - **Shared `packages/shared/src/auth.ts`** is the single source of truth: `AUTH_APPS`
+    (`parent|teacher|admin`), `AUTH_APP_ROLES` (the console admits **both** staff roles), `roleAllowedForApp`,
+    and `wrongAppMessage` — so the server's 403 and the clients' own check read identically.
+  - **Server = the boundary.** `VerifyOtpDto` gains optional **`app`**; `AuthService.verifyOtp` 403s a
+    mismatch. **Ordering is load-bearing:** the check sits **after** `otp.verifyOtp({consume:false})` (a role
+    cannot be probed without holding the SIM) and **before** `otp.consume()` (the same code still works in the
+    correct app — consuming it would strand the user behind the resend cooldown + daily cap, for a mistake
+    that costs nothing). Rejections write an `audit_log` `user.login_rejected_wrong_app` row. A registration
+    whose `role` contradicts `app` → 400.
+  - **`app` is OPTIONAL on the wire, deliberately** — already-installed builds keep working (no app sent = no
+    app check). It is **mandatory in `createRuntime(baseUrl, storage, app)`** so a new client cannot forget it.
+  - **Clients (defence in depth, for the two cases the server can't cover):** `createAuthStore` takes the app
+    and (a) rejects a wrong-role verify response from an older API, clearing the token `verifyOtp` installed,
+    and (b) **evicts a wrong-app session on `hydrate()`** — devices that signed in cross-app BEFORE this fix
+    still hold a valid token and would otherwise 403 on every screen with no route back to login. The admin
+    console does the same on `loadSession()` and now sends `app: 'admin'` (its login-time role check predates
+    this and stays).
+  - **The 403 message is deliberately ROLE-BLIND** (decision 2026-09): "This number can't sign in here.
+    Please check that you're using the right Sua app." The refusal already implies "not a *this app* account"
+    and that much is unavoidable, but naming the actual role on top would hand anyone holding the SIM a free
+    account-type oracle — marking out **staff numbers** in particular. The role IS recorded server-side (warn
+    log + the `user.login_rejected_wrong_app` audit row), where ops needs it. `wrongAppMessage()` therefore
+    takes **no argument**, so a role cannot be leaked back by accident, and `auth.e2e`'s
+    `expectGenericRejection` asserts the body matches /right Sua app/ and does **not** match
+    /tutor|teacher|parent|admin|console/.
+  - **UX:** both login screens show an *info*-toned note — the server's role-blind sentence plus a **static
+    client-side hint** ("Sua Parent is for families; Sua Teacher is for tutors"), which names both apps
+    without revealing which one this number is. That copy lives in the client on purpose: the server must
+    stay role-blind, so it cannot say which app to use. **Log in** is hidden once rejected — retrying the
+    same number cannot succeed — via `isWrongAppError` (a 403 from `/auth/otp/verify` is unambiguous; that
+    route has no guards).
+  - **Verified against a live API + the real UI**, not just tests: registered a real tutor, drove the Parent
+    web app through phone → OTP → Log in → got the message and stayed on `/login`; a real parent signs
+    straight through to the Parent home. Plus `auth.e2e` **8 → 14** (both directions 403; each app's own
+    account 200; **the code survives a wrong-app rejection**; staff barred from the mobile apps and non-staff
+    from the console; no-`app` still works; contradictory registration 400) — the three cross-app cases were
+    confirmed to FAIL with the guard removed — and mobile-core `store.test.ts` (**16 → 21**). Full sweep:
+    `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38, mobile-core 21) ·
+    **full e2e 24 suites / 172 tests** · `pnpm build`.
+
+- **Differentiating the two apps (DONE).** Follow-up to the cross-app login fix: past the launcher icon the
+  two apps were *identical* — same palette, same type, same tab labels, and login screens that diffed to a
+  single comment line. Nothing in either app said which app you had opened, which is how a tutor got all the
+  way to a Parent-app sign-in before anything went wrong. Four user decisions (2026-09), all client-side:
+  - **Accent-only visual split.** Both apps keep the one design system (green/cream surfaces, Bricolage/
+    Hanken, the whole shared `ui` kit) and differ by the accent their icons already imply: Teacher = the
+    artwork's **gold**, Parent = its **coral**. `APP_ACCENTS` in `theme/app-accent.ts`; `applyAppTheme(app)`
+    installs it from `createRuntime`, which runs at module load in each app's `src/runtime.ts`.
+    The token set grew — `accentInk` (text on a solid accent) and `accentBorder` replace hexes that were
+    **hardcoded gold** inside `Button` (`#3A2C08`), `InfoCard` (`#F1DFB0`) and the Paper theme's
+    `onSecondary`; plus **`rating`**, pinned to gold in *both* apps, because a star rating is a universal
+    signal and coral stars would read as an error.
+  - **The coral is `#C85126`, deliberately deeper than the icon's `#FD6343`.** `accent` carries white label
+    text; the bright brand coral reaches only 2.98:1 against white, `#C85126` reaches 4.51:1. The bright
+    coral stays in the icon artwork, where it carries no text.
+  - **⚠️ The mutation approach has one sharp edge, and it bit.** `applyAppTheme` only reaches colours read
+    at **render** time. `StyleSheet.create` at module scope, and `Record<Tone,string>` lookup tables, capture
+    `colors.accent` when the module is *imported* — which for `theme/paper.ts` and `ui`'s `TILE_BG`/`TILE_FG`
+    is before any app code runs. The first cut therefore rendered the Parent app's accent tiles **gold**, and
+    `pnpm typecheck`/`lint`/`test` were all green: it was caught only by sampling **rendered pixels** in a
+    browser. Fixed by making the Paper theme lazy (`getPaperTheme()`) and the tile colours functions
+    (`tileBg`/`tileFg`), and by deleting a dead `styles.btnAccent`. **`theme/app-accent.test.ts` now fails
+    the build if any top-level declaration reads an accent token** — verified by reintroducing the capture and
+    watching it name the file and line.
+  - **Each app names itself on the auth screens.** New shared **`AuthBrand`** (mobile-core `brand/`) renders
+    the logo plus "SUA TUTOR · FOR TUTORS" / "SUA PARENT · FOR FAMILIES", replacing the bare `<Logo>` on all
+    six login/register/welcome screens. It reads the app from the provider (`useAppKind()`, new `app` on
+    `CoreContext`).
+  - **Wrong-app recovery.** New **`WrongAppHelp`** replaces the hidden *Log in* button with "Open Sua Tutor" —
+    deep-links `suatutor://` if installed, else the Play listing, else toasts what to search for.
+    `app-identity.ts` holds the per-app name/audience/scheme/package; **`iosAppId` is null until first
+    submission** (an App Store link needs Apple's numeric id) so iOS falls back to the search hint. It offers
+    **every other** mobile app rather than the right one — the server's rejection is role-blind, so the client
+    genuinely does not know which app the number belongs to, and this keeps it that way.
+    Deliberately no `Linking.canOpenURL`: on Android that needs the scheme in the manifest `<queries>`, and a
+    false negative would skip an app the user actually has.
+  - **Renamed "Sua Teacher" → "Sua Tutor"** (`app.json` `name`, and `scheme` → `suatutor`, which is safe —
+    `STUDENT_JOIN_LINK_BASE` is an https URL, not a scheme). **Left alone on purpose:** the Android package
+    and iOS bundle id (permanent once a store listing reserves them), the Expo **slug** (`sua-teacher`, tied
+    to EAS project `7cf75b32…` — rename the EAS project first if you want it to match), the workspace name
+    `@sua/teacher` and its directory, and `users.role = 'teacher'`. None are user-visible.
+  - **Verified in the real UI, since typecheck could not see the accent bug:** parent login reads
+    "SUA PARENT · FOR FAMILIES", tutor login "SUA TUTOR · FOR TUTORS"; a tutor refused by the Parent app gets
+    the role-blind message + "Open Sua Tutor"; and DOM colour sampling on the authenticated home of each app
+    confirms coral `#C85126` in Parent with no gold, gold `#E0A33B` in Tutor with no coral. Full sweep:
+    `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38, mobile-core **23**) ·
+    **full e2e 24 suites / 172 tests** · `pnpm build`. On-device (launcher name, native splash, the deep-link
+    hop between installed apps) still needs an Expo Go / EAS build pass.
