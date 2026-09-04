@@ -17,7 +17,7 @@ _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech 
 Auth is **phone-first OTP → JWT** (no email/password primary path).
 
 1. `POST /auth/otp/request` with a Ghana phone → an OTP is delivered (SMS via Hubtel in prod; log-only in dev).
-2. `POST /auth/otp/verify` with the code → **registers** a new `parent`/`teacher` (role + Act-843 consent required) **or logs in** an existing user, returning an **access token** + **refresh token**.
+2. `POST /auth/otp/verify` with the code → **registers** a new `parent`/`teacher` (role + Act-843 consent required) **or logs in** an existing user, returning an **access token** + **refresh token**. Clients send `app` (`parent` | `teacher` | `admin`) so an account can only sign in to its own front end.
 3. Send the access token on protected calls: `Authorization: Bearer <accessToken>`.
 4. `POST /auth/refresh` rotates the refresh token (single-use, with reuse detection); `POST /auth/logout` revokes it.
 
@@ -36,7 +36,7 @@ Standard NestJS error envelope:
 |---|---|
 | `400` | Validation / bad state (e.g. wrong session status, invalid amount) |
 | `401` | Missing/invalid token, or a suspended account |
-| `403` | Authenticated but wrong role, or not a party to the resource |
+| `403` | Authenticated but wrong role, not a party to the resource, or signing in to the wrong app |
 | `404` | Not found or not owned by the caller |
 | `409` | Conflict (e.g. Ghana Card already registered, ward still referenced) |
 | `429` | Rate limited (global throttler; stricter per-route limits on public endpoints) |
@@ -65,7 +65,7 @@ Reachable without a token. Auth bootstrapping, reference/catalog reads, public t
 | Method | Endpoint | Description |
 |---|---|---|
 | `POST` | `/auth/otp/request` | Requests an OTP challenge for a Ghana phone number (AuthService.requestOtp → OtpService.requestOtp, which generates and delivers a one-time code via the OtpSender and stores the challenge in Redis). |
-| `POST` | `/auth/otp/verify` | Verifies the OTP code and either registers a new parent/teacher account or logs in an existing user, then issues a JWT access+refresh token pair (AuthService.verifyOtp → OtpService.verifyOtp, UsersService.registerOrVerify, ConsentService.recordMany, TokenService.issuePair). |
+| `POST` | `/auth/otp/verify` | Verifies the OTP code and either registers a new parent/teacher account or logs in an existing user, then issues a JWT access+refresh token pair. Rejects an account signing in to a different app than its role allows (403) (AuthService.verifyOtp → OtpService.verifyOtp, UsersService.registerOrVerify, ConsentService.recordMany, TokenService.issuePair). |
 | `POST` | `/auth/refresh` | Rotates a refresh token: validates it, detects reuse against the Redis allowlist, revokes the old jti, and issues a fresh access+refresh pair (AuthService.refresh → TokenService.rotate). |
 | `GET` | `/teachers` | Public discovery search over APPROVED, accepting-bookings, active teachers with subject/level/rate/capability/rating/geohash-distance filters and sorting. |
 | `GET` | `/teachers/:id` | Returns a single approved teacher's public discovery profile by user id. |
@@ -111,7 +111,7 @@ Verifies the OTP code and either registers a new parent/teacher account or logs 
 **Request:**
 
 ```ts
-{ phoneE164: string, code: string /* 4-8 digits */, role?: 'parent'|'teacher', fullName?: string, acceptTerms?: boolean, acceptPrivacy?: boolean, device?: { platform: 'ios'|'android'|'web', pushToken?: string, label?: string } }
+{ phoneE164: string, code: string /* 4-8 digits */, app?: 'parent'|'teacher'|'admin', role?: 'parent'|'teacher', fullName?: string, acceptTerms?: boolean, acceptPrivacy?: boolean, device?: { platform: 'ios'|'android'|'web', pushToken?: string, label?: string } }
 ```
 
 **Response:**
@@ -120,7 +120,7 @@ Verifies the OTP code and either registers a new parent/teacher account or logs 
 { user: { id: string, role: string, status: string, phoneE164: string|null, fullName: string|null, phoneVerifiedAt: Date|null, createdAt: Date }, created: boolean, accessToken: string, refreshToken: string, tokenType: 'Bearer', expiresIn: number /* access-token TTL in seconds */ }
 ```
 
-**Notes:** Returns 200 OK (@HttpCode). Captures caller IP (@Ip) for consent records. NEW accounts require role plus acceptTerms===true and acceptPrivacy===true (else 400); on creation, terms+privacy consents are recorded (Act 843) and a user.registered audit row written. Existing users log in without re-sending role/consent (a conflicting role → 409). Public registration mints parent/teacher only. Optional device is persisted (addDevice). created flags first-time registration vs login.
+**Notes:** Returns 200 OK (@HttpCode). Captures caller IP (@Ip) for consent records. NEW accounts require role plus acceptTerms===true and acceptPrivacy===true (else 400); on creation, terms+privacy consents are recorded (Act 843) and a user.registered audit row written. Existing users log in without re-sending role/consent (a conflicting role → 409). **app names the front end signing in** (Sua Parent / Sua Teacher / the operations console) and an account may only sign in to its own: a mismatch → **403** (parent/teacher one role each; admin admits admin+super_admin). The check runs after the OTP is validated (so a role cannot be probed without holding the SIM) but before it is consumed (so the same code still works in the correct app). app is optional for backwards compatibility with already-installed clients; when omitted no app check is applied. A registration whose role contradicts app → 400. Public registration mints parent/teacher only. Optional device is persisted (addDevice). created flags first-time registration vs login.
 
 #### `POST` /auth/refresh
 

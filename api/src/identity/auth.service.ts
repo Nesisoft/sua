@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { roleAllowedForApp, wrongAppMessage } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 import { AuditService } from '../common/audit.service';
 import { ConsentService } from '../compliance/consent.service';
@@ -14,6 +15,8 @@ export interface AuthResult extends TokenPair {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly otp: OtpService,
     private readonly users: UsersService,
@@ -47,6 +50,32 @@ export class AuthService {
           'You must accept the Terms of Service and Privacy Policy to register',
         );
       }
+      // A registration whose declared role contradicts the app it was sent from
+      // is a client bug, not a user error — refuse rather than silently minting
+      // an account the app cannot use.
+      if (dto.app && !roleAllowedForApp(dto.app, dto.role)) {
+        throw new BadRequestException(`A ${dto.role} account cannot be created from this app`);
+      }
+    }
+
+    // Sua ships one app per audience, so an account may only sign in to its own.
+    // Deliberately placed AFTER the OTP check (so a role cannot be probed without
+    // holding the SIM) and BEFORE consume() (so the still-valid code can be reused
+    // in the correct app rather than stranding the user behind the resend
+    // cooldown and daily cap). Skipped when the client sends no `app` — the field
+    // is optional so already-installed clients keep working.
+    if (existing && dto.app && !roleAllowedForApp(dto.app, existing.role)) {
+      this.logger.warn(
+        `Rejected ${existing.role} account signing in to the ${dto.app} app (user ${existing.id})`,
+      );
+      await this.audit.record({
+        actorId: existing.id,
+        action: 'user.login_rejected_wrong_app',
+        entityType: 'users',
+        entityId: existing.id,
+        changes: { app: dto.app, role: existing.role },
+      });
+      throw new ForbiddenException(wrongAppMessage(existing.role));
     }
 
     // Committed to logging in / registering — consume the single-use code now.

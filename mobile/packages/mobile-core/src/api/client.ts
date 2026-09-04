@@ -60,6 +60,7 @@ import type {
   WalletDto,
   WardDto,
 } from '@sua/shared';
+import type { AuthApp } from '@sua/shared';
 import { ApiError, extractError, NO_RESPONSE_STATUS } from './errors';
 
 /**
@@ -234,11 +235,23 @@ export class SuaApi {
     return this.request('POST', '/auth/otp/request', { phoneE164 });
   }
 
-  async verifyOtp(phoneE164: string, code: string, registration?: Registration): Promise<AuthSession> {
+  /**
+   * `app` tells the server WHICH front end is signing in, so it can refuse a
+   * tutor's number in the Parent app (and vice versa) instead of issuing a
+   * perfectly valid session for the wrong UI. Always pass it — it is only
+   * optional on the wire for backwards compatibility with older clients.
+   */
+  async verifyOtp(
+    phoneE164: string,
+    code: string,
+    registration?: Registration,
+    app?: AuthApp,
+  ): Promise<AuthSession> {
     const res = await this.request<AuthResponse>('POST', '/auth/otp/verify', {
       phoneE164,
       code,
       ...registration,
+      ...(app ? { app } : {}),
     });
     const session: AuthSession = {
       accessToken: res.accessToken,

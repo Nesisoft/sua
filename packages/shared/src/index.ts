@@ -20,3 +20,4 @@ export * from './amendments';
 export * from './device-strategy';
 export * from './compliance';
 export * from './availability';
+export * from './auth';

@@ -5,7 +5,7 @@ export { SuaProvider, useApi, useAuth } from './provider';
 
 // API client
 export { SuaApi } from './api/client';
-export { ApiError } from './api/errors';
+export { ApiError, isTimeoutError, isWrongAppError } from './api/errors';
 export type { AuthSession, Registration, CatalogSubject, SignedUpload, CatalogFeeRule, CatalogLevel, CatalogPricingBand } from './api/client';
 
 // Auth

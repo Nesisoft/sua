@@ -8,7 +8,12 @@ import {
   MaxLength,
   ValidateNested,
 } from 'class-validator';
-import { PUBLIC_REGISTRATION_ROLES, type PublicRegistrationRole } from '@sua/shared';
+import {
+  AUTH_APPS,
+  PUBLIC_REGISTRATION_ROLES,
+  type AuthApp,
+  type PublicRegistrationRole,
+} from '@sua/shared';
 import { GHANA_E164 } from './request-otp.dto';
 
 class DeviceDto {
@@ -33,6 +38,15 @@ export class VerifyOtpDto {
   @IsString()
   @Matches(/^\d{4,8}$/, { message: 'code must be 4-8 digits' })
   code!: string;
+
+  // Which front end is signing in. Sua ships separate Parent / Teacher apps and
+  // an admin console over this one endpoint, so without it the server cannot
+  // tell a tutor opening the Parent app from a parent opening it — and issues a
+  // perfectly valid session for the wrong app. Optional for backwards
+  // compatibility with already-installed clients; when present it is enforced.
+  @IsOptional()
+  @IsIn(AUTH_APPS, { message: 'app must be parent, teacher or admin' })
+  app?: AuthApp;
 
   // Required only when REGISTERING a new account; existing users (any role,
   // including out-of-band admins) log in via OTP without re-declaring a role.

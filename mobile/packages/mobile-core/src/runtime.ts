@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import type { AuthApp } from '@sua/shared';
 import { SuaApi } from './api/client';
 import { createAuthStore, type AuthStore } from './auth/store';
 import type { TokenStorage } from './auth/storage';
@@ -7,12 +8,20 @@ export interface Runtime {
   api: SuaApi;
   useAuth: AuthStore;
   queryClient: QueryClient;
+  /** Which Sua app this runtime belongs to. Gates sign-in to matching accounts. */
+  app: AuthApp;
 }
 
-/** Assemble the shared client runtime for an app (client + auth + query cache). */
-export function createRuntime(baseUrl: string, storage: TokenStorage): Runtime {
+/**
+ * Assemble the shared client runtime for an app (client + auth + query cache).
+ *
+ * `app` is mandatory: this package backs both Sua Parent and Sua Teacher, and
+ * without it the auth store cannot tell which accounts belong here — which is
+ * exactly how a tutor ended up able to sign in to the Parent app.
+ */
+export function createRuntime(baseUrl: string, storage: TokenStorage, app: AuthApp): Runtime {
   const api = new SuaApi(baseUrl);
-  const useAuth = createAuthStore(api, storage);
+  const useAuth = createAuthStore(api, storage, app);
   const queryClient = new QueryClient({
     defaultOptions: {
       // refetchOnWindowFocus/Reconnect are driven by the RN bridges in
@@ -26,5 +35,5 @@ export function createRuntime(baseUrl: string, storage: TokenStorage): Runtime {
       mutations: { retry: 0 },
     },
   });
-  return { api, useAuth, queryClient };
+  return { api, useAuth, queryClient, app };
 }

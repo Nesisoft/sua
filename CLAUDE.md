@@ -2274,3 +2274,40 @@ sua/
     as a credential). All four guard paths print a readable error and exit non-zero. Unit spec
     `change-staff-phone.spec.ts` (6) → api unit **89 → 95**; `pnpm -r typecheck` (6) + `pnpm lint` (6) green.
     (Docker died locally before the e2e sweep — CI's `build-test` covers it; nothing in the request path changed.)
+
+- **Cross-app login closed — an account can only sign in to its OWN app (DONE).** A tutor's number signed in
+  to the **Sua Parent** app and a parent's to **Sua Teacher**. Root cause: the two apps ship as separate
+  binaries but share ONE endpoint, and `POST /auth/otp/verify` was never told which app was asking — it found
+  the phone, saw a valid account, and issued a real JWT. The user landed in the wrong UI where every
+  role-guarded call then 403s. **No schema change.** Notes:
+  - **The register path was already safe and hid the hole:** `register.tsx` sends `role`, and
+    `UsersService.registerOrVerify` throws 409 on a role mismatch. Only **login** was unguarded, because the
+    P2 auth split deliberately stopped sending `role` on login (it means "register as", not "I am").
+  - **Shared `packages/shared/src/auth.ts`** is the single source of truth: `AUTH_APPS`
+    (`parent|teacher|admin`), `AUTH_APP_ROLES` (the console admits **both** staff roles), `roleAllowedForApp`,
+    and `wrongAppMessage` — so the server's 403 and the clients' own check read identically.
+  - **Server = the boundary.** `VerifyOtpDto` gains optional **`app`**; `AuthService.verifyOtp` 403s a
+    mismatch. **Ordering is load-bearing:** the check sits **after** `otp.verifyOtp({consume:false})` (a role
+    cannot be probed without holding the SIM) and **before** `otp.consume()` (the same code still works in the
+    correct app — consuming it would strand the user behind the resend cooldown + daily cap, for a mistake
+    that costs nothing). Rejections write an `audit_log` `user.login_rejected_wrong_app` row. A registration
+    whose `role` contradicts `app` → 400.
+  - **`app` is OPTIONAL on the wire, deliberately** — already-installed builds keep working (no app sent = no
+    app check). It is **mandatory in `createRuntime(baseUrl, storage, app)`** so a new client cannot forget it.
+  - **Clients (defence in depth, for the two cases the server can't cover):** `createAuthStore` takes the app
+    and (a) rejects a wrong-role verify response from an older API, clearing the token `verifyOtp` installed,
+    and (b) **evicts a wrong-app session on `hydrate()`** — devices that signed in cross-app BEFORE this fix
+    still hold a valid token and would otherwise 403 on every screen with no route back to login. The admin
+    console does the same on `loadSession()` and now sends `app: 'admin'` (its login-time role check predates
+    this and stays).
+  - **UX:** both login screens show an *info*-toned note ("This number is registered as a tutor. Please sign
+    in with the Sua Teacher app.") and hide **Log in** — retrying the same number cannot succeed —
+    via `isWrongAppError` (a 403 from `/auth/otp/verify` is unambiguous; that route has no guards).
+  - **Verified against a live API + the real UI**, not just tests: registered a real tutor, drove the Parent
+    web app through phone → OTP → Log in → got the message and stayed on `/login`; a real parent signs
+    straight through to the Parent home. Plus `auth.e2e` **8 → 14** (both directions 403; each app's own
+    account 200; **the code survives a wrong-app rejection**; staff barred from the mobile apps and non-staff
+    from the console; no-`app` still works; contradictory registration 400) — the three cross-app cases were
+    confirmed to FAIL with the guard removed — and mobile-core `store.test.ts` (**16 → 21**). Full sweep:
+    `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38, mobile-core 21) ·
+    **full e2e 24 suites / 172 tests** · `pnpm build`.
