@@ -9,9 +9,9 @@
  * to control the filename is to fetch the artifact URL afterwards and download
  * it ourselves — which is exactly what this does.
  *
- * Note the tutor app's Expo **slug is `sua-teacher`** (it is tied to its EAS
- * project), so expo.dev still lists it under that name. The FILE is named
- * `sua-tutor` to match the app's actual store name.
+ * The file names are `sua-parent` / `sua-tutor` — matching each app's store name,
+ * not the workspace directory (which stays `teacher`, so pnpm filters and CI
+ * paths keep working).
  *
  * Usage (from anywhere in the repo):
  *   node mobile/scripts/build-preview.mjs                    # both apps, android, preview

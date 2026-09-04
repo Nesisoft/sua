@@ -2364,9 +2364,9 @@ sua/
     false negative would skip an app the user actually has.
   - **Renamed "Sua Teacher" → "Sua Tutor"** (`app.json` `name`, and `scheme` → `suatutor`, which is safe —
     `STUDENT_JOIN_LINK_BASE` is an https URL, not a scheme). **Left alone on purpose:** the Android package
-    and iOS bundle id (permanent once a store listing reserves them), the Expo **slug** (`sua-teacher`, tied
-    to EAS project `7cf75b32…` — rename the EAS project first if you want it to match), the workspace name
-    `@sua/teacher` and its directory, and `users.role = 'teacher'`. None are user-visible.
+    and iOS bundle id (permanent once a store listing reserves them), the workspace name `@sua/teacher` and
+    its directory, and `users.role = 'teacher'`. None are user-visible. (The Expo **slug** was migrated to
+    `sua-tutor` later — see the slug-migration entry below; it could not simply be renamed.)
   - **Verified in the real UI, since typecheck could not see the accent bug:** parent login reads
     "SUA PARENT · FOR FAMILIES", tutor login "SUA TUTOR · FOR TUTORS"; a tutor refused by the Parent app gets
     the role-blind message + "Open Sua Tutor"; and DOM colour sampling on the authenticated home of each app
@@ -2431,3 +2431,29 @@ sua/
     filename case. `mobile/scripts` is not a workspace package so `pnpm -r test` never reached it — root `test`
     is now `pnpm -r test && node --test mobile/scripts/build-preview.test.mjs` (an explicit path, not a glob:
     cmd.exe doesn't expand globs and this repo has Windows contributors). `mobile/dist/` is gitignored.
+
+- **Expo slug migrated `sua-teacher` → `sua-tutor` (local config DONE; one authenticated command outstanding).**
+  Closes the last identifier that still said "teacher" where users could see it (the expo.dev project + build
+  pages). Notes:
+  - **An Expo project's slug CANNOT be renamed** — verified by reading the installed eas-cli 23.2.0, since
+    `docs.expo.dev` is egress-blocked from the dev container. The API's update mutation `AppDataInput` accepts
+    only `id`/`privacy`/`internalDistributionBuildPrivacy` (no slug, no name); the slug is fixed at creation
+    from `AppInput.projectName`. My earlier note claiming you could "rename the EAS project in the Expo
+    dashboard" was **wrong** and has been corrected in the store doc.
+  - **Worse, a local-only edit gets reverted.** `getProjectIdAsync` hard-errors when the linked project's slug
+    differs from `app.json` ("Slug for project identified by `extra.eas.projectId` … does not match"), and
+    `ensureOwnerSlugConsistencyAsync`'s only offered fix is `modifyExpoConfigAsync(… { slug: correctSlug })` —
+    i.e. it overwrites the **local** value from the remote. The remote always wins.
+  - **So the slug changes only by moving to a NEW EAS project.** `mobile/apps/teacher/app.json` now has
+    `slug: 'sua-tutor'` and **`extra.eas.projectId` removed** — with no id present, `eas init` creates
+    `@nesisoft-inc/<slug>` (`projectName = validSlugName(exp.slug)`, hence slug-first) and writes the new id
+    back. **`cd mobile/apps/teacher && npx eas-cli init` is required before any build works** (it prompts
+    rather than failing silently; no CI runs eas, so the blast radius is a developer prompt).
+  - **Costs, all documented in `SUA-STORE-SUBMISSION.md` §1a:** build history stays on the old project
+    `7cf75b32-ff3d-469b-8404-8076c65eb7e6`; the first build on the new project generates a **different Android
+    keystore**, so a tester holding an older preview APK must uninstall first (Android refuses an update signed
+    by a different key) — `eas credentials -p android` → Download keystore, then set it up from
+    `credentials.json` on the new project if that matters; and `appVersionSource: 'remote'` restarts the
+    `versionCode` counter (harmless pre-launch, would be rejected by Play post-launch).
+  - **Unchanged on purpose:** Android package + iOS bundle id (`com.nesisoftinc.suateacher`), the pnpm
+    workspace `@sua/teacher` and its directory, and `users.role='teacher'`.

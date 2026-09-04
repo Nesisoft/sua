@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Sua Tutor",
-    "slug": "sua-teacher",
+    "slug": "sua-tutor",
     "scheme": "suatutor",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -36,10 +36,7 @@
       "favicon": "./assets/favicon.png"
     },
     "extra": {
-      "router": {},
-      "eas": {
-        "projectId": "7cf75b32-ff3d-469b-8404-8076c65eb7e6"
-      }
+      "router": {}
     },
     "owner": "nesisoft-inc",
     "android": {
