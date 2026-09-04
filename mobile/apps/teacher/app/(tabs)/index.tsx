@@ -15,6 +15,7 @@ import {
   SectionTitle,
   SessionCard,
   colors,
+  discoveryBlockers,
   fonts,
   money,
   registerForPush,
@@ -26,9 +27,18 @@ import {
   useSessions,
   useStatus,
   useWallet,
+  visibilityHint,
 } from '@sua/mobile-core';
 
 const STARTABLE = ['scheduled', 'reminded', 'teacher_arrived', 'open'];
+
+/** Where a tutor goes to clear each reason they're missing from parent search. */
+const FIX_ROUTE = {
+  not_approved: '/(onboarding)',
+  no_levels: '/levels',
+  no_availability: '/availability',
+  paused: '/(tabs)/profile',
+} as const;
 
 function isToday(iso: string) {
   const d = new Date(iso);
@@ -70,6 +80,13 @@ export default function Home() {
     .join(' · ');
   // Un-settled pipeline (delivered-but-unreleased + upcoming) — a teaser under the balance.
   const coming = (earnings.data?.inFlightMinor ?? 0) + (earnings.data?.upcomingMinor ?? 0);
+
+  // Why parents can't find them. An approved tutor with no timetable (or no
+  // priced level) is silently absent from search — there is no error anywhere to
+  // tell them, so it has to be said here, on the screen they actually open.
+  // 'not_approved' is excluded: card 1 below already covers that case.
+  const blockers = discoveryBlockers(profile.data).filter((b) => b !== 'not_approved');
+  const visibility = approved ? visibilityHint(blockers) : null;
 
   return (
     <Screen
@@ -119,7 +136,31 @@ export default function Home() {
         </Card>
       )}
 
-      {/* 3. The daily job: what's happening today */}
+      {/* 3. Invisible to parents — nothing else on this screen will ever fill up
+             until this is fixed, so it sits above the day's work. */}
+      {visibility && (
+        <Card
+          tone={visibility.deliberate ? 'plain' : 'accent'}
+          onPress={() => router.push(FIX_ROUTE[visibility.primary])}
+          style={visibility.deliberate ? { borderColor: colors.border, borderWidth: 1 } : undefined}
+        >
+          <View style={styles.row}>
+            <IconTile
+              icon={visibility.deliberate ? 'pause-circle-outline' : 'calendar-alert'}
+              tone={visibility.deliberate ? 'sand' : 'accent'}
+            />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.h3, { color: visibility.deliberate ? colors.ink : colors.warn }]}>
+                {visibility.title}
+              </Text>
+              <Muted style={{ color: colors.inkSoft }}>{visibility.detail}</Muted>
+            </View>
+            <Text style={{ color: visibility.deliberate ? colors.muted : colors.warn, fontSize: 20 }}>›</Text>
+          </View>
+        </Card>
+      )}
+
+      {/* 4. The daily job: what's happening today */}
       <SectionTitle>{today.length > 0 ? "Today's sessions" : 'Next up'}</SectionTitle>
       {shown.length > 0 ? (
         shown.map((s) => (
@@ -146,7 +187,7 @@ export default function Home() {
         </Card>
       )}
 
-      {/* 4. Earnings */}
+      {/* 5. Earnings */}
       <Card>
         <View style={styles.rowBetween}>
           <View style={{ gap: 2 }}>
@@ -168,7 +209,7 @@ export default function Home() {
         </View>
       </Card>
 
-      {/* 5. Management, down bottom */}
+      {/* 6. Management, down bottom */}
       <Card onPress={() => router.push('/(tabs)/profile')}>
         <ListRow
           icon="cash-multiple"

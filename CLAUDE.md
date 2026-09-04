@@ -2372,3 +2372,34 @@ sua/
     `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38, mobile-core **23**) ·
     **full e2e 24 suites / 172 tests** · `pnpm build`. On-device (launcher name, native splash, the deep-link
     hop between installed apps) still needs an Expo Go / EAS build pass.
+
+- **Tutors are told WHY they aren't in parent search (DONE).** A verified tutor with no weekly availability is
+  silently absent from `GET /teachers` — no error, nothing in the app, just no bookings ever arriving. The only
+  hint lived on Profile, so a tutor had to go looking for it. **Client-only; no API/DTO/schema change.**
+  - **The narrow fix would have been wrong.** Discovery requires **all five** of: `verificationStatus='approved'`
+    · `acceptingBookings` · `user.status='active'` · **≥1 availability window** · **≥1 priced level**
+    (`listPublic` + `enrichPublic`, `teachers.service.ts`). Nudging only about availability would let a tutor set
+    their timetable, still not appear (no priced level — reachable, since the `/levels` editor is replace-all and
+    can be emptied after approval), and hit the same wall one step later.
+  - **One source of truth:** `mobile-core/src/discovery/visibility.ts` — `discoveryBlockers(profile)` mirrors the
+    server gate and returns the reasons in fix order (`no_levels` → `no_availability` → `paused`), and
+    `visibilityHint()` turns them into one card's copy. Pure TS, so it is **unit-tested** (8 cases) in the node
+    env. `user.status` is deliberately absent: a suspended account 401s at the JWT layer, so a tutor can never be
+    looking at their own app in that state. **Keep it in lock-step with `enrichPublic` — a gate added there and
+    not here tells tutors they are live when they are not.**
+  - **Teacher Home** gains the card as item 3, after the unverified nudge and the dispute/amendment alert but
+    **above the day's sessions** (nothing else on that screen will ever fill up until it is fixed). It reads from
+    the existing `useProfile()` — `TeacherProfileDto` already carries `levels` + `availabilityWindows`, so no
+    extra request. `not_approved` is filtered out because card 1 already covers it. Copy leads with the
+    **consequence** ("You're not appearing in search yet"), not the task; a self-pause gets neutral styling +
+    wording, since it was deliberate.
+  - **Profile now shares that logic** (its hand-rolled `needsAvailability` is gone) and drops its redundant
+    `useAvailabilityWindows()` request — both editors invalidate `qk.profile`, so the DTO is already fresh.
+  - **Fixed a lie the change exposed:** the "Available for new bookings" row said *"You appear in search and can
+    be booked"* whenever the toggle was on — including for a tutor with no timetable, who appears nowhere. It now
+    reports the real state ("Not in search yet — finish the setup above").
+  - **Verified on the running app** against a live API, walking a real tutor account through all five states:
+    approved + no windows → availability copy, taps through to `/availability`; approved + no levels + no windows
+    → the combined message; fully set up → **no card**; self-paused → neutral "New bookings are paused";
+    unverified → only "Finish your verification" (no double nudge). Sweep: `pnpm -r typecheck` (6) · `pnpm lint`
+    (6) · unit (api 95, shared 36, admin 38, mobile-core **31**) · full e2e 24 suites / 172 tests.

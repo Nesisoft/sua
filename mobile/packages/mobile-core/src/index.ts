@@ -2,6 +2,7 @@
 export * from './config';
 export * from './runtime';
 export * from './app-identity';
+export * from './discovery/visibility';
 export { AuthBrand, WrongAppHelp } from './brand';
 export { SuaProvider, useApi, useAuth } from './provider';
 
