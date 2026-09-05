@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { APPS, artifactFileName, easProjectId, findArtifactUrl, resolveApp } from './build-preview.mjs';
+import { APPS, artifactFileName, easProjectId, findArtifactUrl, resolveApp, whoamiName } from './build-preview.mjs';
 
 /**
  * The point of the build script is that each artifact is named after its app, so
@@ -81,4 +81,20 @@ test('spots an app that is not linked to an EAS project yet', () => {
   assert.equal(easProjectId({ expo: {} }), null);
   assert.equal(easProjectId({}), null);
   assert.equal(easProjectId(undefined), null);
+});
+
+test('reads the account name out of eas whoami, warnings and all', () => {
+  // eas-cli prints node deprecation warnings alongside the answer; treating one
+  // of those as the username (or as "logged out") is how a logged-in user got
+  // told to log in.
+  assert.equal(whoamiName('francisratty\n'), 'francisratty');
+  assert.equal(
+    whoamiName('(node:1810) [DEP0040] DeprecationWarning: punycode\n(Use `node --trace-deprecation ...`)\nfrancisratty\n'),
+    'francisratty',
+  );
+  assert.equal(whoamiName('Not logged in'), null);
+  assert.equal(whoamiName(''), null);
+  assert.equal(whoamiName(undefined), null);
+  // Nothing but warnings means we could not read an answer — not a username.
+  assert.equal(whoamiName('(node:1) DeprecationWarning: x\n'), null);
 });
