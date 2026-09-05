@@ -24,7 +24,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MOBILE = resolve(HERE, '..');
@@ -123,6 +123,18 @@ export function findArtifactUrl(node) {
   return null;
 }
 
+/**
+ * Is this app linked to an EAS project yet?
+ *
+ * An app.json with no `extra.eas.projectId` is deliberate mid-migration state
+ * (the tutor app was unlinked to move its slug to `sua-tutor`), and `eas build`
+ * would stop halfway through to prompt for it. Detecting it up front lets us run
+ * `eas init` first, so one command still does the whole job.
+ */
+export function easProjectId(appJson) {
+  return appJson?.expo?.extra?.eas?.projectId ?? null;
+}
+
 /** `sua-tutor-preview-v1.0.0-a1b2c3d4.apk` — app, channel, version, build, all readable. */
 export function artifactFileName({ file, profile, version, url, id }) {
   const shortId = String(id ?? '').slice(0, 8) || 'latest';
@@ -130,11 +142,13 @@ export function artifactFileName({ file, profile, version, url, id }) {
   return `${file}-${profile}-v${version}-${shortId}.${ext}`;
 }
 
-// Importable for checks without kicking off a build.
-if (process.argv[1] && import.meta.url !== new URL(`file://${process.argv[1]}`).href) {
-  // imported as a module — expose helpers only
-} else {
-await main();
+// Run only when this file IS the entry point; importing it just exposes the
+// helpers. Note the absence of argv[1] (e.g. `node -e`) means "not a script
+// invocation" — treating it as one would fire a build from a bare import.
+const invokedDirectly =
+  !!process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (invokedDirectly) {
+  await main();
 }
 
 async function main() {
@@ -150,9 +164,21 @@ for (const key of selected) {
     failed++;
     continue;
   }
-  const version = JSON.parse(readFileSync(join(cwd, 'app.json'), 'utf8')).expo?.version ?? '0.0.0';
+  const appJson = JSON.parse(readFileSync(join(cwd, 'app.json'), 'utf8'));
+  const version = appJson.expo?.version ?? '0.0.0';
 
   console.log(`\n=== ${key} → ${app.file} · ${platform} · ${profile} · v${version} ===`);
+
+  if (!skipBuild && !easProjectId(appJson)) {
+    // Creates @<owner>/<slug> from app.json's slug and writes the id back.
+    console.log('Not linked to an EAS project yet — running `eas init` first.');
+    const init = eas(['init'], cwd);
+    if (init.status !== 0) {
+      console.error(`✗ ${key}: eas init exited ${init.status}`);
+      failed++;
+      continue;
+    }
+  }
 
   if (!skipBuild) {
     // Interactive on purpose (no --json): a first-ever build has to prompt to

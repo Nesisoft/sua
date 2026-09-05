@@ -2426,7 +2426,15 @@ sua/
     the file say tutor). Also `--profile`, `--platform`, `--out`, and `--skip-build` to re-download the latest
     finished build without rebuilding.
   - **Not runnable from this container** — EAS cloud builds need an Expo login and there is none here, so the
-    script fails fast with the exact `eas-cli login` / `EXPO_TOKEN` commands instead of dying mid-build.
+    script fails fast with the exact `eas-cli login` / `EXPO_TOKEN` commands instead of dying mid-build. A
+    LOCAL build is not an option either: there is no Android SDK (`ANDROID_HOME` unset, no `sdkmanager`/`adb`)
+    and no prebuilt native dirs, and `eas build --local` still resolves the project through the API.
+  - **Auto-runs `eas init` for an unlinked app.** The tutor app has no `extra.eas.projectId` (removed for the
+    slug migration), so `eas build` would stop halfway to prompt; the script now detects that via
+    `easProjectId(appJson)` and runs `eas init` first, so one command still does the whole job.
+  - **Entry-point guard fixed:** it ran `main()` whenever `process.argv[1]` was absent (`node -e`, some
+    importers), i.e. a bare import could fire a real build. Now compares `import.meta.url` against
+    `pathToFileURL(process.argv[1])` and treats "no argv[1]" as *not* a script invocation.
   - **Tests:** `mobile/scripts/build-preview.test.mjs` (7, node's built-in runner) covers the URL scan + every
     filename case. `mobile/scripts` is not a workspace package so `pnpm -r test` never reached it — root `test`
     is now `pnpm -r test && node --test mobile/scripts/build-preview.test.mjs` (an explicit path, not a glob:

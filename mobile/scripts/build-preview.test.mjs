@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { APPS, artifactFileName, findArtifactUrl, resolveApp } from './build-preview.mjs';
+import { APPS, artifactFileName, easProjectId, findArtifactUrl, resolveApp } from './build-preview.mjs';
 
 /**
  * The point of the build script is that each artifact is named after its app, so
@@ -70,4 +70,15 @@ test('carries the real extension and degrades readably without a build id', () =
 test('accepts "tutor" for the teacher workspace', () => {
   assert.equal(resolveApp('tutor'), 'teacher');
   assert.equal(resolveApp('parent'), 'parent');
+});
+
+test('spots an app that is not linked to an EAS project yet', () => {
+  // The tutor app is deliberately unlinked mid slug-migration; `eas build` would
+  // otherwise stop halfway to prompt, so the script runs `eas init` first.
+  assert.equal(easProjectId({ expo: { extra: { eas: { projectId: 'abc' } } } }), 'abc');
+  assert.equal(easProjectId({ expo: { extra: { eas: {} } } }), null);
+  assert.equal(easProjectId({ expo: { extra: {} } }), null);
+  assert.equal(easProjectId({ expo: {} }), null);
+  assert.equal(easProjectId({}), null);
+  assert.equal(easProjectId(undefined), null);
 });
