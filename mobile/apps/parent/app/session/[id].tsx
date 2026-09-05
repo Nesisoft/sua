@@ -7,14 +7,13 @@ import {
   AlertNote,
   Button,
   Card,
-  CheckinScanner,
+  CheckinCapture,
   Field,
   GreenHeader,
   GreenScreen,
   Icon,
   IconTile,
   Loading,
-  ManualCodeEntry,
   MeetingLinkCard,
   Muted,
   QrView,
@@ -104,21 +103,15 @@ export default function ParentSession() {
       <>
         <Stack.Screen options={{ headerShown: false }} />
         <GreenScreen onBack={() => setScanning(false)}>
-          <Text style={ui.bigWhite}>Scan your tutor’s code</Text>
-          <Text style={ui.subWhite}>Point your camera at the QR your tutor is showing to start the session.</Text>
-          <View style={ui.qrCard}>
-            <CheckinScanner
-              onScan={(nonce) => {
-                setScanning(false);
-                void act(() => api.scanOpen(id, nonce), 'Checked in — session open');
-              }}
-            />
-          </View>
+          <Text style={ui.bigWhite}>Check in</Text>
+          <Text style={ui.subWhite}>Scan the code your tutor is showing, or type it in — either works.</Text>
           {/* The camera is not always available — blocked permission, cracked
-              lens, flat battery. Typing the code keeps a real lesson alive. */}
-          <View style={ui.qrCard}>
-            <ManualCodeEntry
+              lens, flat battery — so typing is a peer, not a hidden fallback. */}
+          <View style={[ui.qrCard, { alignSelf: 'stretch' }]}>
+            <CheckinCapture
               busy={busy}
+              scanHint="the QR your tutor is showing"
+              codeLabel="Enter the code on your tutor’s screen"
               onSubmit={(code) => {
                 setScanning(false);
                 void act(() => api.scanOpen(id, code), 'Checked in — session open');

@@ -12,6 +12,9 @@
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://sua-api.onrender.com"
+      },
+      "android": {
+        "buildType": "apk"
       }
     },
     "production": {

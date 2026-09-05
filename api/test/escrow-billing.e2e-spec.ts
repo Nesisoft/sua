@@ -189,6 +189,27 @@ describe('monthly escrow billing (roadmap #2)', () => {
     await http.get(`/contracts/${contractId}/escrow`).set(auth(adminToken)).expect(403);
   });
 
+  it('lists every live arrangement a party owes on, labelled so it can be acted on', async () => {
+    // The per-contract read only helps someone who already opened that booking.
+    // This is what lets the app say "you owe X by Y" without the parent hunting.
+    const mine = await http.get('/me/escrow').set(auth(parentToken)).expect(200);
+    const row = mine.body.find((r: { contractId: string }) => r.contractId === contractId);
+    expect(row).toBeDefined();
+    expect(row.dueMinor).toBeGreaterThan(0);
+    expect(row.funded).toBe(false);
+    // A contract UUID is not something a parent can act on — the prompt needs names.
+    expect(row.teacherName).toEqual(expect.any(String));
+    expect(row.wardNames.length).toBeGreaterThan(0);
+
+    // The tutor sees the same arrangement from their side, labelled with the parent.
+    const theirs = await http.get('/me/escrow').set(auth(teacherToken)).expect(200);
+    expect(theirs.body.some((r: { contractId: string }) => r.contractId === contractId)).toBe(true);
+
+    // Staff are not a party to anyone's contracts.
+    await http.get('/me/escrow').set(auth(adminToken)).expect(403);
+    await http.get('/me/escrow').expect(401);
+  });
+
   it('reminds the parent when payment is due, and only once', async () => {
     const first = await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
     expect(first.body.reminded).toBe(1);

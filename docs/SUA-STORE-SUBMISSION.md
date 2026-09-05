@@ -13,20 +13,18 @@ a separate store listing with its own identifiers:
 
 | | Sua Tutor | Sua Parent |
 |---|---|---|
-| Expo slug | `sua-teacher` | `sua-parent` |
+| Expo slug | `sua-tutor` | `sua-parent` |
 | Expo owner | `nesisoft-inc` | `nesisoft-inc` |
 | Android package | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
-| Workspace / dir | `@sua/teacher`, `mobile/apps/teacher` | `@sua/parent`, `mobile/apps/parent` |
-| Expo slug | `sua-teacher` | `sua-parent` |
 | iOS bundle id | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
+| Workspace / dir | `@sua/teacher`, `mobile/apps/teacher` | `@sua/parent`, `mobile/apps/parent` |
 
-> **The tutor app is named "Sua Tutor" but its identifiers still say `teacher`.** That is
-> deliberate. All user-facing copy says "tutor", so the store name follows it; the package
-> id, bundle id, Expo slug and workspace name do not, because a package/bundle id is
-> permanent once a store listing reserves it, the slug is tied to the EAS project
-> (`7cf75b32…`), and `users.role = 'teacher'` is the API's role name. None of those are
-> ever shown to a user. If you want the slug to match, rename the EAS project in the Expo
-> dashboard first, then change `app.json`.
+> **The tutor app is named "Sua Tutor" but its Android/iOS identifiers still say
+> `teacher`.** That is deliberate: a package/bundle id is permanent once a store listing
+> reserves it, and neither is ever shown to a user. `users.role = 'teacher'` is likewise
+> the API's role name, and the pnpm workspace stays `@sua/teacher` so every filter and CI
+> path keeps working. Only the **Expo slug** was migrated to `sua-tutor` — see
+> §1a below, because it could not simply be edited.
 | EAS project | linked (`extra.eas.projectId`) | linked (`extra.eas.projectId`) |
 
 ---
@@ -58,6 +56,58 @@ version bump.
 > ⚠️ **Both documents still need review by a qualified Ghanaian lawyer before the
 > pilot.** They were drafted to describe the platform's actual behaviour accurately,
 > which is a starting point, not sign-off. Each carries a review checklist at the end.
+
+---
+
+## 1a. Finish the Expo slug migration (`sua-teacher` → `sua-tutor`)
+
+**Status: `app.json` is already updated; one authenticated command is outstanding.**
+`mobile/apps/teacher/app.json` now has `"slug": "sua-tutor"` and **no
+`extra.eas.projectId`**. Until the command below is run, `eas` will offer to create
+or link the project instead of building.
+
+**An Expo project's slug cannot be renamed.** Verified against eas-cli 23.2.0, not
+assumed: the API's update mutation (`AppDataInput`) accepts only `id`, `privacy` and
+`internalDistributionBuildPrivacy` — there is no slug or name field. A project's slug
+is fixed at creation from `projectName`. Worse, if `app.json`'s slug disagrees with
+the linked project, eas-cli's *only* offered fix is to overwrite the **local** value
+back to the remote one (`ensureOwnerSlugConsistencyAsync`). So the slug changes only
+by pointing the app at a **new** EAS project.
+
+```bash
+cd mobile/apps/teacher
+npx eas-cli login
+npx eas-cli init          # creates @nesisoft-inc/sua-tutor and writes the new projectId
+git diff app.json         # confirm extra.eas.projectId is back, with a NEW value
+```
+
+`eas init` derives the new project's name from `app.json`'s `slug`, which is why the
+slug had to be set first.
+
+### What moving project costs you
+
+| | Impact |
+|---|---|
+| **Build history** | Stays on the old project `7cf75b32-ff3d-469b-8404-8076c65eb7e6` (`@nesisoft-inc/sua-teacher`). Nothing is lost; it is just not listed under the new one. |
+| **Android signing key** | A new project has no keystore, so the first build generates a **different** one. Nothing is on Play yet, so there is no store impact — but a tester holding an older preview APK must **uninstall it first**, since Android refuses an update signed by a different key. |
+| **`versionCode` counter** | `appVersionSource: "remote"` keeps it on EAS *per project*, so it restarts on the new one. Harmless today (nothing submitted); after a Play release a reset would be rejected. |
+| **Old project** | Safe to leave. Delete it later from the dashboard once builds are running on `sua-tutor`. |
+
+**To keep the same signing key** (do this before the first build on the new project):
+
+```bash
+cd mobile/apps/teacher
+npx eas-cli credentials -p android    # on the OLD project: Keystore → Download
+# then, after `eas init`, point the new project at the downloaded keystore
+# via credentials.json (Keystore → Set up from credentials.json)
+```
+
+Only worth doing if a preview APK is already installed on testers' phones — otherwise
+letting EAS generate a fresh keystore is simpler and equally safe pre-launch.
+
+> The Android package and iOS bundle id (`com.nesisoftinc.suateacher`) are **not**
+> affected and were deliberately left alone — they are permanent once a store listing
+> reserves them, and users never see them.
 
 ---
 
@@ -129,6 +179,48 @@ interactively the first time to let EAS store the credentials.)
 > Play's Data-safety "Data deletion" field should point at it. Note in the reviewer
 > instructions that the demo account must be free of those obligations for the
 > reviewer to exercise the flow end-to-end.
+
+---
+
+
+## 2b. Preview builds (share an installable app before submitting)
+
+The `preview` profile is `distribution: internal` — a sideloadable build for the
+team and pilot testers, not a store upload. Android is pinned to
+**`buildType: apk`** in both `eas.json`s: an `.aab` cannot be installed by hand,
+and the flag makes that explicit rather than relying on the platform default.
+
+```bash
+npx eas-cli login                # or: export EXPO_TOKEN=<expo.dev access token>
+pnpm build:preview               # both apps, Android, preview profile
+```
+
+`mobile/scripts/build-preview.mjs` builds each app and then **downloads each
+artifact under a name that says which app it is**:
+
+```
+mobile/dist/sua-parent-preview-v1.0.0-a1b2c3d4.apk
+mobile/dist/sua-tutor-preview-v1.0.0-ff001122.apk
+```
+
+The script exists because EAS gives you no way to name a *cloud* build's file:
+`eas build --output` applies only to `--local` builds, and `eas build:download`
+picks the name itself. So it reads the artifact URL from `eas build:list --json`
+and downloads it with `curl` under a name built from the app, profile, version
+and short build id.
+
+Options: `--app parent|tutor|all` (`tutor` is accepted for the `teacher`
+workspace) · `--profile <name>` · `--platform android|ios` · `--out <dir>` ·
+`--skip-build` to just re-download the latest finished build. Per-app equivalents:
+`pnpm --filter @sua/parent build:preview`, `pnpm --filter @sua/teacher build:preview`.
+
+> The tutor app's Expo slug is `sua-tutor`, matching the app and the file name. If
+> `eas` reports a missing project, the migration in §1a has not been finished on this
+> machine's account yet.
+
+> **iOS preview** needs an ad-hoc provisioning profile and each tester's device
+> registered (`eas device:create`). Android is the default here because that is
+> what the pilot ships on — iOS push and its bundle id are still open (§1).
 
 ---
 

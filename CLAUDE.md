@@ -72,6 +72,8 @@ sua/
 - All:       lint `pnpm lint` · typecheck `pnpm typecheck` · unit tests `pnpm test` · build `pnpm build`
 - API:       `pnpm --filter @sua/api start:dev` · integration tests `pnpm --filter @sua/api test:e2e`
 - Admin:     `pnpm --filter @sua/admin dev`
+- Preview builds: `pnpm build:preview` (both apps → `mobile/dist/sua-{parent,tutor}-preview-v<ver>-<id>.apk`;
+             needs `npx eas-cli login`). `--app parent|tutor` · `--profile` · `--platform` · `--skip-build`.
 - Mobile:    `pnpm --filter @sua/teacher start` (Sua Tutor, Metro :8081) · `pnpm --filter @sua/parent start`
              (Sua Parent, Metro :8082) — distinct ports so **both apps run at once on two phones** against the one
              API (:3000). `start` runs **`mobile/scripts/start-expo.mjs`**, which **auto-detects this machine's
@@ -2362,9 +2364,9 @@ sua/
     false negative would skip an app the user actually has.
   - **Renamed "Sua Teacher" → "Sua Tutor"** (`app.json` `name`, and `scheme` → `suatutor`, which is safe —
     `STUDENT_JOIN_LINK_BASE` is an https URL, not a scheme). **Left alone on purpose:** the Android package
-    and iOS bundle id (permanent once a store listing reserves them), the Expo **slug** (`sua-teacher`, tied
-    to EAS project `7cf75b32…` — rename the EAS project first if you want it to match), the workspace name
-    `@sua/teacher` and its directory, and `users.role = 'teacher'`. None are user-visible.
+    and iOS bundle id (permanent once a store listing reserves them), the workspace name `@sua/teacher` and
+    its directory, and `users.role = 'teacher'`. None are user-visible. (The Expo **slug** was migrated to
+    `sua-tutor` later — see the slug-migration entry below; it could not simply be renamed.)
   - **Verified in the real UI, since typecheck could not see the accent bug:** parent login reads
     "SUA PARENT · FOR FAMILIES", tutor login "SUA TUTOR · FOR TUTORS"; a tutor refused by the Parent app gets
     the role-blind message + "Open Sua Tutor"; and DOM colour sampling on the authenticated home of each app
@@ -2372,3 +2374,126 @@ sua/
     `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38, mobile-core **23**) ·
     **full e2e 24 suites / 172 tests** · `pnpm build`. On-device (launcher name, native splash, the deep-link
     hop between installed apps) still needs an Expo Go / EAS build pass.
+
+- **Tutors are told WHY they aren't in parent search (DONE).** A verified tutor with no weekly availability is
+  silently absent from `GET /teachers` — no error, nothing in the app, just no bookings ever arriving. The only
+  hint lived on Profile, so a tutor had to go looking for it. **Client-only; no API/DTO/schema change.**
+  - **The narrow fix would have been wrong.** Discovery requires **all five** of: `verificationStatus='approved'`
+    · `acceptingBookings` · `user.status='active'` · **≥1 availability window** · **≥1 priced level**
+    (`listPublic` + `enrichPublic`, `teachers.service.ts`). Nudging only about availability would let a tutor set
+    their timetable, still not appear (no priced level — reachable, since the `/levels` editor is replace-all and
+    can be emptied after approval), and hit the same wall one step later.
+  - **One source of truth:** `mobile-core/src/discovery/visibility.ts` — `discoveryBlockers(profile)` mirrors the
+    server gate and returns the reasons in fix order (`no_levels` → `no_availability` → `paused`), and
+    `visibilityHint()` turns them into one card's copy. Pure TS, so it is **unit-tested** (8 cases) in the node
+    env. `user.status` is deliberately absent: a suspended account 401s at the JWT layer, so a tutor can never be
+    looking at their own app in that state. **Keep it in lock-step with `enrichPublic` — a gate added there and
+    not here tells tutors they are live when they are not.**
+  - **Teacher Home** gains the card as item 3, after the unverified nudge and the dispute/amendment alert but
+    **above the day's sessions** (nothing else on that screen will ever fill up until it is fixed). It reads from
+    the existing `useProfile()` — `TeacherProfileDto` already carries `levels` + `availabilityWindows`, so no
+    extra request. `not_approved` is filtered out because card 1 already covers it. Copy leads with the
+    **consequence** ("You're not appearing in search yet"), not the task; a self-pause gets neutral styling +
+    wording, since it was deliberate.
+  - **Profile now shares that logic** (its hand-rolled `needsAvailability` is gone) and drops its redundant
+    `useAvailabilityWindows()` request — both editors invalidate `qk.profile`, so the DTO is already fresh.
+  - **Fixed a lie the change exposed:** the "Available for new bookings" row said *"You appear in search and can
+    be booked"* whenever the toggle was on — including for a tutor with no timetable, who appears nowhere. It now
+    reports the real state ("Not in search yet — finish the setup above").
+  - **Verified on the running app** against a live API, walking a real tutor account through all five states:
+    approved + no windows → availability copy, taps through to `/availability`; approved + no levels + no windows
+    → the combined message; fully set up → **no card**; self-paused → neutral "New bookings are paused";
+    unverified → only "Finish your verification" (no double nudge). Sweep: `pnpm -r typecheck` (6) · `pnpm lint`
+    (6) · unit (api 95, shared 36, admin 38, mobile-core **31**) · full e2e 24 suites / 172 tests.
+
+- **Preview builds with app-named artifacts (DONE).** `pnpm build:preview` builds both apps on EAS and saves each
+  artifact as `mobile/dist/sua-parent-preview-v1.0.0-<id>.apk` / `sua-tutor-preview-…apk`. Notes:
+  - **EAS cannot name a cloud build's file.** `eas build --output` is documented as *"Output path for local
+    build"* only, and `eas build:download` picks the name itself. So `mobile/scripts/build-preview.mjs` runs the
+    build, reads the artifact URL from `eas build:list --json`, and `curl`s it to a name built from app +
+    profile + version + short build id. **The file name is the whole reason the script exists.**
+  - **The build step is deliberately interactive** (no `--json`): `--json` implies `--non-interactive`, and a
+    first-ever build has to prompt to generate the Android keystore, so it would just fail. The JSON comes from
+    the separate `build:list` call afterwards.
+  - **`android.buildType: 'apk'` pinned on the `preview` profile of both `eas.json`s.** `distribution: internal`
+    probably defaults to APK, but `docs.expo.dev` is egress-blocked from the dev container so it could not be
+    confirmed — and an `.aab` can't be sideloaded, which is the entire point of a preview build. Explicit beats
+    inherited here.
+  - **The `build:list` JSON shape is not a public eas-cli contract**, so `findArtifactUrl` scans recursively for
+    the first `https` URL ending `.apk/.aab/.ipa/.tar.gz` (preferring `applicationArchiveUrl`/`buildUrl`) and
+    **prints the raw payload** if it finds none, rather than silently producing no file.
+  - **`--app tutor` is accepted for the `teacher` workspace** (the workspace name stays `teacher`; the app and
+    the file say tutor). Also `--profile`, `--platform`, `--out`, and `--skip-build` to re-download the latest
+    finished build without rebuilding.
+  - **Not runnable from this container** — EAS cloud builds need an Expo login and there is none here, so the
+    script fails fast with the exact `eas-cli login` / `EXPO_TOKEN` commands instead of dying mid-build.
+  - **Tests:** `mobile/scripts/build-preview.test.mjs` (7, node's built-in runner) covers the URL scan + every
+    filename case. `mobile/scripts` is not a workspace package so `pnpm -r test` never reached it — root `test`
+    is now `pnpm -r test && node --test mobile/scripts/build-preview.test.mjs` (an explicit path, not a glob:
+    cmd.exe doesn't expand globs and this repo has Windows contributors). `mobile/dist/` is gitignored.
+
+- **Expo slug migrated `sua-teacher` → `sua-tutor` (local config DONE; one authenticated command outstanding).**
+  Closes the last identifier that still said "teacher" where users could see it (the expo.dev project + build
+  pages). Notes:
+  - **An Expo project's slug CANNOT be renamed** — verified by reading the installed eas-cli 23.2.0, since
+    `docs.expo.dev` is egress-blocked from the dev container. The API's update mutation `AppDataInput` accepts
+    only `id`/`privacy`/`internalDistributionBuildPrivacy` (no slug, no name); the slug is fixed at creation
+    from `AppInput.projectName`. My earlier note claiming you could "rename the EAS project in the Expo
+    dashboard" was **wrong** and has been corrected in the store doc.
+  - **Worse, a local-only edit gets reverted.** `getProjectIdAsync` hard-errors when the linked project's slug
+    differs from `app.json` ("Slug for project identified by `extra.eas.projectId` … does not match"), and
+    `ensureOwnerSlugConsistencyAsync`'s only offered fix is `modifyExpoConfigAsync(… { slug: correctSlug })` —
+    i.e. it overwrites the **local** value from the remote. The remote always wins.
+  - **So the slug changes only by moving to a NEW EAS project.** `mobile/apps/teacher/app.json` now has
+    `slug: 'sua-tutor'` and **`extra.eas.projectId` removed** — with no id present, `eas init` creates
+    `@nesisoft-inc/<slug>` (`projectName = validSlugName(exp.slug)`, hence slug-first) and writes the new id
+    back. **`cd mobile/apps/teacher && npx eas-cli init` is required before any build works** (it prompts
+    rather than failing silently; no CI runs eas, so the blast radius is a developer prompt).
+  - **Costs, all documented in `SUA-STORE-SUBMISSION.md` §1a:** build history stays on the old project
+    `7cf75b32-ff3d-469b-8404-8076c65eb7e6`; the first build on the new project generates a **different Android
+    keystore**, so a tester holding an older preview APK must uninstall first (Android refuses an update signed
+    by a different key) — `eas credentials -p android` → Download keystore, then set it up from
+    `credentials.json` on the new project if that matters; and `appVersionSource: 'remote'` restarts the
+    `versionCode` counter (harmless pre-launch, would be rejected by Play post-launch).
+  - **Unchanged on purpose:** Android package + iOS bundle id (`com.nesisoftinc.suateacher`), the pnpm
+    workspace `@sua/teacher` and its directory, and `users.role='teacher'`.
+
+- **Parents are told what to pay and when; check-in redesigned around an explicit choice (DONE).** Two reported
+  problems, one small additive endpoint plus client work.
+  - **The money one:** Sua bills monthly in advance, but nothing on any screen said so. Funding sat behind
+    **Wallet → a booking → its detail**, and the only nudge was the `escrow_funding_due` notification, which is
+    easy to miss. A parent could not answer "do I owe anything, and by when?" without opening each arrangement
+    in turn. `ContractEscrowDto` already carried everything needed (`dueMinor`, `dueOn`, `overdue`, `paused`,
+    `unfundedSessions`) — it was simply unreachable.
+  - **New `GET /me/escrow`** (`MyEscrowController`, `@Roles('parent','teacher')` →
+    `EscrowLifecycleService.listForParty`) returns every **live** (`trial`/`active`) contract the caller is a
+    party to, worst-first (paused → overdue → due). A tutor gets it too — they have the same question about
+    the month behind their lessons. `ContractEscrowDto` gains optional `teacherName`/`wardNames` (set only by
+    this list endpoint): a contract UUID is not something a parent can act on.
+  - **Ward names come from `contract_subjects`, NOT `contract_wards`** — under the per-session model that is
+    the per-ward billing line, so it exists for anything that can be owed on, and it is the same table the
+    amount is computed from. (`contract_wards` carries the multi-ward discount and is not always seeded; the
+    e2e caught this.) Counterpart names + wards are batched — never per contract.
+  - **Client:** shared `billing/` module in mobile-core — pure `billingPrompt()` picking the single most urgent
+    thing to say (unit-tested, 9 cases) + a `PaymentDueCard` whose CTA **funds the month directly** rather than
+    routing three screens deep, since being hard to find was the whole problem. Placed at the **top of parent
+    Home**; renders nothing when everything is paid. `formatDueDate` parses the `YYYY-MM-DD` parts by hand —
+    `new Date('2026-09-12')` is UTC midnight and renders as the 11th anywhere behind UTC, and a payment
+    deadline must not drift; it also keeps the output day-first regardless of device locale.
+  - **The check-in screen was genuinely broken** (user screenshot): it stacked the scanner and the code field
+    as two separate cards inside `GreenScreen`, whose body was `flex:1` + `justifyContent:'center'` with **no
+    scrolling** — so anything taller than the viewport was clipped at BOTH ends. The heading disappeared off
+    the top and the code field ran off the bottom, and the camera-permission notice (which appears inline) made
+    it worse.
+  - **Two fixes, both needed.** (1) New shared **`CheckinCapture`** — a `Segmented` **"Scan QR | Enter code"**,
+    one at a time, so the user actually chooses instead of being shown both; it opens on **Enter code** when the
+    camera is hard-denied, so nobody lands on a dead scanner mid-lesson. (2) **`GreenScreen` now scrolls**
+    (`ScrollView` + `flexGrow:1` content container) — short content still centres, tall content scrolls instead
+    of vanishing. Both apps' session screens use it; `ManualCodeEntry`/`CheckinScanner` stay exported and are
+    still the building blocks.
+  - **Verified in the running app** against a live API with a seeded live contract: parent Home leads with
+    "GH₵360.00 is overdue · This month's lessons for Ama aren't paid for yet" + a **Pay GH₵360.00 now** button;
+    the check-in screen renders as one card with the Scan/Enter choice, and the heading stays on-screen and the
+    submit button stays reachable at **both** a 900px and a 560px viewport (the clipping regression). Sweep:
+    `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38, mobile-core **40**) ·
+    **full e2e 24 suites / 173 tests**.

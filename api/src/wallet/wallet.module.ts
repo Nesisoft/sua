@@ -13,6 +13,8 @@ import {
   Session,
   SessionLog,
   TeacherProfile,
+  User,
+  Ward,
 } from '../database/entities';
 import { CommsModule } from '../comms/comms.module';
 import { SessionsModule } from '../sessions/sessions.module';
@@ -40,6 +42,8 @@ import { SettlementService } from './settlement.service';
       SessionLog,
       Contract,
       ContractSubject,
+          Ward,
+      User,
       FeeRule,
       TeacherProfile,
     ]),

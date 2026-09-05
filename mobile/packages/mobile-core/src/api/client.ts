@@ -483,6 +483,11 @@ export class SuaApi {
 
   // --- escrow (monthly funding) ---
   /** What this month costs, what is funded, and whether sessions are paused. */
+  /** Every live arrangement's escrow state — what is owed and by when. */
+  listMyEscrow(): Promise<ContractEscrowDto[]> {
+    return this.request('GET', '/me/escrow');
+  }
+
   getContractEscrow(contractId: string): Promise<ContractEscrowDto> {
     return this.request('GET', `/contracts/${contractId}/escrow`);
   }

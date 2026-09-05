@@ -2,7 +2,7 @@
   "name": "@sua/parent",
   "version": "0.0.0",
   "private": true,
-  "description": "Sua Parent — Expo app (expo-router). Scaffold; full screens are a later UI slice.",
+  "description": "Sua Parent \u2014 Expo app (expo-router). Scaffold; full screens are a later UI slice.",
   "main": "expo-router/entry",
   "scripts": {
     "start": "node ../../scripts/start-expo.mjs --port 8082",
@@ -11,7 +11,8 @@
     "ios": "node ../../scripts/start-expo.mjs --port 8082 --ios",
     "web": "expo start --web",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:preview": "node ../../scripts/build-preview.mjs --app parent"
   },
   "dependencies": {
     "@expo-google-fonts/bricolage-grotesque": "^0.4.1",

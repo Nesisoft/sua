@@ -31,6 +31,9 @@ export const qk = {
   bookings: ['bookings'] as const,
   booking: (id: string) => ['bookings', id] as const,
   // Under the wallet prefix so a funding/settlement invalidation refreshes it too.
+  // Under the ['wallet'] prefix, so funding a month refreshes both this and the
+  // per-contract read with one invalidation.
+  myEscrow: ['wallet', 'escrow', 'me'] as const,
   contractEscrow: (contractId: string) => ['wallet', 'escrow', contractId] as const,
   payments: ['payments'] as const,
 };

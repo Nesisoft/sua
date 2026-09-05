@@ -64,3 +64,22 @@ export class EscrowController {
     return this.payments.initializeEscrowFunding(id, user.userId, dto.period);
   }
 }
+
+/**
+ * "What do I owe, and by when?" across every live arrangement.
+ *
+ * Separate controller because it hangs off /me, not /contracts/:id. Reminders
+ * existed already but a notification is easy to miss and nothing on any screen
+ * carried the answer — a parent had to open each booking to find out.
+ */
+@Controller('me/escrow')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('parent', 'teacher')
+export class MyEscrowController {
+  constructor(private readonly lifecycle: EscrowLifecycleService) {}
+
+  @Get()
+  list(@CurrentUser() user: AuthUser) {
+    return this.lifecycle.listForParty(user.userId);
+  }
+}

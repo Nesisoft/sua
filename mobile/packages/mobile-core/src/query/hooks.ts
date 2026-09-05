@@ -177,6 +177,15 @@ export function useBooking(id: string | undefined) {
   return useQuery({ queryKey: qk.booking(id ?? ''), queryFn: () => api.getBooking(id as string), enabled: !!id });
 }
 
+/**
+ * Every live arrangement's billing state. Drives the "you owe X by Y" prompt —
+ * a parent should never have to open each booking to find out what is due.
+ */
+export function useMyEscrow() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.myEscrow, queryFn: () => api.listMyEscrow() });
+}
+
 /** Monthly billing state for a contract — both parties may read it. */
 export function useContractEscrow(contractId: string | undefined) {
   const api = useApi();

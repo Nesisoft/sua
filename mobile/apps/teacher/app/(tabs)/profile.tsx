@@ -19,17 +19,18 @@ import {
   SectionTitle,
   Toggle,
   colors,
+  discoveryBlockers,
   fonts,
   qk,
   styles,
   useApi,
   useAuth,
-  useAvailabilityWindows,
   useConfirm,
   DeleteAccountRow,
   usePayoutPreference,
   useProfile,
   useToast,
+  visibilityHint,
 } from '@sua/mobile-core';
 import type { BadgeType } from '@sua/shared';
 import { messageOf } from '../../src/errors';
@@ -49,7 +50,6 @@ export default function Profile() {
   const logout = useAuth((s) => s.logout);
   const profile = useProfile();
   const pref = usePayoutPreference();
-  const windows = useAvailabilityWindows();
   const [busy, setBusy] = useState(false);
 
   const availability = useMutation({
@@ -69,8 +69,13 @@ export default function Profile() {
     ? (p?.levels ?? []).map((l) => `${l.levelCode} ${money(l.hourlyRateMinor)}/hr`).join(' · ')
     : 'Not set';
   const momo = pref.data?.momoNumber;
-  const windowCount = windows.data?.length ?? 0;
-  const needsAvailability = approved && !windows.isLoading && windowCount === 0;
+  const windowCount = (p?.availabilityWindows ?? []).length;
+  // Same source of truth as the Home card, so the two screens can never disagree
+  // about whether this tutor is discoverable. A self-pause is excluded here — the
+  // toggle below already states it, in the place you'd change it.
+  const visibility = visibilityHint(discoveryBlockers(p).filter((b) => b !== 'not_approved'));
+  const setupGap = visibility && !visibility.deliberate ? visibility : null;
+  const gapRoute = setupGap?.primary === 'no_levels' ? '/levels' : '/availability';
 
   async function exportData() {
     setBusy(true);
@@ -109,14 +114,14 @@ export default function Profile() {
         </View>
       )}
 
-      {needsAvailability && (
-        <Card onPress={() => router.push('/availability')} style={{ borderColor: colors.accent, borderWidth: 1 }}>
+      {setupGap && (
+        <Card onPress={() => router.push(gapRoute)} style={{ borderColor: colors.accent, borderWidth: 1 }}>
           <ListRow
             icon="calendar-alert"
             iconTone="accent"
-            title="Set your availability"
-            subtitle="You’re verified — add your weekly times to start receiving bookings"
-            onPress={() => router.push('/availability')}
+            title={setupGap.title}
+            subtitle={setupGap.detail}
+            onPress={() => router.push(gapRoute)}
           />
         </Card>
       )}
@@ -127,11 +132,17 @@ export default function Profile() {
           <ListRow
             title="Available for new bookings"
             subtitle={
+              // The switch being ON does not mean the tutor is findable — an
+              // unset timetable or no priced level hides them just as effectively.
+              // Saying "you appear in search" while they don't is how this whole
+              // confusion started, so the row reports the real state.
               !approved
                 ? 'Goes live once you’re verified'
-                : p?.acceptingBookings
-                  ? 'You appear in search and can be booked'
-                  : 'Paused — hidden from search'
+                : !p?.acceptingBookings
+                  ? 'Paused — hidden from search'
+                  : setupGap
+                    ? 'Not in search yet — finish the setup above'
+                    : 'You appear in search and can be booked'
             }
             right={
               approved ? (

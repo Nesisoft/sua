@@ -47,3 +47,6 @@ GoogleService-Info.plist
 *firebase-adminsdk*.json
 # NOTE: Android google-services.json is intentionally committed — it holds no
 # secrets (its API key is restricted to the package name + signing cert).
+
+# EAS build artifacts downloaded by mobile/scripts/build-preview.mjs
+mobile/dist/
