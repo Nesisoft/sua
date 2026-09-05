@@ -2457,3 +2457,43 @@ sua/
     `versionCode` counter (harmless pre-launch, would be rejected by Play post-launch).
   - **Unchanged on purpose:** Android package + iOS bundle id (`com.nesisoftinc.suateacher`), the pnpm
     workspace `@sua/teacher` and its directory, and `users.role='teacher'`.
+
+- **Parents are told what to pay and when; check-in redesigned around an explicit choice (DONE).** Two reported
+  problems, one small additive endpoint plus client work.
+  - **The money one:** Sua bills monthly in advance, but nothing on any screen said so. Funding sat behind
+    **Wallet → a booking → its detail**, and the only nudge was the `escrow_funding_due` notification, which is
+    easy to miss. A parent could not answer "do I owe anything, and by when?" without opening each arrangement
+    in turn. `ContractEscrowDto` already carried everything needed (`dueMinor`, `dueOn`, `overdue`, `paused`,
+    `unfundedSessions`) — it was simply unreachable.
+  - **New `GET /me/escrow`** (`MyEscrowController`, `@Roles('parent','teacher')` →
+    `EscrowLifecycleService.listForParty`) returns every **live** (`trial`/`active`) contract the caller is a
+    party to, worst-first (paused → overdue → due). A tutor gets it too — they have the same question about
+    the month behind their lessons. `ContractEscrowDto` gains optional `teacherName`/`wardNames` (set only by
+    this list endpoint): a contract UUID is not something a parent can act on.
+  - **Ward names come from `contract_subjects`, NOT `contract_wards`** — under the per-session model that is
+    the per-ward billing line, so it exists for anything that can be owed on, and it is the same table the
+    amount is computed from. (`contract_wards` carries the multi-ward discount and is not always seeded; the
+    e2e caught this.) Counterpart names + wards are batched — never per contract.
+  - **Client:** shared `billing/` module in mobile-core — pure `billingPrompt()` picking the single most urgent
+    thing to say (unit-tested, 9 cases) + a `PaymentDueCard` whose CTA **funds the month directly** rather than
+    routing three screens deep, since being hard to find was the whole problem. Placed at the **top of parent
+    Home**; renders nothing when everything is paid. `formatDueDate` parses the `YYYY-MM-DD` parts by hand —
+    `new Date('2026-09-12')` is UTC midnight and renders as the 11th anywhere behind UTC, and a payment
+    deadline must not drift; it also keeps the output day-first regardless of device locale.
+  - **The check-in screen was genuinely broken** (user screenshot): it stacked the scanner and the code field
+    as two separate cards inside `GreenScreen`, whose body was `flex:1` + `justifyContent:'center'` with **no
+    scrolling** — so anything taller than the viewport was clipped at BOTH ends. The heading disappeared off
+    the top and the code field ran off the bottom, and the camera-permission notice (which appears inline) made
+    it worse.
+  - **Two fixes, both needed.** (1) New shared **`CheckinCapture`** — a `Segmented` **"Scan QR | Enter code"**,
+    one at a time, so the user actually chooses instead of being shown both; it opens on **Enter code** when the
+    camera is hard-denied, so nobody lands on a dead scanner mid-lesson. (2) **`GreenScreen` now scrolls**
+    (`ScrollView` + `flexGrow:1` content container) — short content still centres, tall content scrolls instead
+    of vanishing. Both apps' session screens use it; `ManualCodeEntry`/`CheckinScanner` stay exported and are
+    still the building blocks.
+  - **Verified in the running app** against a live API with a seeded live contract: parent Home leads with
+    "GH₵360.00 is overdue · This month's lessons for Ama aren't paid for yet" + a **Pay GH₵360.00 now** button;
+    the check-in screen renders as one card with the Scan/Enter choice, and the heading stays on-screen and the
+    submit button stays reachable at **both** a 900px and a 560px viewport (the clipping regression). Sweep:
+    `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38, mobile-core **40**) ·
+    **full e2e 24 suites / 173 tests**.

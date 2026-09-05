@@ -1,0 +1,98 @@
+import type { ContractEscrowDto } from '@sua/shared';
+import { billingPrompt, billingUrgency, formatDueDate } from './prompt';
+
+const money = (m: number) => `GH₵${(m / 100).toFixed(2)}`;
+
+function item(over: Partial<ContractEscrowDto> = {}): ContractEscrowDto {
+  return {
+    contractId: 'c1',
+    period: '2026-09',
+    dueMinor: 120000,
+    fundedMinor: 0,
+    heldMinor: 0,
+    currency: 'GHS',
+    funded: false,
+    dueOn: '2026-09-12',
+    firstSessionOn: '2026-09-15',
+    overdue: false,
+    creditMinor: 0,
+    unfundedSessions: 0,
+    unfundedMinor: 0,
+    exposureCapSessions: 2,
+    paused: false,
+    wardNames: ['Ama'],
+    ...over,
+  };
+}
+
+describe('billingUrgency', () => {
+  it('says nothing when the month is paid', () => {
+    expect(billingUrgency(item({ funded: true, dueMinor: 0 }))).toBe('none');
+    expect(billingPrompt([item({ funded: true, dueMinor: 0 })], money)).toBeNull();
+    expect(billingPrompt([], money)).toBeNull();
+    expect(billingPrompt(undefined, money)).toBeNull();
+  });
+
+  it('ranks paused above overdue above unpaid-but-running above simply due', () => {
+    expect(billingUrgency(item({ paused: true, overdue: true }))).toBe('paused');
+    expect(billingUrgency(item({ overdue: true, unfundedSessions: 3 }))).toBe('overdue');
+    expect(billingUrgency(item({ unfundedSessions: 1 }))).toBe('unpaid_sessions');
+    expect(billingUrgency(item())).toBe('due');
+  });
+});
+
+describe('billingPrompt', () => {
+  it('leads with the amount and the deadline — the two things a parent needs', () => {
+    const p = billingPrompt([item()], money)!;
+    expect(p.urgency).toBe('due');
+    expect(p.title).toContain('GH₵1200.00');
+    expect(p.detail).toMatch(/12 Sep/);
+    expect(p.detail).toContain('Ama');
+  });
+
+  it('surfaces the most urgent arrangement, and counts the rest', () => {
+    const p = billingPrompt(
+      [item({ contractId: 'a' }), item({ contractId: 'b', paused: true, dueMinor: 50000 })],
+      money,
+    )!;
+    expect(p.item.contractId).toBe('b');
+    expect(p.urgency).toBe('paused');
+    expect(p.alsoDue).toBe(1);
+    expect(p.totalDueMinor).toBe(170000);
+  });
+
+  it('warns that lessons will stop once work has been done unpaid', () => {
+    const one = billingPrompt([item({ unfundedSessions: 1 })], money)!;
+    expect(one.detail).toMatch(/^1 lesson has/);
+    const many = billingPrompt([item({ unfundedSessions: 3 })], money)!;
+    expect(many.detail).toMatch(/^3 lessons have/);
+    expect(many.detail).toMatch(/then pause/);
+  });
+
+  it('names the paused case as blocking, since that is what the parent feels', () => {
+    const p = billingPrompt([item({ paused: true })], money)!;
+    expect(p.title).toMatch(/paused/i);
+    expect(p.detail).toMatch(/resume/i);
+  });
+
+  it('still reads sensibly with no ward name or no due date', () => {
+    const p = billingPrompt([item({ wardNames: [], dueOn: null })], money)!;
+    expect(p.detail).toContain('your child');
+    expect(p.detail).not.toMatch(/null|Invalid/);
+  });
+
+  it('formats the deadline day-first and independent of device locale/timezone', () => {
+    // Parsed from the string's parts: `new Date('2026-09-12')` is UTC midnight,
+    // which renders as the 11th anywhere behind UTC.
+    expect(formatDueDate('2026-09-12')).toBe('12 Sep');
+    expect(formatDueDate('2026-01-01T00:00:00.000Z')).toBe('1 Jan');
+    expect(formatDueDate(null)).toBeNull();
+    expect(formatDueDate('not-a-date')).toBeNull();
+    expect(formatDueDate('2026-13-01')).toBeNull();
+  });
+
+  it('only counts arrangements that actually owe something', () => {
+    const p = billingPrompt([item(), item({ contractId: 'paid', funded: true, dueMinor: 0 })], money)!;
+    expect(p.alsoDue).toBe(0);
+  });
+});

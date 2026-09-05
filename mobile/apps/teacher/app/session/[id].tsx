@@ -6,7 +6,7 @@ import {
   AlertNote,
   Button,
   Card,
-  CheckinScanner,
+  CheckinCapture,
   Chip,
   Field,
   GreenHeader,
@@ -14,7 +14,6 @@ import {
   IconTile,
   Label,
   Loading,
-  ManualCodeEntry,
   Muted,
   QrView,
   MeetingLinkCard,
@@ -159,22 +158,15 @@ export default function SessionDetail() {
       <>
         <Stack.Screen options={{ headerShown: false }} />
         <GreenScreen onBack={() => setScanning(false)}>
-          <Text style={ui.bigWhite}>Scan the parent’s code</Text>
-          <Text style={ui.subWhite}>Point your camera at the parent’s close code to end the session.</Text>
-          <View style={ui.qrCard}>
-            <CheckinScanner
-              onScan={(data) => {
-                setScanning(false);
-                void act(() => api.scanClose(id, data), 'Session closed — log it next');
-              }}
-            />
-          </View>
-          {/* Same fallback on the way out: a session that cannot be closed never
-              gets logged, verified or paid. */}
-          <View style={ui.qrCard}>
-            <ManualCodeEntry
+          <Text style={ui.bigWhite}>End the session</Text>
+          <Text style={ui.subWhite}>Scan the parent’s close code, or type it in — either works.</Text>
+          {/* One card, one explicit choice. Closing matters as much as opening: a
+              session that never closes is never logged, verified or paid. */}
+          <View style={[ui.qrCard, { alignSelf: 'stretch' }]}>
+            <CheckinCapture
               busy={busy}
-              label="Enter the code on the parent’s screen"
+              scanHint="the parent’s close code"
+              codeLabel="Enter the code on the parent’s screen"
               onSubmit={(code) => {
                 setScanning(false);
                 void act(() => api.scanClose(id, code), 'Session closed — log it next');

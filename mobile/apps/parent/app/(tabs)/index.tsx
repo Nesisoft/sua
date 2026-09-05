@@ -16,6 +16,7 @@ import {
   registerForPush,
   styles,
   useApi,
+  PaymentDueCard,
   useBookings,
   useNotifications,
   useParentProfile,
@@ -86,6 +87,11 @@ export default function Home() {
         </GreenHeader>
       }
     >
+      {/* Money first. Sua bills monthly in advance and nothing used to say so —
+          funding sat behind Wallet → a booking → its detail. Renders nothing
+          when every arrangement is paid up. */}
+      <PaymentDueCard onOpenDetail={() => router.push('/(tabs)/wallet')} />
+
       {/* Resumable booking: an abandoned checkout left a booking to finish paying. */}
       {resumable && (
         <Card tone="accent" onPress={() => router.push(`/booking/detail/${resumable.id}`)}>

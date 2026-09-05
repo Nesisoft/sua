@@ -4,7 +4,7 @@ import { In, Repository } from 'typeorm';
 import { sumMinor, type ContractEscrowDto, type UnfundedContractDto } from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AppConfigService } from '../config/app-config.service';
-import { Contract, ContractSubject, EscrowHold, Session } from '../database/entities';
+import { Contract, ContractSubject, EscrowHold, Session, User, Ward } from '../database/entities';
 import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
@@ -39,6 +39,9 @@ const REMINDER_DEDUP_TTL_SECONDS = 20 * 3_600; // once a day per contract+period
  * step with the money. Everything keys off the same question settlement asks:
  * is there a funded hold covering this session?
  */
+/** Contracts the billing loop acts on: confirmed and not yet finished. */
+const LIVE_CONTRACT_STATUSES = ['trial', 'active'] as const;
+
 @Injectable()
 export class EscrowLifecycleService {
   private readonly logger = new Logger('EscrowLifecycle');
@@ -48,6 +51,8 @@ export class EscrowLifecycleService {
     @InjectRepository(ContractSubject) private readonly lines: Repository<ContractSubject>,
     @InjectRepository(EscrowHold) private readonly holds: Repository<EscrowHold>,
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
+    @InjectRepository(Ward) private readonly wards: Repository<Ward>,
+    @InjectRepository(User) private readonly users: Repository<User>,
     private readonly escrow: EscrowService,
     private readonly notifications: NotificationsService,
     private readonly events: SessionEventsService,
@@ -156,6 +161,62 @@ export class EscrowLifecycleService {
   }
 
   /**
+   * Every live contract this user is a party to, with its escrow state — so the
+   * app can tell a parent what is owed and when WITHOUT them having to open each
+   * arrangement to find out. Reminders alone were not enough: the notification is
+   * easy to miss, and nothing on any screen carried the answer.
+   *
+   * Labelled with the counterpart's name and the children's first names, because
+   * a contract UUID is not something a parent can act on.
+   */
+  async listForParty(userId: string, now: Date = new Date()): Promise<ContractEscrowDto[]> {
+    const live = await this.contracts.find({
+      where: [
+        { parentId: userId, status: In(LIVE_CONTRACT_STATUSES) },
+        { teacherId: userId, status: In(LIVE_CONTRACT_STATUSES) },
+      ],
+    });
+    if (live.length === 0) return [];
+
+    // Batched: one query for the counterpart names, one for the ward links, one
+    // for the ward names — never per contract.
+    const counterpartIds = live.map((c) => (c.parentId === userId ? c.teacherId : c.parentId));
+    const people = await this.users.find({ where: { id: In(counterpartIds) } });
+    const nameById = new Map(people.map((u) => [u.id, u.fullName]));
+
+    // Ward names come from contract_subjects, not contract_wards: under the
+    // per-session model that IS the per-ward billing line, so it is present for
+    // anything that can be owed on — it is the same table the amount is computed
+    // from. contract_wards carries the multi-ward discount and is not needed here.
+    const lines = await this.lines.find({ where: { contractId: In(live.map((c) => c.id)) } });
+    const wardIds = [...new Set(lines.map((l) => l.wardId).filter(Boolean))];
+    const wardRows = wardIds.length ? await this.wards.find({ where: { id: In(wardIds) } }) : [];
+    // First name only — the minimum a parent needs to recognise the arrangement.
+    const wardFirstName = new Map(wardRows.map((w) => [w.id, (w.fullName ?? '').split(' ')[0] ?? '']));
+    const wardsByContract = new Map<string, string[]>();
+    for (const line of lines) {
+      const list = wardsByContract.get(line.contractId) ?? [];
+      const name = wardFirstName.get(line.wardId);
+      if (name && !list.includes(name)) list.push(name);
+      wardsByContract.set(line.contractId, list);
+    }
+
+    const out: ContractEscrowDto[] = [];
+    for (const contract of live) {
+      const status = await this.statusFor(contract.id, now);
+      out.push({
+        ...status,
+        teacherName: nameById.get(contract.parentId === userId ? contract.teacherId : contract.parentId) ?? null,
+        wardNames: wardsByContract.get(contract.id) ?? [],
+      });
+    }
+    // Worst first: paused, then overdue, then simply due — the order a parent
+    // should deal with them in.
+    const rank = (e: ContractEscrowDto) => (e.paused ? 0 : e.overdue ? 1 : !e.funded && e.dueMinor > 0 ? 2 : 3);
+    return out.sort((a, b) => rank(a) - rank(b) || b.dueMinor - a.dueMinor);
+  }
+
+  /**
    * One pass of the billing loop over every live contract: remind, chase, and
    * pause or resume against the exposure cap.
    */
@@ -165,7 +226,7 @@ export class EscrowLifecycleService {
     paused: number;
     resumed: number;
   }> {
-    const live = await this.contracts.find({ where: { status: In(['trial', 'active']) } });
+    const live = await this.contracts.find({ where: { status: In(LIVE_CONTRACT_STATUSES) } });
     let reminded = 0;
     let overdue = 0;
     let paused = 0;
@@ -279,7 +340,7 @@ export class EscrowLifecycleService {
 
   /** Ops queue: every live contract whose current month is not paid for. */
   async listUnfunded(now: Date = new Date()): Promise<UnfundedContractDto[]> {
-    const live = await this.contracts.find({ where: { status: In(['trial', 'active']) } });
+    const live = await this.contracts.find({ where: { status: In(LIVE_CONTRACT_STATUSES) } });
     const out: UnfundedContractDto[] = [];
     for (const contract of live) {
       const status = await this.statusFor(contract.id, now);

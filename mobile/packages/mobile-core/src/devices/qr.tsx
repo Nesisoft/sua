@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Linking, Text, useWindowDimensions, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import QRCode from 'react-native-qrcode-svg';
-import { AlertNote, Button, Field, Muted } from '../ui';
+import { AlertNote, Button, Field, Muted, Segmented } from '../ui';
 import { colors, fonts } from '../theme';
 
 /** `ABCD-EFGH` — how a check-in code is shown so it can be read aloud or typed. */
@@ -136,6 +136,72 @@ export function CheckinScanner({ onScan }: { onScan: (data: string) => void }) {
           onScan(data);
         }}
       />
+    </View>
+  );
+}
+
+/**
+ * The check-in step: scan the other phone's QR, or type the code off its screen.
+ *
+ * Both are first-class. The previous screen stacked the scanner and the code
+ * field as two separate cards, which (a) never actually asked the user which
+ * they wanted and (b) overflowed the non-scrolling check-in screen — the heading
+ * was clipped off the top and the code field ran off the bottom, which is what
+ * this replaces.
+ *
+ * Defaults to whichever will actually work: typing, when the camera has been
+ * hard-denied, so nobody lands on a dead scanner mid-lesson.
+ */
+export function CheckinCapture({
+  onSubmit,
+  busy,
+  scanHint,
+  codeLabel,
+}: {
+  /** Called with the scanned or typed code. */
+  onSubmit: (code: string) => void;
+  busy?: boolean;
+  /** What the camera should be pointed at, e.g. "your tutor's code". */
+  scanHint?: string;
+  codeLabel?: string;
+}) {
+  const [permission] = useCameraPermissions();
+  const [mode, setMode] = useState<'scan' | 'type'>('scan');
+
+  // A hard denial cannot be re-prompted, so the scanner is a dead end — open on
+  // the tab that can still complete the check-in. Runs as an effect (not initial
+  // state) because permission resolves asynchronously, and only while the user
+  // has not already made a choice of their own.
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    if (!touched && permission && !permission.granted && permission.canAskAgain === false) {
+      setMode('type');
+    }
+  }, [permission, touched]);
+
+  return (
+    <View style={{ gap: 14, alignSelf: 'stretch' }}>
+      <Segmented
+        value={mode}
+        onChange={(v) => {
+          setTouched(true);
+          setMode(v);
+        }}
+        options={[
+          { value: 'scan', label: 'Scan QR' },
+          { value: 'type', label: 'Enter code' },
+        ]}
+      />
+      {mode === 'scan' ? (
+        <View style={{ gap: 10 }}>
+          <CheckinScanner onScan={onSubmit} />
+          {scanHint ? (
+            <Muted style={{ textAlign: 'center' }}>Point your camera at {scanHint}.</Muted>
+          ) : null}
+        </View>
+      ) : (
+        <ManualCodeEntry onSubmit={onSubmit} busy={busy} label={codeLabel} />
+      )}
     </View>
   );
 }

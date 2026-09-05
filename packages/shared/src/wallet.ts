@@ -165,6 +165,13 @@ export interface ContractEscrowDto {
   exposureCapSessions: number;
   /** Derived, never stored: upcoming sessions are paused until the month is funded. */
   paused: boolean;
+  /**
+   * Who this arrangement is with — set only by the list endpoint (`GET /me/escrow`),
+   * so a "you owe X" prompt can name the tutor and child instead of a contract UUID.
+   */
+  teacherName?: string | null;
+  /** Ward FIRST names only — the minimum a parent needs to recognise the contract. */
+  wardNames?: string[];
 }
 
 /** A row in the admin unfunded-contracts queue. */

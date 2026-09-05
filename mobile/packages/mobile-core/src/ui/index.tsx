@@ -125,13 +125,28 @@ export function Screen({
 export function GreenScreen({ children, onBack }: { children: ReactNode; onBack?: () => void }) {
   const insets = useSafeAreaInsets();
   return (
-    <View style={[ui.greenScreen, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 24 }]}>
+    <View style={[ui.greenScreen, { paddingTop: insets.top + 12 }]}>
       {onBack ? (
         <TouchableRipple onPress={onBack} style={ui.greenBack} borderless>
           <Icon name="chevron-left" size={28} color={colors.brandInk} />
         </TouchableRipple>
       ) : null}
-      <View style={ui.greenBody}>{children}</View>
+      {/*
+        Scrolls. This used to be a plain flex:1 View with justifyContent:'center',
+        which silently CLIPPED anything taller than the screen — at BOTH ends, so
+        the heading vanished off the top and the action ran off the bottom with no
+        way to reach either. contentContainerStyle keeps the centred look while the
+        content still fits, and starts scrolling once it doesn't (a small phone, a
+        large system font, or a camera-permission notice appearing inline).
+      */}
+      <ScrollView
+        style={{ flex: 1, alignSelf: 'stretch' }}
+        contentContainerStyle={[ui.greenBody, { paddingBottom: insets.bottom + 24 }]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {children}
+      </ScrollView>
     </View>
   );
 }
@@ -1026,7 +1041,9 @@ const ui = StyleSheet.create({
   headerTitle: { color: colors.brandInk, fontFamily: fonts.display, fontSize: 30, letterSpacing: -0.6 },
   greenScreen: { flex: 1, backgroundColor: colors.brand, paddingHorizontal: spacing.xl },
   greenBack: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: -8 },
-  greenBody: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
+  // flexGrow (not flex) so short content still centres but tall content can grow
+  // past the viewport and scroll instead of being clipped.
+  greenBody: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
   label: {
     fontFamily: fonts.semibold,
     fontSize: 12,
