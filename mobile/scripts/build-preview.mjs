@@ -22,8 +22,10 @@
  *   node mobile/scripts/build-preview.mjs --out ~/Downloads
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -65,10 +67,23 @@ for (const key of selected) {
   }
 }
 
+/**
+ * On Windows `npx` is `npx.cmd`, and since the CVE-2024-27980 fix Node refuses to
+ * spawn a `.cmd`/`.bat` without `shell: true` — it fails before the command runs
+ * and returns status `null`. Every eas call in this script went through it, so
+ * without this the script is simply broken on Windows.
+ *
+ * Safe with `shell: true` because no argument here ever contains a space: they
+ * are eas subcommands, flags and profile/platform names. Anything user-supplied
+ * that could (like --out) never reaches this function.
+ */
+const NEEDS_SHELL = process.platform === 'win32';
+
 function eas(args, cwd, { capture = false } = {}) {
   return spawnSync('npx', ['eas-cli@latest', ...args], {
     cwd,
     encoding: 'utf8',
+    shell: NEEDS_SHELL,
     stdio: capture ? ['inherit', 'pipe', 'inherit'] : 'inherit',
   });
 }
@@ -79,12 +94,29 @@ function eas(args, cwd, { capture = false } = {}) {
  * about that, so say so plainly.
  */
 function requireLogin() {
-  const r = spawnSync('npx', ['eas-cli@latest', 'whoami'], { encoding: 'utf8' });
-  const who = (r.stdout ?? '').trim();
-  if (r.status !== 0 || !who || /not logged in/i.test(who)) {
+  const r = spawnSync('npx', ['eas-cli@latest', 'whoami'], {
+    encoding: 'utf8',
+    shell: NEEDS_SHELL,
+  });
+
+  const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+
+  // "logged out" is ONLY what eas itself says. Anything else that goes wrong is a
+  // different problem with a different fix — reporting a broken spawn as "not
+  // logged in" (which is what happened on Windows) sends you off to log in again
+  // and again while nothing changes.
+  if (/not logged in/i.test(out)) {
     console.error('Not logged in to Expo. Run one of these first:\n');
     console.error('  npx eas-cli login              # interactive');
-    console.error('  export EXPO_TOKEN=<token>      # CI (expo.dev → Account → Access tokens)\n');
+    console.error('  set EXPO_TOKEN=<token>         # CI — expo.dev → Account → Access tokens\n');
+    process.exit(1);
+  }
+
+  const who = whoamiName(r.stdout);
+  if (r.error || r.status !== 0 || !who) {
+    console.error(`Could not run eas-cli (${r.error?.message ?? `exit ${r.status}`}).\n`);
+    console.error('Check that this works in the same shell:\n\n  npx eas-cli whoami\n');
+    if (out.trim()) console.error(`It printed:\n${out.trim()}\n`);
     process.exit(1);
   }
   console.log(`Building as ${who}\n`);
@@ -121,6 +153,28 @@ export function findArtifactUrl(node) {
     }
   }
   return null;
+}
+
+/**
+ * The account name out of `eas whoami`, ignoring the node deprecation warnings
+ * eas-cli prints alongside it.
+ */
+export function whoamiName(stdout) {
+  const line = (stdout ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !/^\(node:|DeprecationWarning|Use `node|^\^$/.test(l))
+    .pop();
+  return line && !/not logged in/i.test(line) ? line : null;
+}
+
+/** Stream a URL to a file. Throws on a non-2xx so a 404 page never lands as an .apk. */
+export async function download(url, target) {
+  const res = await fetch(url, { redirect: 'follow' });
+  if (!res.ok || !res.body) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  await pipeline(Readable.fromWeb(res.body), createWriteStream(target));
 }
 
 /**
@@ -223,9 +277,14 @@ for (const key of selected) {
 
   const target = join(outDir, artifactFileName({ file: app.file, profile, version, url, id: build?.id }));
 
-  const dl = spawnSync('curl', ['-fL', '--retry', '3', '-o', target, url], { stdio: 'inherit' });
-  if (dl.status !== 0) {
-    console.error(`✗ ${key}: download failed. URL:\n${url}`);
+  // Node's own fetch rather than shelling out to curl: curl is not guaranteed on
+  // Windows, and a path like C:\Users\Home PC\... would need quoting under the
+  // shell. Streamed, so a 100 MB APK never sits in memory.
+  try {
+    await download(url, target);
+  } catch (err) {
+    rmSync(target, { force: true }); // no truncated file left looking like a build
+    console.error(`✗ ${key}: download failed (${err instanceof Error ? err.message : err}). URL:\n${url}`);
     failed++;
     continue;
   }

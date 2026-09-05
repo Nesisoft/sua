@@ -2435,6 +2435,20 @@ sua/
   - **Entry-point guard fixed:** it ran `main()` whenever `process.argv[1]` was absent (`node -e`, some
     importers), i.e. a bare import could fire a real build. Now compares `import.meta.url` against
     `pathToFileURL(process.argv[1])` and treats "no argv[1]" as *not* a script invocation.
+  - **⚠️ The script was broken on Windows, and misdiagnosed itself.** `spawnSync('npx', …)` cannot run
+    `npx.cmd` without **`shell: true`** — since the CVE-2024-27980 fix Node refuses to spawn `.cmd`/`.bat`
+    directly, so it failed before eas ran and returned `status: null`. `requireLogin` read that as
+    `status !== 0` → "Not logged in", so a **logged-in user was told to log in, repeatedly, and re-logging in
+    never helped**. Every eas call went through the same helper, so the whole script was dead on Windows.
+    Fixes: `shell: process.platform === 'win32'` on both spawns (safe — no argument there ever contains a
+    space); "logged out" is now recognised **only** by eas's own "Not logged in" text, with any other failure
+    reported as *"Could not run eas-cli (exit N)"* plus what it printed; and the account name is parsed by a
+    tested `whoamiName()` that skips eas-cli's node deprecation warnings. **Lesson: never infer a semantic
+    failure ("logged out") from a non-zero exit code — a process that never started looks identical.**
+  - **The download no longer shells out to `curl`** (`download()` uses Node's `fetch` + a streamed
+    `pipeline`): curl is not guaranteed on Windows, a path like `C:\Users\Home PC\…` would need quoting
+    under `shell: true`, and a non-2xx now throws so a 404 page can't land named `.apk`. A failed download
+    removes the partial file rather than leaving something that looks like a build.
   - **Tests:** `mobile/scripts/build-preview.test.mjs` (7, node's built-in runner) covers the URL scan + every
     filename case. `mobile/scripts` is not a workspace package so `pnpm -r test` never reached it — root `test`
     is now `pnpm -r test && node --test mobile/scripts/build-preview.test.mjs` (an explicit path, not a glob:
