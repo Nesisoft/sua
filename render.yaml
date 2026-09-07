@@ -91,6 +91,13 @@ services:
       - key: CORS_ORIGINS
         sync: false
 
+      # A child's one-time join link. Deliberately NOT set: the API serves that
+      # page itself (GET /join/:code) and builds the link from the request's own
+      # origin, so it points at this service with nothing to configure. Set it
+      # only if a real web front end ever fronts the join page.
+      # - key: STUDENT_JOIN_LINK_BASE
+      #   value: https://yourdomain.com/join
+
       # Consent/policy versions — REQUIRED. Set to your PUBLISHED legal-doc versions.
       - key: POLICY_VERSION_TERMS
         sync: false

@@ -180,6 +180,25 @@ Serve `admin/dist/` from any static host / CDN. (Default without the var is
 
 ---
 
+### Student join links
+
+A parent can hand a child a one-time link to join a virtual lesson. **The API
+serves that page itself** at `GET /join/:code` — there is no separate web front
+end, so nothing extra to deploy.
+
+Leave **`STUDENT_JOIN_LINK_BASE` unset**: the link is then built from the origin
+the request arrived on (`x-forwarded-proto` / `x-forwarded-host` behind Render's
+proxy), so it points at this very service on every environment with no config.
+Set it only if you later put a real front end in front of the join page.
+
+> Before this, the variable defaulted to a hardcoded `https://sua.gh/join` — a
+> domain that does not resolve — so every link handed to a child was dead.
+
+The page does not redeem the code on load (a chat app's link preview would
+otherwise spend a single-use code); joining is an explicit tap that posts to the
+public `POST /sessions/student-join`.
+
+
 ## 8. Wire webhooks & callbacks
 
 - **Paystack** → dashboard webhook URL: `https://api.yourdomain.com/payments/paystack/webhook` (HMAC-SHA512 over the raw body is verified server-side).

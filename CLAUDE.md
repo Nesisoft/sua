@@ -2519,3 +2519,38 @@ sua/
     submit button stays reachable at **both** a 900px and a 560px viewport (the clipping regression). Sweep:
     `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38, mobile-core **40**) ·
     **full e2e 24 suites / 173 tests**.
+
+- **The child's join link now leads somewhere real — the API serves the page (DONE).** A parent shared a
+  student-join link and the child's browser got `DNS_PROBE_FINISHED_NXDOMAIN` for `sua.gh/join/<code>`.
+  `STUDENT_JOIN_LINK_BASE` defaulted to a hardcoded **`https://sua.gh/join`**, a domain that does not resolve,
+  and it was never set on Render — so **every link ever handed to a child was dead**. There is no web front
+  end to point it at either. **No schema change.**
+  - **The API serves the page**, exactly as it already serves `/legal/:type` for the store-required policy
+    pages: new **`GET /join/:code`** (public, unguarded, throttled 30/min) in a `StudentJoinPageController`.
+    No new service to deploy — which matters because the whole stack is one Render blueprint.
+  - **The link is built from the request's own origin** (`x-forwarded-proto`/`x-forwarded-host`, read
+    explicitly — behind Render's proxy the socket is plain HTTP and `req.protocol` would say `http`). So it is
+    correct on localhost, on Render and anywhere else **with nothing to configure**; the existing deployment is
+    fixed without touching the dashboard. `STUDENT_JOIN_LINK_BASE` now defaults to **empty** and is an
+    override, not a requirement. The Host header is spoofable, but the only person who sees the link is the
+    parent who asked for it, and redemption is still validated server-side against Redis.
+  - **Rendering the page does NOT redeem the code.** It is single-use, and a link pasted into WhatsApp is
+    fetched by a preview crawler before the child taps anything — that would spend it. Joining is an explicit
+    button that posts to the public `POST /sessions/student-join`. e2e pins this (two GETs, then a redeem that
+    still succeeds).
+  - **⚠️ `helmet()`'s CSP (`script-src 'self'`) silently killed the first version.** The page had an inline
+    `<script>`, so the Join button did nothing — and **`page.on('pageerror')` does not catch CSP violations**
+    (they are console errors), so the browser check looked clean while the button was dead. Fixed by serving
+    the behaviour from **`GET /join/app.js`**, declared BEFORE `:code` so the param route cannot swallow it and
+    return HTML as JavaScript. The strict policy is untouched. The code is read from `location.pathname`
+    rather than interpolated, so no user-controlled value is ever written into executable script.
+  - **`VirtualJoinResponse` gains `externalLink`**, and `applyVirtualJoin` now resolves the room on **every**
+    join rather than only the one that opens the session. Without it a child redeemed the code, was marked
+    present, and was left on a dead end with no way to reach the lesson.
+  - **Dead constant removed:** `mobile-core/src/config.ts` exported its own `STUDENT_JOIN_LINK_BASE` with the
+    same broken default and **nothing read it** — the API returns the full link.
+  - **Verified against a live API + a real browser**, not just tests: the link renders as
+    `https://sua-api.onrender.com/join/<code>` under Render's proxy headers; the page loads, the button
+    redeems, and "Open the lesson" carries the tutor's actual Meet URL; an expired code shows "Invalid or
+    expired join code". Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38,
+    mobile-core 40) · **full e2e 24 suites / 176 tests**.

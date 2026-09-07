@@ -22,7 +22,11 @@ import { AdminSessionsController } from './admin-sessions.controller';
 import { SessionEventsService } from './session-events.service';
 import { SessionLifecycleService } from './session-lifecycle.service';
 import { SessionSchedulingService } from './session-scheduling.service';
-import { SessionsController, WardSessionController } from './sessions.controller';
+import {
+  SessionsController,
+  StudentJoinPageController,
+  WardSessionController,
+} from './sessions.controller';
 
 @Module({
   imports: [
@@ -45,7 +49,12 @@ import { SessionsController, WardSessionController } from './sessions.controller
     CommsModule,
     ParentsModule, // WardDeviceService for ward-device scans
   ],
-  controllers: [SessionsController, WardSessionController, AdminSessionsController],
+  controllers: [
+    SessionsController,
+    WardSessionController,
+    StudentJoinPageController,
+    AdminSessionsController,
+  ],
   providers: [SessionEventsService, SessionSchedulingService, SessionLifecycleService],
   exports: [SessionSchedulingService, SessionEventsService],
 })

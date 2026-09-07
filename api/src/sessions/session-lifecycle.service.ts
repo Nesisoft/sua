@@ -156,12 +156,38 @@ export class SessionLifecycleService {
   }
 
   /**
+   * Where the student's join link points.
+   *
+   * The API serves the join page itself (`GET /join/:code`), so by default the
+   * link is built from the origin the request arrived on — correct on localhost,
+   * on Render, and on any future host, with nothing to configure. Set
+   * `STUDENT_JOIN_LINK_BASE` to override, e.g. once a real web front end exists.
+   *
+   * The old default was a hardcoded `https://sua.gh/join`, a domain that does not
+   * resolve — every link handed to a child was dead.
+   *
+   * The Host header is client-supplied and therefore spoofable, but the only
+   * person who sees this link is the parent who asked for it and the child they
+   * send it to; redemption is still validated server-side against Redis, so a
+   * forged origin gains nothing.
+   */
+  private joinLinkBase(origin?: string): string {
+    const configured = this.config.env.STUDENT_JOIN_LINK_BASE?.trim();
+    if (configured) return configured.replace(/\/+$/, '');
+    if (origin) return `${origin.replace(/\/+$/, '')}/join`;
+    // Last resort: a relative path still works when opened from the API's own host.
+    return '/join';
+  }
+
+  /**
    * Account-free student join (Phase 7): the parent issues a one-time code for a
    * virtual session and shares it with the student. Redis-backed, single-use, TTL.
    */
   async issueStudentJoinCode(
     parentId: string,
     sessionId: string,
+    /** Public origin of the request, e.g. `https://sua-api.onrender.com`. */
+    origin?: string,
   ): Promise<StudentJoinCodeResponse> {
     const session = await this.mustSession(sessionId);
     await this.assertContractParent(session, parentId);
@@ -190,7 +216,7 @@ export class SessionLifecycleService {
     return {
       sessionId,
       code,
-      link: `${this.config.env.STUDENT_JOIN_LINK_BASE}/${code}`,
+      link: `${this.joinLinkBase(origin)}/${code}`,
       expiresAt: new Date(Date.now() + ttl * 1000).toISOString(),
     };
   }
@@ -244,14 +270,17 @@ export class SessionLifecycleService {
     const other = role === 'teacher' ? 'parent' : 'teacher';
     const bothJoined = (await this.redis.client.exists(`vjoin:${session.id}:${other}`)) === 1;
 
+    // Whatever this caller supplied, else the other side's link from this join
+    // window, else the room this contract has been using all along. Resolved on
+    // EVERY join, not only the one that opens the session: a student who joins
+    // first still needs to know where the lesson is.
+    const externalLink =
+      opts.externalLink ??
+      (await this.redis.client.get(linkKey)) ??
+      (await this.lastContractLink(session.contractId));
+
     if (bothJoined && session.status !== 'open') {
       session.openedAt = new Date();
-      // Whatever this caller supplied, else the other side's link from this
-      // join window, else the room this contract has been using all along.
-      const externalLink =
-        opts.externalLink ??
-        (await this.redis.client.get(linkKey)) ??
-        (await this.lastContractLink(session.contractId));
       const payload: Record<string, unknown> = { mode: 'virtual', externalLink };
       if (opts.viaStudent) payload.viaStudent = true;
       await this.events.transition(session, 'open', {
@@ -260,7 +289,7 @@ export class SessionLifecycleService {
         payload,
       });
     }
-    return { status: session.status, bothJoined };
+    return { status: session.status, bothJoined, externalLink };
   }
 
   async virtualClose(teacherId: string, sessionId: string): Promise<SessionDto> {

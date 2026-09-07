@@ -9,6 +9,3 @@ export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost
 export const CHILD_SAFETY_POLICY_VERSION =
   process.env.EXPO_PUBLIC_CHILD_SAFETY_VERSION ?? '2026-01-01';
 
-/** Base URL a shared student-join deep link points at (Phase 7). */
-export const STUDENT_JOIN_LINK_BASE =
-  process.env.EXPO_PUBLIC_STUDENT_JOIN_LINK_BASE ?? 'https://sua.gh/join';
