@@ -89,6 +89,12 @@ export interface NoAccessRequest {
 export interface VirtualJoinResponse {
   status: SessionStatus;
   bothJoined: boolean;
+  /**
+   * The room to actually go to, when one is known. Returned so an account-free
+   * student who redeems a join code has somewhere to go — without it they are
+   * marked present and then left on a dead end.
+   */
+  externalLink?: string | null;
 }
 
 export interface VirtualOpenRequest {

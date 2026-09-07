@@ -123,7 +123,10 @@ export const envSchema = z.object({
 
   // Virtual sessions (Phase 7): account-free student join codes.
   STUDENT_JOIN_CODE_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
-  STUDENT_JOIN_LINK_BASE: z.string().default('https://sua.gh/join'),
+  // Empty by default: the API serves the join page itself, so the link is built
+  // from the request's own origin unless this is set. The previous default was a
+  // hardcoded https://sua.gh/join, which does not resolve — every link was dead.
+  STUDENT_JOIN_LINK_BASE: z.string().default(''),
 
   // Phase 8 — retention (Act 843) + observability thresholds.
   RETENTION_SESSION_GEO_DAYS: z.coerce.number().int().positive().default(90),

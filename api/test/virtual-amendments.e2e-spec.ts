@@ -304,6 +304,56 @@ describe('virtual sessions & amendments (Phase 7)', () => {
     it('rejects an invalid code', async () => {
       await http.post('/sessions/student-join').send({ code: 'deadbeef' }).expect(400);
     });
+
+    it('points the join link at THIS deployment, and serves that page itself', async () => {
+      // The link used to be a hardcoded https://sua.gh/join — a domain that does
+      // not resolve, so every link handed to a child was dead. It is now built
+      // from the request's own origin, and the API serves the page.
+      const res = await http
+        .post(`/sessions/${virtualSessionId}/student-join-code`)
+        .set(auth(parentToken))
+        .set('x-forwarded-proto', 'https')
+        .set('x-forwarded-host', 'sua-api.onrender.com')
+        .expect(201);
+      expect(res.body.link).toBe(`https://sua-api.onrender.com/join/${res.body.code}`);
+
+      const page = await http.get(`/join/${res.body.code}`).expect(200);
+      expect(page.headers['content-type']).toMatch(/text\/html/);
+      expect(page.text).toContain(res.body.code);
+
+      // Rendering the page must NOT spend the single-use code: a link pasted into
+      // a chat app gets fetched by its preview crawler before the child taps.
+      await http.get(`/join/${res.body.code}`).expect(200);
+      await http.post('/sessions/student-join').send({ code: res.body.code }).expect(200);
+    });
+
+    it('serves the page script separately, because helmet blocks inline <script>', async () => {
+      // The API sets CSP `script-src 'self'`, so an inline script is silently
+      // dropped and the Join button does nothing. Declared before `:code` so the
+      // param route cannot swallow it and return HTML as JavaScript.
+      const js = await http.get('/join/app.js').expect(200);
+      expect(js.headers['content-type']).toMatch(/javascript/);
+      expect(js.text).toContain('/sessions/student-join');
+    });
+
+    it('hands the student the meeting room when the tutor has shared one', async () => {
+      // Without this the child is marked present and then left on a dead end.
+      const s = await makeFutureSession('virtual');
+      await http
+        .post(`/sessions/${s.id}/join`)
+        .set(auth(teacherToken))
+        .send({ externalLink: 'https://meet.google.com/abc-defg-hij' })
+        .expect(200);
+      const codeRes = await http
+        .post(`/sessions/${s.id}/student-join-code`)
+        .set(auth(parentToken))
+        .expect(201);
+      const redeem = await http
+        .post('/sessions/student-join')
+        .send({ code: codeRes.body.code })
+        .expect(200);
+      expect(redeem.body.externalLink).toBe('https://meet.google.com/abc-defg-hij');
+    });
   });
 
   describe('age-based device strategy', () => {

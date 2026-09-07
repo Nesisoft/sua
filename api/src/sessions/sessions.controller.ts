@@ -2,14 +2,17 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -21,6 +24,7 @@ import { ScanDto } from './dto/scan.dto';
 import { SubmitSessionLogDto } from './dto/submit-session-log.dto';
 import { VirtualOpenDto } from './dto/virtual-open.dto';
 import { WardScanDto } from './dto/ward-scan.dto';
+import { renderJoinPage, renderJoinScript } from './join-page';
 import { SessionLifecycleService } from './session-lifecycle.service';
 
 @Controller('sessions')
@@ -111,8 +115,12 @@ export class SessionsController {
   @Post(':id/student-join-code')
   @HttpCode(HttpStatus.CREATED)
   @Roles('parent')
-  studentJoinCode(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.lifecycle.issueStudentJoinCode(user.userId, id);
+  studentJoinCode(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.lifecycle.issueStudentJoinCode(user.userId, id, requestOrigin(req));
   }
 
   // --- virtual dual-tap (either party) ---
@@ -146,5 +154,51 @@ export class WardSessionController {
   @HttpCode(HttpStatus.OK)
   studentJoin(@Body() dto: RedeemStudentJoinDto) {
     return this.lifecycle.redeemStudentJoin(dto.code);
+  }
+}
+
+/**
+ * The public origin this request arrived on, so a join link points back at this
+ * very deployment with nothing to configure.
+ *
+ * Reads `x-forwarded-proto` explicitly rather than `req.protocol`: behind
+ * Render's proxy the socket is plain HTTP, and without `trust proxy` Express
+ * would report `http` — producing links a browser refuses to treat as secure.
+ */
+export function requestOrigin(req: Request): string | undefined {
+  const host = req.headers['x-forwarded-host'] ?? req.headers.host;
+  if (!host) return undefined;
+  const forwarded = req.headers['x-forwarded-proto'];
+  const proto = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
+  return `${proto || req.protocol || 'https'}://${Array.isArray(host) ? host[0] : host}`;
+}
+
+/**
+ * The page a child lands on from the one-time link their parent shared.
+ *
+ * Unauthenticated by design — the whole point is that no account is needed — and
+ * served here because there is no separate web front end. Rendering the page does
+ * NOT redeem the code; the page posts to `/sessions/student-join` on a tap, so a
+ * link preview or prefetch cannot spend a single-use code.
+ */
+@Controller('join')
+export class StudentJoinPageController {
+  /**
+   * Declared BEFORE `:code` — Nest matches in order, so the param route would
+   * otherwise swallow this and serve HTML as JavaScript.
+   */
+  @Get('app.js')
+  @Header('content-type', 'application/javascript; charset=utf-8')
+  @Header('cache-control', 'public, max-age=300')
+  script(): string {
+    return renderJoinScript();
+  }
+
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Get(':code')
+  @Header('content-type', 'text/html; charset=utf-8')
+  @Header('cache-control', 'no-store')
+  page(@Param('code') code: string): string {
+    return renderJoinPage(code);
   }
 }
