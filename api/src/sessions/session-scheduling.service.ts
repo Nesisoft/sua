@@ -160,11 +160,47 @@ export class SessionSchedulingService {
     const due = await this.sessions.find({
       where: { status: 'scheduled', scheduledStart: And(MoreThan(now), LessThanOrEqual(windowEnd)) },
     });
+    // One query for every contract in this batch, not one per session.
+    const links = await this.contractLinks(due);
     for (const s of due) {
       await this.events.transition(s, 'reminded', { eventType: 'reminder_sent' });
-      await this.notifyBoth(s, 'session_reminder');
+      // Sua does not create meeting rooms — the tutor supplies the URL. A virtual
+      // lesson whose contract has no room yet simply cannot happen, and the family
+      // sees only "your tutor has not shared one yet". So the tutor gets an
+      // actionable prompt in place of the generic reminder; the family still gets
+      // the ordinary one.
+      const needsLink = s.mode === 'virtual' && !links.get(s.contractId);
+      await this.notifyBoth(s, 'session_reminder', {
+        teacherTemplate: needsLink ? 'meeting_link_missing' : undefined,
+      });
     }
     return due.length;
+  }
+
+  /**
+   * contractId → the room that contract has been using, for the contracts in
+   * `rows`. Mirrors SessionLifecycleService's resolution (the most recent
+   * `session_opened` payload), which is what a virtual session inherits.
+   */
+  private async contractLinks(rows: Session[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const contractIds = [...new Set(rows.filter((r) => r.mode === 'virtual').map((r) => r.contractId))];
+    if (contractIds.length === 0) return out;
+
+    const found = await this.sessionEvents
+      .createQueryBuilder('e')
+      .innerJoin(Session, 's', 's.id = e.session_id')
+      .where('s.contract_id IN (:...contractIds)', { contractIds })
+      .andWhere("e.event_type = 'session_opened'")
+      .andWhere("e.payload ->> 'externalLink' IS NOT NULL")
+      .orderBy('e.created_at', 'DESC')
+      .select(['s.contract_id AS "contractId"', "e.payload ->> 'externalLink' AS link"])
+      .getRawMany<{ contractId: string; link: string }>();
+
+    for (const row of found) {
+      if (!out.has(row.contractId)) out.set(row.contractId, row.link); // newest wins
+    }
+    return out;
   }
 
   /** T+late → teacher_late event (once); T+no-show → teacher_no_show + notify. */
@@ -225,15 +261,24 @@ export class SessionSchedulingService {
     return { late, noShow: noShow.length + arrivedStuck.length };
   }
 
-  private async notifyBoth(session: Session, template: string): Promise<void> {
+  /**
+   * Notify both parties. `teacherTemplate` overrides the tutor's copy only —
+   * used when the tutor has something to DO that the family does not.
+   */
+  private async notifyBoth(
+    session: Session,
+    template: string,
+    opts: { teacherTemplate?: string } = {},
+  ): Promise<void> {
     const contract = await this.contracts.findOne({ where: { id: session.contractId } });
     const payload = { sessionId: session.id, scheduledStart: session.scheduledStart.toISOString() };
-    const recipients = [session.teacherId, contract?.parentId].filter(
-      (id): id is string => !!id,
-    );
-    await this.notifications.recordMany(
-      recipients.map((userId) => ({ userId, template, payload })),
-    );
+    const rows: { userId: string; template: string; payload: typeof payload }[] = [
+      { userId: session.teacherId, template: opts.teacherTemplate ?? template, payload },
+    ];
+    if (contract?.parentId) {
+      rows.push({ userId: contract.parentId, template, payload });
+    }
+    await this.notifications.recordMany(rows);
   }
 }
 

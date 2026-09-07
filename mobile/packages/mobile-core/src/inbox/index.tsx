@@ -14,6 +14,7 @@ type IconName = ComponentProps<typeof IconTile>['icon'];
 /** Notification template → human title + icon. Shared so both apps read alike. */
 const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   session_reminder: { title: 'Session reminder', icon: 'clock-outline' },
+  meeting_link_missing: { title: 'Add your meeting link', icon: 'video-off-outline' },
   teacher_late: { title: 'Tutor running late', icon: 'clock-alert-outline' },
   teacher_no_show: { title: 'Tutor didn’t show', icon: 'account-alert-outline' },
   session_no_access: { title: 'Session couldn’t start', icon: 'home-alert-outline' },
