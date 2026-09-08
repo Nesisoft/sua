@@ -14,6 +14,7 @@ import {
   Ward,
 } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
+import { SessionSchedulingService } from '../src/sessions/session-scheduling.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp } from './utils/test-app';
 
@@ -334,6 +335,65 @@ describe('virtual sessions & amendments (Phase 7)', () => {
       const js = await http.get('/join/app.js').expect(200);
       expect(js.headers['content-type']).toMatch(/javascript/);
       expect(js.text).toContain('/sessions/student-join');
+    });
+
+    it('nudges the tutor when an online lesson has no room, and not once it has one', async () => {
+      // Sua does not create meeting rooms — the tutor supplies the URL — so a
+      // virtual lesson with no link simply cannot happen, and the family only
+      // sees "your tutor has not shared one yet".
+      const notes = ds.getRepository(Notification);
+      const scheduling = app.get(SessionSchedulingService);
+
+      // A brand-new contract has never opened a session, so it has no room.
+      const fresh = await makeFutureSession('virtual');
+      // Reminder lead is hours; put the session inside that window.
+      await ds.getRepository(Session).update(fresh.id, {
+        scheduledStart: new Date(Date.now() + 30 * 60_000),
+        scheduledEnd: new Date(Date.now() + 90 * 60_000),
+      });
+      await scheduling.runDueReminders();
+
+      const nudges = await notes.find({ where: { userId: teacherId, template: 'meeting_link_missing' } });
+      expect(nudges.length).toBe(1);
+      expect((nudges[0].payload as { sessionId?: string })?.sessionId).toBe(fresh.id);
+
+      // The FAMILY still gets the ordinary reminder — the missing link is the
+      // tutor's job, not an alarm for the parent.
+      const parentReminders = await notes.find({
+        where: { userId: parentId, template: 'session_reminder' },
+      });
+      expect(parentReminders.length).toBeGreaterThanOrEqual(1);
+      expect(
+        await notes.count({ where: { userId: parentId, template: 'meeting_link_missing' } }),
+      ).toBe(0);
+
+      // Once the contract HAS a room, later lessons inherit it — no nudge.
+      const opened = await makeFutureSession('virtual');
+      await http
+        .post(`/sessions/${opened.id}/join`)
+        .set(auth(teacherToken))
+        .send({ externalLink: 'https://zoom.us/j/123456789' })
+        .expect(200);
+      await http.post(`/sessions/${opened.id}/join`).set(auth(parentToken)).send({}).expect(200);
+
+      const inherits = await makeFutureSession('virtual');
+      await ds.getRepository(Session).update(inherits.id, {
+        scheduledStart: new Date(Date.now() + 30 * 60_000),
+        scheduledEnd: new Date(Date.now() + 90 * 60_000),
+      });
+      await scheduling.runDueReminders();
+
+      const after = await notes.find({ where: { userId: teacherId, template: 'meeting_link_missing' } });
+      expect(after.map((n) => (n.payload as { sessionId?: string })?.sessionId)).not.toContain(
+        inherits.id,
+      );
+      // The tutor gets the ordinary reminder for that one instead.
+      const teacherReminders = await notes.find({
+        where: { userId: teacherId, template: 'session_reminder' },
+      });
+      expect(teacherReminders.map((n) => (n.payload as { sessionId?: string })?.sessionId)).toContain(
+        inherits.id,
+      );
     });
 
     it('hands the student the meeting room when the tutor has shared one', async () => {

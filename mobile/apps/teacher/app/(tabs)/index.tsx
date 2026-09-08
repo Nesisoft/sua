@@ -88,6 +88,12 @@ export default function Home() {
   const blockers = discoveryBlockers(profile.data).filter((b) => b !== 'not_approved');
   const visibility = approved ? visibilityHint(blockers) : null;
 
+  // Sua does not create meeting rooms — the tutor supplies the URL. Until they
+  // do, a virtual lesson has nowhere to happen and the family just sees "your
+  // tutor has not shared one yet". `externalLink` is inherited per contract, so
+  // this only fires for a room that genuinely does not exist yet.
+  const needsMeetingLink = upcoming.find((s) => s.mode === 'virtual' && !s.externalLink);
+
   return (
     <Screen
       header={
@@ -136,7 +142,23 @@ export default function Home() {
         </Card>
       )}
 
-      {/* 3. Invisible to parents — nothing else on this screen will ever fill up
+      {/* 3. An imminent online lesson with nowhere to happen. */}
+      {needsMeetingLink && (
+        <Card tone="accent" onPress={() => router.push(`/session/${needsMeetingLink.id}`)}>
+          <View style={styles.row}>
+            <IconTile icon="video-off-outline" tone="accent" />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.h3, { color: colors.warn }]}>Add your meeting link</Text>
+              <Muted style={{ color: colors.inkSoft }}>
+                Your next online lesson has no link yet — the family can’t join without one.
+              </Muted>
+            </View>
+            <Text style={{ color: colors.warn, fontSize: 20 }}>›</Text>
+          </View>
+        </Card>
+      )}
+
+      {/* 4. Invisible to parents — nothing else on this screen will ever fill up
              until this is fixed, so it sits above the day's work. */}
       {visibility && (
         <Card
@@ -160,7 +182,7 @@ export default function Home() {
         </Card>
       )}
 
-      {/* 4. The daily job: what's happening today */}
+      {/* 5. The daily job: what's happening today */}
       <SectionTitle>{today.length > 0 ? "Today's sessions" : 'Next up'}</SectionTitle>
       {shown.length > 0 ? (
         shown.map((s) => (
@@ -187,7 +209,7 @@ export default function Home() {
         </Card>
       )}
 
-      {/* 5. Earnings */}
+      {/* 6. Earnings */}
       <Card>
         <View style={styles.rowBetween}>
           <View style={{ gap: 2 }}>
@@ -209,7 +231,7 @@ export default function Home() {
         </View>
       </Card>
 
-      {/* 6. Management, down bottom */}
+      {/* 7. Management, down bottom */}
       <Card onPress={() => router.push('/(tabs)/profile')}>
         <ListRow
           icon="cash-multiple"

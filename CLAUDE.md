@@ -2554,3 +2554,30 @@ sua/
     redeems, and "Open the lesson" carries the tutor's actual Meet URL; an expired code shows "Invalid or
     expired join code". Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38,
     mobile-core 40) · **full e2e 24 suites / 176 tests**.
+
+- **Tutors are nudged to set a meeting link (DONE).** Follow-up to the join-page fix: **Sua does not create
+  meeting rooms.** There is no Google Meet / Zoom integration — the tutor pastes a URL into a free-text field
+  validated only as an openable http(s) URL (`VirtualOpenDto.externalLink`, `@IsUrl`). So a virtual lesson is
+  only ever as reliable as the tutor remembering to set one, and until they do the family sees "Your tutor has
+  not shared one yet" with nothing to open. **Client + one notification template; no schema change.**
+  - **Reminder-time nudge.** `runDueReminders` now resolves each due session's contract room (one batched
+    query, `contractLinks`, mirroring `SessionLifecycleService`'s "most recent `session_opened` payload"
+    inheritance) and sends the tutor **`meeting_link_missing` in place of** the generic `session_reminder` when
+    a virtual lesson has no room. **The family still gets the ordinary reminder** — a missing link is the
+    tutor's job to fix, not an alarm for the parent. `notifyBoth` gained a `teacherTemplate` override for
+    exactly this "one party has something to DO" case.
+  - **`meeting_link_missing` is CRITICAL** (→ Hubtel SMS fallback): a tutor who has not opened the app is
+    precisely the tutor who has not set a link, and the lesson fails without it.
+  - **Teacher Home card** (item 3, above the day's sessions) when the next upcoming virtual session has no
+    `externalLink`, tapping through to that session. No new API call — `SessionDto.externalLink` is already
+    resolved by `enrich`, and because it is **inherited per contract** the card only fires for a room that
+    genuinely does not exist yet. The teacher inbox already deep-links any notification carrying a `sessionId`,
+    so `meeting_link_missing` routes to the session with no routing change.
+  - **Verified in the running app + a regression check:** the tutor's Home shows "Add your meeting link — Your
+    next online lesson has no link yet" and the card **disappears** once the contract has a room (checked both
+    ways against a live API). The e2e was confirmed to FAIL with the nudge disabled. Sweep: `pnpm -r typecheck`
+    (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38, mobile-core 40) · **full e2e 24 suites / 177
+    tests**.
+  - **Deliberately NOT done:** real Meet/Zoom provisioning (Google Calendar API per session — a Workspace
+    account, OAuth and a per-session call; a project of its own). Revisit only if tutors keep forgetting even
+    with the nudge.

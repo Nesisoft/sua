@@ -71,6 +71,7 @@ export interface RegisterDeviceRequest {
  */
 export const NOTIFICATION_TEMPLATES = [
   'session_reminder',
+  'meeting_link_missing',
   'teacher_late',
   'teacher_no_show',
   'session_no_access',
@@ -119,6 +120,7 @@ export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
  */
 export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = [
   'session_reminder',
+  'meeting_link_missing',
   'teacher_late',
   'teacher_no_show',
   'session_no_access',
