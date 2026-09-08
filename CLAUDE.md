@@ -2555,6 +2555,25 @@ sua/
     expired join code". Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38,
     mobile-core 40) · **full e2e 24 suites / 176 tests**.
 
+- **Local setup guide (`docs/SUA-LOCAL-SETUP.md`) — DONE.** The README's quick start was stale (it named a
+  `@sua/mobile` package that has not existed since the two-app split) and there was no single place describing
+  how to bring the whole stack up on a fresh machine. New doc covers prerequisites (Node 22 via `.nvmrc`,
+  `corepack enable` → pnpm 10.33.0, Docker), `docker compose up -d` (Postgres 5432 with `sua` **and**
+  `sua_test`, Redis 6379, MinIO 9000/9001 + the auto-created `sua-kyc` bucket), migrations, and one command per
+  process — API `:3000`, admin `:5173`, Sua Tutor Metro `:8081`, Sua Parent Metro `:8082` — plus tests/build, the
+  physical-phone caveats, and a symptom→fix troubleshooting table. Two details worth knowing:
+  - **`pnpm --filter @sua/shared build` is REQUIRED before either mobile app starts.** Metro has no alias for
+    `@sua/shared` (only `watchFolders` + `nodeModulesPaths`), so it resolves the workspace symlink to
+    `package.json` `main` = `dist/index.js` — and `dist/` is gitignored, so a fresh clone has nothing to load.
+    Confirmed there are real *runtime* imports on every screen's path (`mobile-core/src/api/client.ts`,
+    `utils/format.ts`), not just `import type`. The **API** (`tsconfig-paths` → `packages/shared/src`) and
+    **admin** (Vite alias → src) do NOT need it.
+  - **Documented commands drop the `--` separator.** Verified by probe: `pnpm [--filter X] <script> --flag value`
+    forwards dashed flags to the script untouched (pnpm does not swallow them), whereas `pnpm <script> -- --flag`
+    passes a **literal `--` through to the script's argv** — harmless for the hand-rolled `indexOf('--flag')`
+    parsers (`admin:create`, `build-preview.mjs`) but junk to hand jest. `start-expo.mjs` shows this plainly:
+    `start -- --go` becomes `expo start --port 8082 -- --go`.
+
 - **Tutors are nudged to set a meeting link (DONE).** Follow-up to the join-page fix: **Sua does not create
   meeting rooms.** There is no Google Meet / Zoom integration — the tutor pastes a URL into a free-text field
   validated only as an openable http(s) URL (`VirtualOpenDto.externalLink`, `@IsUrl`). So a virtual lesson is

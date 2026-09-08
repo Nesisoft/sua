@@ -26,11 +26,16 @@ sua/
 For local dependencies: `docker compose up -d` brings up Postgres, Redis, and
 MinIO. Then copy `.env.example` to `api/.env` and adjust as needed.
 
+**Setting up a new machine? See [`docs/SUA-LOCAL-SETUP.md`](docs/SUA-LOCAL-SETUP.md)**
+— the full walkthrough for the API, admin and both Expo apps, plus troubleshooting.
+
 ## Quick start (API)
 
 ```bash
 pnpm install
-pnpm --filter @sua/shared build         # build shared first
+cp .env.example api/.env
+docker compose up -d                    # Postgres 16 + Redis 7 + MinIO
+pnpm --filter @sua/shared build         # build shared first (required by the mobile apps)
 pnpm --filter @sua/api db:migrate       # apply docs/sua_engine_init.sql as 0001 + seed
 pnpm --filter @sua/api start:dev        # http://localhost:3000
 ```
@@ -51,8 +56,11 @@ migrations). Auth: `POST /auth/otp/request` → `POST /auth/otp/verify` → JWT.
 | Run migrations | `pnpm --filter @sua/api db:migrate` |
 | Reset dev DB + migrate | `pnpm --filter @sua/api db:reset` |
 | API dev server | `pnpm --filter @sua/api start:dev` |
-| Admin dev server | `pnpm --filter @sua/admin dev` |
-| Mobile (Expo) | `pnpm --filter @sua/mobile start` |
+| Admin dev server | `pnpm --filter @sua/admin dev` (:5173) |
+| Sua Tutor app (Expo) | `pnpm --filter @sua/teacher start` (Metro :8081) |
+| Sua Parent app (Expo) | `pnpm --filter @sua/parent start` (Metro :8082) |
+| Provision an admin | `pnpm --filter @sua/api admin:create --phone +233241234567` |
+| Preview APKs | `pnpm build:preview` |
 
 ## Phase 0 — what's included
 
