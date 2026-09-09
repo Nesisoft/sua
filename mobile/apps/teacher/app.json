@@ -36,7 +36,10 @@
       "favicon": "./assets/favicon.png"
     },
     "extra": {
-      "router": {}
+      "router": {},
+      "eas": {
+        "projectId": "4e780ee2-ddb3-41da-9ce3-860e88889db7"
+      }
     },
     "owner": "nesisoft-inc",
     "android": {

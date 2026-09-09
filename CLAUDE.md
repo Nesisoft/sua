@@ -1512,8 +1512,8 @@ sua/
   - **iOS build config (the other pre-submission gap):** both `app.json`s gain `ios.bundleIdentifier`
     (`com.nesisoftinc.sua{teacher,parent}`), `supportsTablet`, and the required
     `NSCameraUsageDescription`/`NSPhotoLibraryUsageDescription` (QR check-in + KYC capture), and `version`
-    `0.0.0` → **`1.0.0`**. **Still user-side: `cd mobile/apps/parent && eas init`** (needs interactive Expo
-    auth) to populate the parent's `extra.eas.projectId`.
+    `0.0.0` → **`1.0.0`**. (`cd mobile/apps/parent && eas init` was run separately; the parent's
+    `extra.eas.projectId` `43ae0325-0fc7-4665-a2e8-59884fd874ab` is committed.)
   - **Verified:** new e2e `account-deletion.e2e-spec` (6): wallet-balance blocks + nothing scrubbed;
     live-contract blocks; deletable once completed + the contract row survives; clean erase scrubs
     user/ward/consents + the old token 401s; admin 403; unauthenticated 401. Full sweep green — `pnpm -r
@@ -2454,7 +2454,7 @@ sua/
     is now `pnpm -r test && node --test mobile/scripts/build-preview.test.mjs` (an explicit path, not a glob:
     cmd.exe doesn't expand globs and this repo has Windows contributors). `mobile/dist/` is gitignored.
 
-- **Expo slug migrated `sua-teacher` → `sua-tutor` (local config DONE; one authenticated command outstanding).**
+- **Expo slug migrated `sua-teacher` → `sua-tutor` (DONE — new project linked and built).**
   Closes the last identifier that still said "teacher" where users could see it (the expo.dev project + build
   pages). Notes:
   - **An Expo project's slug CANNOT be renamed** — verified by reading the installed eas-cli 23.2.0, since
@@ -2469,8 +2469,12 @@ sua/
   - **So the slug changes only by moving to a NEW EAS project.** `mobile/apps/teacher/app.json` now has
     `slug: 'sua-tutor'` and **`extra.eas.projectId` removed** — with no id present, `eas init` creates
     `@nesisoft-inc/<slug>` (`projectName = validSlugName(exp.slug)`, hence slug-first) and writes the new id
-    back. **`cd mobile/apps/teacher && npx eas-cli init` is required before any build works** (it prompts
-    rather than failing silently; no CI runs eas, so the blast radius is a developer prompt).
+    back. **DONE (2026-09):** `eas init` created `@nesisoft-inc/sua-tutor` = **`4e780ee2-ddb3-41da-9ce3-860e88889db7`**, now committed in
+    `app.json`, and a preview APK built against it.
+  - **Commit the id `eas init` writes — that is the whole point.** `build-preview.mjs` auto-runs `eas init`
+    whenever `extra.eas.projectId` is absent, so leaving it uncommitted means the next fresh clone silently
+    links a **third** project with yet another keystore. The id lived only on the developer's machine for a
+    day, which is exactly the window this failure mode needs.
   - **Costs, all documented in `SUA-STORE-SUBMISSION.md` §1a:** build history stays on the old project
     `7cf75b32-ff3d-469b-8404-8076c65eb7e6`; the first build on the new project generates a **different Android
     keystore**, so a tester holding an older preview APK must uninstall first (Android refuses an update signed
