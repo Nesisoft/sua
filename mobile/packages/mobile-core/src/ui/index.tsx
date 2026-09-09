@@ -1,6 +1,8 @@
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
+  Animated,
   Image,
+  Platform,
   StyleSheet,
   Text,
   View,
@@ -160,7 +162,8 @@ export function GreenHeader({
   children,
   compact,
 }: {
-  title: string;
+  /** A string is rendered as the H1; a node (e.g. <Skeleton/>) stands in for it. */
+  title: ReactNode;
   subtitle?: string;
   right?: ReactNode;
   onBack?: () => void;
@@ -179,7 +182,7 @@ export function GreenHeader({
       <View style={styles.rowBetween}>
         <View style={{ flex: 1, gap: 4 }}>
           {subtitle ? <Text style={ui.headerKicker}>{subtitle}</Text> : null}
-          <Text style={ui.headerTitle}>{title}</Text>
+          {typeof title === 'string' ? <Text style={ui.headerTitle}>{title}</Text> : title}
         </View>
         {right}
       </View>
@@ -998,6 +1001,68 @@ export function EmptyState({ text, icon = 'inbox-outline' }: { text: string; ico
     <View style={[styles.card, { alignItems: 'center', gap: spacing.sm, paddingVertical: 28 }]}>
       <IconTile icon={icon} tone="sand" size={48} />
       <Muted style={{ textAlign: 'center' }}>{text}</Muted>
+    </View>
+  );
+}
+
+/**
+ * A quiet pulse for content that has not arrived yet.
+ *
+ * Use this wherever a screen would otherwise render a DECISION it cannot make
+ * yet — an empty state, a zero balance, a "not verified" badge. Those are all
+ * claims about the user's data, and showing the wrong one during the first fetch
+ * is worse than showing nothing (see `loadState`). A static grey block reads as
+ * a broken card, so it breathes.
+ */
+export function Skeleton({
+  width = '100%',
+  height = 14,
+  radius: r = 8,
+  onDark,
+  style,
+}: {
+  width?: number | `${number}%`;
+  height?: number;
+  radius?: number;
+  /** On the green header, where a sand-coloured block would disappear. */
+  onDark?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const pulse = useRef(new Animated.Value(0.45)).current;
+  useEffect(() => {
+    // Opacity only, so the native driver carries it on device; RN Web has no
+    // native driver and warns if asked for one.
+    const native = Platform.OS !== 'web';
+    const leg = (toValue: number) => Animated.timing(pulse, { toValue, duration: 700, useNativeDriver: native });
+    const loop = Animated.loop(Animated.sequence([leg(1), leg(0.45)]));
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+  return (
+    <Animated.View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[
+        { width, height, borderRadius: r, backgroundColor: onDark ? 'rgba(255,255,255,0.22)' : colors.border, opacity: pulse },
+        style,
+      ]}
+    />
+  );
+}
+
+/** A card-shaped placeholder standing in for one state-driven block. */
+export function SkeletonCard({ lines = 2, icon = true }: { lines?: number; icon?: boolean }) {
+  return (
+    <View style={styles.card} accessible accessibilityLabel="Loading">
+      <View style={styles.row}>
+        <View style={{ flex: 1, gap: 10 }}>
+          <Skeleton width="62%" height={18} />
+          {Array.from({ length: Math.max(0, lines - 1) }, (_, i) => (
+            <Skeleton key={i} width={i === lines - 2 ? '78%' : '90%'} height={12} />
+          ))}
+        </View>
+        {icon ? <Skeleton width={44} height={44} radius={12} /> : null}
+      </View>
     </View>
   );
 }

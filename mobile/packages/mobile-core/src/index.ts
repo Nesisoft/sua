@@ -22,6 +22,7 @@ export type { TokenStorage, PersistedSession } from './auth/storage';
 
 // Query
 export * from './query/keys';
+export * from './query/load-state';
 export * from './query/hooks';
 
 // Onboarding domain

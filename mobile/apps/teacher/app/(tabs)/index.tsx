@@ -14,6 +14,8 @@ import {
   Screen,
   SectionTitle,
   SessionCard,
+  Skeleton,
+  SkeletonCard,
   colors,
   discoveryBlockers,
   fonts,
@@ -60,7 +62,13 @@ export default function Home() {
     void registerForPush(api);
   }, [api]);
 
-  const approved = (status.data?.verificationStatus ?? profile.data?.verificationStatus) === 'approved';
+  // Same rule as the parent home: a cold start has no cached data, so
+  // `undefined === 'approved'` is false and an APPROVED tutor was told
+  // "Verification in progress / Finish your verification" on every launch until
+  // the first fetch landed. Not-yet-known is a third state, not "not approved".
+  const verificationStatus = status.data?.verificationStatus ?? profile.data?.verificationStatus;
+  const verificationKnown = verificationStatus !== undefined;
+  const approved = verificationStatus === 'approved';
   const name = profile.data?.fullName ?? 'there';
   const rating = profile.data?.ratingAvg ?? 0;
 
@@ -99,10 +107,12 @@ export default function Home() {
       header={
         <GreenHeader
           subtitle="Welcome back"
-          title={name}
+          title={profile.isPending ? <Skeleton width="52%" height={30} radius={10} onDark /> : name}
           right={<Avatar name={profile.data?.fullName} size={52} onDark />}
         >
-          {approved ? (
+          {!verificationKnown ? (
+            <Skeleton width={132} height={26} radius={13} onDark />
+          ) : approved ? (
             <>
               <Badge label="Verified" icon="check-decagram" onDark />
               {rating > 0 ? <Badge label={rating.toFixed(1)} icon="star" onDark /> : null}
@@ -113,8 +123,8 @@ export default function Home() {
         </GreenHeader>
       }
     >
-      {/* 1. Get-live nudge (unverified) */}
-      {!approved && (
+      {/* 1. Get-live nudge (unverified). Gated on KNOWING they're unverified. */}
+      {verificationKnown && !approved && (
         <Card tone="accent" onPress={() => router.push('/(onboarding)')}>
           <View style={styles.rowBetween}>
             <View style={{ flex: 1, gap: 2 }}>
@@ -184,7 +194,9 @@ export default function Home() {
 
       {/* 5. The daily job: what's happening today */}
       <SectionTitle>{today.length > 0 ? "Today's sessions" : 'Next up'}</SectionTitle>
-      {shown.length > 0 ? (
+      {sessions.isPending ? (
+        <SkeletonCard lines={2} />
+      ) : shown.length > 0 ? (
         shown.map((s) => (
           <SessionCard
             key={s.id}
@@ -225,9 +237,9 @@ export default function Home() {
         </View>
         <Divider />
         <View style={styles.rowBetween}>
-          <Stat label="Sessions" value={String(profile.data?.completedSessions ?? 0)} />
+          <Stat label="Sessions" value={profile.isPending ? '—' : String(profile.data?.completedSessions ?? 0)} />
           <Stat label="Rating" value={rating > 0 ? rating.toFixed(1) : '—'} />
-          <Stat label="Levels" value={String(profile.data?.levels?.length ?? 0)} />
+          <Stat label="Levels" value={profile.isPending ? '—' : String(profile.data?.levels?.length ?? 0)} />
         </View>
       </Card>
 
@@ -237,7 +249,13 @@ export default function Home() {
           icon="cash-multiple"
           iconTone="brandSoft"
           title="Levels & rates"
-          subtitle={levelSummary ? `${levelSummary} · tap to manage` : 'Set your per-session rates'}
+          subtitle={
+            levelSummary
+              ? `${levelSummary} · tap to manage`
+              : profile.isPending
+                ? 'Tap to manage'
+                : 'Set your per-session rates'
+          }
           onPress={() => router.push('/(tabs)/profile')}
         />
       </Card>

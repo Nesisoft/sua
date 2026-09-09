@@ -2581,3 +2581,39 @@ sua/
   - **Deliberately NOT done:** real Meet/Zoom provisioning (Google Calendar API per session — a Workspace
     account, OAuth and a per-session call; a project of its own). Revisit only if tutors keep forgetting even
     with the nudge.
+
+- **Home stops claiming things it doesn't know yet (DONE).** A parent with two children and a booked session
+  saw **"Add your first child"** for the first ~1.8s of every cold start, then it flipped to their real
+  sessions. Root cause is one line of shape, repeated: `(wards.data?.length ?? 0) === 0` conflates **"no
+  children"** with **"we haven't loaded yet"**. Nothing persists the query cache (it is an in-memory
+  `QueryClient`, no persister), so on every launch `data` is `undefined` for every query and the empty state —
+  a *first-run* message — is what renders. **Client-only; no API/DTO/schema change.**
+  - **The tutor app had the same bug and worse.** `approved = (status.data?.verificationStatus ?? …) ===
+    'approved'` is `false` while loading, so an **approved** tutor was shown the badge "Verification in
+    progress" **and** the card "Finish your verification" on every launch, plus the H1 "there" and
+    `Sessions 0 / Levels 0 / Set your per-session rates`. Same one-line shape, alarming content.
+  - **`loadState(...queries)`** (`mobile-core/src/query/load-state.ts`, pure + unit-tested) is the fix's single
+    idea: a branch that reads query data gets `'loading' | 'error' | 'ready'`, never a decision made from
+    absent data. `'error'` **outranks** `'loading'` — queries retry once, so an errored query is finished and a
+    sibling cannot rescue the branch; a skeleton that never resolves is worse than an honest message. An error
+    that still holds **cached** data is `'ready'`: stale real data beats a wrong empty state. `[]` is a decided
+    answer, `undefined` is not — that distinction is the whole bug.
+  - **`Skeleton` + `SkeletonCard`** added to the `ui` kit (opacity pulse; `useNativeDriver` is off on web,
+    which has no native animated module). `GreenHeader.title` widened from `string` to `ReactNode` so a
+    placeholder can stand in for the H1 instead of flashing "Your family" → "The Mozu home".
+  - **Rule for this screen shape:** an empty state, a zero balance, a "not verified" badge and a "set this up"
+    prompt are all *claims about the user's data*. Render a placeholder until the data backing the claim has
+    arrived. Both homes now do; the money card (`PaymentDueCard`) already rendered nothing while loading.
+  - **⚠️ Verified by sampling the rendered DOM over the load window, not by tests** — typecheck, lint and the
+    unit suites were all green **with the bug present**, exactly like the per-app accent bug. A stub API with
+    a 1800ms delay on `/parents/me/wards` + `/sessions/me` (and `/teachers/me` + `/status`) plus a seeded
+    `sua.session` in localStorage reproduces a real cold start in the web bundle; a 60ms poll then prints the
+    state timeline. **Before:** `t+489ms ❌ "Add your first child" + ❌ H1 "Your family"` → `t+2328ms` real
+    content; tutor `t+518ms ❌ "Finish your verification" + ❌ "Verification in progress" + ❌ H1 "there"`.
+    **After:** `t+493ms skeleton` → `t+2330ms` real content, and the empty/unverified states never render.
+    Both were re-run with the fix stashed to confirm the repro. Sweep: `pnpm -r typecheck` (6) · `pnpm lint`
+    (6) · unit (api 95, shared 36, admin 38, **mobile-core 47**).
+  - **Optional follow-up, NOT done: persist the query cache** (`@tanstack/react-query-persist-client` + an
+    AsyncStorage/localStorage persister) so a relaunch paints the *last known* content instantly instead of a
+    skeleton. It needs a new dep and means a launch can briefly show stale data, so it is a product call —
+    the skeleton is what makes the current behaviour correct either way.
