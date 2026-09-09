@@ -212,8 +212,9 @@ public `POST /sessions/student-join`.
 > Full store submission (config gaps, listings, review pitfalls, release) is its own
 > runbook: **[SUA-STORE-SUBMISSION.md](SUA-STORE-SUBMISSION.md)**. The essentials:
 
-- Each app links to its own EAS project. **Teacher** is linked; **Parent** needs
-  a one-time `cd mobile/apps/parent && eas init` to populate its `projectId`.
+- Each app links to its own EAS project; **both are linked** (`extra.eas.projectId`
+  is committed in each `app.json`). Never delete that id to "re-link" — the build
+  script re-runs `eas init` when it is missing, which creates a new project.
 - Point the apps at prod: `EXPO_PUBLIC_API_URL=https://api.yourdomain.com`.
 - Build the **development** profile first (dev client) — real **FCM push** and the
   native KYC-upload flow don't work in Expo Go:

@@ -59,12 +59,12 @@ version bump.
 
 ---
 
-## 1a. Finish the Expo slug migration (`sua-teacher` → `sua-tutor`)
+## 1a. Expo slug migration (`sua-teacher` → `sua-tutor`) — ✅ DONE
 
-**Status: `app.json` is already updated; one authenticated command is outstanding.**
-`mobile/apps/teacher/app.json` now has `"slug": "sua-tutor"` and **no
-`extra.eas.projectId`**. Until the command below is run, `eas` will offer to create
-or link the project instead of building.
+**Status: complete.** `mobile/apps/teacher/app.json` carries `"slug": "sua-tutor"`
+and `extra.eas.projectId` **`4e780ee2-ddb3-41da-9ce3-860e88889db7`** (`@nesisoft-inc/sua-tutor`), and a preview build
+has run against it. The rest of this section is kept as the record of why the move was
+necessary and what it cost — read it before touching either app's EAS link again.
 
 **An Expo project's slug cannot be renamed.** Verified against eas-cli 23.2.0, not
 assumed: the API's update mutation (`AppDataInput`) accepts only `id`, `privacy` and
@@ -74,12 +74,18 @@ the linked project, eas-cli's *only* offered fix is to overwrite the **local** v
 back to the remote one (`ensureOwnerSlugConsistencyAsync`). So the slug changes only
 by pointing the app at a **new** EAS project.
 
+The move was made with (kept for reference — do **not** re-run on a linked app):
+
 ```bash
 cd mobile/apps/teacher
 npx eas-cli login
 npx eas-cli init          # creates @nesisoft-inc/sua-tutor and writes the new projectId
 git diff app.json         # confirm extra.eas.projectId is back, with a NEW value
 ```
+
+**Commit the id `eas init` writes.** `mobile/scripts/build-preview.mjs` auto-runs
+`eas init` whenever `extra.eas.projectId` is absent, so an uncommitted id means the
+next fresh clone silently links a *third* project — with yet another keystore.
 
 `eas init` derives the new project's name from `app.json`'s `slug`, which is why the
 slug had to be set first.
@@ -88,7 +94,7 @@ slug had to be set first.
 
 | | Impact |
 |---|---|
-| **Build history** | Stays on the old project `7cf75b32-ff3d-469b-8404-8076c65eb7e6` (`@nesisoft-inc/sua-teacher`). Nothing is lost; it is just not listed under the new one. |
+| **Build history** | Stays on the old project `7cf75b32-ff3d-469b-8404-8076c65eb7e6` (`@nesisoft-inc/sua-teacher`). Nothing is lost; it is just not listed under the new one — builds now land on `4e780ee2-ddb3-41da-9ce3-860e88889db7`. |
 | **Android signing key** | A new project has no keystore, so the first build generates a **different** one. Nothing is on Play yet, so there is no store impact — but a tester holding an older preview APK must **uninstall it first**, since Android refuses an update signed by a different key. |
 | **`versionCode` counter** | `appVersionSource: "remote"` keeps it on EAS *per project*, so it restarts on the new one. Harmless today (nothing submitted); after a Play release a reset would be rejected. |
 | **Old project** | Safe to leave. Delete it later from the dashboard once builds are running on `sua-tutor`. |
@@ -348,8 +354,8 @@ eas submit --profile production --platform ios
 - [ ] Prod API live and reachable over HTTPS; apps point at `EXPO_PUBLIC_API_URL`.
 - [ ] Apple Developer (org, D-U-N-S) + Google Play Console (org) accounts active.
 - [ ] Privacy Policy + Terms published at stable URLs.
-- [x] Parent app `eas init`, iOS `bundleIdentifier` + usage strings — ✅ done.
-- [ ] Replace the `EXPO_PUBLIC_API_URL` placeholder in both `eas.json`s with the real API host (wired: ✅; real `version` + parent `eas init`: ✅).
+- [x] Both apps linked to their EAS project (`eas init`), iOS `bundleIdentifier` + usage strings — ✅ done.
+- [ ] Replace the `EXPO_PUBLIC_API_URL` placeholder in both `eas.json`s with the real API host (wired: ✅; real `version` + both apps' `eas init`: ✅).
 - [x] **In-app account-deletion path shipped** (§2).
 - [ ] Listing text, screenshots, feature graphic, content rating, data disclosures ready.
 - [ ] Demo account + OTP instructions written for reviewers.
