@@ -12,7 +12,10 @@ import {
   Screen,
   SectionTitle,
   SessionCard,
+  Skeleton,
+  SkeletonCard,
   colors,
+  loadState,
   registerForPush,
   styles,
   useApi,
@@ -51,6 +54,11 @@ export default function Home() {
     void registerForPush(api);
   }, [api]);
 
+  // A cold start has no cached data (nothing persists the query cache), so
+  // "0 children" and "we don't know yet" look identical — which is how a family
+  // with two children and a booked session got shown "Add your first child"
+  // every time they opened the app. Decide the block only once its inputs exist.
+  const primary = loadState(wards, sessions);
   const wardCount = wards.data?.length ?? 0;
   const upcoming = (sessions.data ?? [])
     .filter((s) => STARTABLE.includes(s.status))
@@ -75,7 +83,9 @@ export default function Home() {
       header={
         <GreenHeader
           subtitle="Akwaaba 👋"
-          title={familyTitle(profile.data?.fullName)}
+          title={
+            profile.isPending ? <Skeleton width="58%" height={30} radius={10} onDark /> : familyTitle(profile.data?.fullName)
+          }
           right={
             <Pressable onPress={() => router.push('/(tabs)/profile')} accessibilityRole="button" accessibilityLabel="Open profile">
               <Avatar name={profile.data?.fullName} size={52} onDark />
@@ -105,8 +115,22 @@ export default function Home() {
         </Card>
       )}
 
-      {/* Primary, state-driven block: onboard → upcoming session(s) → find a tutor */}
-      {wardCount === 0 ? (
+      {/* Primary, state-driven block: onboard → upcoming session(s) → find a tutor.
+          Never renders one of those states before its data has arrived — each is
+          a claim about this family, and the wrong one is alarming. */}
+      {primary === 'loading' ? (
+        <SkeletonCard lines={2} />
+      ) : primary === 'error' ? (
+        <Card onPress={() => { void wards.refetch(); void sessions.refetch(); }}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={styles.h3}>Couldn’t load your family</Text>
+              <Muted>Check your connection, then tap to try again.</Muted>
+            </View>
+            <IconTile icon="refresh" tone="sand" />
+          </View>
+        </Card>
+      ) : wardCount === 0 ? (
         <Card tone="accent" onPress={() => router.push('/wards')}>
           <View style={styles.rowBetween}>
             <View style={{ flex: 1, gap: 3 }}>
@@ -157,7 +181,7 @@ export default function Home() {
         <QuickTile
           icon="account-child-outline"
           label="Children"
-          sublabel={wardCount > 0 ? `${wardCount} added` : 'Add a child'}
+          sublabel={wards.isPending ? undefined : wardCount > 0 ? `${wardCount} added` : 'Add a child'}
           onPress={() => router.push('/wards')}
         />
       </View>
