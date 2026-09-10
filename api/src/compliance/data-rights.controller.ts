@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { CONSENT_TYPES, type ConsentType } from '@sua/shared';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -7,12 +7,35 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { BadRequestException } from '@nestjs/common';
 import { DataRightsService } from './data-rights.service';
+import { ReacceptConsentsDto } from './dto/reaccept-consents.dto';
+import { ReconsentService } from './reconsent.service';
 
 /** Self-service Act 843 rights: export my data + withdraw a consent. */
 @Controller('me')
 @UseGuards(JwtAuthGuard)
 export class DataRightsController {
-  constructor(private readonly dataRights: DataRightsService) {}
+  constructor(
+    private readonly dataRights: DataRightsService,
+    private readonly reconsent: ReconsentService,
+  ) {}
+
+  /**
+   * Whether this user still needs to accept a revised document. Both apps call
+   * it once per launch and gate their tabs on it — the 2026-09-10 revision
+   * changed what Sua does with location and phone numbers, so an old consent row
+   * no longer describes reality.
+   */
+  @Get('consents/status')
+  consentStatus(@CurrentUser() user: AuthUser) {
+    return this.reconsent.status(user.userId);
+  }
+
+  /** Accept the revised documents. Every outstanding type must be named. */
+  @Post('consents/reaccept')
+  @HttpCode(HttpStatus.OK)
+  reaccept(@CurrentUser() user: AuthUser, @Body() dto: ReacceptConsentsDto) {
+    return this.reconsent.reaccept(user.userId, dto);
+  }
 
   @Get('data-export')
   export(@CurrentUser() user: AuthUser) {

@@ -2640,3 +2640,89 @@ sua/
     AsyncStorage/localStorage persister) so a relaunch paints the *last known* content instantly instead of a
     skeleton. It needs a new dep and means a launch can briefly show stale data, so it is a product call —
     the skeleton is what makes the current behaviour correct either way.
+
+- **The meeting point — where an in-person lesson happens, and the two parties' numbers (SLICE 1: schema +
+  API + policy; clients next).** An app tester asked the question that exposed it: *"I don't know where they
+  live, so where do I go?"* A verified tutor accepted an in-person contract, had a confirmed timetable, and
+  the product never told them the address. Virtual lessons got a meeting link; **in-person got nothing** —
+  that asymmetry was the whole bug. Migration **`0013`**.
+  - **The data was already half-there and stranded.** `parent_profiles.address_line/city/region` exist and the
+    parent Profile screen collects them — but tracing every reader of `ParentProfile` found only the parent's
+    own `GET /parents/me`, the DSAR export and the erasure scrub. **No teacher-facing endpoint returned it.**
+    It was also `@IsOptional`, so often blank. And the one workaround people would find is half-broken:
+    `maskPii` passes an address through (verified: 0 redactions) but **redacts phone numbers**, so a tutor
+    could not ring to ask for directions.
+  - **Money consequence, not just annoyance:** a tutor who cannot find the house marks `no_access` → 30%
+    compensation from escrow. A missing address bills the family for a lesson that never happened.
+  - **⚠️ THIS REVERSES A LOCKED PRIVACY DECISION, with explicit approval (2026-09).** The old rule was
+    "coarse geohash only, never precise coordinates". Four user decisions drove the design: coordinates
+    (device GPS **and** a draggable map pin), disclosed **on confirmation**, phone numbers **both ways**, and
+    a phone tap opens the dialer.
+  - **The published policy said the opposite, in four places** — `privacy-policy.md` L34 + L64 ("we do not
+    store your home address or precise coordinates"), L67 ("contact details cannot be exchanged"), and
+    `terms-of-service.md` L82 ("keep communication inside Sua… deliberate"). Both documents were
+    `version: 2026-01-01` and **every consent row is stamped with it**, so this is a MATERIAL change to
+    processing, not a text edit. Both are rewritten and bumped to **`2026-09-10`**, and existing users must
+    **re-consent** (below).
+  - **`MeetingPointService` is the ONLY place either is disclosed**, deliberately — one readable rule instead
+    of it being re-derived per screen. `GET /contracts/:id/meeting-point` (either party) +
+    `PUT /contracts/:id/location` (parent only). The gate: **`confirmed_by IS NOT NULL`** *and* status ∈
+    `pending|trial|active`.
+    - `confirmed_by`, not "a contract row exists": an unconfirmed booking is a scaffold the parent can
+      abandon — nobody has agreed to meet. `pending` is included **only** alongside a non-null `confirmed_by`,
+      because the lifecycle sweep advances to `trial` asynchronously and a just-confirmed tutor must not be
+      blind for that window.
+    - **`suspended` is excluded** — the safeguarding freeze. A tutor under review stops seeing where the child
+      lives immediately, without waiting for an outcome. This is the sharpest case and it has its own e2e.
+    - A non-party gets **403** on read; a tutor writing a location gets **404** (a non-owner must not learn the
+      contract exists, and a tutor must never write the place they are sent to).
+  - **Per CONTRACT, not per parent:** the venue is not always the home (a grandparent's house, a library), and
+    it mirrors how the virtual meeting link is already scoped.
+  - **Audit + transparency:** every **tutor** read writes `contract.meeting_point_read`; the parent's own reads
+    are not recorded (looking at your own home is not a disclosure). The audit row carries
+    `{hasLabel}`/`{hadLocation}` and **never the coordinates** — an audit trail of who did what must not
+    become a second copy of the data it protects (e2e asserts the plaintext is absent). The parent is told
+    **once, at confirmation** (`contact_shared` from `BookingMatchService.confirm`) — not on their own
+    pin-drop, which would double-notify them about their own action.
+  - **`isPlausibleCoordinate`** (shared, unit-tested) rejects 0,0 **by name**: it is ~380km off the coast,
+    close enough to look real on a map of Ghana, and it is what a device returns when it never got a fix.
+    A DB CHECK (`contracts_location_complete`) also forbids a half-set pair — one axis alone would send a
+    tutor to the equator.
+  - **Navigation needs no API key** — `geoUri()`/`mapsUrl()` in shared. Only the in-app *map picker* needs a
+    Google Maps SDK key (`expo-maps`); `expo-location` "use my current location" needs none. Both are SDK-57
+    bundled (`expo-location ~57.0.2`, `expo-maps ~57.0.0`).
+  - **`lesson_location_needed`** mirrors `meeting_link_missing` in the reminder sweep — but **reversed**: here
+    the PARENT must act, so they get the actionable prompt and the tutor gets the ordinary reminder.
+    `notifyBoth` gained a `parentTemplate` override to match the existing `teacherTemplate`. Critical
+    (SMS fallback) because without it the tutor has nowhere to go; `contact_shared` is deliberately NOT
+    critical — a transparency notice read in your own time must not spend the gateway minute-budget that OTP
+    logins share.
+  - **Re-consent (`ReconsentService`):** `GET /me/consents/status` + `POST /me/consents/reaccept`. A consent is
+    stored **per (type, version), never updated in place** — the history of what someone agreed to is the
+    record's whole point. **Every outstanding type must be named**: accepting revised Terms while declining the
+    revised Privacy Policy is not a state the product has, so a partial accept is a 400. Withdrawn consents
+    don't count. Idempotent on retry. Versions are ISO dates so the **max** is taken, not the newest row — an
+    out-of-order backfill must not read as a downgrade.
+  - **Trust / off-platform, per the user's third point.** Revoking access is necessary but **weak, and the doc
+    says so plainly**: once a tutor has been to the house, that is knowledge no app setting takes back. So the
+    policy leans on what actually works — the disclosure is *visible* (the parent is told), *logged* (who had
+    it, from when), *scoped* (assigned tutor, live contract only), and the Terms gained a
+    **non-circumvention clause** plus a "contact details are for arranging lessons" clause. New Privacy §3b
+    spells out what each side **loses** off-platform (escrow, refunds, dispute cover, verified check-in vs.
+    guaranteed payment, the 30% wasted-trip compensation, and any record the tutor was ever there).
+  - **Verified against a live Postgres 16 + Redis** (Docker unavailable; ran natively from
+    `/usr/lib/postgresql/16` as the `postgres` user, data dir under `/var/lib/postgresql`). New e2e
+    `meeting-point.e2e-spec` (13) walks the entire gate; **the three gate tests were confirmed to FAIL with
+    `isDisclosed` stubbed to `true`** — note the first attempt at that check reported "Tests: 0 total" because
+    the stub broke compilation, i.e. a *filtered* signal looked like a pass (same lesson as the Windows
+    `build:preview` misdiagnosis: never read a semantic result out of a non-zero/absent exit). Both legal pages
+    were rendered through the real `renderPolicyPage` — **2ms, 6 tables, no stale claim** — because the new
+    §3a table sits exactly where the old parser hang lived. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint`
+    (6) · unit (api 95, **shared 47**, admin 38, mobile-core 47) · **full e2e 25 suites / 190 tests**.
+  - **⚠️ Render must be updated on deploy:** `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` are `sync: false`
+    (dashboard-set), so they still read `2026-01-01` there. The boot-time drift check will warn until both are
+    set to **`2026-09-10`**.
+  - **SLICE 2, not yet built:** the parent location picker (`expo-location` + `expo-maps`), the tutor's
+    location card (tap → Google Maps) and phone row (tap → dialer), the re-consent screen both apps gate on at
+    launch, and an admin view. **User action needed first:** a Google Maps SDK for Android key (the existing
+    `sua-gh` GCP project can issue it) for the draggable-pin half; everything else works without one.

@@ -97,6 +97,17 @@ const TEMPLATES: Record<string, RenderedNotification> = {
   contract_cancelled: { title: 'Contract cancelled', body: 'A tutoring contract has been cancelled.' },
   session_cancelled: { title: 'Session cancelled', body: 'A scheduled session has been cancelled.' },
   ward_joined_session: { title: 'Student joined', body: 'Your ward joined the virtual session.' },
+  // Without this the tutor has nowhere to go, so it is critical (SMS fallback).
+  lesson_location_needed: {
+    title: 'Add your lesson location',
+    body: 'Your tutor needs to know where to come for your in-person lessons.',
+  },
+  // Transparency, not an alarm: the parent agreed to in-person lessons, so the
+  // disclosure is expected — but it is never made silently.
+  contact_shared: {
+    title: 'Your tutor can now find you',
+    body: 'Your lesson location and phone number are now visible to your assigned tutor.',
+  },
   ops_stuck_session: { title: 'Stuck session', body: 'A session has been open well past its end time.' },
 };
 

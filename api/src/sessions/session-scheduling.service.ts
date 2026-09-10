@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { And, In, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
+import { And, In, IsNull, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
 import { estimateLineMinor } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 import {
@@ -162,6 +162,7 @@ export class SessionSchedulingService {
     });
     // One query for every contract in this batch, not one per session.
     const links = await this.contractLinks(due);
+    const missingPin = await this.contractsMissingPin(due);
     for (const s of due) {
       await this.events.transition(s, 'reminded', { eventType: 'reminder_sent' });
       // Sua does not create meeting rooms — the tutor supplies the URL. A virtual
@@ -170,8 +171,14 @@ export class SessionSchedulingService {
       // actionable prompt in place of the generic reminder; the family still gets
       // the ordinary one.
       const needsLink = s.mode === 'virtual' && !links.get(s.contractId);
+      // The in-person mirror: an in-person lesson whose contract has no pin
+      // leaves the tutor with nowhere to go. Here it is the PARENT who has to
+      // act, so they get the actionable prompt and the tutor gets the ordinary
+      // reminder — the reverse of the missing-link case above.
+      const needsPin = s.mode === 'in_person' && missingPin.has(s.contractId);
       await this.notifyBoth(s, 'session_reminder', {
         teacherTemplate: needsLink ? 'meeting_link_missing' : undefined,
+        parentTemplate: needsPin ? 'lesson_location_needed' : undefined,
       });
     }
     return due.length;
@@ -201,6 +208,20 @@ export class SessionSchedulingService {
       if (!out.has(row.contractId)) out.set(row.contractId, row.link); // newest wins
     }
     return out;
+  }
+
+  /**
+   * Contracts in `rows` whose in-person lessons still have no pin. One query for
+   * the batch, mirroring contractLinks — never one per session.
+   */
+  private async contractsMissingPin(rows: Session[]): Promise<Set<string>> {
+    const contractIds = [...new Set(rows.filter((r) => r.mode === 'in_person').map((r) => r.contractId))];
+    if (contractIds.length === 0) return new Set();
+    const found = await this.contracts.find({
+      where: { id: In(contractIds), locationLat: IsNull() },
+      select: ['id'],
+    });
+    return new Set(found.map((c) => c.id));
   }
 
   /** T+late → teacher_late event (once); T+no-show → teacher_no_show + notify. */
@@ -268,7 +289,7 @@ export class SessionSchedulingService {
   private async notifyBoth(
     session: Session,
     template: string,
-    opts: { teacherTemplate?: string } = {},
+    opts: { teacherTemplate?: string; parentTemplate?: string } = {},
   ): Promise<void> {
     const contract = await this.contracts.findOne({ where: { id: session.contractId } });
     const payload = { sessionId: session.id, scheduledStart: session.scheduledStart.toISOString() };
@@ -276,7 +297,7 @@ export class SessionSchedulingService {
       { userId: session.teacherId, template: opts.teacherTemplate ?? template, payload },
     ];
     if (contract?.parentId) {
-      rows.push({ userId: contract.parentId, template, payload });
+      rows.push({ userId: contract.parentId, template: opts.parentTemplate ?? template, payload });
     }
     await this.notifications.recordMany(rows);
   }

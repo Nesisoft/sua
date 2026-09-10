@@ -20,6 +20,8 @@ import { ConsentService } from './consent.service';
 import { CryptoService } from './crypto.service';
 import { AdminComplianceController, DataRightsController } from './data-rights.controller';
 import { DataRightsService } from './data-rights.service';
+import { PoliciesModule } from '../policies/policies.module';
+import { ReconsentService } from './reconsent.service';
 import { RetentionService } from './retention.service';
 
 @Module({
@@ -40,9 +42,12 @@ import { RetentionService } from './retention.service';
       Payout,
       Dispute,
     ]),
+    // PoliciesModule supplies the published document titles the re-consent
+    // screen shows. Leaf module (controllers + one cache), so no cycle.
+    PoliciesModule,
   ],
   controllers: [DataRightsController, AdminComplianceController],
-  providers: [ConsentService, CryptoService, DataRightsService, RetentionService],
-  exports: [ConsentService, CryptoService, RetentionService],
+  providers: [ConsentService, CryptoService, DataRightsService, RetentionService, ReconsentService],
+  exports: [ConsentService, CryptoService, RetentionService, ReconsentService],
 })
 export class ComplianceModule {}

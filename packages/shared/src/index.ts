@@ -21,3 +21,4 @@ export * from './device-strategy';
 export * from './compliance';
 export * from './availability';
 export * from './auth';
+export * from './meeting-point';

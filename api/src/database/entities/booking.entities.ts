@@ -115,6 +115,41 @@ export class Contract {
   @Column({ name: 'cancel_reason', type: 'text', nullable: true })
   cancelReason!: string | null;
 
+  /**
+   * Where an in-person lesson happens (migration 0013). Revealed ONLY to the
+   * assigned tutor on a confirmed, live contract, and never in discovery —
+   * search still matches on the coarse geohash. Read `ContractsService` before
+   * exposing these anywhere new: every disclosure is scoped and audited.
+   */
+  @Column({
+    name: 'location_lat',
+    type: 'numeric',
+    precision: 9,
+    scale: 6,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  locationLat!: number | null;
+
+  @Column({
+    name: 'location_lng',
+    type: 'numeric',
+    precision: 9,
+    scale: 6,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  locationLng!: number | null;
+
+  @Column({ name: 'location_label', type: 'text', nullable: true })
+  locationLabel!: string | null;
+
+  @Column({ name: 'location_set_at', type: 'timestamptz', nullable: true })
+  locationSetAt!: Date | null;
+
+  @Column({ name: 'location_set_by', type: 'uuid', nullable: true })
+  locationSetBy!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 

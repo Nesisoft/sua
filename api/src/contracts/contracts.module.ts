@@ -9,6 +9,7 @@ import {
   PricingBand,
   Session,
   Subject,
+  User,
 } from '../database/entities';
 import { SessionsModule } from '../sessions/sessions.module';
 import { WalletModule } from '../wallet/wallet.module';
@@ -16,6 +17,8 @@ import { AdminContractsController } from './admin-contracts.controller';
 import { AmendmentsController } from './amendments.controller';
 import { AmendmentsService } from './amendments.service';
 import { ContractLifecycleService } from './contract-lifecycle.service';
+import { MeetingPointController } from './meeting-point.controller';
+import { MeetingPointService } from './meeting-point.service';
 
 /**
  * Contracts module (Phase 7): the mutual contract-amendment flow. Applies
@@ -32,13 +35,14 @@ import { ContractLifecycleService } from './contract-lifecycle.service';
       Session,
       Subject,
       PricingBand,
+      User,
     ]),
     SessionsModule,
     WalletModule,
     CommsModule,
   ],
-  controllers: [AmendmentsController, AdminContractsController],
-  providers: [AmendmentsService, ContractLifecycleService],
-  exports: [ContractLifecycleService],
+  controllers: [AmendmentsController, AdminContractsController, MeetingPointController],
+  providers: [AmendmentsService, ContractLifecycleService, MeetingPointService],
+  exports: [ContractLifecycleService, MeetingPointService],
 })
 export class ContractsModule {}

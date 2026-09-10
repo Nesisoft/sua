@@ -1,11 +1,11 @@
 ---
 title: Privacy Policy
-version: 2026-01-01
+version: 2026-09-10
 ---
 
 # Sua Privacy Policy
 
-**Version 2026-01-01**
+**Version 2026-09-10**
 
 Sua is a verified home-tutoring marketplace for Ghana, operated by Nesisoft. This policy explains what personal data we collect, why, who we share it with, and the rights you have under Ghana's **Data Protection Act, 2012 (Act 843)**.
 
@@ -31,7 +31,8 @@ Nesisoft is the data controller for personal data processed through Sua. You can
 
 | Data | Why we need it |
 | --- | --- |
-| **Approximate area only** (a coarse geographic code) | To match you with tutors nearby. **We do not store your home address or precise coordinates.** |
+| **Approximate area** (a coarse geographic code, about 5km) | To match you with tutors nearby. This is all that is used in search, and all any tutor can see before you are matched. |
+| **Lesson location** (the exact spot you pin on the map) | Only if you book **in-person** lessons — so your tutor can find you. You choose the spot; we never take it in the background. It is shown **only to the tutor you are matched with**, only while that arrangement is live, and every time they view it we record that they did. See §3a. |
 | Your children's first and last name, and school class | So a tutor knows who they are teaching and at what level. |
 | Payment records (references, amounts, status) | To take payment, hold it in escrow and refund it. |
 
@@ -61,11 +62,62 @@ Where a child uses their own device to check in, that device is **paired by the 
 
 ## 3. Things we deliberately do not do
 
-- We do not store your home address or precise location.
 - We do not sell your personal data, ever, to anyone.
 - We do not use your data for advertising or profiling.
-- We do not show phone numbers or email addresses in in-app chat. Messages are **automatically redacted before they are stored**, so contact details cannot be exchanged there — this protects both sides and keeps a reviewable record if something goes wrong.
+- We do not track your location. The only location we hold is the lesson spot **you** pin yourself, and a one-off check-in signal (see above). Neither app follows you around, and nothing runs in the background.
+- We do not show your location or phone number to anyone you have not been matched with. Browsing tutors see a coarse area and nothing more.
+- We do not show phone numbers or email addresses **in chat**. Messages are automatically redacted before they are stored, so the written record stays clean and reviewable. Numbers are shared once — deliberately and visibly — when a booking is confirmed (§3a).
 - We do not read your messages routinely. An administrator can open a conversation **only** to investigate a dispute or a safeguarding concern, and every such access is logged.
+
+## 3a. What your tutor can see, and when
+
+For an **in-person** lesson someone has to arrive at a door. So once a booking is
+confirmed, and only then, Sua shares:
+
+| | Who sees it | From when | Until when |
+| --- | --- | --- | --- |
+| The parent's **lesson location** | The matched tutor only | The booking is confirmed | The arrangement ends |
+| **Both parties' phone numbers** | Each other only | The booking is confirmed | The arrangement ends |
+
+What this means in practice:
+
+- **Nothing is shared before you are matched.** A tutor browsing families sees a
+  coarse area. No location, no number, no name of a child.
+- **You are told.** When a booking is confirmed we notify the parent that their
+  location and number are now visible to that tutor. It never happens quietly.
+- **Every look is recorded.** Each time a tutor opens your location we log that
+  they did, with the time. If you ever raise a concern, we can say exactly who
+  had your details and from when.
+- **Access ends with the arrangement.** When a contract is completed or
+  cancelled, both sides stop seeing each other's location and number in the app.
+  If a tutor is suspended over a safeguarding concern, access stops immediately.
+- **We cannot un-tell someone.** This is the honest limit: once a person has
+  been to your home or has your number, that is knowledge they hold, and no
+  app setting takes it back. That is exactly why we only share it after a
+  verified, Ghana Card-checked tutor has been matched to you, why we record
+  every access, and why you should keep contact and payment inside Sua — see
+  §3b.
+- **Virtual lessons share no location at all.** Only a meeting link.
+
+## 3b. Why staying inside Sua protects you
+
+Once two people have each other's number, it is tempting to arrange privately.
+You are free to do so — but you should know exactly what you give up, because it
+is not small:
+
+**A parent loses:** money held in escrow until a lesson is verified; the refund
+and dispute process; the guarantee that the person at your door is identity- and
+reference-checked; verified check-in and check-out; written progress reports; and
+any route to raise a safeguarding concern with us.
+
+**A tutor loses:** the guarantee of being paid for a lesson you delivered; the
+30% compensation when you travel to a lesson that cannot happen; a neutral party
+if a family disputes your work; and any record that you were ever there — which
+is the very thing that protects you if an allegation is ever made.
+
+Our Terms ask both sides to keep bookings and payment on Sua. If a tutor asks a
+parent to pay them directly, please tell us — that is both a fairness problem and
+a safeguarding signal, and we would rather hear it early.
 
 ## 4. Who we share data with
 
@@ -91,6 +143,7 @@ If a tutor, a parent, or a member of staff reports a concern about a child's wel
 ## 6. How long we keep things
 
 - **Check-in location:** deleted automatically after 90 days.
+- **Lesson location:** kept while the arrangement is live. When a contract ends it stops being visible to the tutor in the app, and is deleted when you delete the arrangement's records or your account.
 - **Financial records** (payments, escrow, ledger entries): kept as long as the law requires us to keep accounting records.
 - **Everything else:** kept while your account is active.
 
