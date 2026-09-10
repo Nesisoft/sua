@@ -199,6 +199,24 @@ describe('SuaAdminApi', () => {
     expect(calls[0].body).toBeUndefined();
   });
 
+  it('reads the location disclosure trail, not the location', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi(
+      'http://api',
+      fakeFetch({ json: { contractId: 'ctr-9', hasLocation: true, reads: [] } }, calls),
+      'tok',
+    );
+    const res = await api.getMeetingPointAccess('ctr-9');
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/contracts/ctr-9/meeting-point-access',
+      method: 'GET',
+    });
+    // The endpoint is deliberately metadata-only — the Privacy Policy says the
+    // location goes to the matched tutor alone, so the console never sees it.
+    expect(res).not.toHaveProperty('location');
+    expect(res).not.toHaveProperty('contact');
+  });
+
   it('force-cancels a contract with the initiator + reason', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { id: 'a1', status: 'applied' } }, calls), 'tok');

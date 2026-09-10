@@ -183,4 +183,44 @@ describe('request timeouts', () => {
     await new Promise((r) => setTimeout(r, 80));
     await expect(api.getWallet()).resolves.toBeDefined();
   }, 2000);
+
+  it('addresses the meeting point by contract, and sends the pin as-is', async () => {
+    const seen: { method: string; url: string; body?: unknown }[] = [];
+    const api = new SuaApi(
+      'http://api',
+      fakeFetch((url, init) => {
+        seen.push({
+          method: init.method as string,
+          url,
+          body: init.body ? JSON.parse(init.body as string) : undefined,
+        });
+        return { status: 200, body: { contractId: 'c1', disclosed: true } };
+      }),
+    );
+    api.setToken('t');
+
+    await api.getMeetingPoint('c1');
+    await api.setLessonLocation('c1', { latitude: 5.6037, longitude: -0.187, label: 'Blue gate' });
+
+    expect(seen[0]).toMatchObject({ method: 'GET', url: 'http://api/contracts/c1/meeting-point' });
+    expect(seen[1]).toMatchObject({ method: 'PUT', url: 'http://api/contracts/c1/location' });
+    // A rounded or reordered pair would send a tutor to the wrong place, so
+    // the coordinates must reach the wire exactly as the picker produced them.
+    expect(seen[1].body).toEqual({ latitude: 5.6037, longitude: -0.187, label: 'Blue gate' });
+  });
+
+  it('names every outstanding document when re-accepting consents', async () => {
+    let sent: unknown;
+    const api = new SuaApi(
+      'http://api',
+      fakeFetch((_url, init) => {
+        sent = init.body ? JSON.parse(init.body as string) : undefined;
+        return { status: 200, body: { upToDate: true, outdated: [] } };
+      }),
+    );
+    api.setToken('t');
+    // The API rejects a partial acceptance, so the client must never drop one.
+    await api.reacceptConsents(['terms', 'privacy']);
+    expect(sent).toEqual({ types: ['terms', 'privacy'] });
+  });
 });

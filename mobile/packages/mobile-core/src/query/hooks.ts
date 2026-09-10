@@ -211,3 +211,37 @@ export function usePayments() {
   const api = useApi();
   return useQuery({ queryKey: qk.payments, queryFn: () => api.listMyPayments() });
 }
+
+/**
+ * Where an in-person lesson happens, and the counterpart's number.
+ *
+ * Deliberately NOT prefetched anywhere: every tutor read is written to the
+ * audit log, so the request is made when a tutor actually opens the card, not
+ * speculatively on a list screen.
+ */
+export function useMeetingPoint(contractId: string | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.meetingPoint(contractId ?? ''),
+    queryFn: () => api.getMeetingPoint(contractId as string),
+    enabled: !!contractId,
+  });
+}
+
+/**
+ * Whether the signed-in user has accepted the currently published Terms and
+ * Privacy Policy. The apps gate their launch on this.
+ *
+ * `staleTime: Infinity` on purpose — the published version cannot change
+ * mid-session, and re-asking on every screen focus would put a legal gate in
+ * front of someone who just accepted one.
+ */
+export function useConsentStatus(enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.consentStatus,
+    queryFn: () => api.getConsentStatus(),
+    enabled,
+    staleTime: Infinity,
+  });
+}

@@ -43,6 +43,7 @@ describe('meeting point: lesson location + contact disclosure', () => {
   let teacherId: string;
   let parentId: string;
   let adminId: string;
+  let adminToken: string;
 
   beforeAll(async () => {
     await resetAndMigrate();
@@ -99,6 +100,7 @@ describe('meeting point: lesson location + contact disclosure', () => {
       .save(ds.getRepository(Ward).create({ parentId, fullName: 'Child One', levelId: 3 }));
     const admin = await app.get(UsersService).provisionStaff('+233295000099', 'admin', 'Admin');
     adminId = admin.user.id;
+    adminToken = (await tokens.issuePair({ id: adminId, role: 'admin' })).accessToken;
 
     teacherToken = (await tokens.issuePair({ id: teacherId, role: 'teacher' })).accessToken;
     parentToken = (await tokens.issuePair({ id: parentId, role: 'parent' })).accessToken;
@@ -235,6 +237,36 @@ describe('meeting point: lesson location + contact disclosure', () => {
     expect(JSON.stringify(setRows[0].changes)).not.toContain('5.6037');
   });
 
+  it('gives an operator the disclosure trail — and nothing personal', async () => {
+    const res = await http
+      .get(`/admin/contracts/${contractId}/meeting-point-access`)
+      .set(auth(adminToken))
+      .expect(200);
+
+    expect(res.body.needsLocation).toBe(true);
+    expect(res.body.hasLocation).toBe(true);
+    expect(res.body.disclosed).toBe(true);
+    // "We can say exactly who had your details and from when" (Privacy §3a).
+    expect(res.body.reads.length).toBeGreaterThan(0);
+    expect(res.body.reads.every((r: { actorId: string }) => r.actorId === teacherId)).toBe(true);
+    expect(res.body.reads[0].actorName).toBe('Kofi Tutor');
+
+    // The whole point of the endpoint's shape: the console must not become a
+    // second disclosure surface. The policy says the location goes to the
+    // matched tutor ALONE, so no coordinate and no number may appear here.
+    const body = JSON.stringify(res.body);
+    expect(body).not.toContain('5.6037');
+    expect(body).not.toContain('-0.187');
+    expect(body).not.toContain('+233295000002');
+    expect(res.body.location).toBeUndefined();
+    expect(res.body.contact).toBeUndefined();
+  });
+
+  it('keeps the operator route away from the two parties', async () => {
+    await http.get(`/admin/contracts/${contractId}/meeting-point-access`).set(auth(parentToken)).expect(403);
+    await http.get(`/admin/contracts/${contractId}/meeting-point-access`).set(auth(teacherToken)).expect(403);
+  });
+
   it('revokes access when the contract is cancelled', async () => {
     await ds.getRepository(Contract).update({ id: contractId }, { status: 'cancelled' });
     const res = await http.get(`/contracts/${contractId}/meeting-point`).set(auth(teacherToken)).expect(200);
@@ -256,6 +288,18 @@ describe('meeting point: lesson location + contact disclosure', () => {
     await ds.getRepository(Contract).update({ id: contractId }, { status: 'suspended' });
     const res = await http.get(`/contracts/${contractId}/meeting-point`).set(auth(teacherToken)).expect(200);
     expect(res.body.disclosed).toBe(false);
+  });
+
+  it('keeps the disclosure trail after access has ended', async () => {
+    // A concern is raised AFTER an arrangement goes wrong, so a trail that
+    // disappeared with the contract would be worthless exactly when it matters.
+    const res = await http
+      .get(`/admin/contracts/${contractId}/meeting-point-access`)
+      .set(auth(adminToken))
+      .expect(200);
+    expect(res.body.disclosed).toBe(false);
+    expect(res.body.hasLocation).toBe(true);
+    expect(res.body.reads.length).toBeGreaterThan(0);
   });
 });
 

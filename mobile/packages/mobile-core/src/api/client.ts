@@ -1,4 +1,7 @@
 import type {
+  SetLessonLocationRequest,
+  MeetingPointDto,
+  ConsentStatusDto,
   AccountDeletionCheckDto,
   AddTeacherReferenceRequest,
   AddTeacherSubjectRequest,
@@ -572,6 +575,28 @@ export class SuaApi {
   }
   withdrawAmendment(id: string): Promise<ContractAmendmentDto> {
     return this.request('POST', `/amendments/${id}/withdraw`);
+  }
+
+  // --- the meeting point (where an in-person lesson happens) ---
+  /**
+   * Either party's view. Returns a shaped "not yet / no longer" object rather
+   * than throwing, so a screen can render the right explanation instead of an
+   * error.
+   */
+  getMeetingPoint(contractId: string): Promise<MeetingPointDto> {
+    return this.request('GET', `/contracts/${contractId}/meeting-point`);
+  }
+  /** Parent only — a tutor must never write the place they are sent to. */
+  setLessonLocation(contractId: string, body: SetLessonLocationRequest): Promise<MeetingPointDto> {
+    return this.request('PUT', `/contracts/${contractId}/location`, body);
+  }
+
+  // --- re-consent after a material policy change ---
+  getConsentStatus(): Promise<ConsentStatusDto> {
+    return this.request('GET', '/me/consents/status');
+  }
+  reacceptConsents(types: PolicyType[]): Promise<ConsentStatusDto> {
+    return this.request('POST', '/me/consents/reaccept', { types });
   }
 
   // --- Act 843 self-service ---

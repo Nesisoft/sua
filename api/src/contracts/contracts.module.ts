@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CommsModule } from '../comms/comms.module';
 import {
+  AuditLog,
   Contract,
   ContractAmendment,
   ContractSchedule,
@@ -17,7 +18,7 @@ import { AdminContractsController } from './admin-contracts.controller';
 import { AmendmentsController } from './amendments.controller';
 import { AmendmentsService } from './amendments.service';
 import { ContractLifecycleService } from './contract-lifecycle.service';
-import { MeetingPointController } from './meeting-point.controller';
+import { AdminMeetingPointController, MeetingPointController } from './meeting-point.controller';
 import { MeetingPointService } from './meeting-point.service';
 
 /**
@@ -28,6 +29,7 @@ import { MeetingPointService } from './meeting-point.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      AuditLog,
       ContractAmendment,
       Contract,
       ContractSubject,
@@ -41,7 +43,12 @@ import { MeetingPointService } from './meeting-point.service';
     WalletModule,
     CommsModule,
   ],
-  controllers: [AmendmentsController, AdminContractsController, MeetingPointController],
+  controllers: [
+    AmendmentsController,
+    AdminContractsController,
+    MeetingPointController,
+    AdminMeetingPointController,
+  ],
   providers: [AmendmentsService, ContractLifecycleService, MeetingPointService],
   exports: [ContractLifecycleService, MeetingPointService],
 })

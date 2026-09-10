@@ -15,6 +15,7 @@ import {
   IconTile,
   Loading,
   MeetingLinkCard,
+  MeetingPointCard,
   Muted,
   QrView,
   ReportConcernButton,
@@ -157,6 +158,19 @@ export default function ParentSession() {
           <StatusBadge status={s} />
         </View>
       </Card>
+
+      {/*
+        The tutor's number, and (in person) the pin the parent set — a family
+        needs to reach a tutor standing at a locked gate as much as the tutor
+        needs directions. Tapping "Change the pin" goes to the booking, which
+        owns the picker.
+      */}
+      <MeetingPointCard
+        contractId={session.contractId}
+        isParent
+        showLocation={!virtual}
+        onSetLocation={() => router.push(`/lesson-location/${session.contractId}`)}
+      />
 
       {/* start (in-person) */}
       {!virtual && OPENABLE.includes(s) && (

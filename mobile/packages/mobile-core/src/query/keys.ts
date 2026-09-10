@@ -36,4 +36,6 @@ export const qk = {
   myEscrow: ['wallet', 'escrow', 'me'] as const,
   contractEscrow: (contractId: string) => ['wallet', 'escrow', contractId] as const,
   payments: ['payments'] as const,
+  meetingPoint: (contractId: string) => ['meeting-point', contractId] as const,
+  consentStatus: ['me', 'consent-status'] as const,
 };

@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import {
   AlertNote,
   AmendmentsPanel,
+  MeetingPointCard,
   Button,
   Card,
   Divider,
@@ -247,6 +248,22 @@ export default function BookingDetail() {
           </View>
         ))}
       </Card>
+
+      {/*
+        Where lessons happen, and the tutor's number. Only once the contract is
+        live: before an admin matches it there is nobody to meet, and the API
+        discloses nothing either way.
+      */}
+      {isActive && contractId ? (
+        <>
+          <SectionTitle>Meeting point</SectionTitle>
+          <MeetingPointCard
+            contractId={contractId}
+            isParent
+            onSetLocation={() => router.push(`/lesson-location/${contractId}`)}
+          />
+        </>
+      ) : null}
 
       {/* payments — status + re-verify a stuck (webhook-missed) charge */}
       {(() => {

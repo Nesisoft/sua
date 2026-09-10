@@ -49,6 +49,8 @@ export * from './inbox';
 
 // Published legal documents (Terms, Privacy) — readable in-app.
 export * from './legal';
+// The launch gate when a published document changes materially (Act 843).
+export { ReconsentGate } from './legal/reconsent';
 
 // Virtual sessions: where the lesson actually happens.
 export * from './meeting';
