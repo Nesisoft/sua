@@ -110,6 +110,8 @@ export const NOTIFICATION_TEMPLATES = [
   'verification_approved',
   'verification_rejected',
   'verification_more_info',
+  'lesson_location_needed',
+  'contact_shared',
 ] as const;
 export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
 
@@ -120,6 +122,7 @@ export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
  */
 export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = [
   'session_reminder',
+  'lesson_location_needed',
   'meeting_link_missing',
   'teacher_late',
   'teacher_no_show',

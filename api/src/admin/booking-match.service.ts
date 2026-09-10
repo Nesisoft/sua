@@ -93,6 +93,12 @@ export class BookingMatchService {
     await this.notifications.recordMany([
       { userId: booking.parentId, template: 'booking_matched', payload: { bookingId, contractId: contract.id } },
       { userId: booking.teacherId, template: 'booking_matched', payload: { bookingId, contractId: contract.id } },
+      // Confirmation is the exact moment the two parties' phone numbers — and,
+      // for in-person, the family's location — become visible to each other.
+      // The parent agreed to that when they booked, but it is never done
+      // silently: this is the transparency half of the disclosure rule in
+      // MeetingPointService.
+      { userId: booking.parentId, template: 'contact_shared', payload: { contractId: contract.id } },
     ]);
     await this.audit.record({
       actorId: adminId,

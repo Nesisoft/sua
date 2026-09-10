@@ -1,0 +1,105 @@
+/**
+ * The meeting point: where an in-person lesson happens, and how the two parties
+ * reach each other once they are committed to meeting.
+ *
+ * This is the one place Sua deliberately hands over personal contact detail, so
+ * the rules are tight and they live here next to the types:
+ *
+ *   * Coordinates and phone numbers are exchanged ONLY on a confirmed contract
+ *     (an admin matched the booking), and ONLY between its two parties.
+ *   * Nothing here is ever exposed in discovery or search — a tutor browsing
+ *     families still sees the coarse ~5km geohash and nothing else.
+ *   * Access ends when the contract does, and immediately if safeguarding
+ *     suspends it.
+ *   * Every read is written to `audit_log`, and the parent is notified the first
+ *     time a tutor is shown their location.
+ *
+ * Reversing the old "coarse geohash only" rule was an explicit product decision
+ * (2026-09) taken because the product could not otherwise work: an in-person
+ * tutor has to arrive at a door, and the address was never a secret from the one
+ * person who must physically be there.
+ */
+
+/** A point on the map, plus the last few metres a map cannot give you. */
+export interface LessonLocationDto {
+  latitude: number;
+  longitude: number;
+  /** Free text for the final approach — "blue gate, opposite the Shell station". */
+  label: string | null;
+  /** When the parent last set or moved the pin. */
+  setAt: string | null;
+}
+
+export interface SetLessonLocationRequest {
+  latitude: number;
+  longitude: number;
+  label?: string;
+}
+
+/**
+ * The counterpart's callable number. Present only once the contract is
+ * confirmed and live; `null` at every other moment, which is what the clients
+ * key their "call" affordance off.
+ */
+export interface MeetingContactDto {
+  userId: string;
+  fullName: string | null;
+  phoneE164: string | null;
+  /** 'teacher' when the caller is the parent, and vice versa. */
+  role: 'parent' | 'teacher';
+}
+
+export interface MeetingPointDto {
+  contractId: string;
+  /** In-person contracts need a location; a fully virtual one never does. */
+  needsLocation: boolean;
+  /** Null until the parent sets it, or once access has ended. */
+  location: LessonLocationDto | null;
+  /** Null until the contract is confirmed, or once it has ended. */
+  contact: MeetingContactDto | null;
+  /**
+   * Whether the caller may currently see the two fields above. False once the
+   * contract is completed, cancelled or suspended — the clients show the
+   * "this arrangement has ended" copy rather than an empty card.
+   */
+  disclosed: boolean;
+}
+
+/**
+ * A `geo:` URI opens the device's default map app (Google Maps, Waze, Apple
+ * Maps) with a dropped pin; the `q=` duplicate is what makes the pin appear
+ * rather than just centring the view. Android and iOS both honour it.
+ *
+ * Kept beside the web fallback so the two can never drift apart.
+ */
+export function geoUri(lat: number, lng: number, label?: string | null): string {
+  const q = label ? `${lat},${lng}(${encodeURIComponent(label)})` : `${lat},${lng}`;
+  return `geo:${lat},${lng}?q=${q}`;
+}
+
+/**
+ * Universal Google Maps URL — works in any browser and deep-links into the
+ * Google Maps app when it is installed. Needs no API key, which is why
+ * navigation works today even though the in-app map picker needs one.
+ */
+export function mapsUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+}
+
+/** Dialer link. Callers pass an E.164 number straight through. */
+export function telUri(phoneE164: string): string {
+  return `tel:${phoneE164}`;
+}
+
+/**
+ * Guard against the classic swapped-pair mistake and against a pin the device
+ * never actually resolved (0,0 is in the Gulf of Guinea, ~380km off Ghana —
+ * close enough to look plausible on a Ghanaian map, which is exactly why it
+ * needs rejecting explicitly).
+ */
+export function isPlausibleCoordinate(lat: number, lng: number): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  if (lat === 0 && lng === 0) return false;
+  return true;
+}

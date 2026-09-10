@@ -1,11 +1,11 @@
 ---
 title: Terms of Service
-version: 2026-01-01
+version: 2026-09-10
 ---
 
 # Sua Terms of Service
 
-**Version 2026-01-01**
+**Version 2026-09-10**
 
 These terms govern your use of Sua, a verified home-tutoring marketplace for Ghana operated by Nesisoft. By creating an account you agree to them.
 
@@ -79,7 +79,29 @@ This section is not negotiable.
 
 **Families must:** provide a safe place to learn, treat tutors with respect, and pay for lessons delivered.
 
-**Everyone must:** keep communication inside Sua. Our chat automatically hides phone numbers and email addresses. This is deliberate — it protects both sides, and it means there is a record if something goes wrong.
+**Everyone must:** keep bookings, lessons and payment inside Sua.
+
+Our chat automatically hides phone numbers and email addresses, so the written
+record stays clean and reviewable. When a booking is **confirmed** we share the
+two parties' phone numbers with each other, and — for in-person lessons — the
+family's lesson location with the tutor, because a tutor has to be able to find
+the door and either side has to be able to call if something changes. That
+sharing ends when the arrangement ends.
+
+**Do not take the arrangement off Sua.** If you met through Sua, keep the
+booking and the payment here for as long as you are working together. This is
+not only about our fee — off-platform, the family has no escrow, no refund
+route, no verified check-in and no way to raise a safeguarding concern with us,
+and the tutor has no guarantee of being paid, no compensation for a wasted trip,
+and no record that they were ever there. If a tutor asks a parent to pay them
+directly, the parent should tell us. Persistently taking families off-platform
+can cost a tutor their place on Sua.
+
+**Contact details are for arranging lessons.** Use the number and location you
+are given to run the lessons you agreed — not to market other services, not to
+pass to anyone else, and not to contact a family after your arrangement has
+ended. Misusing them is a breach of these Terms and, where a child is involved,
+a safeguarding matter.
 
 **Taking lessons off the platform to avoid commission is a breach of these terms.** It also removes every protection Sua provides: escrow, verified attendance, dispute resolution, and safeguarding.
 

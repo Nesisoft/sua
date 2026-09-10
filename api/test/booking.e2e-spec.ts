@@ -278,6 +278,12 @@ describe('discovery & booking (Phase 2)', () => {
     expect(matched.map((n) => n.userId).sort()).toEqual(
       [contract.parentId, contract.teacherId].sort(),
     );
+
+    // Confirmation is the moment the two parties' numbers — and, for in-person,
+    // the family's location — become visible to each other. The parent is told,
+    // once, rather than finding out by accident. Never done silently.
+    const shared = notes.filter((n) => n.template === 'contact_shared');
+    expect(shared.map((n) => n.userId)).toEqual([contract.parentId]);
   });
 
   it('books with a weekly schedule → sessions generate → escrow is fundable', async () => {

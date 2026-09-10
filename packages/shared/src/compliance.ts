@@ -101,3 +101,36 @@ export interface PolicyDocumentDto extends PolicySummaryDto {
   /** Markdown. */
   body: string;
 }
+
+// --- re-consent (Act 843) ----------------------------------------------------
+
+/**
+ * One document whose published version has moved past what the user agreed to.
+ *
+ * This exists because the 2026-09-10 revision was a MATERIAL change to what Sua
+ * processes: the previous Privacy Policy said "we do not store your home address
+ * or precise coordinates", and now Sua stores a lesson pin and shares phone
+ * numbers on a confirmed contract. Everyone who consented to the old text
+ * consented to something different, so a silent version bump would leave every
+ * existing consent row pointing at wording that no longer describes reality.
+ */
+export interface OutdatedConsentDto {
+  type: PolicyType;
+  title: string;
+  /** The version now published — what a fresh acceptance will be stamped with. */
+  currentVersion: string;
+  /** What this user last agreed to; null if they never did. */
+  acceptedVersion: string | null;
+}
+
+export interface ConsentStatusDto {
+  /** True when nothing is outstanding — the app proceeds straight to its tabs. */
+  upToDate: boolean;
+  outdated: OutdatedConsentDto[];
+}
+
+/** What changed, so the re-consent screen can say more than "please accept again". */
+export interface ReacceptConsentsRequest {
+  /** Must name every outstanding type — accepting one of two is not consent. */
+  types: PolicyType[];
+}

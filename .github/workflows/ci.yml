@@ -44,8 +44,9 @@ jobs:
       STORAGE_ACCESS_KEY: S3RVER
       STORAGE_SECRET_KEY: S3RVER
       STORAGE_FORCE_PATH_STYLE: 'true'
-      POLICY_VERSION_TERMS: '2026-01-01'
-      POLICY_VERSION_PRIVACY: '2026-01-01'
+      # POLICY_VERSION_TERMS/PRIVACY are deliberately NOT pinned here: the e2e
+      # setup reads them from docs/legal/*.md, so a revised document can never
+      # leave CI serving a version the text no longer declares.
       POLICY_VERSION_CHILD_SAFETY: '2026-01-01'
       POLICY_VERSION_CHILD_DATA: '2026-01-01'
       # Paystack HTTP is mocked in tests; this dummy key just satisfies config.
