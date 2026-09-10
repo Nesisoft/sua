@@ -17,10 +17,11 @@ import { colors, fonts } from '../theme';
  *   * **Drop it on a map** — because a parent setting this up on the bus would
  *     otherwise pin a bus. The map is the correction, not the shortcut.
  *
- * The map half needs a Google Maps SDK key in the Android build; the GPS half
- * needs nothing. So the map is lazy-imported and its absence degrades to the
- * GPS path with a note, rather than taking the screen down — a parent must
- * always be able to set a location, key or no key.
+ * The map half needs a Google Maps SDK key on ANDROID ONLY; the GPS half needs
+ * nothing, and iOS needs nothing either (see MapView below). So the map is
+ * lazy-imported and its absence degrades to the GPS path with a note, rather
+ * than taking the screen down — a parent must always be able to set a location,
+ * key or no key.
  */
 
 type MapModule = typeof import('expo-maps');
@@ -31,6 +32,10 @@ type MapModule = typeof import('expo-maps');
  * blank box that looks broken is worse than no map at all, so the map only
  * appears once a key is actually configured. Adding the key to app.json turns
  * it on; nothing else to remember.
+ *
+ * iOS is deliberately exempt: expo-maps renders APPLE Maps there
+ * (`expo-module.config.json` lists only `MapsModule`/`AppleMapsModule` for
+ * apple), which needs no Google key and no Google Cloud API at all.
  */
 function mapsKeyConfigured(): boolean {
   const cfg = Constants.expoConfig as
@@ -38,6 +43,25 @@ function mapsKeyConfigured(): boolean {
     | null
     | undefined;
   return !!cfg?.android?.config?.googleMaps?.apiKey;
+}
+
+/**
+ * The platform's own map view.
+ *
+ * This MUST be picked per platform, not defaulted to `GoogleMaps.View`:
+ * `expo-maps/build/google/GoogleMapsView.js` only calls `requireNativeView`
+ * when `Platform.OS === 'android'`, and when its native component is missing it
+ * `return null`s. So it does not crash on iOS — it renders NOTHING, leaving the
+ * 240px container as an empty sand rectangle under the caption "tap the map to
+ * drop a pin", with the honest "map isn't available" note suppressed because
+ * `maps` itself is truthy. A silent dead box is exactly what the key gate above
+ * exists to prevent, which is what makes this a bug rather than degradation.
+ * `AppleMaps.View` is the iOS counterpart and takes the same
+ * `cameraPosition` / `markers` / `onMapClick` props we use.
+ */
+function platformMapView(maps: MapModule | null) {
+  if (!maps) return null;
+  return Platform.OS === 'ios' ? maps.AppleMaps.View : maps.GoogleMaps.View;
 }
 
 interface Draft {
@@ -126,6 +150,7 @@ export function LessonLocationPicker({
     }
   }
 
+  const Map = platformMapView(maps);
   const centre = draft ?? FALLBACK_CENTRE;
   const canSave = draft !== null && isPlausibleCoordinate(draft.latitude, draft.longitude);
 
@@ -147,11 +172,11 @@ export function LessonLocationPicker({
         }}
       />
 
-      {maps ? (
+      {Map ? (
         <View style={{ gap: 6 }}>
           <Muted>{draft ? 'Tap the map to move the pin.' : 'Or tap the map to drop a pin.'}</Muted>
           <View style={{ height: 240, borderRadius: 14, overflow: 'hidden', backgroundColor: colors.sand }}>
-            <maps.GoogleMaps.View
+            <Map
               style={{ flex: 1 }}
               cameraPosition={{ coordinates: centre, zoom: 16 }}
               markers={draft ? [{ coordinates: { latitude: draft.latitude, longitude: draft.longitude } }] : []}
