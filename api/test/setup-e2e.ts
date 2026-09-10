@@ -1,3 +1,6 @@
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
+
 /**
  * Test environment defaults. Only sets a variable if it is not already provided,
  * so CI (service containers) and local dev can both override via real env vars.
@@ -6,6 +9,16 @@ function setDefault(key: string, value: string): void {
   if (!process.env[key]) {
     process.env[key] = value;
   }
+}
+
+/** The version a published legal document declares in its front matter. */
+function declaredPolicyVersion(file: string): string {
+  const raw = readFileSync(resolve(__dirname, '../../docs/legal', file), 'utf8');
+  const version = /^version:\s*(.+)$/m.exec(raw)?.[1].trim();
+  if (!version) {
+    throw new Error(`docs/legal/${file} has no "version:" in its front matter`);
+  }
+  return version;
 }
 
 setDefault('NODE_ENV', 'test');
@@ -38,8 +51,13 @@ setDefault('STORAGE_SECRET_KEY', 'S3RVER');
 setDefault('STORAGE_FORCE_PATH_STYLE', 'true');
 setDefault('STORAGE_SIGNED_URL_TTL_SECONDS', '300');
 
-setDefault('POLICY_VERSION_TERMS', '2026-09-10');
-setDefault('POLICY_VERSION_PRIVACY', '2026-09-10');
+// Derived from the documents themselves, never hardcoded. The version is what
+// consents are stamped with AND what docs/legal/*.md declares in its front
+// matter; pinning a date here (or in CI) is a third copy that silently drifts
+// the moment a document is revised — which is exactly what happened when the
+// 2026-09-10 revision landed and CI was still serving 2026-01-01.
+setDefault('POLICY_VERSION_TERMS', declaredPolicyVersion('terms-of-service.md'));
+setDefault('POLICY_VERSION_PRIVACY', declaredPolicyVersion('privacy-policy.md'));
 setDefault('POLICY_VERSION_CHILD_SAFETY', '2026-01-01');
 setDefault('POLICY_VERSION_CHILD_DATA', '2026-01-01');
 
