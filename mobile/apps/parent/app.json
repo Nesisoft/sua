@@ -30,6 +30,12 @@
           "resizeMode": "contain",
           "backgroundColor": "#08654b"
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Sua uses your location only to pin where your child’s in-person lessons happen, so your assigned tutor can find you. It is never shared in search."
+        }
       ]
     ],
     "web": {
@@ -55,7 +61,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Sua uses the camera to scan session check-in QR codes.",
-        "NSPhotoLibraryUsageDescription": "Sua lets you attach photos from your photo library."
+        "NSPhotoLibraryUsageDescription": "Sua lets you attach photos from your photo library.",
+        "NSLocationWhenInUseUsageDescription": "Sua uses your location only to pin where your child’s in-person lessons happen, so your assigned tutor can find you. It is never shared in search."
       }
     }
   }

@@ -1,4 +1,5 @@
 import type {
+  MeetingPointAuditDto,
   AdminBookingQueueItemDto,
   AdminCancelContractRequest,
   AdminCancelSessionRequest,
@@ -414,6 +415,18 @@ export class SuaAdminApi {
 
   escrowRefund(contractId: string): Promise<{ refundedMinor: number }> {
     return this.request('POST', `/admin/contracts/${contractId}/escrow-refund`);
+  }
+
+  /**
+   * Who had this family's location, and from when — the answer the Privacy
+   * Policy (§3a) promises Sua can give.
+   *
+   * Metadata only: no coordinates, no phone number. The policy says the
+   * location goes to the matched tutor alone, so showing it in the console
+   * would make the published text untrue.
+   */
+  getMeetingPointAccess(contractId: string): Promise<MeetingPointAuditDto> {
+    return this.request('GET', `/admin/contracts/${contractId}/meeting-point-access`);
   }
 
   // --- cancellation (Phase D) ---

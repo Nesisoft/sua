@@ -18,6 +18,7 @@ import {
   QrView,
   MeetingLinkCard,
   MeetingLinkField,
+  MeetingPointCard,
   ReportProblemButton,
   ReportWelfareConcernButton,
   Screen,
@@ -212,6 +213,15 @@ export default function SessionDetail() {
           <StatusBadge status={s} />
         </View>
       </Card>
+
+      {/*
+        Where to go, and the number to ring when the gate is locked. Above the
+        check-in action on purpose: a tutor needs directions BEFORE they arrive,
+        and not knowing was costing real lessons (a tutor who cannot find the
+        house marks no_access, which bills the family 30% for a lesson that
+        never happened).
+      */}
+      <MeetingPointCard contractId={session.contractId} isParent={false} showLocation={!virtual} />
 
       {/* start */}
       {['scheduled', 'reminded', 'teacher_arrived'].includes(s) && (

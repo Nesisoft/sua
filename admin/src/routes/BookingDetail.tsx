@@ -211,6 +211,8 @@ export function BookingDetail() {
             </CardContent>
           </Card>
 
+          {b.contractId && <MeetingPointAccess contractId={b.contractId} />}
+
           {canCancelContract && (
             <Card>
               <CardHeader>
@@ -357,5 +359,89 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
       <span className="text-muted-foreground">{label}</span>
       <span className="text-right font-medium">{value}</span>
     </div>
+  );
+}
+
+/**
+ * Who had this family's location, and from when.
+ *
+ * The Privacy Policy (§3a) commits Sua to being able to answer exactly that if
+ * a family ever raises a concern. This card is that answer — and it carries
+ * **no coordinates and no phone number**, because the same section says the
+ * location goes to "the matched tutor only". Widening it to every console user
+ * would make the published text untrue.
+ */
+function MeetingPointAccess({ contractId }: { contractId: string }) {
+  const api = useApi();
+  const q = useQuery({
+    queryKey: ['admin', 'meeting-point-access', contractId],
+    queryFn: () => api.getMeetingPointAccess(contractId),
+  });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Location disclosure</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 pt-0 text-sm">
+        {q.isPending && <p className="text-xs text-muted-foreground">Loading…</p>}
+        {q.isError && <p className="text-xs text-destructive">{messageOf(q.error)}</p>}
+        {q.data && (
+          <>
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">Needs a location</span>
+              <Badge variant={q.data.needsLocation ? 'default' : 'secondary'}>
+                {q.data.needsLocation ? 'In person' : 'Virtual only'}
+              </Badge>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">Pin set</span>
+              <Badge variant={q.data.hasLocation ? 'default' : 'secondary'}>
+                {q.data.hasLocation ? (q.data.hasLabel ? 'Yes, with a note' : 'Yes') : 'Not yet'}
+              </Badge>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">Currently shared</span>
+              <Badge variant={q.data.disclosed ? 'default' : 'secondary'}>
+                {q.data.disclosed ? 'Yes' : 'No'}
+              </Badge>
+            </div>
+            {q.data.locationSetAt && (
+              <p className="text-xs text-muted-foreground">
+                Last set {new Date(q.data.locationSetAt).toLocaleString()}
+              </p>
+            )}
+
+            <div className="space-y-1 border-t pt-3">
+              <p className="text-xs font-medium">Tutor views ({q.data.reads.length})</p>
+              {q.data.reads.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No tutor has opened it yet.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {q.data.reads.slice(0, 10).map((r, i) => (
+                    <li key={`${r.at}-${i}`} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate">{r.actorName ?? <IdTag id={r.actorId} />}</span>
+                      <span className="shrink-0 text-muted-foreground">
+                        {new Date(r.at).toLocaleString()}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {q.data.reads.length > 10 && (
+                <p className="text-xs text-muted-foreground">
+                  Showing the 10 most recent of {q.data.reads.length}.
+                </p>
+              )}
+            </div>
+
+            <p className="text-xs text-muted-foreground">
+              Coordinates and phone numbers are shown to the two parties only —
+              never here.
+            </p>
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }

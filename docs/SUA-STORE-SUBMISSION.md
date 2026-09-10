@@ -148,6 +148,24 @@ rejects a build that accesses these without an `NS*UsageDescription`. Both now s
 (The Teacher app needs both; the Parent app needs at least the camera string for
 check-in QR scanning.)
 
+**c2) Location — Parent app only — ⚙️ string DONE, Maps key OUTSTANDING.** The Parent
+app reads the device's location so a family can pin where in-person lessons happen
+(see Privacy Policy §3a). `NSLocationWhenInUseUsageDescription` and the `expo-location`
+config plugin are already set in `mobile/apps/parent/app.json`, which also pulls in
+the two Android location permissions. **Only foreground** — never background, never
+"always" — so no background-location justification is needed for either store.
+
+Still outstanding: a **Google Maps SDK for Android** API key (issue it from the
+existing `sua-gh` Google Cloud project; restrict it to the package name
+`com.nesisoftinc.suaparent` plus your release signing certificate), added as:
+```jsonc
+"android": { "config": { "googleMaps": { "apiKey": "AIza…" } } }
+```
+Without it the app is **not broken** — the picker falls back to "use my current
+location" plus a written note, and the map simply does not render (the client checks
+for a configured key precisely so it never shows a grey box). Navigation needs no key
+at all: the tutor's "Get directions" opens a `geo:` URI or a plain Google Maps URL.
+
 **d) Marketing version — ✅ DONE.** Both apps are now `"version": "1.0.0"`. (Build/version *codes* are managed by EAS —
 `appVersionSource: "remote"` + `autoIncrement` in `eas.json` — so you only maintain
 the human-facing `version`.)
@@ -273,6 +291,12 @@ complete.
   category.
 - **Android Data safety form** — declare what's collected and that it's encrypted in
   transit and (for KYC/Ghana Card) at rest; link the in-app deletion path (§2).
+  Declare **approximate + precise location** for the **Parent app**: collected, tied
+  to the user, purpose "app functionality", **not shared with third parties** and
+  **not used for advertising** — it goes only to the one matched tutor, which the
+  Privacy Policy §3a states explicitly. Location is optional in the sense that the
+  app works without it (the parent can decline the permission and still use every
+  other feature), so tick "Data collection is optional".
 - **iOS App Privacy ("nutrition label")** — declare data types (contact/phone,
   identifiers, financial info for payouts, sensitive KYC), each mapped to a purpose.
 

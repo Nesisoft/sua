@@ -39,3 +39,23 @@ export class MeetingPointController {
     return this.meetingPoint.setLocation(user.userId, contractId, dto);
   }
 }
+
+/**
+ * The operator's window onto the same thing — deliberately a SEPARATE
+ * controller with its own guard, so an admin route can never be reached by
+ * relaxing the party-scoped one above.
+ *
+ * It returns metadata only. See `MeetingPointService.auditTrail` for why an
+ * admin does not get the coordinates.
+ */
+@Controller('admin/contracts')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin', 'super_admin')
+export class AdminMeetingPointController {
+  constructor(private readonly meetingPoint: MeetingPointService) {}
+
+  @Get(':contractId/meeting-point-access')
+  auditTrail(@Param('contractId', ParseUUIDPipe) contractId: string) {
+    return this.meetingPoint.auditTrail(contractId);
+  }
+}

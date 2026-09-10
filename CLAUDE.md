@@ -2722,7 +2722,68 @@ sua/
   - **⚠️ Render must be updated on deploy:** `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` are `sync: false`
     (dashboard-set), so they still read `2026-01-01` there. The boot-time drift check will warn until both are
     set to **`2026-09-10`**.
-  - **SLICE 2, not yet built:** the parent location picker (`expo-location` + `expo-maps`), the tutor's
-    location card (tap → Google Maps) and phone row (tap → dialer), the re-consent screen both apps gate on at
-    launch, and an admin view. **User action needed first:** a Google Maps SDK for Android key (the existing
-    `sua-gh` GCP project can issue it) for the draggable-pin half; everything else works without one.
+  - **SLICE 2 (clients) DONE** — see the next entry.
+
+- **The meeting point — Slice 2 (the clients) + a CI fix: DONE.** The parent pins it, the tutor gets
+  directions and a number, both apps gate on re-consent, and an operator can answer "who had my address?".
+  Two new native deps (**`expo-location ~57.0.2`**, **`expo-maps ~57.0.0`**, both SDK-57 bundled) in the
+  **parent app only**; one small additive admin endpoint; no migration.
+  - **CI fix first (PR #121 came back red).** The workflow pinned `POLICY_VERSION_TERMS/PRIVACY` to
+    `2026-01-01`, which overrode `setup-e2e`'s default — so CI served the old version while `docs/legal/*.md`
+    declared the 2026-09-10 revision, failing the drift check and all four re-consent cases. The real defect
+    was the version living in **three** places, so `setup-e2e.ts` now **reads it from each document's front
+    matter** and the workflow no longer pins it. The drift check keeps its teeth (front matter vs the
+    `**Version X**` line in the body) — confirmed by reverting the front matter and watching that test, and
+    only that test, fail.
+  - **GPS behind an interface, lazily imported** (`devices/location.ts`, the `DocumentUploader`/`PushSender`
+    pattern): a static import of a native module is loaded by every route expo-router eagerly resolves, and
+    one throwing import takes the whole app down — exactly what `expo-notifications` did in Expo Go. A fix
+    coarser than **`ACCEPTABLE_ACCURACY_METRES` (200)** is not silently accepted: a 2km cell-tower fix looks
+    confident on a map and would put a tutor in the wrong neighbourhood, so the parent is asked to nudge it.
+  - **Both ways in, deliberately** (`LessonLocationPicker`): "Use my current location" needs **no API key**
+    and is right whenever the parent is at home; the map is the **correction**, for the parent setting this
+    up on a bus. **The map is gated on a configured Maps key** (`Constants.expoConfig.android.config
+    .googleMaps.apiKey`) — without one Google's SDK still mounts and paints a **grey rectangle**, and a blank
+    box that looks broken is worse than an honest "use the button above". Add the key → the map appears,
+    nothing else to remember. `expo-maps` has no web build, so web takes the same path.
+  - **`MeetingPointCard` fetches its own data**, because every **tutor** read writes an `audit_log` row: the
+    request must happen when a tutor opens a screen, never speculatively from a list. Placed **above** the
+    check-in action on the tutor's session screen (directions are needed *before* arriving); `showLocation`
+    is false for a virtual session, whose contract may still carry an in-person line.
+  - **Routing:** the picker is its own **contract-keyed** route (`/lesson-location/[contractId]`) — the
+    booking detail is keyed by **booking** id, and the session screen only has a contract id, so a
+    query-param on the booking route could not be reached from both.
+  - **The re-consent gate fails OPEN, and that is the design.** `ReconsentGate` wraps each app's root
+    `Stack` (so stack routes are covered too, not just tabs) and closes **only on a known answer** — while
+    the status is loading or the request failed, the app runs normally. Blocking a signed-in user behind a
+    network call would turn a dropped connection into "the app is broken", and we would be withholding a
+    service they have already paid for to ask a question we can ask again next launch. On success the
+    server's own answer is **seeded into the cache** rather than invalidated, so the gate cannot flash back
+    over the app the user just unlocked. Exported from the package root, not `legal/index`, to avoid an
+    import cycle (`reconsent` reads `PolicyDocument` from that barrel).
+  - **The admin view is metadata ONLY — no coordinates, no phone number.** Privacy §3a says the location goes
+    to "the matched tutor only", so putting it on a console screen would make the published text untrue. What
+    §3a *does* promise is that Sua can name who looked and when, so `GET /admin/contracts/:id/
+    meeting-point-access` returns exactly that (has-a-pin, has-a-note, currently-shared, and the tutor reads
+    with names + timestamps), on a **separate controller** with its own guard so it can never be reached by
+    relaxing the party-scoped one. Reading it is not itself audited (nothing personal is disclosed), and the
+    trail deliberately **outlives the contract** — a concern is raised after an arrangement goes wrong.
+  - **Verified in real browsers, not just by tests** (typecheck and lint were green through two earlier bugs
+    of exactly this class): re-consent — outstanding → gate; **500 → app runs**; **30s hang → app runs**;
+    nothing ticked → no POST; read a document and back; tick both → `{"types":["terms","privacy"]}` → app.
+    Picker — save disabled with no pin, "use my current location" reads the browser fix and saves
+    **`{latitude:5.6037, longitude:-0.187}`** unrounded, map correctly absent on web. Tutor session — pinned
+    shows the label + **Get directions** (opens `https://www.google.com/maps/search/?api=1&query=5.6037,-0.187`)
+    and **Call** (`tel:+233244556677`, captured via RN-web's `new URL()`, since it routes `tel:` through
+    `window.location`); unpinned shows "ring the parent for directions". Admin card renders the trail with
+    **zero coordinates**. All with 0 console errors.
+  - **The no-coordinates assertion was checked adversarially** — adding a `location` field to the admin DTO
+    fails that one test and no other.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 47, admin **39**, mobile-core
+    **53**) · **full e2e 25 suites / 193 tests** · `pnpm build` · `expo config` resolves the new
+    `expo-location` plugin (iOS usage string + both Android location permissions).
+  - **⚠️ Still needed from the user:** (1) a **Google Maps SDK for Android** key (the `sua-gh` GCP project can
+    issue it) added as `android.config.googleMaps.apiKey` in `mobile/apps/parent/app.json` — until then the
+    picker is GPS-only, which works; (2) set `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` to
+    **`2026-09-10`** on Render (they are `sync: false`), or the boot-time drift check warns and no one is
+    ever asked to re-consent.

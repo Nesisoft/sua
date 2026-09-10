@@ -103,3 +103,41 @@ export function isPlausibleCoordinate(lat: number, lng: number): boolean {
   if (lat === 0 && lng === 0) return false;
   return true;
 }
+
+// --- admin: the disclosure trail --------------------------------------------
+
+/**
+ * One tutor look at a family's location.
+ *
+ * The Privacy Policy promises, in §3a, that Sua "can say exactly who had your
+ * details and from when". This is that answer, and it is the ONLY meeting-point
+ * surface an admin gets.
+ */
+export interface MeetingPointAccessDto {
+  actorId: string | null;
+  actorName: string | null;
+  at: string;
+}
+
+/**
+ * What an operator may see about a contract's meeting point.
+ *
+ * Deliberately carries **no coordinates and no phone number**. The disclosure
+ * rule the policy states is "the matched tutor only" — widening it to every
+ * console user would make the published text untrue. An operator investigating
+ * a dispute needs to know whether a pin exists and who looked at it, which is
+ * exactly this and nothing more.
+ */
+export interface MeetingPointAuditDto {
+  contractId: string;
+  /** In-person contracts need a pin; a fully virtual one never does. */
+  needsLocation: boolean;
+  hasLocation: boolean;
+  /** Whether the parent wrote a "last few metres" note — not the note itself. */
+  hasLabel: boolean;
+  locationSetAt: string | null;
+  /** Whether the two parties can currently see each other's details. */
+  disclosed: boolean;
+  /** Newest first. */
+  reads: MeetingPointAccessDto[];
+}

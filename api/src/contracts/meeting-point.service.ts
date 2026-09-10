@@ -4,11 +4,12 @@ import { In, Repository } from 'typeorm';
 import {
   isPlausibleCoordinate,
   type MeetingContactDto,
+  type MeetingPointAuditDto,
   type MeetingPointDto,
   type SetLessonLocationRequest,
 } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
-import { Contract, ContractSubject, User } from '../database/entities';
+import { AuditLog, Contract, ContractSubject, User } from '../database/entities';
 
 /**
  * The meeting point — where an in-person lesson happens, and the two parties'
@@ -50,6 +51,7 @@ export class MeetingPointService {
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     @InjectRepository(ContractSubject) private readonly lines: Repository<ContractSubject>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(AuditLog) private readonly auditLog: Repository<AuditLog>,
     private readonly audit: AuditService,
   ) {}
 
@@ -131,6 +133,49 @@ export class MeetingPointService {
       select: ['contractId'],
     });
     return new Set(inPerson.map((l) => l.contractId));
+  }
+
+  /**
+   * The operator's view: who had this family's details, and from when.
+   *
+   * Carries NO coordinates and NO phone number, on purpose. The published
+   * Privacy Policy (§3a) says the location goes to "the matched tutor only";
+   * putting it on a console screen would make that sentence untrue. What §3a
+   * does promise is that Sua can name who looked and when — which is what this
+   * returns, and it is enough to investigate a dispute or a safeguarding case.
+   *
+   * Reading it is not itself audited: nothing personal is disclosed, and an
+   * audit trail of reads of the audit trail helps nobody.
+   */
+  async auditTrail(contractId: string): Promise<MeetingPointAuditDto> {
+    const contract = await this.contracts.findOne({ where: { id: contractId } });
+    if (!contract) throw new NotFoundException('Contract not found');
+
+    const rows = await this.auditLog.find({
+      where: { entityType: 'contract', entityId: contractId, action: 'contract.meeting_point_read' },
+      order: { createdAt: 'DESC' },
+      take: 200,
+    });
+    const actorIds = [...new Set(rows.map((r) => r.actorId).filter((v): v is string => !!v))];
+    const names = new Map(
+      actorIds.length
+        ? (await this.users.find({ where: { id: In(actorIds) } })).map((u) => [u.id, u.fullName])
+        : [],
+    );
+
+    return {
+      contractId,
+      needsLocation: await this.hasInPersonLine(contractId),
+      hasLocation: contract.locationLat !== null,
+      hasLabel: !!contract.locationLabel,
+      locationSetAt: contract.locationSetAt?.toISOString() ?? null,
+      disclosed: this.isDisclosed(contract),
+      reads: rows.map((r) => ({
+        actorId: r.actorId,
+        actorName: r.actorId ? (names.get(r.actorId) ?? null) : null,
+        at: r.createdAt.toISOString(),
+      })),
+    };
   }
 
   private isLive(contract: Contract): boolean {

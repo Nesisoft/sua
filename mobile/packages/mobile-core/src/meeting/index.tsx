@@ -106,3 +106,9 @@ export function MeetingLinkField({
     </Card>
   );
 }
+
+// Where an in-person lesson happens, and the two parties' numbers. Kept beside
+// the virtual meeting link: both answer the same question — "where do I go?" —
+// for the two delivery modes.
+export { MeetingPointCard, ContactRow, openInMaps } from './meeting-point';
+export { LessonLocationPicker } from './location-picker';
