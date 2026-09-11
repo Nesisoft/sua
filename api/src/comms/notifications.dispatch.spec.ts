@@ -33,7 +33,9 @@ describe('NotificationsService.dispatchQueued', () => {
       ...over,
     }) as Notification;
 
-  function build(opts: { pushThrows?: boolean; smsBudgetExhausted?: boolean } = {}): NotificationsService {
+  function build(
+    opts: { pushThrows?: boolean; smsBudgetExhausted?: boolean; pushSenderName?: string } = {},
+  ): NotificationsService {
     const notifRepo = {
       find: jest.fn(async () => queued),
       save: jest.fn(async (n: Notification) => n),
@@ -50,7 +52,7 @@ describe('NotificationsService.dispatchQueued', () => {
         })
       : jest.fn(async () => ({ providerRef: 'push_1' }));
     smsSend = jest.fn(async () => ({ providerRef: 'sms_1' }));
-    const push: PushSender = { name: 'fake', send: pushSend };
+    const push: PushSender = { name: opts.pushSenderName ?? 'fake', send: pushSend };
     const sms: SmsSender = { name: 'fake', send: smsSend };
     const config = { env: { NOTIFICATION_DISPATCH_BATCH_SIZE: 100 } } as AppConfigService;
     smsBudget = jest.fn(async () => opts.smsBudgetExhausted !== true);
@@ -105,6 +107,32 @@ describe('NotificationsService.dispatchQueued', () => {
     expect(queued[0].status).toBe('delivered');
     expect(queued[0].channel).toBe('in_app');
     expect(report.delivered).toBe(1);
+  });
+
+  it('never lets the LOG push sender satisfy a critical template — it SMSes instead', async () => {
+    // The log sender always resolves. Before this guard, a real build registering a
+    // device token while PUSH_SENDER was still 'log' marked every critical row 'sent'
+    // over push and returned before the SMS fallback — delivering nothing, including
+    // ops_welfare_report (child-welfare escalation to admins).
+    device = { pushToken: 'tok_abc' } as UserDevice;
+    queued = [makeNotification({ template: 'ops_welfare_report' })];
+    const svc = build({ pushSenderName: 'log' });
+    const report = await svc.dispatchQueued();
+    expect(pushSend).not.toHaveBeenCalled();
+    expect(smsSend).toHaveBeenCalledTimes(1);
+    expect(queued[0].status).toBe('sent');
+    expect(queued[0].channel).toBe('sms');
+    expect(report.smsFallback).toBe(1);
+  });
+
+  it('still uses the log push sender for NON-critical templates (dev stays quiet)', async () => {
+    device = { pushToken: 'tok_abc' } as UserDevice;
+    queued = [makeNotification({ template: 'message_received' })];
+    const svc = build({ pushSenderName: 'log' });
+    const report = await svc.dispatchQueued();
+    expect(pushSend).toHaveBeenCalledTimes(1);
+    expect(smsSend).not.toHaveBeenCalled();
+    expect(report.pushed).toBe(1);
   });
 
   it('marks failed when a critical template has no push token and no phone', async () => {

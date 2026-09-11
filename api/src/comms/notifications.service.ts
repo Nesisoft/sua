@@ -121,7 +121,13 @@ export class NotificationsService {
       where: { userId: n.userId, pushToken: Not(IsNull()) },
       order: { createdAt: 'DESC' },
     });
-    if (device?.pushToken) {
+    // The log sender ALWAYS resolves, so treating it as delivery would mark a row
+    // 'sent' and return before the SMS fallback below — silently dropping every
+    // critical alert (including ops_welfare_report) the moment a real build
+    // registers a device token while PUSH_SENDER is still 'log'. A dev sender
+    // must never be able to satisfy a critical notification.
+    const pushIsReal = this.push.name !== 'log';
+    if (device?.pushToken && (pushIsReal || !isCriticalTemplate(n.template))) {
       try {
         const { providerRef } = await this.push.send(device.pushToken, {
           title: content.title,

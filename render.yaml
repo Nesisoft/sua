@@ -152,6 +152,13 @@ services:
         sync: false
       - key: HUBTEL_SENDER_ID
         sync: false
+      # POST /ussd is PUBLIC and unauthenticated when this is empty — the guard is
+      # `if (expected && secret !== expected)`. Unset, anyone can probe whether a
+      # Ghanaian number is registered and read that user's next session. Set it to
+      # the shared secret configured on the Hubtel USSD callback, or leave the route
+      # unreachable until a short code exists.
+      - key: USSD_SHARED_SECRET
+        sync: false
       # Arkesel — only if SMS_SENDER=arkesel
       - key: ARKESEL_API_KEY
         sync: false
