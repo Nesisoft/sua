@@ -11,7 +11,14 @@ const tab = (active: IconName, inactive: IconName) =>
   };
 
 export default function TabsLayout() {
+  const hydrated = useAuth((s) => s.hydrated);
   const session = useAuth((s) => s.session);
+  // Wait for hydration before deciding. `session` is null until the stored one
+  // is read, so acting on it early is a claim made from absent data: a cold
+  // start deep-linked straight into a tab (a notification, a shared link, a web
+  // reload) redirected a signed-in user to the login screen. The entry route
+  // already waits this way; this layout is reachable without going through it.
+  if (!hydrated) return null;
   if (!session) return <Redirect href="/(auth)/login" />;
   // Data hooks live in AuthedTabs so they never fire before authentication.
   return <AuthedTabs />;

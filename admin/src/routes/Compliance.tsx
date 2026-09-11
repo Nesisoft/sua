@@ -49,6 +49,7 @@ export function Compliance() {
   }
 
   const gaps = coverage.data?.gaps ?? [];
+  const versions = Object.entries(coverage.data?.currentVersions ?? {});
 
   return (
     <>
@@ -65,12 +66,32 @@ export function Compliance() {
       <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Consent coverage</h2>
       <div className="mb-4 grid gap-4 sm:grid-cols-3">
         <Stat label="Users checked" value={coverage.data ? coverage.data.totalChecked : '—'} />
-        <Stat label="With consent gaps" value={coverage.data ? gaps.length : '—'} hint="Missing a required consent" />
         <Stat
-          label="Status"
-          value={coverage.data ? (gaps.length === 0 ? 'All covered' : 'Gaps found') : '—'}
+          label="Never consented"
+          value={coverage.data ? gaps.filter((g) => g.missing.length > 0).length : '—'}
+          hint="No lawful basis on file"
+        />
+        <Stat
+          label="On superseded text"
+          value={coverage.data ? gaps.filter((g) => g.outdated.length > 0).length : '—'}
+          hint="Agreed to an older policy version"
         />
       </div>
+
+      {versions.length > 0 && (
+        <p className="mb-4 text-xs text-muted-foreground">
+          Measured against{' '}
+          {versions.map(([type, version], i) => (
+            <span key={type}>
+              {i > 0 && ' · '}
+              <span className="capitalize">{humanize(type)}</span>{' '}
+              <span className="font-mono">{version}</span>
+            </span>
+          ))}
+          . A consent given against an earlier version is not live consent under Act 843 — the apps
+          ask those users to re-accept at launch.
+        </p>
+      )}
 
       {coverage.isLoading ? (
         <Loading label="Checking consent coverage…" />
@@ -79,7 +100,8 @@ export function Compliance() {
       ) : gaps.length === 0 ? (
         <EmptyState>
           <span className="inline-flex items-center gap-2 text-success">
-            <ShieldCheck className="size-4" /> Every checked user has all required consents.
+            <ShieldCheck className="size-4" /> Every checked user has consented to the current
+            documents.
           </span>
         </EmptyState>
       ) : (
@@ -90,7 +112,8 @@ export function Compliance() {
                 <TableRow>
                   <TableHead>User</TableHead>
                   <TableHead>Role</TableHead>
-                  <TableHead>Missing consents</TableHead>
+                  <TableHead>Never consented</TableHead>
+                  <TableHead>On superseded text</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -102,11 +125,31 @@ export function Compliance() {
                     <TableCell className="capitalize">{humanize(g.role)}</TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1.5">
-                        {g.missing.map((c) => (
-                          <Badge key={c} variant="warning" className="capitalize">
-                            {humanize(c)}
-                          </Badge>
-                        ))}
+                        {g.missing.length === 0 ? (
+                          <span className="text-muted-foreground">—</span>
+                        ) : (
+                          g.missing.map((c) => (
+                            <Badge key={c} variant="destructive" className="capitalize">
+                              {humanize(c)}
+                            </Badge>
+                          ))
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1.5">
+                        {g.outdated.length === 0 ? (
+                          <span className="text-muted-foreground">—</span>
+                        ) : (
+                          g.outdated.map((o) => (
+                            <Badge key={o.type} variant="warning" className="capitalize">
+                              {humanize(o.type)}{' '}
+                              <span className="ml-1 font-mono normal-case opacity-70">
+                                {o.acceptedVersion}
+                              </span>
+                            </Badge>
+                          ))
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>

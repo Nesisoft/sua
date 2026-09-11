@@ -33,6 +33,18 @@ export interface DataExportDto {
   sessions: Record<string, unknown>[];
   payments: Record<string, unknown>[];
   reviews: Record<string, unknown>[];
+  /**
+   * Where in-person lessons take place, per arrangement. Only ever the
+   * requester's own — a tutor's export never carries a family's coordinates.
+   */
+  lessonLocations: LessonLocationExportDto[];
+}
+
+export interface LessonLocationExportDto {
+  contractId: string;
+  latitude: number | null;
+  longitude: number | null;
+  label: string | null;
 }
 
 export interface EraseUserResponse {
@@ -43,15 +55,36 @@ export interface EraseUserResponse {
   anonymizedAt: string;
 }
 
-/** One user still missing a required Act 843 consent. */
+/**
+ * A consent this user did give, but against text we have since replaced.
+ *
+ * Distinct from `missing` on purpose: there IS a record of agreement, so the
+ * remedy is re-consent rather than a first-time capture. Reporting the two the
+ * same way would hide the far more common case after a policy revision.
+ */
+export interface OutdatedConsentGapDto {
+  type: ConsentType;
+  /** The version this user last agreed to. */
+  acceptedVersion: string;
+}
+
+/** One user whose Act 843 consents are not current. */
 export interface ConsentGapDto {
   userId: string;
   role: UserRole;
+  /** Never granted, or withdrawn — no lawful basis at all. */
   missing: ConsentType[];
+  /** Granted, but against a superseded policy version. */
+  outdated: OutdatedConsentGapDto[];
 }
 
 export interface ConsentCoverageDto {
   totalChecked: number;
+  /**
+   * The published version each versioned consent is measured against, so the
+   * console shows what "covered" is being judged by rather than asserting it.
+   */
+  currentVersions: Partial<Record<ConsentType, string>>;
   gaps: ConsentGapDto[];
 }
 

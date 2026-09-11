@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -26,6 +25,7 @@ import {
   useApi,
   useAuth,
   useConfirm,
+  DataExportRow,
   DeleteAccountRow,
   usePayoutPreference,
   useProfile,
@@ -50,7 +50,6 @@ export default function Profile() {
   const logout = useAuth((s) => s.logout);
   const profile = useProfile();
   const pref = usePayoutPreference();
-  const [busy, setBusy] = useState(false);
 
   const availability = useMutation({
     mutationFn: (next: boolean) => api.setAvailability(next),
@@ -77,17 +76,6 @@ export default function Profile() {
   const setupGap = visibility && !visibility.deliberate ? visibility : null;
   const gapRoute = setupGap?.primary === 'no_levels' ? '/levels' : '/availability';
 
-  async function exportData() {
-    setBusy(true);
-    try {
-      const data = await api.exportMyData();
-      toast.success(`Export ready · ${data.consents.length} consents on file`);
-    } catch (err) {
-      toast.error(messageOf(err));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function signOut() {
     const ok = await confirm({ title: 'Sign out?', message: 'You’ll need your phone number to sign back in.', confirmLabel: 'Sign out', danger: true });
@@ -216,13 +204,7 @@ export default function Profile() {
 
       <SectionTitle>Privacy (Act 843)</SectionTitle>
       <Card>
-        <ListRow
-          icon="download"
-          iconTone="brandSoft"
-          title="Export my data"
-          subtitle="Download everything Sua holds about you"
-          right={<Button title="Export" tone="ghost" compact full={false} loading={busy} onPress={exportData} />}
-        />
+        <DataExportRow />
         <Divider />
         <DeleteAccountRow onDeleted={() => router.replace('/(auth)/login')} />
       </Card>

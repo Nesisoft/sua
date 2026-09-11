@@ -2787,3 +2787,88 @@ sua/
     picker is GPS-only, which works; (2) set `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` to
     **`2026-09-10`** on Render (they are `sync: false`), or the boot-time drift check warns and no one is
     ever asked to re-consent.
+
+- **Every refund now has a name, a queue and a phone number (DONE).** Refunds landed in `refund_clearing` and
+  the MoMo reversal was "a manual ops step" — but **nothing recorded who was owed what**. Five code paths
+  credited that account (dispute full/partial refund, contract cancellation, escrow surplus, admin escrow
+  refund, no-match booking reject) and the only trace was a ledger line keyed by hold id. An operator opening
+  the console saw a balance and no way to discover whose money it was. **No migration** — `payments` already
+  has `payment_type='refund'` in `0001`, so an obligation is a pending refund payment row.
+  - **`RefundsService`** (wallet): `recordOwed` is idempotent on the credit's own **`sourceRef`** (the same
+    ledger reference the credit posted under), so a replayed refund owes the family once; `markPaid` posts
+    `refund_clearing −X / momo_clearing +X` under `refund:paid:<id>`; `markFailed` moves no money.
+    `summary()` reports **`driftMinor` = the `refund_clearing` ledger balance − what this queue accounts
+    for**, which is the check that the worklist has not silently fallen behind the ledger.
+  - **The parent is resolved inside `EscrowService.owe`, not passed in** — an optional `parentId` parameter is
+    exactly how an obligation goes unrecorded again, which is the bug the worklist exists to close.
+  - Obligations are recorded **inside** each settle transaction and notified **after** commit, so a
+    notification write can never roll back money that already settled. `refund_owed`/`refund_paid` are both
+    critical (SMS fallback). Endpoints: `GET /admin/refunds{,/paid,/summary}`, `POST
+    /admin/refunds/:id/{mark-paid,mark-failed}` (mark-paid requires a `providerRef` — an untraceable "paid"
+    is worse than none) and parent-facing `GET /me/refunds`. New admin **Refunds** route + nav.
+  - **Verified:** `refunds.e2e-spec` (7) — with `recordOwed` neutered, **6 of the 7 fail** including the drift
+    check. Admin screen driven in a real browser: renders the parent's name, phone, reason and amount; the
+    mark-paid dialog **blocks** an empty reference and posts `{"providerRef":"MOMO-REF-9"}`; the drift banner
+    fires when the ledger and the queue disagree. Sweep: typecheck (6) · lint (6) · unit (api 97, shared 47,
+    admin 41, mobile-core 53) · **full e2e 26 suites / 200 tests** · build. (PR #126.)
+
+- **Act 843: three published promises the code was breaking (DONE).** Each of these is stated plainly in
+  `docs/legal/privacy-policy.md`, and each was false. **No migration.**
+  - **"Check-in location: deleted automatically after 90 days."** The scrub only touched sessions with
+    `settled_at` set, so a lesson that was **cancelled, expired, no-showed or ended in `no_access`** never
+    settles and kept its coordinates indefinitely. Worse, a check-in writes the same fix into **three** places
+    and only one was ever cleared: `sessions.open_lat/lng`, `session_events.payload.lat/lng` (written on the
+    same transition), and `dispute_evidence.snapshot` (a copy of both, taken when a dispute opens).
+    `RetentionService` now clears all three and runs the clock from **`scheduled_start`** — when the lesson
+    happened — rather than from an accounting state. `jsonb - key` drops the keys outright instead of nulling
+    them. A dispute that is still **open** is deliberately skipped: it is arguing about exactly those
+    coordinates, and an open dispute past the window is an ops failure, not a retention case. The
+    dispute-evidence pass is written in **TypeScript, not a jsonb expression** — the snapshot nests
+    coordinates inside an events array, and a subtly wrong SQL expression on an irreversible scrub is a far
+    worse failure than a loop over what is by nature a handful of rows. `purgeDue` now returns
+    `{sessions, events, disputeEvidence}` (the admin Scheduler screen renders returned counts generically).
+  - **"Lesson location … deleted when you delete your account."** `eraseUser` scrubbed the address on
+    `parent_profiles` but never `contracts.location_lat/lng/label` (migration `0013`), so **precise home
+    coordinates survived a right-to-erasure request**. Now scrubbed (scoped by `parentId`, so erasing a tutor
+    never touches a family's pin) and reported as `contract_locations`. Also added to the DSAR export —
+    filtered to contracts where the requester is the **parent**, so a tutor's export never carries a family's
+    coordinates.
+  - **"The app can produce a full export of what we hold about you."** Both apps fetched the whole DSAR
+    payload and **threw it away**, showing a toast counting consents. The bytes now leave the app: new shared
+    **`DataExportRow`** + `compliance/` module writes the JSON to the **cache** directory (not documents — it
+    is a copy of everything we hold) and opens the system share sheet; web downloads it. New dep
+    **`expo-sharing@~57.0.2`** (SDK-57 bundled, so Expo Go works). `exportFilename` dates the file by the
+    **export's** `generatedAt`, not the device clock.
+  - **Consent coverage counted a superseded version as covered.** `consentCoverage()` compared only the
+    consent TYPE, so after the 2026-09-10 revision the console reported full coverage at exactly the moment
+    nobody was covered. It now measures against the published version per type — `kyc_processing` against
+    **`POLICY_VERSION_PRIVACY`**, since capturing a Ghana Card is processing described by that document and
+    `teachers.service` stamps it accordingly — and reports `missing` (never given) separately from
+    `outdated` (given, against superseded text), because the remedy differs. `ConsentCoverageDto` now carries
+    `currentVersions` so the console shows what "covered" is being judged by. **Keep `currentConsentVersions()`
+    in lock-step with the capture sites**, or coverage is measured against text nobody was shown.
+  - **⚠️ Found while verifying, fixed here: a deep link signed a signed-in user out.** Both apps'
+    `(tabs)/_layout.tsx` read `session` **without waiting for `hydrated`**, so a cold start landing directly
+    on a tab route redirected to the login screen — `session` is null until the stored one is read, so acting
+    on it early is a claim made from absent data (the same class as the Home empty-state flash). `app/index.tsx`
+    already waited correctly; the tabs layout is reachable without going through it. Confirmed in a browser
+    both ways: signed-in `/profile` and `/wallet` now render (they bounced to `/login` before), signed-out
+    `/profile` still redirects.
+  - **Verified in a real browser, not only by tests** (typecheck/lint/unit were all green with every one of
+    these bugs present): the export click produces **`sua-data-export-2026-09-11.json`, 1353 bytes,
+    pretty-printed**, carrying the user, consents and the lesson location, with the toast naming the file —
+    zero console errors. The admin Compliance screen renders "Never consented 2 / On superseded text 2", the
+    versions line, and per-user badges carrying the accepted version.
+  - **Adversarially checked:** each of the four fixes was reverted behind a probe that still compiles, and the
+    expected test failed each time (session filter + event/evidence scrubs → 1 fail; erasure scope → 1 fail;
+    version comparison → 1 fail; export field → 1 fail). Note the probe hit **"Tests: 0 total"** once again —
+    a narrowing `if (this.config)` made TS infer `never` and the suite never compiled, i.e. a *filtered*
+    signal that reads like a pass. Use `const probe = true as boolean` for these.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 97, shared 47, admin 41, mobile-core
+    **58**) · **full e2e 27 suites / 208 tests** · `pnpm build`.
+  - **Still open (asked, not decided):** re-accepting the Privacy Policy does **not** refresh a tutor's
+    `kyc_processing` row, which is stamped with the same document's version — so it shows as permanently
+    outdated with no flow to clear it. Whether accepting the new Privacy Policy also renews the purpose-specific
+    KYC consent is a legal question, not a code one; the report tells the truth rather than guessing. Likewise
+    `child_data` is required once a parent has a ward but has no re-consent flow (`POLICY_TYPES` covers Terms
+    and Privacy only).
