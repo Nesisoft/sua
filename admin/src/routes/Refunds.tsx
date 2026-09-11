@@ -1,0 +1,270 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, Phone } from 'lucide-react';
+import type { RefundDto } from '@sua/shared';
+import { refundReasonLabel } from '@sua/shared';
+import { useApi } from '@/lib/auth';
+import { messageOf } from '@/lib/errors';
+import { dateTime, money } from '@/lib/format';
+import { EmptyState, ErrorState, IdTag, Loading, PageHeader, Stat } from '@/components/common';
+import { toast } from '@/components/ui/sonner';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+
+/**
+ * Money Sua owes back to parents.
+ *
+ * Paying a refund is a manual mobile-money transfer — there is no parent wallet to
+ * pay from — so this queue IS the mechanism. Marking one paid posts the ledger
+ * entry that discharges the debt; it does not send anything.
+ */
+export function Refunds() {
+  const api = useApi();
+  const qc = useQueryClient();
+  const [target, setTarget] = useState<RefundDto | null>(null);
+  const [failing, setFailing] = useState<RefundDto | null>(null);
+  const [providerRef, setProviderRef] = useState('');
+  const [note, setNote] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const key = ['admin', 'refunds'];
+  const owed = useQuery({ queryKey: key, queryFn: () => api.listRefundsOwed() });
+  const summary = useQuery({ queryKey: [...key, 'summary'], queryFn: () => api.refundsSummary() });
+
+  const rows = owed.data ?? [];
+  const s = summary.data;
+
+  async function confirmPaid() {
+    if (!target) return;
+    if (providerRef.trim().length < 3) {
+      toast.error('Enter the mobile-money reference for the transfer you sent.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.markRefundPaid(target.id, { providerRef: providerRef.trim(), note: note.trim() || undefined });
+      await qc.invalidateQueries({ queryKey: key });
+      toast.success('Refund recorded as paid');
+      setTarget(null);
+      setProviderRef('');
+      setNote('');
+    } catch (err) {
+      toast.error(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmFailed() {
+    if (!failing) return;
+    if (reason.trim().length < 3) {
+      toast.error('Say why it could not be sent.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.markRefundFailed(failing.id, reason.trim());
+      await qc.invalidateQueries({ queryKey: key });
+      toast.success('Marked as failed — the money is still held');
+      setFailing(null);
+      setReason('');
+    } catch (err) {
+      toast.error(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <PageHeader
+        title="Refunds"
+        description="Money owed back to parents. Sending it is a manual mobile-money transfer; recording it here posts the ledger entry that clears the debt. Oldest first — the family that has waited longest is at the top."
+      />
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <Stat label="Owed" value={s ? money(s.owedMinor) : '—'} hint={s ? `${s.owedCount} family/families` : undefined} />
+        <Stat
+          label="Longest waiting"
+          value={s?.oldestOwedAt ? dateTime(s.oldestOwedAt) : '—'}
+          hint={s?.oldestOwedAt ? 'Since this refund was raised' : 'Nothing outstanding'}
+        />
+        <Stat
+          label="Ledger agreement"
+          value={s ? (s.driftMinor === 0 ? 'Balanced' : money(s.driftMinor)) : '—'}
+          hint="refund_clearing vs this queue"
+        />
+      </div>
+
+      {/*
+        The drift is the number that proves this queue is COMPLETE. refund_clearing
+        holds every refund credited and not yet paid, so a non-zero drift means an
+        obligation exists in the books with nothing here to act on.
+      */}
+      {s && s.driftMinor !== 0 && (
+        <Card className="mb-6 border-destructive">
+          <CardHeader className="flex-row items-center gap-2 space-y-0">
+            <AlertTriangle className="h-4 w-4 text-destructive" />
+            <CardTitle className="text-destructive">This queue does not match the ledger</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0 text-sm">
+            <p>
+              <code>refund_clearing</code> holds {money(s.ledgerBalanceMinor)} but this queue accounts for{' '}
+              {money(s.owedMinor)} — a difference of <strong>{money(s.driftMinor)}</strong>.
+            </p>
+            <p className="mt-2 text-muted-foreground">
+              A positive difference means money is owed with no row to act on: a refund was credited by a path
+              that did not record an obligation. Check Reconciliation and the ledger entries on{' '}
+              <code>refund_clearing</code> before paying anything out.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {owed.isLoading ? (
+        <Loading label="Loading refunds…" />
+      ) : owed.isError ? (
+        <ErrorState>Couldn’t load the refunds queue.</ErrorState>
+      ) : rows.length === 0 ? (
+        <EmptyState>Nothing owed — every refund has been sent.</EmptyState>
+      ) : (
+        <Card>
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Parent</TableHead>
+                  <TableHead>Send to</TableHead>
+                  <TableHead>Why</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
+                  <TableHead>Raised</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell>
+                      <div className="font-medium">{r.parentName ?? <IdTag id={r.parentId} />}</div>
+                      {r.contractId && <IdTag id={r.contractId} className="text-xs" />}
+                    </TableCell>
+                    <TableCell>
+                      {r.parentPhoneE164 ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-sm">
+                          <Phone className="h-3.5 w-3.5 text-muted-foreground" />
+                          {r.parentPhoneE164}
+                        </span>
+                      ) : (
+                        <Badge variant="destructive">No number on file</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {refundReasonLabel(r.reason)}
+                    </TableCell>
+                    <TableCell className="text-right font-medium">{money(r.amountMinor, r.currency)}</TableCell>
+                    <TableCell className="text-sm text-muted-foreground">{dateTime(r.createdAt)}</TableCell>
+                    <TableCell className="text-right">
+                      <Button size="sm" onClick={() => setTarget(r)} disabled={busy}>
+                        Mark paid
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="ml-1 text-destructive"
+                        onClick={() => setFailing(r)}
+                        disabled={busy}
+                      >
+                        Couldn’t send
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      <Dialog open={!!target} onOpenChange={(o) => !o && setTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Record the transfer</DialogTitle>
+            <DialogDescription>
+              Send {target ? money(target.amountMinor, target.currency) : ''} to{' '}
+              {target?.parentPhoneE164 ?? 'the parent'} by mobile money FIRST, then record it here. This posts
+              the ledger entry that clears the debt — it does not send any money.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="providerRef">Mobile-money reference</Label>
+              <Input
+                id="providerRef"
+                placeholder="The reference from the transfer you sent"
+                value={providerRef}
+                onChange={(e) => setProviderRef(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Required. The transfer happens outside Sua, so this is the only proof the family was paid.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="note">Note (optional)</Label>
+              <Input id="note" value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTarget(null)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button onClick={confirmPaid} disabled={busy}>
+              Record as paid
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!failing} onOpenChange={(o) => !o && setFailing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Couldn’t send this refund</DialogTitle>
+            <DialogDescription>
+              This moves no money — the amount stays in <code>refund_clearing</code> and the family is still
+              owed it. It only takes the row off the queue while you chase a working number.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="failReason">What happened?</Label>
+            <Input
+              id="failReason"
+              placeholder="e.g. number not registered for mobile money"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setFailing(null)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={confirmFailed} disabled={busy}>
+              Mark as failed
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

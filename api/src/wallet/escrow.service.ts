@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { And, EntityManager, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
-import { sumMinor } from '@sua/shared';
-import { EscrowHold, Payment, Session } from '../database/entities';
+import { sumMinor, type RefundReason } from '@sua/shared';
+import { Contract, EscrowHold, Payment, Session } from '../database/entities';
 import { pickCoveringHold } from './escrow-cover';
 import { LedgerService } from './ledger.service';
+import { RefundsService } from './refunds.service';
 
 export interface MonthBounds {
   start: Date;
@@ -18,7 +19,9 @@ export class EscrowService {
   constructor(
     @InjectRepository(EscrowHold) private readonly holds: Repository<EscrowHold>,
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
+    @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     private readonly ledger: LedgerService,
+    private readonly refunds: RefundsService,
   ) {}
 
   /** [first-of-month, first-of-next-month) for a 'YYYY-MM' period (UTC). */
@@ -126,6 +129,7 @@ export class EscrowService {
           { description: 'Escrow refund', currency: h.currency },
         );
         await this.markRefunded(h.id, remaining);
+        await this.owe(contractId, h.currency, remaining, `escrow:refund:${h.id}`, 'escrow_cancelled');
         total += remaining;
       }
     }
@@ -200,9 +204,39 @@ export class EscrowService {
         { description: 'Escrow surplus refunded on request', currency: h.currency },
       );
       await this.markRefunded(h.id, remaining);
+      await this.owe(contractId, h.currency, remaining, `escrow:refund:${h.id}`, 'escrow_credit');
       total += remaining;
     }
     return total;
+  }
+
+  /**
+   * Name the family this refund belongs to.
+   *
+   * Deliberately resolved HERE rather than taken as a parameter: both refund
+   * paths are reachable from more than one controller, and an optional
+   * `parentId` argument is exactly how an obligation goes unrecorded again —
+   * which is the bug this whole worklist exists to close. Keyed on the credit's
+   * own ledger reference, so a replayed refund owes the family once.
+   */
+  private async owe(
+    contractId: string,
+    currency: string,
+    amountMinor: number,
+    sourceRef: string,
+    reason: RefundReason,
+  ): Promise<void> {
+    const contract = await this.contracts.findOne({ where: { id: contractId } });
+    if (!contract) return;
+    const owed = await this.refunds.recordOwed({
+      parentId: contract.parentId,
+      amountMinor,
+      currency,
+      reason,
+      sourceRef,
+      contractId,
+    });
+    await this.refunds.notifyOwed(owed);
   }
 
   /** The hold covering an exact month, if the period has been funded at all. */

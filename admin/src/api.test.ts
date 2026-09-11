@@ -199,6 +199,34 @@ describe('SuaAdminApi', () => {
     expect(calls[0].body).toBeUndefined();
   });
 
+  it('records a refund as paid with the transfer reference', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi(
+      'http://api',
+      fakeFetch({ json: { id: 'r1', status: 'success', paidRef: 'MOMO-1' } }, calls),
+      'tok',
+    );
+    await api.markRefundPaid('r1', { providerRef: 'MOMO-1', note: 'sent by ops' });
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/refunds/r1/mark-paid',
+      method: 'POST',
+      body: { providerRef: 'MOMO-1', note: 'sent by ops' },
+    });
+  });
+
+  it('reads the refunds queue and its ledger agreement', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi(
+      'http://api',
+      fakeFetch({ json: { owedCount: 1, owedMinor: 4000, ledgerBalanceMinor: 4000, driftMinor: 0 } }, calls),
+      'tok',
+    );
+    const s = await api.refundsSummary();
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/refunds/summary', method: 'GET' });
+    // The drift is what proves the queue is complete rather than merely plausible.
+    expect(s.driftMinor).toBe(0);
+  });
+
   it('reads the location disclosure trail, not the location', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi(

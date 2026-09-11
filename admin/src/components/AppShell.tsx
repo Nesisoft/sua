@@ -15,6 +15,7 @@ import {
   Scale,
   ShieldAlert,
   ShieldCheck,
+  Undo2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
@@ -30,6 +31,7 @@ const NAV = [
   { to: '/welfare-reports', label: 'Welfare reports', icon: HeartPulse },
   { to: '/unfunded', label: 'Unfunded months', icon: Banknote },
   { to: '/payouts', label: 'Payouts', icon: Banknote },
+  { to: '/refunds', label: 'Refunds', icon: Undo2 },
   { to: '/payments', label: 'Payments', icon: CreditCard },
   { to: '/reconciliation', label: 'Reconciliation', icon: BookOpenCheck },
   { to: '/metrics', label: 'Metrics', icon: BarChart3 },

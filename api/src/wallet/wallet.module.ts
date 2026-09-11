@@ -8,6 +8,7 @@ import {
   LedgerAccount,
   LedgerEntry,
   LedgerTransaction,
+  Payment,
   Payout,
   PayoutPreference,
   Session,
@@ -19,6 +20,8 @@ import {
 import { CommsModule } from '../comms/comms.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { AdminMoneyController, WalletController } from './wallet.controller';
+import { AdminRefundsController, MyRefundsController } from './refunds.controller';
+import { RefundsService } from './refunds.service';
 import { EarningsService } from './earnings.service';
 import { EscrowLifecycleService } from './escrow-lifecycle.service';
 import { EscrowService } from './escrow.service';
@@ -36,6 +39,7 @@ import { SettlementService } from './settlement.service';
       LedgerTransaction,
       LedgerEntry,
       EscrowHold,
+      Payment,
       Payout,
       PayoutPreference,
       Session,
@@ -50,9 +54,10 @@ import { SettlementService } from './settlement.service';
     SessionsModule, // SessionEventsService for settlement transitions
     CommsModule, // billing reminders — CommsModule is a leaf, so no cycle
   ],
-  controllers: [WalletController, AdminMoneyController],
+  controllers: [WalletController, AdminMoneyController, AdminRefundsController, MyRefundsController],
   providers: [
     LedgerService,
+    RefundsService,
     EscrowService,
     EscrowLifecycleService,
     EarningsService,
@@ -64,6 +69,7 @@ import { SettlementService } from './settlement.service';
   ],
   exports: [
     LedgerService,
+    RefundsService,
     EscrowService,
     EscrowLifecycleService,
     SettlementService,
