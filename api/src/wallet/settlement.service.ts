@@ -8,11 +8,20 @@ import {
   type DisputeResolution,
   type SessionStatus,
 } from '@sua/shared';
-import { Contract, EscrowHold, FeeRule, Session, SessionLog, TeacherProfile } from '../database/entities';
+import {
+  Contract,
+  EscrowHold,
+  FeeRule,
+  Payment,
+  Session,
+  SessionLog,
+  TeacherProfile,
+} from '../database/entities';
 import { NotificationsService } from '../comms/notifications.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { EscrowService } from './escrow.service';
+import { RefundsService } from './refunds.service';
 import { LedgerService, type LedgerLeg } from './ledger.service';
 
 /** Outcome of a contract cancellation settlement. */
@@ -47,6 +56,7 @@ export class SettlementService {
     private readonly dataSource: DataSource,
     private readonly redis: RedisService,
     private readonly notifications: NotificationsService,
+    private readonly refunds: RefundsService,
   ) {}
 
   private failureKey(sessionId: string): string {
@@ -227,6 +237,10 @@ export class SettlementService {
     const contract = await this.contracts.findOneByOrFail({ id: session.contractId });
 
     if (resolution === 'full_refund') {
+      // Recorded inside the transaction so the obligation and the money that backs
+      // it land together; the parent is told after it commits, because a
+      // notification write must never roll back settled money.
+      let owed: Payment | null = null;
       await this.dataSource.transaction(async (m) => {
         if (!(await this.lockIfStatus(m, session.id, 'disputed'))) return;
         const hold = await this.mustHold(session, m);
@@ -239,11 +253,23 @@ export class SettlementService {
           { sessionId: session.id, description: 'Dispute full refund', currency: session.currency, manager: m },
         );
         await this.escrow.markRefunded(hold.id, gross, m);
+        owed = await this.refunds.recordOwed(
+          {
+            parentId: contract.parentId,
+            amountMinor: gross,
+            currency: session.currency,
+            reason: 'dispute_full_refund',
+            sourceRef: `dispute:refund:${disputeId}`,
+            contractId: contract.id,
+          },
+          m,
+        );
         session.commissionMinor = 0;
         session.netToTeacherMinor = 0;
         session.settledAt = new Date();
         await this.events.transition(session, 'cancelled', { eventType: 'cancelled', manager: m });
       });
+      await this.refunds.notifyOwed(owed);
       return;
     }
 
@@ -253,6 +279,7 @@ export class SettlementService {
       }
       const remainder = gross - refundMinor;
       const { commissionMinor, netMinor } = splitCommission(remainder, contract.commissionBps);
+      let owed: Payment | null = null;
       await this.dataSource.transaction(async (m) => {
         if (!(await this.lockIfStatus(m, session.id, 'disputed'))) return;
         const hold = await this.mustHold(session, m);
@@ -268,6 +295,17 @@ export class SettlementService {
         );
         await this.escrow.markRefunded(hold.id, refundMinor, m);
         await this.escrow.markReleased(hold.id, remainder, m);
+        owed = await this.refunds.recordOwed(
+          {
+            parentId: contract.parentId,
+            amountMinor: refundMinor,
+            currency: session.currency,
+            reason: 'dispute_partial_refund',
+            sourceRef: `dispute:refund:${disputeId}`,
+            contractId: contract.id,
+          },
+          m,
+        );
         await m.increment(TeacherProfile, { userId: session.teacherId }, 'completedSessions', 1);
         session.commissionMinor = commissionMinor;
         session.netToTeacherMinor = netMinor;
@@ -277,6 +315,7 @@ export class SettlementService {
         await this.events.transition(session, 'verified', { eventType: 'verified', manager: m });
         await this.events.transition(session, 'settled', { eventType: 'settled', manager: m });
       });
+      await this.refunds.notifyOwed(owed);
       return;
     }
 
@@ -341,7 +380,10 @@ export class SettlementService {
     contract: Contract,
     opts: { cancelledBy: ContractParty; penaltyMinor: number; reason?: string },
   ): Promise<ContractCancellationResult> {
-    return this.dataSource.transaction(async (m) => {
+    // Captured inside the transaction, notified after it commits — a notification
+    // write must never be able to roll back money that has already moved.
+    let owed: Payment | null = null;
+    const result = await this.dataSource.transaction(async (m) => {
       const locked = await m.findOne(Contract, {
         where: { id: contract.id },
         lock: { mode: 'pessimistic_write' },
@@ -398,6 +440,19 @@ export class SettlementService {
           currency: locked.currency,
           manager: m,
         });
+        if (refundToParent > 0) {
+          owed = await this.refunds.recordOwed(
+            {
+              parentId: locked.parentId,
+              amountMinor: refundToParent,
+              currency: locked.currency,
+              reason: 'contract_cancelled',
+              sourceRef: `contract:cancel:${locked.id}`,
+              contractId: locked.id,
+            },
+            m,
+          );
+        }
 
         // 4. Allocate the release (penalty) + refund across holds greedily.
         let release = penaltyEff;
@@ -429,6 +484,8 @@ export class SettlementService {
 
       return { refundedMinor: refundToParent, penaltyMinor: penaltyEff, cancelledSessions: future.length };
     });
+    await this.refunds.notifyOwed(owed);
+    return result;
   }
 
   private async currentFeeRule(currency: string): Promise<FeeRule> {

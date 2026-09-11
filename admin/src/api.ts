@@ -1,4 +1,7 @@
 import type {
+  MarkRefundPaidRequest,
+  RefundDto,
+  RefundsSummaryDto,
   MeetingPointAuditDto,
   AdminBookingQueueItemDto,
   AdminCancelContractRequest,
@@ -427,6 +430,27 @@ export class SuaAdminApi {
    */
   getMeetingPointAccess(contractId: string): Promise<MeetingPointAuditDto> {
     return this.request('GET', `/admin/contracts/${contractId}/meeting-point-access`);
+  }
+
+  // --- refunds owed to parents ---
+  /** The ops worklist: refunds credited to `refund_clearing` and not yet sent. */
+  listRefundsOwed(): Promise<RefundDto[]> {
+    return this.request('GET', '/admin/refunds');
+  }
+  listRefundsPaid(): Promise<RefundDto[]> {
+    return this.request('GET', '/admin/refunds/paid');
+  }
+  /** Totals plus the drift against the ledger — proves the queue is complete. */
+  refundsSummary(): Promise<RefundsSummaryDto> {
+    return this.request('GET', '/admin/refunds/summary');
+  }
+  /** Records the manual MoMo transfer and discharges the debt in the ledger. */
+  markRefundPaid(id: string, body: MarkRefundPaidRequest): Promise<RefundDto> {
+    return this.request('POST', `/admin/refunds/${id}/mark-paid`, body);
+  }
+  /** Could not send it. Moves no money — the obligation still stands. */
+  markRefundFailed(id: string, reason: string): Promise<RefundDto> {
+    return this.request('POST', `/admin/refunds/${id}/mark-failed`, { reason });
   }
 
   // --- cancellation (Phase D) ---

@@ -1,0 +1,262 @@
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
+import type {
+  MarkRefundPaidRequest,
+  RefundDto,
+  RefundReason,
+  RefundsSummaryDto,
+} from '@sua/shared';
+import { NotificationsService } from '../comms/notifications.service';
+import { Payment, User } from '../database/entities';
+import { LedgerService } from './ledger.service';
+
+/**
+ * Money Sua owes back to parents.
+ *
+ * Five paths credit the `refund_clearing` ledger account — a no-match booking
+ * reject, an admin escrow refund, a parent's escrow-credit refund, a dispute
+ * resolved for the parent, and a contract cancellation. Every one of them was
+ * balanced and correct, and every one of them was also invisible: `refund_clearing`
+ * is a platform singleton with `owner_id NULL`, so the ledger recorded THAT money
+ * was owed but never TO WHOM. There was no queue, no name, no phone number, and
+ * nothing told the family. A refund could sit there forever and reconciliation
+ * would still read green, because the books balance whether or not anyone is paid.
+ *
+ * This service gives each obligation a row. It uses `payments` with
+ * `payment_type='refund'` — which the schema has carried since 0001, precisely for
+ * this — so it needs no migration: `parent_id` is the missing "who", `booking_id`/
+ * `contract_id` the source, and `status` the pending → success lifecycle.
+ *
+ * Sending the money is still a manual MoMo transfer (Paystack Transfers pay
+ * teachers from their wallet; there is no parent-wallet account to pay from). What
+ * changed is that the obligation is now named, queued, visible to the parent, and
+ * discharged with a ledger posting when ops records it.
+ */
+@Injectable()
+export class RefundsService {
+  private readonly logger = new Logger('Refunds');
+
+  constructor(
+    @InjectRepository(Payment) private readonly payments: Repository<Payment>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly ledger: LedgerService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  /**
+   * Record that a refund is owed. Call this from the SAME transaction that credits
+   * `refund_clearing`, passing its manager — the obligation and the money that
+   * backs it must land together or not at all.
+   *
+   * Idempotent on `sourceRef`, which is the credit's own ledger reference. The
+   * settlement paths are themselves retried and idempotent, so without this a
+   * replayed sweep would owe the same family twice.
+   */
+  async recordOwed(
+    input: {
+      parentId: string;
+      amountMinor: number;
+      currency: string;
+      reason: RefundReason;
+      sourceRef: string;
+      bookingId?: string | null;
+      contractId?: string | null;
+    },
+    manager?: EntityManager,
+  ): Promise<Payment | null> {
+    if (input.amountMinor <= 0) return null;
+    const repo = manager ? manager.getRepository(Payment) : this.payments;
+
+    const existing = await repo.findOne({ where: { providerRef: input.sourceRef, paymentType: 'refund' } });
+    if (existing) return existing;
+
+    const row = repo.create({
+      parentId: input.parentId,
+      bookingId: input.bookingId ?? null,
+      contractId: input.contractId ?? null,
+      paymentType: 'refund',
+      // The real channel is chosen by whoever sends the money; MoMo is the only
+      // way a Ghanaian parent is refunded today, so it is the honest placeholder.
+      channel: 'mtn_momo',
+      amountMinor: input.amountMinor,
+      currency: input.currency,
+      status: 'pending',
+      provider: null,
+      providerRef: input.sourceRef,
+      rawResponse: { reason: input.reason },
+    });
+    const saved = await repo.save(row);
+    this.logger.log(`refund owed: ${input.amountMinor} ${input.currency} to ${input.parentId} (${input.reason})`);
+    return saved;
+  }
+
+  /**
+   * Tell the parent a refund is on its way. Deliberately NOT called inside the
+   * settlement transaction — a notification write must never be able to roll back
+   * money that has already moved (the same rule `settleSession` follows).
+   */
+  async notifyOwed(payment: Payment | null): Promise<void> {
+    if (!payment) return;
+    await this.notifications.record({
+      userId: payment.parentId,
+      template: 'refund_owed',
+      payload: { paymentId: payment.id, amountMinor: payment.amountMinor, currency: payment.currency },
+    });
+  }
+
+  /** The ops worklist: refunds still owed, oldest first (longest-waiting family first). */
+  async listOwed(): Promise<RefundDto[]> {
+    const rows = await this.payments.find({
+      where: { paymentType: 'refund', status: In(['pending', 'initiated']) },
+      order: { createdAt: 'ASC' },
+      take: 200,
+    });
+    return this.enrich(rows);
+  }
+
+  /** Recently settled refunds, newest first — the audit trail of what was paid. */
+  async listPaid(): Promise<RefundDto[]> {
+    const rows = await this.payments.find({
+      where: { paymentType: 'refund', status: In(['success', 'failed']) },
+      order: { updatedAt: 'DESC' },
+      take: 100,
+    });
+    return this.enrich(rows);
+  }
+
+  /**
+   * What is owed, and whether it agrees with the ledger.
+   *
+   * `refund_clearing` holds every refund ever credited and not yet paid out, so
+   * its balance MUST equal the sum of the pending rows. A drift means either a
+   * credit happened without an obligation row (a path that predates this service,
+   * or a new one that forgot to call it) or money left without being recorded.
+   * Surfacing it is the point: this is the one number that proves the worklist is
+   * complete rather than merely plausible.
+   */
+  async summary(currency = 'GHS'): Promise<RefundsSummaryDto> {
+    const owed = await this.listOwed();
+    const owedMinor = owed.reduce((sum, r) => sum + r.amountMinor, 0);
+    const ledgerMinor = await this.ledger.balanceOf('refund_clearing', null, currency);
+    return {
+      currency,
+      owedCount: owed.length,
+      owedMinor,
+      ledgerBalanceMinor: ledgerMinor,
+      driftMinor: ledgerMinor - owedMinor,
+      oldestOwedAt: owed[0]?.createdAt ?? null,
+    };
+  }
+
+  /**
+   * Record that ops actually sent the money. This is what discharges the debt:
+   * `refund_clearing −X / momo_clearing +X`, mirroring a teacher payout exactly
+   * (money leaving through the gateway makes `momo_clearing` positive, the same
+   * convention `PayoutService` uses).
+   *
+   * Idempotent on the ledger reference, so a double-click cannot post twice.
+   */
+  async markPaid(adminId: string, paymentId: string, dto: MarkRefundPaidRequest): Promise<RefundDto> {
+    const payment = await this.payments.findOne({ where: { id: paymentId, paymentType: 'refund' } });
+    if (!payment) throw new NotFoundException('Refund not found');
+    if (payment.status === 'success') {
+      // Already discharged — return it rather than posting a second time.
+      return (await this.enrich([payment]))[0];
+    }
+    if (payment.status === 'failed') {
+      throw new BadRequestException('This refund was marked failed. Raise a new one rather than reusing it.');
+    }
+
+    await this.ledger.post(
+      `refund:paid:${payment.id}`,
+      [
+        { account: { type: 'refund_clearing' }, amountMinor: -payment.amountMinor },
+        { account: { type: 'momo_clearing' }, amountMinor: payment.amountMinor },
+      ],
+      { description: `Refund paid to parent (${dto.providerRef})`, currency: payment.currency },
+    );
+
+    payment.status = 'success';
+    payment.channel = dto.channel ?? payment.channel;
+    payment.provider = dto.provider ?? 'manual';
+    payment.rawResponse = {
+      ...(payment.rawResponse ?? {}),
+      paidBy: adminId,
+      paidRef: dto.providerRef,
+      note: dto.note ?? null,
+    };
+    await this.payments.save(payment);
+
+    await this.notifications.record({
+      userId: payment.parentId,
+      template: 'refund_paid',
+      payload: { paymentId: payment.id, amountMinor: payment.amountMinor, currency: payment.currency },
+    });
+    this.logger.log(`refund ${payment.id} paid by ${adminId} (${dto.providerRef})`);
+    return (await this.enrich([payment]))[0];
+  }
+
+  /**
+   * Mark a refund as failed to send (a dead MoMo number, a rejected transfer).
+   * Deliberately does NOT move money: the obligation still stands and the cash is
+   * still sitting in `refund_clearing`. It exists so a stuck one stops crowding the
+   * worklist while ops chase the family for a working number.
+   */
+  async markFailed(adminId: string, paymentId: string, reason: string): Promise<RefundDto> {
+    const payment = await this.payments.findOne({ where: { id: paymentId, paymentType: 'refund' } });
+    if (!payment) throw new NotFoundException('Refund not found');
+    if (payment.status === 'success') {
+      throw new BadRequestException('This refund was already paid.');
+    }
+    payment.status = 'failed';
+    payment.rawResponse = { ...(payment.rawResponse ?? {}), failedBy: adminId, failReason: reason };
+    await this.payments.save(payment);
+    this.logger.warn(`refund ${payment.id} marked failed by ${adminId}: ${reason}`);
+    return (await this.enrich([payment]))[0];
+  }
+
+  /** A parent's own refunds — so a family can see money owed without asking. */
+  async listForParent(parentId: string): Promise<RefundDto[]> {
+    const rows = await this.payments.find({
+      where: { parentId, paymentType: 'refund' },
+      order: { createdAt: 'DESC' },
+      take: 50,
+    });
+    return this.enrich(rows);
+  }
+
+  /**
+   * Attach the parent's name and NUMBER. The number is the whole point for ops:
+   * a refund is a manual MoMo send, so a worklist without it is unworkable.
+   * Batched — never one query per row.
+   */
+  private async enrich(rows: Payment[]): Promise<RefundDto[]> {
+    if (rows.length === 0) return [];
+    const ids = [...new Set(rows.map((r) => r.parentId))];
+    const users = new Map(
+      (await this.users.find({ where: { id: In(ids) } })).map((u) => [u.id, u]),
+    );
+    return rows.map((r) => {
+      const raw = (r.rawResponse ?? {}) as Record<string, unknown>;
+      const u = users.get(r.parentId);
+      return {
+        id: r.id,
+        parentId: r.parentId,
+        parentName: u?.fullName ?? null,
+        parentPhoneE164: u?.phoneE164 ?? null,
+        bookingId: r.bookingId,
+        contractId: r.contractId,
+        amountMinor: r.amountMinor,
+        currency: r.currency,
+        status: r.status,
+        reason: (raw.reason as RefundReason) ?? 'other',
+        sourceRef: r.providerRef,
+        paidRef: (raw.paidRef as string) ?? null,
+        note: (raw.note as string) ?? null,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+      };
+    });
+  }
+}

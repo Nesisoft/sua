@@ -11,6 +11,7 @@ import { NotificationsService } from '../comms/notifications.service';
 import { BookingService } from '../booking/booking.service';
 import { Booking, Contract, FeeRule, Payment, User } from '../database/entities';
 import { LedgerService } from '../wallet/ledger.service';
+import { RefundsService } from '../wallet/refunds.service';
 import { ConfirmMatchDto } from './dto/confirm-match.dto';
 
 const MATCH_QUEUE_STATUSES: BookingStatus[] = ['matching', 'matched'];
@@ -25,6 +26,7 @@ export class BookingMatchService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly bookingService: BookingService,
     private readonly ledger: LedgerService,
+    private readonly refunds: RefundsService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
   ) {}
@@ -145,6 +147,18 @@ export class BookingMatchService {
       );
       payment.status = 'reversed';
       await this.payments.save(payment);
+      // The fee is now owed back to the family. Naming the obligation is what puts
+      // it on the ops worklist — the ledger alone only knows the platform owes
+      // someone, not whom.
+      const owed = await this.refunds.recordOwed({
+        parentId: booking.parentId,
+        amountMinor: payment.amountMinor,
+        currency: payment.currency,
+        reason: 'booking_no_match',
+        sourceRef: `booking:refund:${payment.id}`,
+        bookingId: booking.id,
+      });
+      await this.refunds.notifyOwed(owed);
     }
     await this.notifications.record({
       userId: booking.parentId,

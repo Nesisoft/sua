@@ -14,6 +14,7 @@ import { SafeguardingDetail } from '@/routes/SafeguardingDetail';
 import { UnfundedContracts } from '@/routes/UnfundedContracts';
 import { WelfareReports } from '@/routes/WelfareReports';
 import { Payouts } from '@/routes/Payouts';
+import { Refunds } from '@/routes/Refunds';
 import { Payments } from '@/routes/Payments';
 import { Reconciliation } from '@/routes/Reconciliation';
 import { Metrics } from '@/routes/Metrics';
@@ -42,6 +43,7 @@ export function App() {
         <Route path="/welfare-reports" element={<WelfareReports />} />
         <Route path="/unfunded" element={<UnfundedContracts />} />
         <Route path="/payouts" element={<Payouts />} />
+        <Route path="/refunds" element={<Refunds />} />
         <Route path="/payments" element={<Payments />} />
         <Route path="/reconciliation" element={<Reconciliation />} />
         <Route path="/metrics" element={<Metrics />} />

@@ -62,6 +62,14 @@ const TEMPLATES: Record<string, RenderedNotification> = {
     title: 'Withdrawal failed',
     body: 'Your Sua withdrawal could not be completed. Check the mobile money number on your profile — your balance is safe and you can try again.',
   },
+  refund_owed: {
+    title: 'A refund is on its way',
+    body: 'Sua owes you a refund and our team is sending it to your mobile money. You do not need to do anything — open the app to see the amount.',
+  },
+  refund_paid: {
+    title: 'Refund sent',
+    body: 'Your Sua refund has been sent to your mobile money. It can take a few minutes to arrive.',
+  },
   booking_matched: {
     title: 'You have been matched',
     body: 'A Sua tutoring arrangement has been confirmed. Open the app to see the schedule and who you will be working with.',
