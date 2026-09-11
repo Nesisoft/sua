@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Not, Repository } from 'typeorm';
 import type {
   AccountDeletionBlocker,
   AccountDeletionCheckDto,
@@ -16,8 +16,11 @@ import type {
   ConsentType,
   DataExportDto,
   EraseUserResponse,
+  LessonLocationExportDto,
+  OutdatedConsentGapDto,
 } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
+import { AppConfigService } from '../config/app-config.service';
 import {
   Consent,
   Contract,
@@ -64,6 +67,7 @@ export class DataRightsService {
     @InjectRepository(Dispute) private readonly disputes: Repository<Dispute>,
     private readonly storage: StorageService,
     private readonly audit: AuditService,
+    private readonly config: AppConfigService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -106,6 +110,19 @@ export class DataRightsService {
       sessions: sessions.map((s) => ({ id: s.id, status: s.status, scheduledStart: s.scheduledStart })),
       payments: payments.map((p) => ({ id: p.id, type: p.paymentType, status: p.status, amountMinor: p.amountMinor })),
       reviews: reviews.map((r) => ({ id: r.id, rating: r.rating, comment: r.comment })),
+      // Scoped to contracts where this user is the PARENT: the coordinates are
+      // the family's, so a tutor's export must never carry them even though
+      // they are a party to the same contract.
+      lessonLocations: contracts
+        .filter((c) => c.parentId === userId && (c.locationLat !== null || c.locationLabel))
+        .map(
+          (c): LessonLocationExportDto => ({
+            contractId: c.id,
+            latitude: c.locationLat,
+            longitude: c.locationLng,
+            label: c.locationLabel,
+          }),
+        ),
     };
   }
 
@@ -162,6 +179,24 @@ export class DataRightsService {
       if (refCount > 0) {
         await m.update(TeacherReference, { teacherId: userId }, { refName: '[erased]', refPhone: '[erased]' });
         anonymized.push('teacher_references');
+      }
+      // The lesson location is a precise home coordinate — the most sensitive
+      // thing a parent gives us, and the Privacy Policy promises it is deleted
+      // when they delete their account. Scrubbing the address on their profile
+      // is not enough: the pin lives on every contract they booked.
+      const located = await m.count(Contract, {
+        where: [
+          { parentId: userId, locationLat: Not(IsNull()) },
+          { parentId: userId, locationLabel: Not(IsNull()) },
+        ],
+      });
+      if (located > 0) {
+        await m.update(
+          Contract,
+          { parentId: userId },
+          { locationLat: null, locationLng: null, locationLabel: null },
+        );
+        anonymized.push('contract_locations');
       }
       // KYC document rows (objects deleted after commit)
       if (documents.length > 0) {
@@ -296,36 +331,80 @@ export class DataRightsService {
 
   // --- consent coverage + withdrawal ---
 
+  /**
+   * The published version each versioned consent is measured against.
+   *
+   * Mirrors what the capture sites stamp: Terms and Privacy from their own env
+   * vars, child-data from its own, and `kyc_processing` from the PRIVACY
+   * version — capturing a Ghana Card is processing described by the Privacy
+   * Policy, so `teachers.service` stamps it with that document's version. Keep
+   * this in lock-step with those call sites, or coverage measures against text
+   * nobody was ever shown.
+   */
+  private currentConsentVersions(): Partial<Record<ConsentType, string>> {
+    return {
+      terms: this.config.env.POLICY_VERSION_TERMS,
+      privacy: this.config.env.POLICY_VERSION_PRIVACY,
+      kyc_processing: this.config.env.POLICY_VERSION_PRIVACY,
+      child_data: this.config.env.POLICY_VERSION_CHILD_DATA,
+    };
+  }
+
+  /**
+   * Who is covered by the CURRENT policy — not merely who once ticked a box.
+   *
+   * A consent row is stamped with the version of the document it was given
+   * against, so after a material revision (the 2026-09-10 one, say) an old row
+   * is a record of agreement to text that no longer describes what we do. Under
+   * Act 843 that is not live consent, and a coverage report that ignores the
+   * version reports full coverage at exactly the moment nobody is covered.
+   */
   async consentCoverage(): Promise<ConsentCoverageDto> {
     const users = (await this.users.find()).filter(
       (u) => u.role === 'parent' || u.role === 'teacher',
     );
     const allConsents = await this.consents.find();
-    const grantedByUser = new Map<string, Set<string>>();
+    // Per user, per type: the newest version they actually agreed to. Versions
+    // are ISO dates, so the lexical max is the latest — taken rather than the
+    // newest ROW, since consent rows are appended and a backfill inserted out
+    // of order must not read as a downgrade (same rule as ReconsentService).
+    const acceptedByUser = new Map<string, Map<string, string>>();
     for (const c of allConsents) {
       if (!c.granted || c.withdrawnAt) continue;
-      const set = grantedByUser.get(c.userId) ?? new Set<string>();
-      set.add(c.consentType);
-      grantedByUser.set(c.userId, set);
+      const byType = acceptedByUser.get(c.userId) ?? new Map<string, string>();
+      const seen = byType.get(c.consentType);
+      if (!seen || c.policyVersion > seen) byType.set(c.consentType, c.policyVersion);
+      acceptedByUser.set(c.userId, byType);
     }
     const parentWardCounts = new Map<string, number>();
     for (const w of await this.wards.find()) {
       parentWardCounts.set(w.parentId, (parentWardCounts.get(w.parentId) ?? 0) + 1);
     }
 
+    const currentVersions = this.currentConsentVersions();
     const gaps: ConsentGapDto[] = [];
     for (const u of users) {
-      const has = grantedByUser.get(u.id) ?? new Set<string>();
+      const accepted = acceptedByUser.get(u.id) ?? new Map<string, string>();
+      const required: ConsentType[] = ['terms', 'privacy'];
+      if (u.role === 'teacher') required.push('kyc_processing');
+      if (u.role === 'parent' && (parentWardCounts.get(u.id) ?? 0) > 0) required.push('child_data');
+
       const missing: ConsentType[] = [];
-      if (!has.has('terms')) missing.push('terms');
-      if (!has.has('privacy')) missing.push('privacy');
-      if (u.role === 'teacher' && !has.has('kyc_processing')) missing.push('kyc_processing');
-      if (u.role === 'parent' && (parentWardCounts.get(u.id) ?? 0) > 0 && !has.has('child_data')) {
-        missing.push('child_data');
+      const outdated: OutdatedConsentGapDto[] = [];
+      for (const type of required) {
+        const acceptedVersion = accepted.get(type);
+        if (!acceptedVersion) {
+          missing.push(type);
+          continue;
+        }
+        const current = currentVersions[type];
+        if (current && acceptedVersion !== current) outdated.push({ type, acceptedVersion });
       }
-      if (missing.length) gaps.push({ userId: u.id, role: u.role, missing });
+      if (missing.length || outdated.length) {
+        gaps.push({ userId: u.id, role: u.role, missing, outdated });
+      }
     }
-    return { totalChecked: users.length, gaps };
+    return { totalChecked: users.length, currentVersions, gaps };
   }
 
   async withdrawConsent(userId: string, type: ConsentType): Promise<{ withdrawn: number }> {

@@ -23,6 +23,7 @@ import {
   useApi,
   useAuth,
   useConfirm,
+  DataExportRow,
   DeleteAccountRow,
   useParentProfile,
   useToast,
@@ -36,7 +37,6 @@ export default function Profile() {
   const confirm = useConfirm();
   const logout = useAuth((s) => s.logout);
   const profile = useParentProfile();
-  const [busy, setBusy] = useState(false);
 
   const [form, setForm] = useState({ fullName: '', addressLine: '', city: '', region: '' });
   const [hydrated, setHydrated] = useState(false);
@@ -71,17 +71,6 @@ export default function Profile() {
     onError: (err) => toast.error(messageOf(err)),
   });
 
-  async function exportData() {
-    setBusy(true);
-    try {
-      const data = await api.exportMyData();
-      toast.success(`Export ready · ${data.consents.length} consents on file`);
-    } catch (err) {
-      toast.error(messageOf(err));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function signOut() {
     const ok = await confirm({
@@ -177,13 +166,7 @@ export default function Profile() {
 
       <SectionTitle>Privacy (Act 843)</SectionTitle>
       <Card>
-        <ListRow
-          icon="download"
-          iconTone="brandSoft"
-          title="Export my data"
-          subtitle="Download everything Sua holds about you"
-          right={<Button title="Export" tone="ghost" compact full={false} loading={busy} onPress={exportData} />}
-        />
+        <DataExportRow />
         <Divider />
         <DeleteAccountRow onDeleted={() => router.replace('/(auth)/login')} />
       </Card>

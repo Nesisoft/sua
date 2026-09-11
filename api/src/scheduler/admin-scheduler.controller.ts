@@ -2,7 +2,7 @@ import { Controller, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/commo
 import type { DispatchReport } from '../comms/notifications.service';
 import { NotificationsService } from '../comms/notifications.service';
 import { ProgressSummaryService } from '../comms/progress-summary.service';
-import { RetentionService } from '../compliance/retention.service';
+import { RetentionService, type RetentionReport } from '../compliance/retention.service';
 import { ContractLifecycleService } from '../contracts/contract-lifecycle.service';
 import { EscrowLifecycleService } from '../wallet/escrow-lifecycle.service';
 import { MonitoringService } from '../observability/monitoring.service';
@@ -89,8 +89,8 @@ export class AdminSchedulerController {
 
   @Post('retention')
   @HttpCode(HttpStatus.OK)
-  async retentionPurge(): Promise<{ purged: number }> {
-    return { purged: await this.retention.purgeDue(new Date()) };
+  retentionPurge(): Promise<RetentionReport> {
+    return this.retention.purgeDue(new Date());
   }
 
   @Post('escrow-billing')

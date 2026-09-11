@@ -4,6 +4,8 @@ import { Dialog, Portal } from 'react-native-paper';
 import { useMutation } from '@tanstack/react-query';
 import type { AccountDeletionBlocker } from '@sua/shared';
 import { ApiError } from '../api/errors';
+import { summariseExport } from '../compliance/data-export';
+import { deliverDataExport } from '../compliance/deliver';
 import { useApi, useAuth } from '../provider';
 import { useToast } from '../ui/toast';
 import { AlertNote, Button, ListRow, Muted } from '../ui';
@@ -135,5 +137,52 @@ export function DeleteAccountRow({ onDeleted }: { onDeleted: () => void }) {
         </Dialog>
       </Portal>
     </>
+  );
+}
+
+/**
+ * "Export my data" — the Act 843 right of access, actually delivered.
+ *
+ * Shared by both apps because the obligation is identical and the previous
+ * per-app copies both fetched the export and then discarded it, reporting only
+ * a count. The bytes go to the system share sheet so the person keeps them.
+ */
+export function DataExportRow() {
+  const api = useApi();
+  const toast = useToast();
+
+  const run = useMutation({
+    mutationFn: async () => {
+      const data = await api.exportMyData();
+      const delivery = await deliverDataExport(data);
+      return { data, delivery };
+    },
+    onSuccess: ({ data, delivery }) => {
+      const where =
+        delivery.delivered === 'saved'
+          ? `Saved as ${delivery.filename}`
+          : `${delivery.filename} · ${summariseExport(data)}`;
+      toast.success(where);
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
+  return (
+    <ListRow
+      icon="download"
+      iconTone="brandSoft"
+      title="Export my data"
+      subtitle="Save everything Sua holds about you as a file"
+      right={
+        <Button
+          title="Export"
+          tone="ghost"
+          compact
+          full={false}
+          loading={run.isPending}
+          onPress={() => run.mutate()}
+        />
+      }
+    />
   );
 }
