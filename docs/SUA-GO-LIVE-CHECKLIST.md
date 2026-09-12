@@ -50,6 +50,10 @@ detailed how-to lives in two runbooks:
 - [ ] `development` build → device test (real push + native KYC upload).
 - [ ] `production` builds (Android `.aab` + iOS `.ipa`) via EAS.
 - [ ] Store listings: text, screenshots, content rating, **data-safety / privacy label**, **reviewer demo account + OTP note**.
+- [ ] **Support contact set** — at least one of `SUPPORT_EMAIL` / `SUPPORT_PHONE_E164` /
+      `SUPPORT_WHATSAPP_E164` on the API host, and the **support URL** (`/help`) in both
+      listings. Both stores block release without a support URL and email, and the
+      published Privacy Policy tells users they can reach us.
 - [ ] `eas submit` both apps → send for review.
 - [ ] Release: Play staged rollout / App Store phased release.
 

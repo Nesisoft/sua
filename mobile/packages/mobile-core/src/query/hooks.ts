@@ -207,6 +207,25 @@ export function usePolicy(type: PolicyType | undefined) {
   });
 }
 
+/**
+ * How to reach Sua. Public — this MUST resolve for a signed-out user, because
+ * the commonest reason to need help is being unable to sign in.
+ */
+export function useSupport() {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.support,
+    queryFn: () => api.getSupportChannels(),
+    staleTime: 60 * 60 * 1000, // contact details don't change mid-session
+  });
+}
+
+/** Refunds Sua owes this parent. */
+export function useMyRefunds() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.refunds, queryFn: () => api.listMyRefunds() });
+}
+
 export function usePayments() {
   const api = useApi();
   return useQuery({ queryKey: qk.payments, queryFn: () => api.listMyPayments() });

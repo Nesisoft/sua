@@ -28,6 +28,8 @@ export const qk = {
   teacherSearch: (query: Record<string, unknown>) => ['teachers', 'search', query] as const,
   teacher: (id: string) => ['teachers', id] as const,
   policy: (type: string) => ['policies', type] as const,
+  support: ['support'] as const,
+  refunds: ['refunds'] as const,
   bookings: ['bookings'] as const,
   booking: (id: string) => ['bookings', id] as const,
   // Under the wallet prefix so a funding/settlement invalidation refreshes it too.

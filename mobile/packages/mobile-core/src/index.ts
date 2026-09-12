@@ -59,3 +59,7 @@ export * from './meeting';
 export * from './devices/uploader';
 export { QrView, CheckinScanner, CheckinCapture, ManualCodeEntry, formatCheckinCode } from './devices/qr';
 export { registerForPush } from './devices/push';
+
+// The one route a user can always reach — works signed out.
+export { HelpView } from './support';
+export type { HelpRoutes } from './support';

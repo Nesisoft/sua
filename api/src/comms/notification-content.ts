@@ -28,7 +28,7 @@ const TEMPLATES: Record<string, RenderedNotification> = {
   },
   contract_ended_safeguarding: {
     title: 'Tutoring ended',
-    body: 'Your Sua tutoring arrangement has ended. Any money held for lessons not delivered is being refunded. Contact Sua support if you have any questions.',
+    body: 'Your Sua tutoring arrangement has ended. Any money held for lessons not delivered is being refunded. Open Sua and tap Help to reach us if you have questions.',
   },
   ops_welfare_report: {
     title: 'Welfare concern reported',

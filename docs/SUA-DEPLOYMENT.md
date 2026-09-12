@@ -199,6 +199,36 @@ otherwise spend a single-use code); joining is an explicit tap that posts to the
 public `POST /sessions/student-join`.
 
 
+### Support / help page
+
+**The API serves the help page itself** at `GET /help`, the same way it serves the
+legal documents — there is no website, and this is the only public host Sua
+controls. That URL is the **Support URL both app stores require on a listing**.
+
+Four optional variables drive it; the apps read the same values from
+`GET /support`:
+
+| Variable | Example |
+| --- | --- |
+| `SUPPORT_WHATSAPP_E164` | `+233244556677` |
+| `SUPPORT_PHONE_E164` | `+233302000000` |
+| `SUPPORT_EMAIL` | `help@yourdomain.com` |
+| `SUPPORT_HOURS` | `Mon-Fri, 8am-6pm GMT` |
+
+With **none** set, `/help` still serves and the in-app Help screen still works —
+both route people into what they can already do themselves and say plainly that
+no direct line is published yet. Nothing is ever faked: an unset channel is not
+rendered, and no placeholder number is shown. The API logs a warning at boot
+while none is configured.
+
+> **Set at least one before store submission.** Apple and Google each require a
+> support URL *and* a support email, and the published Privacy Policy tells every
+> user they can reach us through the app.
+
+The page is deliberately script-free: helmet's CSP is `script-src 'self'` and an
+inline script is dropped silently.
+
+
 ## 8. Wire webhooks & callbacks
 
 - **Paystack** → dashboard webhook URL: `https://api.yourdomain.com/payments/paystack/webhook` (HMAC-SHA512 over the raw body is verified server-side).

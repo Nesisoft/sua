@@ -47,8 +47,12 @@ export default function Wallet() {
         Your money is held in escrow and released to the teacher only after each session is verified.
       </AlertNote>
 
+      <Card onPress={() => router.push('/refunds')}>
+        <ListRow icon="cash-refund" iconTone="brandSoft" title="Money owed back to you" subtitle="Refunds Sua is sending to your mobile money" onPress={() => router.push('/refunds')} />
+      </Card>
+
       <Card onPress={() => router.push('/disputes')}>
-        <ListRow icon="scale-balance" iconTone="brandSoft" title="Disputes & refunds" subtitle="Report or track a session issue" onPress={() => router.push('/disputes')} />
+        <ListRow icon="scale-balance" iconTone="brandSoft" title="Disputes" subtitle="Report or track a session issue" onPress={() => router.push('/disputes')} />
       </Card>
 
       {bookings.isLoading && <Loading />}

@@ -11,6 +11,8 @@ import type {
   CheckinTokenResponse,
   ConductComplaintDto,
   PolicyDocumentDto,
+  RefundDto,
+  SupportChannelsDto,
   PolicySummaryDto,
   PolicyType,
   ContractEscrowDto,
@@ -231,6 +233,19 @@ export class SuaApi {
 
   getPolicy(type: PolicyType): Promise<PolicyDocumentDto> {
     return this.request('GET', `/policies/${type}`);
+  }
+
+  /**
+   * How to reach Sua. Public on purpose — the help screen has to work for a
+   * user who cannot sign in, which is the population most likely to need it.
+   */
+  getSupportChannels(): Promise<SupportChannelsDto> {
+    return this.request('GET', '/support');
+  }
+
+  /** Refunds Sua owes this parent (the `refund_owed` notification points here). */
+  listMyRefunds(): Promise<RefundDto[]> {
+    return this.request('GET', '/me/refunds');
   }
 
   // --- auth ---

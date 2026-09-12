@@ -200,6 +200,19 @@ export default function Profile() {
         <ReportWelfareConcernButton />
       </Card>
 
+      <SectionTitle>Help</SectionTitle>
+      <Card style={{ gap: 0, paddingVertical: 4 }}>
+        <View style={{ paddingVertical: 6 }}>
+          <ListRow
+            icon="lifebuoy"
+            iconTone="brandSoft"
+            title="Get help"
+            subtitle="Contact Sua, or raise a concern"
+            onPress={() => router.push('/help')}
+          />
+        </View>
+      </Card>
+
       <LegalLinks onOpen={(type) => router.push(`/legal/${type}`)} />
 
       <SectionTitle>Privacy (Act 843)</SectionTitle>

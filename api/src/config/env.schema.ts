@@ -128,6 +128,18 @@ export const envSchema = z.object({
   // hardcoded https://sua.gh/join, which does not resolve — every link was dead.
   STUDENT_JOIN_LINK_BASE: z.string().default(''),
 
+  // How a person reaches Sua for help. ALL OPTIONAL AND EMPTY BY DEFAULT — a
+  // hardcoded default here would publish a number nobody answers, which is worse
+  // than publishing none. With every one unset the help surfaces still work (they
+  // route into the flows a user can complete themselves) and say plainly that no
+  // direct channel is published yet. Set at least one before store submission:
+  // both Apple and Google require a support URL + support email on a listing.
+  SUPPORT_PHONE_E164: z.string().default(''),
+  SUPPORT_WHATSAPP_E164: z.string().default(''),
+  SUPPORT_EMAIL: z.string().default(''),
+  // Free text, e.g. 'Mon-Fri, 8am-6pm GMT'. Sets the expectation for a reply.
+  SUPPORT_HOURS: z.string().default(''),
+
   // Phase 8 — retention (Act 843) + observability thresholds.
   RETENTION_SESSION_GEO_DAYS: z.coerce.number().int().positive().default(90),
   STUCK_SESSION_HOURS: z.coerce.number().int().positive().default(6),
