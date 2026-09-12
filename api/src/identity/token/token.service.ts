@@ -1,9 +1,12 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'crypto';
+import { Repository } from 'typeorm';
 import type { UserRole } from '@sua/shared';
 import { AppConfigService } from '../../config/app-config.service';
 import { parseDurationToSeconds } from '../../common/duration';
+import { User } from '../../database/entities';
 import { RedisService } from '../../redis/redis.service';
 
 export interface TokenPair {
@@ -26,6 +29,9 @@ export class TokenService {
     private readonly jwt: JwtService,
     private readonly config: AppConfigService,
     private readonly redis: RedisService,
+    // The repository directly, not UsersService: this only needs to read a
+    // status, and a service edge here would be a cycle waiting to happen.
+    @InjectRepository(User) private readonly users: Repository<User>,
   ) {}
 
   private refreshKey(jti: string): string {
@@ -80,8 +86,22 @@ export class TokenService {
       throw new UnauthorizedException('Refresh token mismatch');
     }
 
+    // The account must still be usable. Rotation never checked, so a suspended
+    // (or erased) user's client rotated a perfectly good token, 401'd on the very
+    // next request because the access guard DOES re-check status, and rotated
+    // again — forever. The app was bricked with no error, no sign-out and no
+    // route back to the login screen, which is also the only place we tell them
+    // how to reach us. Failing the rotation is what makes the client log them
+    // out; the refresh jti is revoked either way.
+    const user = await this.users.findOne({ where: { id: payload.sub } });
     await this.redis.client.del(key);
-    return this.issuePair({ id: payload.sub, role: payload.role });
+    if (!user || user.status !== 'active') {
+      throw new UnauthorizedException('Account is not active');
+    }
+
+    // Role comes from the row, not the old token: an account whose role changed
+    // must not carry the stale claim forward on every rotation.
+    return this.issuePair({ id: user.id, role: user.role });
   }
 
   async revoke(refreshToken: string): Promise<void> {

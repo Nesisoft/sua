@@ -38,6 +38,25 @@ export interface ContractCancellationResult {
  * enough that a genuinely poisoned row stops burning attempts.
  */
 const SETTLE_MAX_ATTEMPTS = 5;
+
+/**
+ * Session states that can still draw money out of escrow: in flight, delivered
+ * and waiting on the settle sweep, or frozen by a dispute. Their funding must
+ * survive a contract cancellation.
+ *
+ * Keep in lock-step with the sweeps in `settleDueSessions` and `settleDispute`.
+ * A state that still settles but is missing here gets its funding refunded out
+ * from under it, and the tutor is never paid for work they did.
+ */
+const UNSETTLED_EARNING_STATUSES: SessionStatus[] = [
+  'teacher_arrived',
+  'open',
+  'closed',
+  'logged',
+  'verified',
+  'disputed',
+  'no_access',
+];
 /** Failure counters self-expire, so a fixed row heals without manual cleanup. */
 const SETTLE_FAILURE_TTL_SECONDS = 7 * 86_400;
 
@@ -368,9 +387,9 @@ export class SettlementService {
 
   /**
    * Settle a contract cancellation (Phase D). Cancels the contract's future
-   * `scheduled`/`reminded` sessions and refunds *their* escrow — delivered
-   * (settled/verified/logged) sessions are untouched and keep settling via the
-   * status-based sweeps. A parent-after-trial cancellation carries a penalty
+   * `scheduled`/`reminded` sessions and returns every pesewa of escrow that is
+   * not still owed for delivered work — delivered sessions are untouched and
+   * keep settling via the status-based sweeps. A parent-after-trial cancellation carries a penalty
    * (already computed by the caller); it is paid to the teacher (net) with the
    * platform commission, capped at the refundable base. One balanced ledger
    * transaction, idempotent on the `contract:cancel:<id>` reference; a no-op if
@@ -397,9 +416,7 @@ export class SettlementService {
       const future = await m.find(Session, {
         where: { contractId: locked.id, status: In(['scheduled', 'reminded'] as SessionStatus[]) },
       });
-      let futureGross = 0;
       for (const s of future) {
-        futureGross += s.amountMinor;
         await this.events.transition(s, 'cancelled', {
           eventType: 'cancelled',
           manager: m,
@@ -407,8 +424,17 @@ export class SettlementService {
         });
       }
 
-      // 2. Refundable escrow = unreleased/unrefunded across the contract's holds,
-      //    capped to what the cancelled future sessions represent.
+      // 2. Refundable escrow = everything still held that is NOT still owed to
+      //    the tutor.
+      //
+      //    This deliberately does NOT key off the sessions cancelled in step 1.
+      //    It used to (`min(futureGross, totalRemaining)`), and the safeguarding
+      //    freeze cancels a contract's future sessions BEFORE the contract is
+      //    ended — so by the time a removed tutor's contracts were settled there
+      //    was nothing left to cancel, the refund computed to zero, and the
+      //    family's entire prepayment stayed in escrow_holding with nobody's
+      //    name on it. What is refundable is a fact about the MONEY: what is
+      //    held, minus what delivered-but-unsettled work will still draw down.
       const holds = await m.getRepository(EscrowHold).find({
         where: { contractId: locked.id },
         lock: { mode: 'pessimistic_write' },
@@ -417,7 +443,7 @@ export class SettlementService {
         (sum, h) => sum + Math.max(0, h.amountMinor - h.releasedMinor - h.refundedMinor),
         0,
       );
-      const refundBase = Math.min(futureGross, totalRemaining);
+      const refundBase = Math.max(0, totalRemaining - (await this.escrowStillOwed(m, locked)));
 
       // 3. Penalty (capped) → teacher (net) + platform (commission); rest refunded.
       const penaltyEff = Math.min(Math.max(0, opts.penaltyMinor), refundBase);
@@ -486,6 +512,30 @@ export class SettlementService {
     });
     await this.refunds.notifyOwed(owed);
     return result;
+  }
+
+  /**
+   * Escrow the tutor may still legitimately draw for work already done or in
+   * progress. Everything else in the contract's holds belongs to the family.
+   *
+   * A `no_access` session only ever releases its compensation share, so
+   * reserving its full amount would strand the remainder on a contract that is
+   * ending — the same class of bug this whole calculation exists to avoid.
+   */
+  private async escrowStillOwed(m: EntityManager, contract: Contract): Promise<number> {
+    const pending = await m.find(Session, {
+      where: { contractId: contract.id, status: In(UNSETTLED_EARNING_STATUSES) },
+    });
+    if (pending.length === 0) {
+      return 0;
+    }
+    const fee = await this.currentFeeRule(contract.currency);
+    return pending.reduce(
+      (sum, s) =>
+        sum +
+        (s.status === 'no_access' ? applyBps(s.amountMinor, fee.noAccessFeeBps) : s.amountMinor),
+      0,
+    );
   }
 
   private async currentFeeRule(currency: string): Promise<FeeRule> {

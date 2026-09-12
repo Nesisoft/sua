@@ -72,8 +72,14 @@ export default function Wallet() {
 
 const RESUMABLE = ['draft', 'payment_pending'];
 const TERMINAL_BOOKING = ['cancelled', 'expired'];
-const CANCELLED_CONTRACT = ['cancelled', 'suspended'];
-const TERMINAL_CONTRACT = ['suspended', 'cancelled', 'completed'];
+const CANCELLED_CONTRACT = ['cancelled'];
+const TERMINAL_CONTRACT = ['cancelled', 'completed'];
+/**
+ * Frozen by Sua, NOT ended. It was filed under "Cancelled", which was plainly
+ * wrong: the arrangement still exists, still holds the family's prepayment, and
+ * still needs a decision from them. It belongs with the live ones, marked.
+ */
+const PAUSED_CONTRACT = 'suspended';
 
 /** A booking still in play — its own status and its contract are both non-terminal. */
 function isLive(b: BookingDto): boolean {
@@ -89,11 +95,12 @@ function isCancelled(b: BookingDto): boolean {
 
 function BookingCard({ b, onPress }: { b: BookingDto; onPress: () => void }) {
   const needsPayment = RESUMABLE.includes(b.status);
+  const paused = b.contractStatus === PAUSED_CONTRACT;
   const tutor = b.teacherName || 'Your tutor';
   const subjects = (b.subjectNames ?? []).join(', ');
   const date = new Date(b.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   return (
-    <Card onPress={onPress} tone={needsPayment ? 'accent' : 'plain'} style={{ gap: 10 }}>
+    <Card onPress={onPress} tone={needsPayment || paused ? 'accent' : 'plain'} style={{ gap: 10 }}>
       <View style={styles.row}>
         <Avatar name={b.teacherName} size={44} />
         <View style={{ flex: 1, gap: 3 }}>
@@ -117,6 +124,14 @@ function BookingCard({ b, onPress }: { b: BookingDto; onPress: () => void }) {
         <View style={styles.row}>
           <Icon name="progress-clock" size={16} color={colors.warn} />
           <Text style={{ color: colors.warn, flex: 1, fontFamily: fonts.medium, fontSize: 13 }}>Not finished — tap to complete payment.</Text>
+        </View>
+      )}
+      {paused && (
+        <View style={styles.row}>
+          <Icon name="pause-circle-outline" size={16} color={colors.warn} />
+          <Text style={{ color: colors.warn, flex: 1, fontFamily: fonts.medium, fontSize: 13 }}>
+            Lessons are paused — tap to see your options.
+          </Text>
         </View>
       )}
     </Card>

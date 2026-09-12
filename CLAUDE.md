@@ -2947,3 +2947,72 @@ sua/
     tutor** (`ReportConcernButton` is session-bound), which `privacy-policy.md` §3b claims as a reason to
     stay on-platform. Ghana's emergency numbers are deliberately **not** published anywhere — I will not
     guess a number on a child-safety path; supply them and they can go on the help page.
+
+- **A family whose tutor is suspended can get out, and get their money back (DONE).** Three faults in the
+  same incident — Sua freezes a tutor over a child-safety concern — each stranding a different person.
+  **No migration.**
+  - **The money one was the worst, and it was already shipped and "tested".**
+    `settleContractCancellation` computed `refundBase = min(futureGross, totalRemaining)`, where
+    `futureGross` counts only sessions still `scheduled`/`reminded`. But `freezeContracts` **cancels those
+    sessions first**, so by the time the case resolved there was nothing left to cancel, the refund computed
+    to **zero**, and the family's entire prepayment stayed in `escrow_holding` with nobody's name on it.
+    The safeguarding-removal path was written specifically to refund them, and it returned nothing.
+  - **⚠️ The existing test passed either way.** `trust.e2e` had *"refunds the family and tells them when the
+    tutor is removed"*, which asserted the contract status, the notification, and `reconciliation.ok` — and
+    **never a single pesewa**. A ledger with **no entries posted** reconciles to zero trivially, and the
+    fixture had no escrow hold at all, so the refund path was never exercised even in principle. A test named
+    after a behaviour it does not check is worse than no test: it is a standing claim that the behaviour works.
+  - **The fix reframes the cap as what it actually means.** Refundable = `totalRemaining` − escrow still owed
+    for delivered work (`escrowStillOwed`: in-flight/delivered/disputed at full gross, `no_access` at only its
+    `noAccessFeeBps` share). That is a fact about the MONEY, so it is order-independent — it no longer matters
+    whether something else cancelled the sessions first. Identical results on the normal paths (the whole
+    `contract-cancel` suite, penalty splits included, is unchanged); it additionally sweeps up over-funded
+    surplus, which is correct on a contract that is ending because there is no next month to carry it into.
+    **`UNSETTLED_EARNING_STATUSES` must stay in lock-step with the settle sweeps** — a status that still
+    settles but is missing there gets its funding refunded out from under the tutor.
+  - **The family had no way out.** `suspended` was absent from `CANCELLABLE_CONTRACT_STATUSES`, so neither
+    party *nor an admin* could end a frozen contract. And simply adding it would not have been enough: a
+    cancellation is a REQUEST the **counter-party** approves, and the counter-party is the tutor Sua just
+    suspended — 401'd at the auth layer, able to answer never. The family was locked into an arrangement
+    delivering nothing, unable to rebook, unable even to delete their account (a live contract blocks it),
+    with the only exit being an admin resolving a case that has no deadline.
+    - **`endFrozenContract`**: parent-only, applies immediately, **no penalty** (they did not cause it,
+      mirroring `SafeguardingService.resolve()`). Parent-only because safeguarding freezes by *teacher*, so
+      the suspended party is always the tutor — and a tutor under review must not be able to drop a family on
+      their way out (tested: 403). A pre-freeze cancellation request is **superseded**, not treated as a
+      blocking duplicate — nobody can answer it either.
+    - `respondedBy` is the **System Sentinel**: nobody approved this, and naming the suspended tutor would
+      claim an agreement that never happened. `cancelled_by = 'admin'` — not `'parent'` (that reads as the
+      standard family cancellation, which carries a penalty this must never attract) and not `'teacher'`
+      (the tutor did not choose to walk away).
+  - **A suspended user was never signed out.** `TokenService.rotate` never read `users.status` while the
+    access guard always did, so the client rotated a perfectly good token, 401'd on the next request, and
+    rotated again — forever. The app was bricked with no error, no sign-out, and no route back to the login
+    screen, which since #128 is the one place that offers a way to contact us. `rotate` now re-checks status
+    (revoking the jti either way) and takes the **role from the row, not the old token**. No client change
+    needed: the auth store already logs out when a refresh fails.
+  - **Client:** the parent booking detail gains a *"Sua has paused this arrangement"* block with the
+    end-and-refund action. Copy stays **deliberately neutral** — a review is not a finding (same rule as the
+    `sessions_paused_safeguarding` notification), so it says what the family can DO, never why. Also fixed:
+    the Wallet filed a paused arrangement under **"Cancelled"**, though it still exists and still holds their
+    money — it now sits with the live ones, marked *"Lessons are paused — tap to see your options."*; and a
+    trailing note promising things "unlock once your tutor is matched" no longer shows on a paused or ended
+    arrangement, where it read as the opposite of what happened.
+  - **Verified in a real browser against a live API**, with the contract frozen through the **actual**
+    safeguarding path rather than a hand-made status: the paused block renders, the dialog explains the
+    refund, the contract flips `suspended` → `cancelled` on one `POST /contracts/:id/amendments`, and
+    **escrow_holding 72000 → 0 / refund_clearing → 72000** with a `pending` refund row carrying *Ama Mensah,
+    +233550000001, GH₵720.00*. A suspended tutor's `POST /auth/refresh` now returns 401 (it returned a fresh
+    token pair before). **Adversarially probed:** reverting the refund formula fails exactly the two refund
+    tests; disabling the frozen branch fails exactly the two new cancel tests; disabling the status re-check
+    fails exactly the rotation test. Note the probes hit **"Tests: 0 total"** twice more — a narrowed `if`
+    and an unused-private-method error both stop compilation, and a *filtered* signal reads like a pass.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 110, shared 56, admin 41, mobile-core 58)
+    · **full e2e 28 suites / 217 tests** · `pnpm build`.
+  - **⚠️ Flagged, NOT done — a decision for the user.** `docs/legal/terms-of-service.md` says *"Either side
+    can ask to end the arrangement, and the other side is asked to agree."* The frozen case is now an
+    exception to that, and the published text does not mention it. Editing it means a version bump and a
+    **second forced re-consent within days of the 2026-09-10 one** — and consent fatigue is itself an Act 843
+    problem. The change only ever *grants* the family a right (no penalty, full refund of unused money, which
+    bullets 61 and 63 already describe), so the current text does not mislead anyone into a worse position.
+    It belongs on the documents' existing "NOT YET LEGALLY REVIEWED" checklist, not in a unilateral edit.
