@@ -17,6 +17,7 @@ import {
   Screen,
 } from '../ui';
 import { PolicyDocument } from './index';
+import { HelpView } from '../support';
 
 /**
  * The launch gate for a material change to a published legal document.
@@ -51,6 +52,7 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
   const qc = useQueryClient();
   const [accepted, setAccepted] = useState<Record<string, boolean>>({});
   const [reading, setReading] = useState<PolicyType | null>(null);
+  const [helping, setHelping] = useState(false);
 
   const accept = useMutation({
     mutationFn: () => api.reacceptConsents(outdated.map((o) => o.type)),
@@ -63,6 +65,20 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
   });
 
   const allTicked = outdated.every((o) => accepted[o.type]);
+
+  // The gate replaces the ENTIRE app, so /help cannot be routed to from here.
+  // Without this, its own "contact Sua support" line pointed at nothing and a
+  // user who declined had exactly two options: accept terms they had refused,
+  // or abandon an account holding their money.
+  if (helping) {
+    return (
+      <Screen>
+        <H1>Get help</H1>
+        <HelpView routes={{}} />
+        <Button title="Back" onPress={() => setHelping(false)} />
+      </Screen>
+    );
+  }
 
   if (reading) {
     return (
@@ -129,9 +145,10 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
         />
 
         <AlertNote tone="info" icon="information">
-          If you would rather not accept, you can close the app and contact Sua
-          support — your existing arrangements and money are unaffected.
+          If you would rather not accept, your existing arrangements and money are
+          unaffected — get in touch and we will help.
         </AlertNote>
+        <Button title="Get help" tone="ghost" onPress={() => setHelping(true)} />
       </ScrollView>
     </Screen>
   );

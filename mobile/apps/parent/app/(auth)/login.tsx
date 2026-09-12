@@ -93,6 +93,14 @@ export default function Login() {
           <PhoneField label="Phone number" value={phone} onChangeText={setPhone} error={error} />
           <Button title="Send code" primary loading={busy} onPress={send} icon="arrow-right" />
           <Button title="New to Sua? Create an account" tone="ghost" onPress={() => router.push('/(auth)/register')} />
+          {/* The commonest support need in a phone-OTP product is "the code never
+              arrived" — and until now this screen offered no way to say so. */}
+          <Button
+            title="Trouble signing in?"
+            tone="ghost"
+            compact
+            onPress={() => router.push('/help')}
+          />
         </>
       ) : (
         <>
@@ -137,6 +145,9 @@ export default function Login() {
               setError(null);
             }}
           />
+          {/* "The code never arrived" happens HERE, not on the phone step —
+              this is where a stuck user actually sits. */}
+          <Button title="Trouble signing in?" tone="ghost" compact onPress={() => router.push('/help')} />
         </>
       )}
     </Screen>

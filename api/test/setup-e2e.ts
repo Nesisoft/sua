@@ -58,6 +58,15 @@ setDefault('STORAGE_SIGNED_URL_TTL_SECONDS', '300');
 // 2026-09-10 revision landed and CI was still serving 2026-01-01.
 setDefault('POLICY_VERSION_TERMS', declaredPolicyVersion('terms-of-service.md'));
 setDefault('POLICY_VERSION_PRIVACY', declaredPolicyVersion('privacy-policy.md'));
+
+// The support suite asserts that an UNCONFIGURED deployment publishes no contact
+// and never fakes one. Force them empty rather than inheriting the developer's
+// shell: a machine with SUPPORT_EMAIL exported would flip those assertions and
+// the safety property would go untested without anyone noticing.
+process.env.SUPPORT_PHONE_E164 = '';
+process.env.SUPPORT_WHATSAPP_E164 = '';
+process.env.SUPPORT_EMAIL = '';
+process.env.SUPPORT_HOURS = '';
 setDefault('POLICY_VERSION_CHILD_SAFETY', '2026-01-01');
 setDefault('POLICY_VERSION_CHILD_DATA', '2026-01-01');
 

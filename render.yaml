@@ -98,6 +98,20 @@ services:
       # - key: STUDENT_JOIN_LINK_BASE
       #   value: https://yourdomain.com/join
 
+      # Support / help. ALL OPTIONAL, but set at least one BEFORE store submission:
+      # Apple and Google each require a support URL AND a support email on a
+      # listing. The support URL is this service's own /help page, which serves
+      # with or without these — it just cannot offer a direct channel until one
+      # is set, and it never shows a placeholder number.
+      - key: SUPPORT_WHATSAPP_E164
+        sync: false
+      - key: SUPPORT_PHONE_E164
+        sync: false
+      - key: SUPPORT_EMAIL
+        sync: false
+      - key: SUPPORT_HOURS
+        sync: false
+
       # Consent/policy versions — REQUIRED. Set to your PUBLISHED legal-doc versions.
       - key: POLICY_VERSION_TERMS
         sync: false

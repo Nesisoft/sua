@@ -273,7 +273,14 @@ complete.
 - App name (`Sua Tutor` / `Sua Parent`), subtitle/short description, full description.
 - **Category:** Education.
 - Keywords (iOS), tags (Android).
-- Support URL + support email; marketing URL (optional).
+- **Support URL** — `https://<your-api-host>/help` (served by the API, like the legal
+  pages; there is no separate website). Works with nothing configured, but see below.
+- **Support email** — set `SUPPORT_EMAIL` on the host. **Both stores block a listing
+  without one**, and the /help page cannot offer a direct channel until at least one of
+  `SUPPORT_EMAIL` / `SUPPORT_PHONE_E164` / `SUPPORT_WHATSAPP_E164` is set. It never
+  shows a placeholder, so an unconfigured deployment simply publishes no way to reach
+  a human.
+- Marketing URL (optional).
 - **Privacy Policy URL** (required, both stores).
 
 **Graphics (per app):**

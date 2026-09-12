@@ -11,6 +11,7 @@ import { ConfigModule } from './config/config.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { ComplianceModule } from './compliance/compliance.module';
 import { PoliciesModule } from './policies/policies.module';
+import { SupportModule } from './support/support.module';
 import { ContractsModule } from './contracts/contracts.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
@@ -41,6 +42,7 @@ import { WalletModule } from './wallet/wallet.module';
     }),
     ComplianceModule,
     PoliciesModule,
+    SupportModule,
     IdentityModule,
     StorageModule,
     CatalogModule,

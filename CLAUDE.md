@@ -2872,3 +2872,78 @@ sua/
     KYC consent is a legal question, not a code one; the report tells the truth rather than guessing. Likewise
     `child_data` is required once a parent has a ward but has no re-consent flow (`POLICY_TYPES` covers Terms
     and Privacy only).
+
+- **A way to reach a human (DONE).** Sua had **no support contact at all** — no phone, email, form,
+  help screen or website — while *promising* one in four places. A five-lens map of the whole repo found
+  the promises and, more usefully, the dead ends behind them. **No migration.**
+  - **The promises that were false:** `privacy-policy.md` §1 "You can reach us through the Sua app or at
+    the contact details published on our website" (the statutory Act 843 controller-contact disclosure, and
+    **both halves untrue** — there is no in-app route and **no website**: `sua.gh` is NXDOMAIN, confirmed);
+    §7 "**Complain.** To us first" (the only right in that list with no mechanism); the
+    `contract_ended_safeguarding` notification's "Contact Sua support" — sent by SMS to a family whose
+    child's tutoring was just ended by a safeguarding decision, the highest-distress message the platform
+    sends; and the **re-consent gate's only escape hatch**, "close the app and contact Sua support", offered
+    to someone locked out of an account holding their escrow.
+  - **The stores also block on it:** `SUA-STORE-SUBMISSION.md` §4 requires a **support URL + support email**,
+    and neither existed. Of the four externally-mandated listing items, the two that mean "how a user
+    reaches us" were the missing ones.
+  - **The API serves the page**, exactly as it already serves `/legal/:type` and `/join/:code` — the only
+    public host Sua controls. `GET /help` (HTML, the stores' Support URL) + `GET /support` (JSON, read by
+    both apps). **Unauthenticated by design, and that is the whole point:** every existing inbound route
+    (dispute, conduct complaint, welfare report) sits behind the JWT guard, so the people most likely to
+    need help — anyone who cannot get a one-time code — were categorically outside all of them.
+  - **Four optional env vars** (`SUPPORT_{PHONE_E164,WHATSAPP_E164,EMAIL,HOURS}`), **empty by default**. A
+    hardcoded default would publish a number nobody answers, which is worse than publishing none. Unset →
+    the page and screen still work, route people into what they can do themselves, and **say so**. The
+    service also **refuses a configured value that cannot produce a working link** (a local-format
+    `0244556677` behind `wa.me/` reaches nobody) and warns at boot while nothing is published.
+  - **Entry points are chosen for where people are actually stuck:** both Profiles, **both steps of both
+    login screens** (the code step especially — "the code never arrived" happens there), and **inside the
+    re-consent gate**, which replaces the whole app so `/help` cannot be routed to from it.
+  - **`ReportConcernButton` requires a `teacherId`**, so it cannot be offered generally; the welfare-report
+    button's props are all optional, so the Help screen carries **that** control inline rather than routing
+    to a list that merely looks related.
+  - **Closed a gap I had just introduced:** `refund_owed` (shipped with the refunds worklist) says "open the
+    app to see the amount" and **no screen existed** — `GET /me/refunds` had zero clients. Added the parent
+    **`/refunds`** screen, a Wallet row and an inbox deep-link. While there: **24 of 44 notification
+    templates had no entry in the shared inbox map**, so every money, verification and safeguarding alert
+    rendered as raw text like "contract ended safeguarding". All 24 added.
+  - **⚠️ The adversarial review caught me reintroducing the exact bug class I fixed in PR #127.** `HelpView`
+    decided "no contact is published" from **absent data**, so a failed `/support` fetch rendered the
+    unconfigured copy — telling a user Sua publishes no way to reach it because their connection dropped.
+    Three of the three surviving review dimensions found it independently. Now branched on `loadState`:
+    error says *retry*, unconfigured says *stop waiting for a phone number*. Those need opposite advice.
+    Also fixed from that review: opening hours no longer render without a channel (implying a line exists);
+    the "Sort it out yourself" card no longer renders as an empty box when no routes are passed (visible in
+    the gate); a `failed` refund no longer reads "On its way" next to "you do not need to do anything"; a
+    "Pull to try again" instruction on a screen with no pull-to-refresh became a real button; a silent
+    `Linking.openURL` failure now toasts.
+  - **The legal text needed NO edit and was deliberately left alone.** The §1 sentence becomes true the
+    moment an in-app route and a published page exist — so no version bump, no re-consent for every user
+    over a contact detail. (Whether the API's own origin counts as "our website" is a wording nit for the
+    lawyer review.)
+  - **`setup-e2e` pins `SUPPORT_*` empty:** the "nothing is configured" assertions otherwise inherited the
+    developer's shell, and a machine with `SUPPORT_EMAIL` exported would silently stop testing the safety
+    property. Verified by running the suite with both vars exported — still green.
+  - **Verified in real browsers, not only by tests:** `/help` renders all three channels as live
+    `wa.me`/`tel:`/`mailto:` links with **zero scripts** (helmet's CSP is `script-src 'self'`); the in-app
+    screen works **signed out** with the account-only rows correctly hidden; signed in it carries the real
+    report control; the **re-consent gate's "Get help" reaches a real channel**; and a **forced `/support`
+    failure** shows "couldn't load — try again" rather than "still setting up". Zero console errors
+    throughout (bar a favicon 404 the legal pages share). The no-placeholder rule was probed adversarially:
+    making the unconfigured page emit an example number fails 4 of 6 unit tests.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **110**, shared **56**, admin 41,
+    mobile-core 58) · **full e2e 28 suites / 214 tests**.
+  - **⚠️ NEEDED FROM THE USER BEFORE STORE SUBMISSION:** set at least one of `SUPPORT_EMAIL` /
+    `SUPPORT_PHONE_E164` / `SUPPORT_WHATSAPP_E164` on Render, and give both listings the support URL
+    `https://<api-host>/help`. Until then the page publishes no direct channel — by design, not by accident.
+  - **Also flagged, NOT built (real dead ends the map found, each its own job):** a safeguarding-suspended
+    user is trapped in a silent refresh loop (`TokenService.rotate` never checks `user.status`, so the client
+    rotates a fresh token, 401s again, and is never signed out); a family whose tutor is suspended **cannot
+    end the contract or get their escrow back** (`suspended` is absent from `CANCELLABLE_CONTRACT_STATUSES`);
+    registering in the wrong app is unrecoverable (no role-change path anywhere); account deletion can be
+    blocked forever by a dispute only the *other* party can withdraw; a rejected tutor gets a 30-day lock,
+    an optional note and no appeal; and a parent still has **no general route to report a concern about a
+    tutor** (`ReportConcernButton` is session-bound), which `privacy-policy.md` §3b claims as a reason to
+    stay on-platform. Ghana's emergency numbers are deliberately **not** published anywhere — I will not
+    guess a number on a child-safety path; supply them and they can go on the help page.
