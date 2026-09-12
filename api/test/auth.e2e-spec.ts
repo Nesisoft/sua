@@ -163,6 +163,30 @@ describe('auth (phone OTP -> JWT)', () => {
     await http.post('/auth/refresh').send({ refreshToken: rotated.body.refreshToken }).expect(200);
   });
 
+  it('signs a suspended account out instead of letting it rotate forever', async () => {
+    // Rotation never checked user status, while the access guard always did. So
+    // a suspended user's client refreshed successfully, 401'd on the next call,
+    // refreshed again — bricked, never signed out, and never returned to the
+    // login screen (the one place that offers a way to contact us).
+    const phone = '+233200000055';
+    const tokens = await register(phone, 'teacher');
+
+    // Still fine while the account is active.
+    const rotated = await http
+      .post('/auth/refresh')
+      .send({ refreshToken: tokens.refreshToken })
+      .expect(200);
+
+    const ds = app.get(DataSource);
+    await ds.getRepository(User).update({ phoneE164: phone }, { status: 'suspended' });
+
+    // The refresh now fails, which is what drives the client to log out.
+    await http.post('/auth/refresh').send({ refreshToken: rotated.body.refreshToken }).expect(401);
+
+    // And the jti is spent, so a retry cannot resurrect the session either.
+    await http.post('/auth/refresh').send({ refreshToken: rotated.body.refreshToken }).expect(401);
+  });
+
   it('enforces role-based access control', async () => {
     const parent = await register('+233200000006', 'parent');
 

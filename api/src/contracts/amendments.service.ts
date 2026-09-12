@@ -9,6 +9,7 @@ import { MoreThan, Repository } from 'typeorm';
 import {
   estimateLineMinor,
   formatMinor,
+  SYSTEM_SENTINEL_USER_ID,
   type CancellationInitiator,
   type ContractAmendmentDto,
   type ContractParty,
@@ -38,8 +39,19 @@ const AMENDABLE_CONTRACT_STATUSES = ['trial', 'active'];
  * contract normally sits at `pending` (nothing advances it in the happy path),
  * so cancellation must be allowed from there too — but only once confirmed
  * (an unconfirmed `pending` scaffold is cancelled via the booking-cancel flow).
+ *
+ * `suspended` is here so a frozen arrangement can be ended at all. Without it
+ * neither party NOR an admin could end one, and the family's prepaid escrow sat
+ * behind a contract nobody could close.
  */
-const CANCELLABLE_CONTRACT_STATUSES = ['pending', 'trial', 'active'];
+const CANCELLABLE_CONTRACT_STATUSES = ['pending', 'trial', 'active', 'suspended'];
+
+/**
+ * True when Sua has frozen this arrangement. `contracts.status = 'suspended'` is
+ * written by exactly one place — the safeguarding freeze — so it always means
+ * "the tutor is under review and this contract is delivering nothing".
+ */
+const frozenBySafeguarding = (contract: Contract): boolean => contract.status === 'suspended';
 
 /**
  * Mutual contract amendments (Phase 7). One party proposes a change to a live
@@ -77,6 +89,9 @@ export class AmendmentsService {
     // Contract-level cancellation has no contract_subject; validate separately.
     let contractSubjectId: string | null = null;
     if (dto.amendmentType === 'contract_cancellation') {
+      if (frozenBySafeguarding(contract)) {
+        return this.endFrozenContract(userId, contract, dto.changePayload.reason ?? undefined);
+      }
       await this.assertCancellable(contract);
     } else {
       if (!AMENDABLE_CONTRACT_STATUSES.includes(contract.status)) {
@@ -237,6 +252,86 @@ export class AmendmentsService {
       entityType: 'contracts',
       entityId: contractId,
       changes: { initiatedBy: dto.initiatedBy, reason: dto.reason ?? null },
+    });
+    return toAmendmentDto(amendment);
+  }
+
+  /**
+   * End a contract Sua has frozen, on the family's say-so alone.
+   *
+   * Cancellation is normally a REQUEST the counter-party approves. That model
+   * cannot work once the contract is frozen, because the counter-party is a
+   * tutor Sua has suspended: they are 401'd at the auth layer and can never
+   * answer. So the family was locked into an arrangement that was already
+   * delivering nothing — the freeze cancels every upcoming lesson — with their
+   * prepaid escrow held behind it, unable to end it, unable to rebook, and
+   * unable even to delete their account (a live contract blocks that). The only
+   * exit was an admin resolving the safeguarding case, which has no deadline.
+   *
+   * There is no income here to protect with a mutual-consent rule, which is the
+   * whole reason that rule exists. And no penalty: the family did not cause the
+   * suspension, mirroring the removal path in SafeguardingService.resolve().
+   */
+  private async endFrozenContract(
+    userId: string,
+    contract: Contract,
+    reason?: string,
+  ): Promise<ContractAmendmentDto> {
+    // Parent-only. Safeguarding freezes by teacher, so the suspended party is
+    // always the tutor — and a tutor under review must not be able to drop a
+    // family unilaterally on their way out.
+    if (userId !== contract.parentId) {
+      throw new ForbiddenException('Only the family can end an arrangement Sua has paused');
+    }
+
+    // A request raised before the freeze is now unanswerable, so supersede it
+    // rather than let it block this as a duplicate.
+    await this.amendments.update(
+      { contractId: contract.id, amendmentType: 'contract_cancellation', status: 'proposed' },
+      { status: 'cancelled' },
+    );
+
+    const now = new Date();
+    const amendment = await this.amendments.save(
+      this.amendments.create({
+        contractId: contract.id,
+        contractSubjectId: null,
+        requestedBy: userId,
+        amendmentType: 'contract_cancellation',
+        changePayload: { reason: reason ?? null, initiatedBy: 'parent', endedWhileSuspended: true },
+        status: 'applied',
+        // Nobody approved this. The sentinel owns system-originated rows, and
+        // recording the suspended tutor here would claim an agreement that
+        // never happened.
+        respondedBy: SYSTEM_SENTINEL_USER_ID,
+        respondedAt: now,
+        appliedAt: now,
+      }),
+    );
+
+    await this.settlement.settleContractCancellation(contract, {
+      // The platform ended this, not either party. Not 'parent' — that reads as
+      // the standard family cancellation, which carries a penalty this one must
+      // never attract. Not 'teacher' — the tutor did not choose to walk away.
+      cancelledBy: 'admin',
+      penaltyMinor: 0,
+      reason: reason ?? 'Ended by the family while the tutor was suspended',
+    });
+
+    // The parent hears about their money through the refund obligation the
+    // settlement just recorded; the tutor needs the contract outcome itself,
+    // which they will see if the case is ever dismissed and they are reinstated.
+    await this.notifications.record({
+      userId: contract.teacherId,
+      template: 'contract_cancelled',
+      payload: { contractId: contract.id, by: 'parent', whileSuspended: true },
+    });
+    await this.audit.record({
+      actorId: userId,
+      action: 'contract.ended_while_suspended',
+      entityType: 'contracts',
+      entityId: contract.id,
+      changes: { reason: reason ?? null },
     });
     return toAmendmentDto(amendment);
   }

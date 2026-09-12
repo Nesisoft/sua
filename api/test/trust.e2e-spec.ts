@@ -71,6 +71,8 @@ describe('trust & operations (Phase 5)', () => {
   let sPartial: string;
   let sFavour: string;
   let sWithdraw: string;
+  let contractCId: string;
+  let contractC2Id: string; // same tutor, frozen by the same case — the family ends this one themselves
   let sessionCId: string; // teacher C, scheduled — for welfare check-in block
 
   const balanceOf = async (type: string, ownerId: string | null): Promise<number> => {
@@ -275,9 +277,53 @@ describe('trust & operations (Phase 5)', () => {
     contractBId = b.contractId;
     await makeSession(contractBId, b.csId, teacherAId, 'logged');
 
-    // Contract C: teacher C, one scheduled session (welfare check-in block).
+    // Contract C: teacher C, one scheduled session (welfare check-in block), with
+    // the month PREPAID. The family's money is the whole point of the removal
+    // path, and without a hold here that path asserts nothing.
     const c = await makeContract(teacherCId, 'active');
+    contractCId = c.contractId;
     sessionCId = await makeSession(c.contractId, c.csId, teacherCId, 'scheduled');
+    await ds.getRepository(EscrowHold).save(
+      ds.getRepository(EscrowHold).create({
+        contractId: contractCId,
+        amountMinor: 10000,
+        currency: 'GHS',
+        periodStart: null,
+        periodEnd: null,
+      }),
+    );
+    await ledger.post(
+      'test:escrow:fund:C',
+      [
+        { account: { type: 'momo_clearing' }, amountMinor: -10000 },
+        { account: { type: 'escrow_holding' }, amountMinor: 10000 },
+      ],
+      { description: 'test escrow', currency: 'GHS' },
+    );
+
+    // Contract C2: the same tutor and the same family, also prepaid. The freeze
+    // catches both; this is the one the family ends themselves rather than
+    // waiting for the case to conclude.
+    const c2 = await makeContract(teacherCId, 'active');
+    contractC2Id = c2.contractId;
+    await makeSession(c2.contractId, c2.csId, teacherCId, 'scheduled');
+    await ds.getRepository(EscrowHold).save(
+      ds.getRepository(EscrowHold).create({
+        contractId: contractC2Id,
+        amountMinor: 20000,
+        currency: 'GHS',
+        periodStart: null,
+        periodEnd: null,
+      }),
+    );
+    await ledger.post(
+      'test:escrow:fund:C2',
+      [
+        { account: { type: 'momo_clearing' }, amountMinor: -20000 },
+        { account: { type: 'escrow_holding' }, amountMinor: 20000 },
+      ],
+      { description: 'test escrow', currency: 'GHS' },
+    );
   });
 
   afterAll(async () => {
@@ -500,7 +546,7 @@ describe('trust & operations (Phase 5)', () => {
         .findOneByOrFail({ teacherId: teacherCId });
       expect(cCase.severity).toBe('senior_escalation');
 
-      const contract = await ds.getRepository(Contract).findOneByOrFail({ teacherId: teacherCId });
+      const contract = await ds.getRepository(Contract).findOneByOrFail({ id: contractCId });
       expect(contract.status).toBe('suspended');
 
       // A suspended teacher cannot even authenticate → check-in blocked at the auth layer.
@@ -515,7 +561,7 @@ describe('trust & operations (Phase 5)', () => {
       // Freezing the CONTRACT alone left future sessions in place: reminders kept
       // firing and the family kept expecting a tutor who would be refused at
       // check-in, with nobody telling them anything.
-      const contract = await ds.getRepository(Contract).findOneByOrFail({ teacherId: teacherCId });
+      const contract = await ds.getRepository(Contract).findOneByOrFail({ id: contractCId });
       const future = await ds
         .getRepository(Session)
         .count({ where: { contractId: contract.id, status: In(['scheduled', 'reminded']) } });
@@ -527,11 +573,56 @@ describe('trust & operations (Phase 5)', () => {
       expect(notes.some((n) => n.template === 'sessions_paused_safeguarding')).toBe(true);
     });
 
+    it('lets the family end a frozen arrangement themselves and returns their money', async () => {
+      // The trap this closes: ending a contract needs the COUNTER-PARTY to
+      // approve, and the counter-party here is the tutor Sua just suspended —
+      // 401'd at the auth layer, so they can never answer. The family was left
+      // holding a dead arrangement and a prepaid month with no way out except an
+      // admin resolving the safeguarding case, which has no deadline.
+      const frozen = await ds.getRepository(Contract).findOneByOrFail({ id: contractC2Id });
+      expect(frozen.status).toBe('suspended');
+
+      const res = await http
+        .post(`/contracts/${contractC2Id}/amendments`)
+        .set(auth(parentToken))
+        .send({
+          amendmentType: 'contract_cancellation',
+          changePayload: { reason: 'Found another tutor' },
+        })
+        .expect(201);
+
+      // Applied outright: there is nobody left who could approve a request.
+      expect(res.body.status).toBe('applied');
+      const ended = await ds.getRepository(Contract).findOneByOrFail({ id: contractC2Id });
+      expect(ended.status).toBe('cancelled');
+
+      // Their whole prepayment comes back, with no cancellation penalty — the
+      // family did not cause the suspension.
+      const queue = (await http.get('/admin/refunds').set(auth(adminToken)).expect(200)).body;
+      const owed = queue.filter((r: { contractId: string | null }) => r.contractId === contractC2Id);
+      expect(owed).toHaveLength(1);
+      expect(owed[0].amountMinor).toBe(20000);
+
+      const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+      expect(rec.body.ok).toBe(true);
+    });
+
+    it('does not let the suspended tutor use that path to drop a family', async () => {
+      // The earlier test reactivated this tutor's account while leaving the
+      // contract frozen, which is a real intermediate state — so the guard has
+      // to be the contract, not just the 401.
+      await http
+        .post(`/contracts/${contractCId}/amendments`)
+        .set(auth(teacherCToken))
+        .send({ amendmentType: 'contract_cancellation', changePayload: {} })
+        .expect(403);
+    });
+
     it('refunds the family and tells them when the tutor is removed', async () => {
       // The worst failure the pilot could produce: a tutor removed over a child
       // welfare concern, and the family never told while their prepaid escrow
       // sat in escrow_holding forever. resolve() used to be a bare status update.
-      const contract = await ds.getRepository(Contract).findOneByOrFail({ teacherId: teacherCId });
+      const contract = await ds.getRepository(Contract).findOneByOrFail({ id: contractCId });
       const cCase = await ds
         .getRepository(SafeguardingCase)
         .findOneByOrFail({ teacherId: teacherCId });
@@ -550,8 +641,22 @@ describe('trust & operations (Phase 5)', () => {
         .find({ where: { userId: contract.parentId } });
       expect(notes.some((n) => n.template === 'contract_ended_safeguarding')).toBe(true);
 
-      // Whatever escrow was held for undelivered lessons is now refundable, and
-      // the books still balance.
+      // The family prepaid GH₵100 for a lesson that will now never happen, so
+      // they must be OWED it back. The freeze already cancelled that session, so
+      // by the time this runs there is nothing "upcoming" left on the contract —
+      // which must not be read as "nothing to refund".
+      const queue = (await http.get('/admin/refunds').set(auth(adminToken)).expect(200)).body;
+      const forC = queue.filter((r: { contractId: string | null }) => r.contractId === contract.id);
+      expect(forC).toHaveLength(1);
+      expect(forC[0].amountMinor).toBe(10000);
+      expect(forC[0].parentPhoneE164).toBe('+233280000010');
+
+      // The arrangement this family already ended themselves is not settled a
+      // second time by the case resolution.
+      const forC2 = queue.filter((r: { contractId: string | null }) => r.contractId === contractC2Id);
+      expect(forC2).toHaveLength(1);
+
+      // And the books still balance, with the money moved out of escrow.
       const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
       expect(rec.body.ok).toBe(true);
     });

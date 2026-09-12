@@ -33,6 +33,7 @@ import { estimateLineMinor, weeksForMonths } from '@sua/shared';
 import { messageOf } from '../../../src/errors';
 
 const ACTIVE = ['trial', 'active'];
+const ENDED = ['cancelled', 'completed'];
 // A parent can cancel up to (not including) admin match confirmation.
 const CANCELLABLE = ['draft', 'payment_pending', 'paid', 'matching'];
 
@@ -77,6 +78,21 @@ export default function BookingDetail() {
   });
 
   // Re-verify a charge left `pending` by a missed/late webhook (money really taken).
+  const endPaused = useMutation({
+    mutationFn: (cid: string) =>
+      api.proposeAmendment(cid, { amendmentType: 'contract_cancellation', changePayload: {} }),
+    onSuccess: async () => {
+      toast.success('Arrangement ended — your refund is on its way');
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.booking(id) }),
+        qc.invalidateQueries({ queryKey: qk.bookings }),
+        qc.invalidateQueries({ queryKey: qk.sessions }),
+        qc.invalidateQueries({ queryKey: qk.wallet }),
+      ]);
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
   const recheck = useMutation({
     mutationFn: (paymentId: string) => api.reconcilePayment(paymentId),
     onSuccess: async (res) => {
@@ -150,6 +166,10 @@ export default function BookingDetail() {
     b.contractStatus != null &&
     (ACTIVE.includes(b.contractStatus) || (b.contractStatus === 'pending' && b.status === 'contract_created'));
   const canCancel = CANCELLABLE.includes(b.status);
+  // Sua froze this arrangement (safeguarding). Lessons are already cancelled, so
+  // none of the live-contract blocks apply — but the family's prepayment is still
+  // held behind it, and this is the only screen that can offer them a way out.
+  const isPaused = b.contractStatus === 'suspended';
   // Escrow is billed monthly; estimatedTotalMinor is the whole-term total.
   const monthEscrow = b.lines.reduce(
     (sum, l) => sum + estimateLineMinor(l.hourlyRateMinor, l.hoursPerSession, l.sessionsPerWeek, weeksForMonths(1)),
@@ -163,6 +183,20 @@ export default function BookingDetail() {
     (p) => p.paymentType === 'booking_fee' && (p.status === 'pending' || p.status === 'initiated'),
   );
   const needsPayment = b.status === 'payment_pending';
+
+  const onEndPaused = async () => {
+    const ok = await confirm({
+      title: 'End this arrangement?',
+      message:
+        'Any payment you have made for lessons that have not happened will be refunded to you. ' +
+        'This cannot be undone — you would need to book again to work with this tutor.',
+      confirmLabel: 'End and refund',
+      cancelLabel: 'Keep waiting',
+      danger: true,
+    });
+    if (!ok || !contractId) return;
+    endPaused.mutate(contractId);
+  };
 
   const onCancel = async () => {
     const ok = await confirm({
@@ -248,6 +282,42 @@ export default function BookingDetail() {
           </View>
         ))}
       </Card>
+
+      {/*
+        A frozen arrangement. The wording stays neutral on purpose — a review is
+        not a finding, and the family must not be told anything that identifies a
+        concern or prejudges it (same rule as the `sessions_paused_safeguarding`
+        notification). What they DO need is the one thing this screen used to
+        withhold: a way out, and their money.
+      */}
+      {isPaused && contractId ? (
+        <>
+          <SectionTitle>Lessons are paused</SectionTitle>
+          <Card style={{ gap: 12 }}>
+            <View style={styles.row}>
+              <IconTile icon="pause-circle-outline" tone="accent" />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.h3}>Sua has paused this arrangement</Text>
+                <Muted>
+                  Upcoming lessons are cancelled while we carry out a review. We will let you know
+                  when there is an outcome.
+                </Muted>
+              </View>
+            </View>
+            <AlertNote tone="info" icon="information-outline">
+              You do not have to wait for us. You can end this arrangement now and we will refund
+              anything you have paid for lessons that have not happened.
+            </AlertNote>
+            <Button
+              title="End this arrangement and refund me"
+              tone="danger"
+              icon="close-circle-outline"
+              loading={endPaused.isPending}
+              onPress={onEndPaused}
+            />
+          </Card>
+        </>
+      ) : null}
 
       {/*
         Where lessons happen, and the tutor's number. Only once the contract is
@@ -363,7 +433,9 @@ export default function BookingDetail() {
           {/* amendments (shared panel) */}
           <AmendmentsPanel contractId={contractId} />
         </>
-      ) : (
+      ) : isPaused || ENDED.includes(b.contractStatus ?? '') ? null : (
+        // Only true BEFORE a match. On a paused or ended arrangement it read as
+        // "this will unlock later", which is the opposite of what happened.
         <AlertNote tone="info" icon="information-outline">
           Escrow funding and changes unlock once your tutor is matched and the plan goes active.
         </AlertNote>
