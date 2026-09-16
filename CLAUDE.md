@@ -3016,3 +3016,54 @@ sua/
     problem. The change only ever *grants* the family a right (no penalty, full refund of unused money, which
     bullets 61 and 63 already describe), so the current text does not mislead anyone into a worse position.
     It belongs on the documents' existing "NOT YET LEGALLY REVIEWED" checklist, not in a unilateral edit.
+
+- **The escrow reserve is per HOLD, not one number (fixes two defects #129 introduced) — DONE.**
+  A post-merge adversarial review of #129 found two high-severity faults in the very calculation
+  that PR was written to fix. Both were real, both reproduced, both now closed. **No migration.**
+  - **The reserve counted work no escrow can pay.** `escrowStillOwed` selected sessions by STATUS
+    alone and summed them against the family's funded holds. But a delivered lesson in an
+    **unfunded** month is a state the product deliberately permits — the escrow exposure cap allows
+    up to `ESCROW_EXPOSURE_WEEKS` of them — and `pickCoveringHold` returns null for it, so
+    `settleSession` can never draw escrow for it at all. Reserving against it stranded the money
+    completely: the tutor cannot be paid from a hold that does not cover the day, and the family
+    never gets it refunded. Reproduced: an older hold with GH₵20 surplus refunded **0**.
+  - **A contract-wide scalar cannot protect a period-scoped bucket.** `refundBase` was one total,
+    but holds are period-scoped and the allocation loop walked them in **arbitrary order** (the
+    `find` had no `order`) taking each hold's FULL remainder — including the part the reserve was
+    meant to protect. So the refund could drain exactly the hold backing a delivered-but-unsettled
+    session; `findHoldForSession` then returns null, `settleSession` throws, `guardRow` quarantines
+    the row after `SETTLE_MAX_ATTEMPTS`, and the tutor is never paid for work they did.
+    Reproduced: the old hold's `refundedMinor` came back **1000** when it had to stay 0.
+  - **The fix makes the reserve and the payout the same question.** `escrowOwedByHold` maps each
+    unsettled earning session to the hold that covers it via **`pickCoveringHold`** — the same
+    lookup settlement performs when it actually pays, and the same one `EscrowLifecycleService
+    .unfundedDelivered` already used — and returns a per-hold map. `refundBase` and the allocation
+    loop then both read one `availableOf(hold)` helper, so they are consistent by construction. A
+    session no hold covers reserves nothing, because nothing can pay it from escrow.
+  - **`orderHolds` (shared, in `escrow-cover.ts`)** gives a deterministic oldest-period-first order,
+    used by BOTH the cancellation and `findHoldForSession`. `pickCoveringHold` returns the FIRST
+    match and the queries feeding it are unordered, so without this Postgres could hand back a
+    different order on two reads and the reserve would protect a different hold than the one
+    settlement later draws from.
+  - **⚠️ Why the tests I shipped with #129 could not catch this:** every hold fixture in
+    `trust.e2e-spec.ts` is seeded `periodStart: null`, and `holdCovers` treats a null period as
+    covering EVERY day — so a one-hold, no-period fixture makes the per-hold and contract-wide
+    computations mathematically identical. The bug was invisible by construction. The new cases in
+    `contract-cancel.e2e-spec` seed genuinely **period-scoped** holds with dated sessions, which is
+    the only shape that can express "this hold pays that lesson and not this one". Confirmed by
+    reverting the source and watching exactly those two fail (2000→0, 0→1000) while the other five
+    cancellation tests passed either way.
+  - **⚠️ The review that found this reported `confirmed: []`.** Eleven of its twelve agents died on
+    a usage limit, so the two findings had **zero** verification votes and my harness filed them
+    under `killed` — `survived` requires at least one live voter. An empty `confirmed` from a FAILED
+    run is not a clean bill of health, and the raw findings in `journal.jsonl` were the real output.
+    Same trap as "Tests: 0 total", one level up: **always read `dimensionsThatDied` and the
+    per-finding vote count before believing a review is clean.**
+  - **Open question for the user, deliberately NOT decided:** when a contract ends with delivered
+    lessons in an unfunded month and surplus sitting in an OLDER hold, this fix returns that surplus
+    to the family. The alternative is to `carryForward` the old hold first (extending `period_end`,
+    the mechanism that already exists) so the surplus pays the tutor for work they actually did.
+    That is a money-policy call, not a code one — CLAUDE.md says stop and ask on money — so the
+    conservative, non-stranding behaviour ships and the question is flagged.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 110, shared 56, admin 41,
+    mobile-core 58) · **full e2e 28 suites / 219 tests** · `pnpm build`.
