@@ -6,6 +6,7 @@ import {
   Booking,
   Contract,
   ContractSubject,
+  EscrowHold,
   LedgerAccount,
   Session,
   Subject,
@@ -13,6 +14,7 @@ import {
   User,
   Ward,
 } from '../src/database/entities';
+import { LedgerService } from '../src/wallet/ledger.service';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
@@ -205,6 +207,169 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
     }
     return { contractId: contract.id, futureIds };
   }
+
+  /**
+   * A contract with PERIOD-SCOPED holds and dated sessions.
+   *
+   * The other fixtures here fund through the real endpoint, and the ones in
+   * trust.e2e seed `periodStart: null` — which `holdCovers` treats as covering
+   * every day. Neither can express a hold that covers one month and not the
+   * next, so neither can see a reserve taken against the wrong hold. That is
+   * exactly the shape of the two defects below.
+   */
+  async function seedPeriodContract(
+    holdSpecs: { periodStart: string; periodEnd: string; amountMinor: number; releasedMinor: number }[],
+    sessionSpecs: { startDay: string; status: 'logged' | 'scheduled'; amountMinor: number }[],
+  ) {
+    const booking = await ds.getRepository(Booking).save(
+      ds.getRepository(Booking).create({
+        parentId,
+        teacherId,
+        status: 'contract_created',
+        currency: 'GHS',
+        durationMonths: 3,
+        estimatedTotalMinor: 0,
+        bookingFeeMinor: 8000,
+      }),
+    );
+    const contract = await ds.getRepository(Contract).save(
+      ds.getRepository(Contract).create({
+        bookingId: booking.id,
+        parentId,
+        teacherId,
+        status: 'pending',
+        currency: 'GHS',
+        commissionBps: 1500,
+        startDate: day(-40),
+        trialEndsOn: day(-30),
+        confirmedBy: adminId,
+      }),
+    );
+    const cs = await ds.getRepository(ContractSubject).save(
+      ds.getRepository(ContractSubject).create({
+        contractId: contract.id,
+        wardId,
+        subjectId,
+        mode: 'in_person',
+        hourlyRateMinor: 10000,
+        hoursPerSession: 1,
+        sessionsPerWeek: 2,
+      }),
+    );
+
+    const holds = [];
+    let funded = 0;
+    for (const h of holdSpecs) {
+      holds.push(
+        await ds.getRepository(EscrowHold).save(
+          ds.getRepository(EscrowHold).create({
+            contractId: contract.id,
+            amountMinor: h.amountMinor,
+            releasedMinor: h.releasedMinor,
+            currency: 'GHS',
+            periodStart: h.periodStart,
+            periodEnd: h.periodEnd,
+          }),
+        ),
+      );
+      funded += h.amountMinor - h.releasedMinor;
+    }
+    // Put the unreleased portion in escrow_holding so the books balance.
+    await app.get(LedgerService).post(
+      `test:period:fund:${contract.id}`,
+      [
+        { account: { type: 'momo_clearing' }, amountMinor: -funded },
+        { account: { type: 'escrow_holding' }, amountMinor: funded },
+      ],
+      { description: 'test escrow', currency: 'GHS' },
+    );
+
+    const sessions = [];
+    for (const spec of sessionSpecs) {
+      sessions.push(
+        await ds.getRepository(Session).save(
+          ds.getRepository(Session).create({
+            contractId: contract.id,
+            contractSubjectId: cs.id,
+            teacherId,
+            wardId,
+            mode: 'in_person',
+            status: spec.status,
+            scheduledStart: new Date(`${spec.startDay}T10:00:00.000Z`),
+            scheduledEnd: new Date(`${spec.startDay}T11:00:00.000Z`),
+            amountMinor: spec.amountMinor,
+            currency: 'GHS',
+          }),
+        ),
+      );
+    }
+    return { contractId: contract.id, holds, sessions };
+  }
+
+  it('refunds surplus that no hold can pay out, instead of reserving it forever', async () => {
+    // A delivered lesson in an UNFUNDED month is a state the product designs for
+    // — the escrow exposure cap permits up to a week of them. No hold covers it,
+    // so settlement can never pay it from escrow. Reserving the family's older
+    // surplus against it therefore strands that money: the tutor cannot draw it
+    // and the family never gets it back.
+    const { contractId, holds } = await seedPeriodContract(
+      [{ periodStart: day(-40), periodEnd: day(-10), amountMinor: 20000, releasedMinor: 18000 }],
+      [{ startDay: day(-5), status: 'logged', amountMinor: 10000 }], // outside every hold's period
+    );
+    const before = await balanceOf('refund_clearing', null);
+
+    await http
+      .post(`/admin/contracts/${contractId}/cancel`)
+      .set(auth(adminToken))
+      .send({ initiatedBy: 'teacher', reason: 'period test' })
+      .expect(200);
+
+    // The GH₵20 surplus belongs to the family — it is not backing anything payable.
+    expect(await balanceOf('refund_clearing', null)).toBe(before + 2000);
+    const hold = await ds.getRepository(EscrowHold).findOneByOrFail({ id: holds[0].id });
+    expect(hold.refundedMinor).toBe(2000);
+    expect(await reconciles()).toBe(true);
+  });
+
+  it('never refunds out of the hold that still backs a delivered lesson', async () => {
+    // The reserve used to be one contract-wide number while holds are
+    // period-scoped, so the greedy allocation could satisfy the refund out of
+    // exactly the hold a delivered session still needed. That session then has
+    // no covering hold, settlement throws, and the tutor is never paid for work
+    // they did.
+    const { contractId, holds, sessions } = await seedPeriodContract(
+      [
+        // OLD: only GH₵10 left, and it is the only thing that can pay the delivered lesson.
+        { periodStart: day(-40), periodEnd: day(-10), amountMinor: 20000, releasedMinor: 19000 },
+        // NEW: fully funded, backs only sessions the cancellation will cancel.
+        { periodStart: day(-9), periodEnd: day(20), amountMinor: 8000, releasedMinor: 0 },
+      ],
+      [
+        { startDay: day(-20), status: 'logged', amountMinor: 1000 }, // delivered, inside OLD
+        { startDay: day(2), status: 'scheduled', amountMinor: 8000 }, // future, inside NEW
+      ],
+    );
+    const before = await balanceOf('refund_clearing', null);
+
+    await http
+      .post(`/admin/contracts/${contractId}/cancel`)
+      .set(auth(adminToken))
+      .send({ initiatedBy: 'teacher', reason: 'period test' })
+      .expect(200);
+
+    // Only NEW's money is the family's; OLD's GH₵10 stays put for the tutor.
+    expect(await balanceOf('refund_clearing', null)).toBe(before + 8000);
+
+    const oldHold = await ds.getRepository(EscrowHold).findOneByOrFail({ id: holds[0].id });
+    expect(oldHold.refundedMinor).toBe(0);
+    // The decisive assertion: OLD must still COVER the delivered lesson, i.e. it
+    // is not exhausted. Otherwise that lesson can never settle.
+    expect(oldHold.releasedMinor + oldHold.refundedMinor).toBeLessThan(oldHold.amountMinor);
+
+    const delivered = await ds.getRepository(Session).findOneByOrFail({ id: sessions[0].id });
+    expect(delivered.status).toBe('logged'); // untouched by the cancellation
+    expect(await reconciles()).toBe(true);
+  });
 
   async function reconciles(): Promise<boolean> {
     const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);

@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { And, EntityManager, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { sumMinor, type RefundReason } from '@sua/shared';
 import { Contract, EscrowHold, Payment, Session } from '../database/entities';
-import { pickCoveringHold } from './escrow-cover';
+import { orderHolds, pickCoveringHold } from './escrow-cover';
 import { LedgerService } from './ledger.service';
 import { RefundsService } from './refunds.service';
 
@@ -98,7 +98,11 @@ export class EscrowService {
       where: { contractId: session.contractId },
       ...(manager && lock ? { lock: { mode: 'pessimistic_write' as const } } : {}),
     });
-    return pickCoveringHold(holds, day);
+    // Ordered: pickCoveringHold takes the first match and this find is unordered,
+    // so without a stable sort two reads of the same rows can choose different
+    // holds — and a cancellation reserving money against one of them would be
+    // protecting the wrong bucket.
+    return pickCoveringHold(orderHolds(holds), day);
   }
 
   async markReleased(holdId: string, amountMinor: number, manager?: EntityManager): Promise<void> {

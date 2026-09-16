@@ -23,3 +23,23 @@ export function holdCovers(hold: EscrowHold, day: string): boolean {
 export function pickCoveringHold(holds: EscrowHold[], day: string): EscrowHold | null {
   return holds.find((h) => holdCovers(h, day)) ?? null;
 }
+
+/**
+ * Deterministic hold order, oldest period first.
+ *
+ * `pickCoveringHold` returns the FIRST covering hold, and the queries that feed
+ * it are unordered — so Postgres may hand back a different order on two reads of
+ * the same rows. Anything that reasons about which hold will pay a session (a
+ * cancellation reserving money against it, say) must therefore sort first, or it
+ * can protect one hold while settlement later draws from another.
+ *
+ * A null period sorts first: it is an open-ended hold and covers every day.
+ */
+export function orderHolds(holds: EscrowHold[]): EscrowHold[] {
+  return [...holds].sort((a, b) => {
+    const ap = a.periodStart ?? '';
+    const bp = b.periodStart ?? '';
+    if (ap !== bp) return ap < bp ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+}

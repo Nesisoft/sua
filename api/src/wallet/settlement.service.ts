@@ -20,6 +20,7 @@ import {
 import { NotificationsService } from '../comms/notifications.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
+import { orderHolds, pickCoveringHold } from './escrow-cover';
 import { EscrowService } from './escrow.service';
 import { RefundsService } from './refunds.service';
 import { LedgerService, type LedgerLeg } from './ledger.service';
@@ -435,15 +436,24 @@ export class SettlementService {
       //    family's entire prepayment stayed in escrow_holding with nobody's
       //    name on it. What is refundable is a fact about the MONEY: what is
       //    held, minus what delivered-but-unsettled work will still draw down.
-      const holds = await m.getRepository(EscrowHold).find({
-        where: { contractId: locked.id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      const totalRemaining = holds.reduce(
-        (sum, h) => sum + Math.max(0, h.amountMinor - h.releasedMinor - h.refundedMinor),
-        0,
+      const holds = orderHolds(
+        await m.getRepository(EscrowHold).find({
+          where: { contractId: locked.id },
+          lock: { mode: 'pessimistic_write' },
+        }),
       );
-      const refundBase = Math.max(0, totalRemaining - (await this.escrowStillOwed(m, locked)));
+      //    Reserved PER HOLD, not as one contract-wide total. Holds are
+      //    period-scoped, so a single number cannot protect the particular hold
+      //    that backs a given session: the allocation below could satisfy the
+      //    refund out of exactly the hold a delivered session still needs, and
+      //    that session would then never settle.
+      const owedByHold = await this.escrowOwedByHold(m, locked, holds);
+      const availableOf = (h: EscrowHold): number =>
+        Math.max(
+          0,
+          h.amountMinor - h.releasedMinor - h.refundedMinor - (owedByHold.get(h.id) ?? 0),
+        );
+      const refundBase = holds.reduce((sum, h) => sum + availableOf(h), 0);
 
       // 3. Penalty (capped) → teacher (net) + platform (commission); rest refunded.
       const penaltyEff = Math.min(Math.max(0, opts.penaltyMinor), refundBase);
@@ -484,7 +494,7 @@ export class SettlementService {
         let release = penaltyEff;
         let refund = refundToParent;
         for (const h of holds) {
-          let avail = Math.max(0, h.amountMinor - h.releasedMinor - h.refundedMinor);
+          let avail = availableOf(h);
           if (avail <= 0) continue;
           const rel = Math.min(release, avail);
           if (rel > 0) {
@@ -515,27 +525,48 @@ export class SettlementService {
   }
 
   /**
-   * Escrow the tutor may still legitimately draw for work already done or in
-   * progress. Everything else in the contract's holds belongs to the family.
+   * How much of EACH hold the tutor may still legitimately draw for work already
+   * done or in progress. Everything else in the contract's holds is the family's.
+   *
+   * Keyed by hold, because holds are period-scoped: February's hold cannot pay a
+   * March lesson, so one contract-wide total would let the refund drain the very
+   * hold a delivered session still needs and leave it unsettleable.
+   *
+   * The lookup is `pickCoveringHold` — the same question settlement asks when it
+   * actually pays (`EscrowService.findHoldForSession`) and the same one the
+   * billing lifecycle asks in `unfundedDelivered`. A session no hold covers
+   * therefore reserves NOTHING: no escrow can pay it, so holding money back for
+   * it would strand that money with nobody able to claim it — neither the tutor,
+   * who cannot be paid from a hold that does not cover the day, nor the family,
+   * who would not get it refunded.
    *
    * A `no_access` session only ever releases its compensation share, so
    * reserving its full amount would strand the remainder on a contract that is
    * ending — the same class of bug this whole calculation exists to avoid.
    */
-  private async escrowStillOwed(m: EntityManager, contract: Contract): Promise<number> {
+  private async escrowOwedByHold(
+    m: EntityManager,
+    contract: Contract,
+    holds: EscrowHold[],
+  ): Promise<Map<string, number>> {
+    const owed = new Map<string, number>();
     const pending = await m.find(Session, {
       where: { contractId: contract.id, status: In(UNSETTLED_EARNING_STATUSES) },
     });
     if (pending.length === 0) {
-      return 0;
+      return owed;
     }
     const fee = await this.currentFeeRule(contract.currency);
-    return pending.reduce(
-      (sum, s) =>
-        sum +
-        (s.status === 'no_access' ? applyBps(s.amountMinor, fee.noAccessFeeBps) : s.amountMinor),
-      0,
-    );
+    for (const s of pending) {
+      const hold = pickCoveringHold(holds, s.scheduledStart.toISOString().slice(0, 10));
+      if (!hold) {
+        continue;
+      }
+      const draw =
+        s.status === 'no_access' ? applyBps(s.amountMinor, fee.noAccessFeeBps) : s.amountMinor;
+      owed.set(hold.id, (owed.get(hold.id) ?? 0) + draw);
+    }
+    return owed;
   }
 
   private async currentFeeRule(currency: string): Promise<FeeRule> {
