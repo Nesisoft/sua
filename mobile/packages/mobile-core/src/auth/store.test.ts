@@ -120,3 +120,61 @@ describe('createAuthStore — app/role separation', () => {
     await expect(useAuth.getState().login('+233240000000', '123456')).rejects.toBeInstanceOf(ApiError);
   });
 });
+
+/**
+ * The refresh handler is the only place a session ends without the user asking.
+ * The server's rotation now re-reads the account's status from the database, so
+ * "the refresh call failed" covers a database blip and a dropped connection as
+ * well as a dead token — and signing a healthy user out mid-task, losing what
+ * they were doing, is far worse than letting the next request retry.
+ */
+describe('createAuthStore — when a token refresh fails', () => {
+  function storeWithFailingRefresh(err: unknown) {
+    let handler: (() => Promise<string | null>) | undefined;
+    const storage = storageWith(TUTOR_SESSION);
+    const api = {
+      setToken: () => undefined,
+      setUnauthorizedHandler: (h: () => Promise<string | null>) => {
+        handler = h;
+      },
+      refresh: async () => {
+        throw err;
+      },
+      logout: async () => undefined,
+    } as unknown as SuaApi;
+    const useStore = createAuthStore(api, storage, 'teacher');
+    return { useStore, storage, run: () => handler!() };
+  }
+
+  it('keeps the session when the server never answered', async () => {
+    const { useStore, storage, run } = storeWithFailingRefresh(new ApiError(0, 'Request timed out'));
+    await useStore.getState().hydrate();
+    expect(await run()).toBeNull();
+    expect(useStore.getState().session).not.toBeNull();
+    expect(await storage.load()).not.toBeNull();
+  });
+
+  it('keeps the session when the server failed, not the token', async () => {
+    const { useStore, run } = storeWithFailingRefresh(new ApiError(500, 'Internal server error'));
+    await useStore.getState().hydrate();
+    expect(await run()).toBeNull();
+    expect(useStore.getState().session).not.toBeNull();
+  });
+
+  it('signs out when the refresh is actually refused', async () => {
+    const { useStore, storage, run } = storeWithFailingRefresh(
+      new ApiError(401, 'Refresh token has been revoked'),
+    );
+    await useStore.getState().hydrate();
+    expect(await run()).toBeNull();
+    expect(useStore.getState().session).toBeNull();
+    expect(await storage.load()).toBeNull();
+  });
+
+  it('signs out when the account is no longer active', async () => {
+    const { useStore, run } = storeWithFailingRefresh(new ApiError(403, 'Account is not active'));
+    await useStore.getState().hydrate();
+    expect(await run()).toBeNull();
+    expect(useStore.getState().session).toBeNull();
+  });
+});

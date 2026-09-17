@@ -1,11 +1,37 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { And, EntityManager, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
-import { sumMinor, type RefundReason } from '@sua/shared';
-import { Contract, EscrowHold, Payment, Session } from '../database/entities';
-import { orderHolds, pickCoveringHold } from './escrow-cover';
+import { And, EntityManager, In, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
+import { applyBps, sumMinor, type RefundReason, type SessionStatus } from '@sua/shared';
+import { Contract, EscrowHold, FeeRule, Payment, Session } from '../database/entities';
+import {
+  holdCovers,
+  orderHolds,
+  pickCoveringHold,
+  reserveByHold,
+  spareMinor,
+  type EscrowDraw,
+} from './escrow-cover';
 import { LedgerService } from './ledger.service';
 import { RefundsService } from './refunds.service';
+
+/**
+ * Session states that can still draw money out of escrow: in flight, delivered
+ * and waiting on the settle sweep, or frozen by a dispute. Their funding must
+ * survive a contract cancellation AND a parent's surplus refund.
+ *
+ * Keep in lock-step with the sweeps in `settleDueSessions` and `settleDispute`.
+ * A state that still settles but is missing here gets its funding refunded out
+ * from under it, and the tutor is never paid for work they did.
+ */
+export const UNSETTLED_EARNING_STATUSES: SessionStatus[] = [
+  'teacher_arrived',
+  'open',
+  'closed',
+  'logged',
+  'verified',
+  'disputed',
+  'no_access',
+];
 
 export interface MonthBounds {
   start: Date;
@@ -20,6 +46,7 @@ export class EscrowService {
     @InjectRepository(EscrowHold) private readonly holds: Repository<EscrowHold>,
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
+    @InjectRepository(FeeRule) private readonly feeRules: Repository<FeeRule>,
     private readonly ledger: LedgerService,
     private readonly refunds: RefundsService,
   ) {}
@@ -105,6 +132,57 @@ export class EscrowService {
     return pickCoveringHold(orderHolds(holds), day);
   }
 
+  /**
+   * Split `amountMinor` across every hold whose period covers this session.
+   *
+   * `escrow_holds` carries `CHECK (released_minor + refunded_minor <=
+   * amount_minor)`, so a hold can never be drawn past its balance — and holds
+   * overlap in normal operation, because carrying credit forward extends an old
+   * hold over the new month. Taking the whole draw from the first covering hold
+   * therefore does not merely mis-attribute it: when that hold holds less than
+   * one lesson's value (a carried-forward `no_access` remainder, say) the write
+   * violates the constraint, the settlement rolls back, and the sweep retries it
+   * to quarantine. The tutor is never paid for a lesson the family fully funded.
+   *
+   * So the draw cascades, oldest period first — the order `orderHolds` fixes and
+   * `reserveByHold` reserves in, so what settlement takes and what a refund
+   * protects are the same calculation. Rows are locked FOR UPDATE: the caller is
+   * about to increment them.
+   */
+  async allocateForSession(
+    session: Session,
+    amountMinor: number,
+    manager: EntityManager,
+  ): Promise<{ holdId: string; minor: number }[]> {
+    if (amountMinor <= 0) return [];
+    const day = session.scheduledStart.toISOString().slice(0, 10);
+    const holds = orderHolds(
+      await manager.getRepository(EscrowHold).find({
+        where: { contractId: session.contractId },
+        lock: { mode: 'pessimistic_write' },
+      }),
+    );
+    const allocation: { holdId: string; minor: number }[] = [];
+    let unmet = amountMinor;
+    for (const h of holds) {
+      if (unmet <= 0) break;
+      if (!holdCovers(h, day)) continue;
+      const take = Math.min(h.amountMinor - h.releasedMinor - h.refundedMinor, unmet);
+      allocation.push({ holdId: h.id, minor: take });
+      unmet -= take;
+    }
+    if (unmet > 0) {
+      // Distinguished deliberately: an unfunded month is the family's to pay,
+      // a short one is an ops question about how it came to be under-funded.
+      throw new BadRequestException(
+        allocation.length === 0
+          ? 'No funded escrow covers this session'
+          : 'The escrow covering this session is short of its value',
+      );
+    }
+    return allocation;
+  }
+
   async markReleased(holdId: string, amountMinor: number, manager?: EntityManager): Promise<void> {
     await this.repo(manager).increment({ id: holdId }, 'releasedMinor', amountMinor);
   }
@@ -141,6 +219,39 @@ export class EscrowService {
   }
 
   /**
+   * What each unsettled session will draw out of escrow, and on which day.
+   *
+   * Lives here rather than in the settlement service because BOTH refund paths
+   * — a contract cancellation and the parent's "refund my credit" — have to
+   * reserve against exactly the same work, and a second copy of this list is how
+   * one of them quietly stops protecting it.
+   */
+  async pendingDraws(contractId: string, manager?: EntityManager): Promise<EscrowDraw[]> {
+    const repo = manager ? manager.getRepository(Session) : this.sessions;
+    const pending = await repo.find({
+      where: { contractId, status: In(UNSETTLED_EARNING_STATUSES) },
+    });
+    if (pending.length === 0) return [];
+    const contract = await (manager ? manager.getRepository(Contract) : this.contracts).findOneByOrFail({
+      id: contractId,
+    });
+    const fee = await this.currentFeeRule(contract.currency);
+    return pending.map((s) => ({
+      day: s.scheduledStart.toISOString().slice(0, 10),
+      minor: s.status === 'no_access' ? applyBps(s.amountMinor, fee.noAccessFeeBps) : s.amountMinor,
+    }));
+  }
+
+  /** Per-hold reserve for this contract's unsettled work. */
+  async reservedByHold(
+    contractId: string,
+    holds: EscrowHold[],
+    manager?: EntityManager,
+  ): Promise<Map<string, number>> {
+    return reserveByHold(holds, await this.pendingDraws(contractId, manager));
+  }
+
+  /**
    * Money the family has already paid that was never delivered against.
    *
    * A lesson that never happened — a tutor no-show, a cancellation, an expiry —
@@ -148,22 +259,28 @@ export class EscrowService {
    * it cannot pay for a later month by itself: without this it is simply
    * stranded. Only holds whose period has ENDED count; the current month
    * legitimately holds money for lessons still to come.
+   *
+   * `spare` is what is genuinely loose: a lesson already taught but not yet
+   * settled is still waiting on this hold, and handing the family that portion
+   * back would leave the tutor unpayable for work they did.
    */
-  async surplusHolds(contractId: string, now: Date = new Date()): Promise<EscrowHold[]> {
+  async surplusHolds(
+    contractId: string,
+    now: Date = new Date(),
+  ): Promise<{ hold: EscrowHold; spareMinor: number }[]> {
     const today = now.toISOString().slice(0, 10);
-    const holds = await this.holds.find({ where: { contractId } });
-    return holds.filter(
-      (h) =>
-        !!h.periodEnd &&
-        h.periodEnd <= today &&
-        h.amountMinor - h.releasedMinor - h.refundedMinor > 0,
-    );
+    const holds = orderHolds(await this.holds.find({ where: { contractId } }));
+    const reserved = await this.reservedByHold(contractId, holds);
+    return holds
+      .filter((h) => !!h.periodEnd && h.periodEnd <= today)
+      .map((hold) => ({ hold, spareMinor: spareMinor(hold, reserved) }))
+      .filter((s) => s.spareMinor > 0);
   }
 
   /** Total of the above. */
   async creditMinor(contractId: string, now: Date = new Date()): Promise<number> {
-    const holds = await this.surplusHolds(contractId, now);
-    return sumMinor(holds.map((h) => h.amountMinor - h.releasedMinor - h.refundedMinor));
+    const surplus = await this.surplusHolds(contractId, now);
+    return sumMinor(surplus.map((s) => s.spareMinor));
   }
 
   /**
@@ -173,14 +290,18 @@ export class EscrowService {
    * month's sessions must still be fully covered or settlement fails on them.
    * Extending the old hold's period is what makes `findHoldForSession` reach it.
    * No ledger movement: the money is already sitting in `escrow_holding`.
+   *
+   * The whole hold's period moves, but only its SPARE counts towards the new
+   * month: the reserved part is still owed to the tutor for the old one, and
+   * billing the family less than that would spend it twice.
    */
   async carryForward(contractId: string, toPeriodEnd: string, now: Date = new Date()): Promise<number> {
-    const holds = await this.surplusHolds(contractId, now);
+    const surplus = await this.surplusHolds(contractId, now);
     let carried = 0;
-    for (const h of holds) {
-      carried += h.amountMinor - h.releasedMinor - h.refundedMinor;
-      h.periodEnd = toPeriodEnd;
-      await this.holds.save(h);
+    for (const { hold, spareMinor: spare } of surplus) {
+      carried += spare;
+      hold.periodEnd = toPeriodEnd;
+      await this.holds.save(hold);
     }
     return carried;
   }
@@ -194,22 +315,20 @@ export class EscrowService {
    * rather than moving cash.
    */
   async refundSurplus(contractId: string, now: Date = new Date()): Promise<number> {
-    const holds = await this.surplusHolds(contractId, now);
+    const surplus = await this.surplusHolds(contractId, now);
     let total = 0;
-    for (const h of holds) {
-      const remaining = h.amountMinor - h.releasedMinor - h.refundedMinor;
-      if (remaining <= 0) continue;
+    for (const { hold: h, spareMinor: spare } of surplus) {
       await this.ledger.post(
         `escrow:refund:${h.id}`,
         [
-          { account: { type: 'escrow_holding' }, amountMinor: -remaining },
-          { account: { type: 'refund_clearing' }, amountMinor: remaining },
+          { account: { type: 'escrow_holding' }, amountMinor: -spare },
+          { account: { type: 'refund_clearing' }, amountMinor: spare },
         ],
         { description: 'Escrow surplus refunded on request', currency: h.currency },
       );
-      await this.markRefunded(h.id, remaining);
-      await this.owe(contractId, h.currency, remaining, `escrow:refund:${h.id}`, 'escrow_credit');
-      total += remaining;
+      await this.markRefunded(h.id, spare);
+      await this.owe(contractId, h.currency, spare, `escrow:refund:${h.id}`, 'escrow_credit');
+      total += spare;
     }
     return total;
   }
@@ -250,5 +369,18 @@ export class EscrowService {
 
   listForContract(contractId: string): Promise<EscrowHold[]> {
     return this.holds.find({ where: { contractId }, order: { createdAt: 'ASC' } });
+  }
+
+  /** The fee rule in force for a currency (for the no_access draw). */
+  private async currentFeeRule(currency: string): Promise<FeeRule> {
+    const today = new Date().toISOString().slice(0, 10);
+    const rules = await this.feeRules.find({ where: { currency } });
+    const active = rules
+      .filter((r) => !r.effectiveTo || r.effectiveTo >= today)
+      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
+    if (!active) {
+      throw new BadRequestException(`No fee rules configured for ${currency}`);
+    }
+    return active;
   }
 }

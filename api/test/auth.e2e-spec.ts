@@ -369,4 +369,42 @@ describe('auth (phone OTP -> JWT)', () => {
     const ds = app.get(DataSource);
     expect(await ds.getRepository(User).findOneBy({ phoneE164: phone })).toBeNull();
   });
+
+  it('refuses OTP sign-in for a suspended account, and for a closed one', async () => {
+    // Safeguarding suspends by setting users.status. The access guard and the
+    // refresh rotation both reject a non-active user, so issuing tokens here
+    // does not let anyone in — it just moves the refusal one request later and
+    // loops the client back through the OTP cap and the shared SMS budget.
+    const ds = app.get(DataSource);
+    const suspended = '+233200000041';
+    const closed = '+233200000042';
+    await register(suspended, 'teacher');
+    await register(closed, 'parent');
+    await ds.getRepository(User).update({ phoneE164: suspended }, { status: 'suspended' });
+    await ds.getRepository(User).update({ phoneE164: closed }, { status: 'deactivated' });
+
+    await http.post('/auth/otp/request').send({ phoneE164: suspended }).expect(202);
+    const refused = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: suspended, code: otpSender.lastCodeFor(suspended), app: 'teacher' })
+      .expect(403);
+    expect(refused.body.accessToken).toBeUndefined();
+    expect(refused.body.message).toMatch(/not active/i);
+
+    await http.post('/auth/otp/request').send({ phoneE164: closed }).expect(202);
+    const gone = await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: closed, code: otpSender.lastCodeFor(closed), app: 'parent' })
+      .expect(403);
+    expect(gone.body.accessToken).toBeUndefined();
+    expect(gone.body.message).toMatch(/closed/i);
+
+    // Reinstated by an admin → the same number signs straight back in.
+    await ds.getRepository(User).update({ phoneE164: suspended }, { status: 'active' });
+    await http.post('/auth/otp/request').send({ phoneE164: suspended }).expect(202);
+    await http
+      .post('/auth/otp/verify')
+      .send({ phoneE164: suspended, code: otpSender.lastCodeFor(suspended), app: 'teacher' })
+      .expect(200);
+  });
 });

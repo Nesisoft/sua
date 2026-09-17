@@ -15,6 +15,7 @@ import {
   Ward,
 } from '../src/database/entities';
 import { LedgerService } from '../src/wallet/ledger.service';
+import { SettlementService } from '../src/wallet/settlement.service';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
@@ -369,6 +370,73 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
     const delivered = await ds.getRepository(Session).findOneByOrFail({ id: sessions[0].id });
     expect(delivered.status).toBe('logged'); // untouched by the cancellation
     expect(await reconciles()).toBe(true);
+  });
+
+  it('reserves across every hold a lesson can spill into, not just the first', async () => {
+    // Carrying credit forward EXTENDS an old hold's period over the new month,
+    // so two holds cover the same days. `pickCoveringHold` takes the first with
+    // any balance left, and settlement over-draws it and spills the next lesson
+    // into the hold behind it — so a reserve that attributes every covered
+    // session to that first hold and drops the overflow leaves the holds behind
+    // it looking fully refundable, when they are what actually pays.
+    const { contractId, holds, sessions } = await seedPeriodContract(
+      [
+        // OLD: GH₵20 of carried-forward credit, period extended over the new month.
+        { periodStart: day(-40), periodEnd: day(20), amountMinor: 2000, releasedMinor: 0 },
+        // NEW: this month, funded for all three lessons below.
+        { periodStart: day(-9), periodEnd: day(20), amountMinor: 60000, releasedMinor: 0 },
+      ],
+      [
+        { startDay: day(-5), status: 'logged', amountMinor: 20000 },
+        { startDay: day(-4), status: 'logged', amountMinor: 20000 },
+        { startDay: day(-3), status: 'logged', amountMinor: 20000 },
+      ],
+    );
+    const before = {
+      refund: await balanceOf('refund_clearing', null),
+      wallet: await balanceOf('teacher_wallet', teacherId),
+      revenue: await balanceOf('platform_revenue', null),
+      escrow: await balanceOf('escrow_holding', null),
+    };
+
+    await http
+      .post(`/admin/contracts/${contractId}/cancel`)
+      .set(auth(adminToken))
+      .send({ initiatedBy: 'teacher', reason: 'overlapping holds' })
+      .expect(200);
+
+    // GH₵620 funded against GH₵600 of delivered lessons: only GH₵20 is spare.
+    expect(await balanceOf('refund_clearing', null)).toBe(before.refund + 2000);
+
+    // The decisive assertion: every delivered lesson must still settle. The
+    // tutor taught all three; a reserve that protected only the first hold
+    // refunds the second out from under two of them, and they throw forever.
+    const settlement = app.get(SettlementService);
+    for (const seeded of sessions) {
+      await ds
+        .getRepository(Session)
+        .update({ id: seeded.id }, { status: 'verified', verifiedAt: new Date() });
+      const row = await ds.getRepository(Session).findOneByOrFail({ id: seeded.id });
+      await settlement.settleSession(row);
+    }
+    for (const seeded of sessions) {
+      const row = await ds.getRepository(Session).findOneByOrFail({ id: seeded.id });
+      expect(row.status).toBe('settled');
+    }
+
+    const gross = 60000;
+    const commission = Math.round((gross * 1500) / 10000);
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(before.wallet + (gross - commission));
+    expect(await balanceOf('platform_revenue', null)).toBe(before.revenue + commission);
+    // GH₵620 in, GH₵20 refunded, GH₵600 settled — this contract's escrow is empty.
+    expect(await balanceOf('escrow_holding', null)).toBe(before.escrow - 62000);
+    expect(await reconciles()).toBe(true);
+
+    // Both holds ordered: OLD's credit went first, NEW covered the rest.
+    const oldHold = await ds.getRepository(EscrowHold).findOneByOrFail({ id: holds[0].id });
+    const newHold = await ds.getRepository(EscrowHold).findOneByOrFail({ id: holds[1].id });
+    expect(oldHold.refundedMinor).toBe(0);
+    expect(newHold.refundedMinor).toBe(2000);
   });
 
   async function reconciles(): Promise<boolean> {

@@ -17,6 +17,17 @@ export default function Inbox() {
           else if (n.template === 'progress_summary_ready') router.push('/progress');
           else if (n.template.startsWith('dispute_')) router.push('/disputes');
           else if (n.template.startsWith('refund_')) router.push('/refunds');
+          // Paused or ended arrangements: the Wallet list marks them and opens the
+          // one screen carrying the actions (pay the month, or end and be refunded).
+          else if (n.template === 'sessions_resumed') router.push('/sessions');
+          else if (
+            n.template === 'sessions_paused_safeguarding' ||
+            n.template === 'contract_ended_safeguarding' ||
+            n.template === 'sessions_paused_unpaid' ||
+            n.template === 'escrow_funding_due' ||
+            n.template === 'escrow_overdue'
+          )
+            router.push('/wallet');
           else if ((n.template === 'amendment_proposed' || n.template === 'contract_cancelled') && contractId)
             router.push(`/amendments/${contractId}`);
           else if (sessionId) router.push(`/session/${sessionId}`);

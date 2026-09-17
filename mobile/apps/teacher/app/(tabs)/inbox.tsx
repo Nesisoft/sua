@@ -19,6 +19,12 @@ export default function Inbox() {
           else if ((n.template === 'amendment_proposed' || n.template === 'contract_cancelled') && contractId)
             router.push(`/amendments/${contractId}`);
           else if (sessionId) router.push(`/session/${sessionId}`);
+          // Money and timetable alerts carry a contractId, not a session — send
+          // the tutor where they can actually see the effect.
+          else if (n.template.startsWith('payout_') || n.template === 'session_earned')
+            router.push('/wallet');
+          else if (n.template === 'sessions_paused_unpaid' || n.template === 'sessions_resumed')
+            router.push('/sessions');
         }}
       />
     </Screen>
