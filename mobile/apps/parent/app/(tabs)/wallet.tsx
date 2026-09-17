@@ -112,7 +112,9 @@ function BookingCard({ b, onPress }: { b: BookingDto; onPress: () => void }) {
           </View>
           <Muted>{subjects || 'Tutoring'}</Muted>
           <Muted style={{ fontSize: 12.5 }}>
-            {money(b.estimatedTotalMinor, b.currency)}/mo est. · fee {money(b.bookingFeeMinor, b.currency)} · {date}
+            {/* estimatedTotalMinor is the WHOLE-TERM total, not a monthly figure —
+                labelling it "/mo" made a 3-month plan read as three times its cost. */}
+            Plan total {money(b.estimatedTotalMinor, b.currency)} · fee {money(b.bookingFeeMinor, b.currency)} · {date}
           </Muted>
         </View>
         <View style={{ alignItems: 'flex-end', gap: 4 }}>

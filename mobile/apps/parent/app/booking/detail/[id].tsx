@@ -69,10 +69,20 @@ export default function BookingDetail() {
   const refundCredit = useMutation({
     mutationFn: () => api.refundEscrowCredit(contractId as string),
     onSuccess: async (res) => {
-      toast.success(
-        `${money(res.refundedMinor)} will be returned to your mobile money — this can take a few working days.`,
-      );
-      await qc.invalidateQueries({ queryKey: qk.wallet });
+      // Asking twice legitimately refunds nothing the second time, and money a
+      // delivered lesson is still waiting on is not the family's to take back —
+      // so zero is a normal answer, not a refund to announce.
+      if (res.refundedMinor > 0) {
+        toast.success(
+          `${money(res.refundedMinor)} will be returned to your mobile money — this can take a few working days.`,
+        );
+      } else {
+        toast.show('There is nothing spare to refund right now.');
+      }
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.wallet }),
+        qc.invalidateQueries({ queryKey: qk.refunds }),
+      ]);
     },
     onError: (err) => toast.error(messageOf(err)),
   });
@@ -82,12 +92,16 @@ export default function BookingDetail() {
     mutationFn: (cid: string) =>
       api.proposeAmendment(cid, { amendmentType: 'contract_cancellation', changePayload: {} }),
     onSuccess: async () => {
-      toast.success('Arrangement ended — your refund is on its way');
+      // Deliberately not "your refund is on its way": how much comes back depends
+      // on what was funded and what was already taught, and promising a refund
+      // that turns out to be nothing is worse than saying what is certain.
+      toast.success('Arrangement ended — any payment for lessons that did not happen comes back to you');
       await Promise.all([
         qc.invalidateQueries({ queryKey: qk.booking(id) }),
         qc.invalidateQueries({ queryKey: qk.bookings }),
         qc.invalidateQueries({ queryKey: qk.sessions }),
         qc.invalidateQueries({ queryKey: qk.wallet }),
+        qc.invalidateQueries({ queryKey: qk.refunds }),
       ]);
     },
     onError: (err) => toast.error(messageOf(err)),

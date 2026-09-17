@@ -4,6 +4,17 @@ import { ApiError, WRONG_APP_STATUS } from '../api/errors';
 import type { AuthSession, Registration, SuaApi } from '../api/client';
 import type { PersistedSession, TokenStorage } from './storage';
 
+/**
+ * Did the server actually turn this refresh down, as opposed to never answering?
+ * 401 is a spent or revoked token; 403 is an account that is no longer active.
+ * A timeout carries `NO_RESPONSE_STATUS`, and a 5xx is the server's problem, not
+ * the session's.
+ */
+function refused(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  return err.status === 401 || err.status === 403;
+}
+
 export interface AuthState {
   session: PersistedSession | null;
   hydrated: boolean;
@@ -59,7 +70,15 @@ export function createAuthStore(api: SuaApi, storage: TokenStorage, app: AuthApp
           await storage.save(next);
           set({ session: next });
           return next.accessToken;
-        } catch {
+        } catch (err) {
+          // Only a REFUSAL ends the session. A timeout, a dropped connection or a
+          // 5xx means we do not know whether the token is still good — and the
+          // server's rotation now reads the database to re-check the account's
+          // status, so a transient blip there would otherwise sign every healthy
+          // user out mid-task, losing whatever they were doing. Leave the session
+          // in place: the next request retries, and a token that really is dead
+          // is refused again and cleared then.
+          if (!refused(err)) return null;
           await storage.clear();
           set({ session: null });
           api.setToken(undefined);

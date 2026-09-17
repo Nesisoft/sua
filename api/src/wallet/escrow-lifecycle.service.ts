@@ -147,6 +147,7 @@ export class EscrowLifecycleService {
       unfundedMinor: sumMinor(unfunded.map((s) => s.amountMinor)),
       exposureCapSessions: cap,
       paused: unfunded.length >= cap,
+      contractStatus: contract.status,
     };
   }
 

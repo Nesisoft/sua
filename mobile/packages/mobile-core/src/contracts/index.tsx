@@ -6,7 +6,7 @@ import type { ContractAmendmentDto, DeliveryMode } from '@sua/shared';
 import { useApi, useAuth } from '../provider';
 import { useToast } from '../ui/toast';
 import { qk } from '../query/keys';
-import { useAmendments, useSessions, useSubjects } from '../query/hooks';
+import { useAmendments, useContractEscrow, useSessions, useSubjects } from '../query/hooks';
 import { AlertNote, Button, Card, Chip, Field, IconTile, Label, Muted, SectionTitle, StatusBadge } from '../ui';
 import { colors, fonts, styles } from '../theme';
 import { money } from '../utils/format';
@@ -41,7 +41,15 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
   const toast = useToast();
   const myId = useAuth((s) => s.session?.userId);
   const amendments = useAmendments(contractId);
+  const escrow = useContractEscrow(contractId);
   const sessions = useSessions();
+  // Sua froze this arrangement over a safeguarding review. Ending it is then a
+  // different action entirely: the counter-party is the suspended tutor, who
+  // cannot answer, so the server applies it immediately and free of any
+  // cancellation fee. Describing it as a request that "the other party must
+  // approve" and that "may carry a one-session fee" is not a wording nit — it
+  // is the fee warning that stops a family reclaiming money Sua is holding.
+  const frozen = escrow.data?.contractStatus === 'suspended';
   const subjects = useSubjects();
 
   const [open, setOpen] = useState(false);
@@ -69,6 +77,10 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
       await Promise.all([
         qc.invalidateQueries({ queryKey: qk.amendments(contractId) }),
         qc.invalidateQueries({ queryKey: qk.sessions }),
+        // A cancellation settles escrow and can raise a refund the family is owed,
+        // so the money screens are stale the moment this returns.
+        qc.invalidateQueries({ queryKey: qk.wallet }),
+        qc.invalidateQueries({ queryKey: qk.refunds }),
       ]);
       toast.success(done);
     } catch (err) {
@@ -103,10 +115,15 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
         amendmentType: 'contract_cancellation',
         changePayload: cancelReason.trim() ? { reason: cancelReason.trim() } : {},
       }),
-    onSuccess: () => {
+    onSuccess: (a) => {
       setCancelOpen(false);
       setCancelReason('');
-      void run(async () => {}, 'Cancellation requested');
+      // A frozen contract is ended outright rather than proposed, so the server
+      // hands back an `applied` amendment — report what actually happened.
+      void run(
+        async () => {},
+        a.status === 'applied' ? 'Arrangement ended' : 'Cancellation requested',
+      );
     },
     onError: (err) => toast.error(messageOf(err)),
   });
@@ -132,14 +149,24 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
         <Card><Muted>No changes requested. Propose one below, or respond here when the other party suggests a change.</Muted></Card>
       )}
 
-      {amendable.length > 0 ? (
+      {frozen ? (
+        <AlertNote tone="warn" icon="pause-circle-outline">
+          Sua has paused this arrangement while it reviews a concern. Changes can’t be requested until that’s
+          settled.
+        </AlertNote>
+      ) : amendable.length > 0 ? (
         <Button title="Propose a change" tone="ghost" icon="swap-horizontal" onPress={() => setOpen(true)} />
       ) : (
         <AlertNote tone="info" icon="information-outline">Changes can be proposed once sessions are scheduled.</AlertNote>
       )}
 
       {!cancellationOpen && (
-        <Button title="Request to end this contract" tone="danger" icon="close-circle-outline" onPress={() => setCancelOpen(true)} />
+        <Button
+          title={frozen ? 'End this arrangement' : 'Request to end this contract'}
+          tone="danger"
+          icon="close-circle-outline"
+          onPress={() => setCancelOpen(true)}
+        />
       )}
 
       <Portal>
@@ -173,17 +200,29 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
 
       <Portal>
         <Dialog visible={cancelOpen} onDismiss={() => setCancelOpen(false)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
-          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>End this contract?</Dialog.Title>
+          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>
+            {frozen ? 'End this arrangement?' : 'End this contract?'}
+          </Dialog.Title>
           <Dialog.Content style={{ gap: 14 }}>
             <Muted>
-              The other party must approve before it takes effect. Future sessions stop and any unused escrow is
-              refunded per Sua’s cancellation policy — a late cancellation may carry a one-session fee.
+              {frozen
+                ? 'This ends it straight away — nobody else has to agree. Any payment for lessons that have not ' +
+                  'happened comes back to you in full, with no cancellation fee. It cannot be undone.'
+                : 'The other party must approve before it takes effect. Future sessions stop and any unused escrow ' +
+                  'is refunded per Sua’s cancellation policy — a late cancellation may carry a one-session fee.'}
             </Muted>
             <Field label="Reason (optional)" value={cancelReason} onChangeText={setCancelReason} placeholder="Tell them why" />
           </Dialog.Content>
           <Dialog.Actions>
-            <Button title="Keep contract" tone="ghost" compact full={false} onPress={() => setCancelOpen(false)} />
-            <Button title="Request cancellation" tone="danger" compact full={false} loading={proposeCancel.isPending} onPress={() => proposeCancel.mutate()} />
+            <Button title={frozen ? 'Keep waiting' : 'Keep contract'} tone="ghost" compact full={false} onPress={() => setCancelOpen(false)} />
+            <Button
+              title={frozen ? 'End and refund' : 'Request cancellation'}
+              tone="danger"
+              compact
+              full={false}
+              loading={proposeCancel.isPending}
+              onPress={() => proposeCancel.mutate()}
+            />
           </Dialog.Actions>
         </Dialog>
       </Portal>

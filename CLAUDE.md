@@ -3067,3 +3067,65 @@ sua/
     conservative, non-stranding behaviour ships and the question is flagged.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 110, shared 56, admin 41,
     mobile-core 58) · **full e2e 28 suites / 219 tests** · `pnpm build`.
+
+- **Escrow is drawn and reserved across every hold that covers a lesson (DONE).** A verification pass over
+  the #130 review's eleven *unverified* findings (their adversarial verifiers all died on a usage limit, so
+  nothing had voted on them) confirmed a **CRITICAL regression I had shipped two commits earlier**, and
+  tracing it turned up a worse pre-existing bug underneath. **No migration.**
+  - **The regression (mine, #130):** `escrowOwedByHold` charged every covered session to the **first**
+    covering hold and `Math.max(0, …)` swallowed the overflow — so the holds behind it read as fully
+    refundable. Reproduced end-to-end: a contract with GH₵620 funded across two overlapping holds and three
+    delivered GH₵200 lessons refunded **GH₵600 to the family** on cancellation, leaving the tutor unpayable
+    for all three. The #129 contract-wide scalar did not have this hole; I introduced it fixing that one.
+  - **Underneath it: `escrow_holds` carries `CHECK (released_minor + refunded_minor <= amount_minor)`**, so a
+    hold can never be over-drawn — which means `settleSession`'s "pick the first covering hold and release
+    the whole gross against it" **throws** whenever that hold holds less than one lesson. `carryForward`
+    extends a surplus hold over the new month and it sorts oldest-first, so a single `no_access` remainder
+    (30% of a lesson) carried into next month made that month's first lesson **permanently unsettleable** —
+    rollback, retry, quarantine after `SETTLE_MAX_ATTEMPTS`, tutor never paid. Live on `main` and reachable
+    by ordinary use.
+  - **One question, asked once, in one place.** `reserveByHold` (pure, in `escrow-cover.ts`) cascades demand
+    oldest-first — take what each covering hold can give, carry the remainder to the next — and
+    `EscrowService.allocateForSession` draws the same way, so what settlement *takes* and what a refund
+    *protects* are the same calculation by construction. `holdPeriodContains` splits the period test out of
+    `holdCovers` (reserving has to reason about a hold whose balance it is itself consuming).
+    `UNSETTLED_EARNING_STATUSES` + `pendingDraws` moved to `EscrowService` so both refund paths read one list.
+    All four single-hold draw sites (`settleSession`, both dispute branches, `settleNoAccess`) now allocate;
+    `mustHold` is gone. **A draw no covering hold can fund reserves nothing** — settlement cannot pay it from
+    escrow either, so holding money against it would only strand the family's surplus.
+  - **Second HIGH, same family:** `surplusHolds`/`creditMinor`/`carryForward`/`refundSurplus` counted a hold's
+    whole unreleased balance as spare once its period ended. A lesson delivered near month-end is still
+    `logged` when the period closes (the dispute window alone is 48h), so the parent-facing **"Refund my
+    credit instead"** could hand back money a lesson already taught was waiting on. All four now subtract the
+    reserve.
+  - **Third HIGH — the login door #129 left open:** `verifyOtp` never read `users.status`, so a
+    safeguarding-suspended account still got a 200 and a fresh token pair. The access guard and the rotation
+    both reject it, so this only moved the refusal one request later and looped the client back through the
+    OTP daily cap and the SMS minute-budget **interactive logins share**. Now refused at login, placed like
+    the wrong-app guard: **after** the OTP check (an account's state cannot be probed without holding the
+    SIM) and **before** `consume()` (no code burned on a login that cannot succeed). `deactivated` reads
+    "closed", everything else "not active — contact support".
+  - **Clients:** `ContractEscrowDto` gains `contractStatus` (additive; that endpoint is already party-scoped,
+    so it is the one place a shared screen can learn an arrangement is frozen). The shared `AmendmentsPanel`
+    used it to stop describing a frozen contract's cancellation as a reversible request that "may carry a
+    one-session fee" — it applies immediately and free, and **that fee warning was deterring the very action
+    that returns the family's money**. Also: the auth store now signs out only on a **refusal** (401/403) —
+    `rotate` reads Postgres now, so treating every failure as logout turned a transient blip into a mass
+    sign-out; refund toasts no longer promise money that may be zero; `qk.refunds` is invalidated on every
+    path that can create an obligation; the Wallet's `/mo est.` (it is the whole-term total) reads "Plan
+    total"; and the paused/ended/unpaid notifications deep-link somewhere instead of nowhere.
+  - **Verified:** every fix was probed adversarially — reverting each one fails exactly its own test and no
+    other (refund formula → 1; single-hold draw → 1; surplus reserve → 1; login guard → 1; logout policy →
+    2). New: `escrow-cover.spec` (6) · `contract-cancel.e2e` +1 · `escrow-billing.e2e` +2 · `auth.e2e` +1 ·
+    `store.test` +4. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **116**, shared 56,
+    admin 41, mobile-core **62**) · **full e2e 28 suites / 223 tests**. The frozen-contract copy was checked
+    in a real browser against a live API — both branches, frozen and live — because typecheck and lint were
+    green through the whole regression.
+  - **⚠️ Left for the user, deliberately (money policy — CLAUDE.md says stop and ask):** a session stuck in
+    `open`/`closed` when its tutor is permanently removed reserves escrow forever — nobody can log it, and
+    who gets the value of a lesson that was delivered but never written up is a policy call, not a bug fix.
+    Also unchanged: `unfundedDelivered`/`pausedForNonPayment` still ask "is there ANY escrow for this day"
+    rather than "enough", so a partially covered session reads as funded and the family is never chased;
+    making it strict would change when lessons **pause**, which is a billing-policy decision. And the #130
+    question stands — surplus in an older hold against delivered work in an unfunded month is returned to the
+    family rather than carried forward to pay the tutor.

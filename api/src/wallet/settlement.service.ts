@@ -20,7 +20,7 @@ import {
 import { NotificationsService } from '../comms/notifications.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
-import { orderHolds, pickCoveringHold } from './escrow-cover';
+import { orderHolds, spareMinor } from './escrow-cover';
 import { EscrowService } from './escrow.service';
 import { RefundsService } from './refunds.service';
 import { LedgerService, type LedgerLeg } from './ledger.service';
@@ -40,24 +40,6 @@ export interface ContractCancellationResult {
  */
 const SETTLE_MAX_ATTEMPTS = 5;
 
-/**
- * Session states that can still draw money out of escrow: in flight, delivered
- * and waiting on the settle sweep, or frozen by a dispute. Their funding must
- * survive a contract cancellation.
- *
- * Keep in lock-step with the sweeps in `settleDueSessions` and `settleDispute`.
- * A state that still settles but is missing here gets its funding refunded out
- * from under it, and the tutor is never paid for work they did.
- */
-const UNSETTLED_EARNING_STATUSES: SessionStatus[] = [
-  'teacher_arrived',
-  'open',
-  'closed',
-  'logged',
-  'verified',
-  'disputed',
-  'no_access',
-];
 /** Failure counters self-expire, so a fixed row heals without manual cleanup. */
 const SETTLE_FAILURE_TTL_SECONDS = 7 * 86_400;
 
@@ -203,11 +185,7 @@ export class SettlementService {
       if (!(await this.lockIfStatus(m, session.id, 'verified'))) {
         return; // settled by a concurrent run — idempotent no-op
       }
-      const hold = await this.escrow.findHoldForSession(session, m);
-      if (!hold) {
-        this.logger.warn(`no funded escrow for session ${session.id}; skipping settlement`);
-        throw new BadRequestException('No funded escrow covers this session');
-      }
+      const draw = await this.escrow.allocateForSession(session, gross, m);
       await this.ledger.post(
         `session:settle:${session.id}`,
         [
@@ -217,7 +195,9 @@ export class SettlementService {
         ],
         { sessionId: session.id, description: 'Session settlement', currency: session.currency, manager: m },
       );
-      await this.escrow.markReleased(hold.id, gross, m);
+      for (const part of draw) {
+        await this.escrow.markReleased(part.holdId, part.minor, m);
+      }
       await m.increment(TeacherProfile, { userId: session.teacherId }, 'completedSessions', 1);
 
       session.commissionMinor = commissionMinor;
@@ -263,7 +243,7 @@ export class SettlementService {
       let owed: Payment | null = null;
       await this.dataSource.transaction(async (m) => {
         if (!(await this.lockIfStatus(m, session.id, 'disputed'))) return;
-        const hold = await this.mustHold(session, m);
+        const draw = await this.escrow.allocateForSession(session, gross, m);
         await this.ledger.post(
           `dispute:refund:${disputeId}`,
           [
@@ -272,7 +252,9 @@ export class SettlementService {
           ],
           { sessionId: session.id, description: 'Dispute full refund', currency: session.currency, manager: m },
         );
-        await this.escrow.markRefunded(hold.id, gross, m);
+        for (const part of draw) {
+          await this.escrow.markRefunded(part.holdId, part.minor, m);
+        }
         owed = await this.refunds.recordOwed(
           {
             parentId: contract.parentId,
@@ -302,7 +284,7 @@ export class SettlementService {
       let owed: Payment | null = null;
       await this.dataSource.transaction(async (m) => {
         if (!(await this.lockIfStatus(m, session.id, 'disputed'))) return;
-        const hold = await this.mustHold(session, m);
+        const draw = await this.escrow.allocateForSession(session, gross, m);
         await this.ledger.post(
           `dispute:refund:${disputeId}`,
           [
@@ -313,8 +295,18 @@ export class SettlementService {
           ],
           { sessionId: session.id, description: 'Dispute partial refund', currency: session.currency, manager: m },
         );
-        await this.escrow.markRefunded(hold.id, refundMinor, m);
-        await this.escrow.markReleased(hold.id, remainder, m);
+        // One allocation covers the whole session; the refunded share comes off
+        // the front of it and the released share off the rest, so together they
+        // never exceed what each hold actually has.
+        let toRefund = refundMinor;
+        for (const part of draw) {
+          const refundPart = Math.min(part.minor, toRefund);
+          if (refundPart > 0) await this.escrow.markRefunded(part.holdId, refundPart, m);
+          if (part.minor > refundPart) {
+            await this.escrow.markReleased(part.holdId, part.minor - refundPart, m);
+          }
+          toRefund -= refundPart;
+        }
         owed = await this.refunds.recordOwed(
           {
             parentId: contract.parentId,
@@ -345,14 +337,6 @@ export class SettlementService {
     await this.settleSession(session);
   }
 
-  private async mustHold(session: Session, m: EntityManager) {
-    const hold = await this.escrow.findHoldForSession(session, m);
-    if (!hold) {
-      throw new BadRequestException('No funded escrow covers this session');
-    }
-    return hold;
-  }
-
   /** No-access compensation: release the configured % of the session rate to the teacher. */
   async settleNoAccess(session: Session): Promise<void> {
     if (session.status !== 'no_access') {
@@ -365,11 +349,13 @@ export class SettlementService {
       if (!(await this.lockIfStatus(m, session.id, 'no_access'))) {
         return; // settled by a concurrent run — idempotent no-op
       }
-      const hold = await this.escrow.findHoldForSession(session, m);
-      if (!hold) {
+      // A zero-rate compensation still has to be backed: an unfunded month is
+      // reported rather than quietly settling the session for nothing.
+      if (comp === 0 && !(await this.escrow.findHoldForSession(session, m))) {
         throw new BadRequestException('No funded escrow covers this session');
       }
       if (comp > 0) {
+        const draw = await this.escrow.allocateForSession(session, comp, m);
         await this.ledger.post(
           `session:noaccess:${session.id}`,
           [
@@ -378,7 +364,9 @@ export class SettlementService {
           ],
           { sessionId: session.id, description: 'No-access compensation', currency: session.currency, manager: m },
         );
-        await this.escrow.markReleased(hold.id, comp, m);
+        for (const part of draw) {
+          await this.escrow.markReleased(part.holdId, part.minor, m);
+        }
       }
       session.netToTeacherMinor = comp;
       session.settledAt = new Date();
@@ -447,12 +435,8 @@ export class SettlementService {
       //    that backs a given session: the allocation below could satisfy the
       //    refund out of exactly the hold a delivered session still needs, and
       //    that session would then never settle.
-      const owedByHold = await this.escrowOwedByHold(m, locked, holds);
-      const availableOf = (h: EscrowHold): number =>
-        Math.max(
-          0,
-          h.amountMinor - h.releasedMinor - h.refundedMinor - (owedByHold.get(h.id) ?? 0),
-        );
+      const owedByHold = await this.escrow.reservedByHold(locked.id, holds, m);
+      const availableOf = (h: EscrowHold): number => spareMinor(h, owedByHold);
       const refundBase = holds.reduce((sum, h) => sum + availableOf(h), 0);
 
       // 3. Penalty (capped) → teacher (net) + platform (commission); rest refunded.
@@ -544,31 +528,6 @@ export class SettlementService {
    * reserving its full amount would strand the remainder on a contract that is
    * ending — the same class of bug this whole calculation exists to avoid.
    */
-  private async escrowOwedByHold(
-    m: EntityManager,
-    contract: Contract,
-    holds: EscrowHold[],
-  ): Promise<Map<string, number>> {
-    const owed = new Map<string, number>();
-    const pending = await m.find(Session, {
-      where: { contractId: contract.id, status: In(UNSETTLED_EARNING_STATUSES) },
-    });
-    if (pending.length === 0) {
-      return owed;
-    }
-    const fee = await this.currentFeeRule(contract.currency);
-    for (const s of pending) {
-      const hold = pickCoveringHold(holds, s.scheduledStart.toISOString().slice(0, 10));
-      if (!hold) {
-        continue;
-      }
-      const draw =
-        s.status === 'no_access' ? applyBps(s.amountMinor, fee.noAccessFeeBps) : s.amountMinor;
-      owed.set(hold.id, (owed.get(hold.id) ?? 0) + draw);
-    }
-    return owed;
-  }
-
   private async currentFeeRule(currency: string): Promise<FeeRule> {
     const today = new Date().toISOString().slice(0, 10);
     const rules = await this.feeRules.find({ where: { currency } });

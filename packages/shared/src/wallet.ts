@@ -3,7 +3,7 @@
  * wallet, payouts. Money is always integer minor units (pesewas); every movement
  * is one balanced ledger transaction (entries sum to zero).
  */
-import type { LedgerAccountType, PaymentChannel, PayoutStatus } from './enums';
+import type { ContractStatus, LedgerAccountType, PaymentChannel, PayoutStatus } from './enums';
 
 export interface LedgerEntryDto {
   id: string;
@@ -165,6 +165,12 @@ export interface ContractEscrowDto {
   exposureCapSessions: number;
   /** Derived, never stored: upcoming sessions are paused until the month is funded. */
   paused: boolean;
+  /**
+   * The contract's own status. Both parties can read this endpoint, so it is the
+   * one place a shared screen can tell whether an arrangement is live, ended, or
+   * frozen by a safeguarding review — which changes what ending it actually does.
+   */
+  contractStatus: ContractStatus;
   /**
    * Who this arrangement is with — set only by the list endpoint (`GET /me/escrow`),
    * so a "you owe X" prompt can name the tutor and child instead of a contract UUID.

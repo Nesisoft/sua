@@ -78,6 +78,30 @@ export class AuthService {
       throw new ForbiddenException(wrongAppMessage());
     }
 
+    // A suspended or closed account cannot sign in. The access guard and the
+    // refresh rotation both re-check `users.status`, so without this the account
+    // simply gets a token pair that 401s on its first real request — the client
+    // then refreshes, is refused, and logs back in, looping through the OTP
+    // daily cap and the SMS minute-budget that interactive logins share. Placed
+    // alongside the wrong-app guard for the same reasons: after the OTP check so
+    // an account's state cannot be probed without holding the SIM, and before
+    // `consume()` so a code is not burned on a login that can never succeed.
+    if (existing && existing.status !== 'active') {
+      this.logger.warn(`Rejected ${existing.status} account signing in (user ${existing.id})`);
+      await this.audit.record({
+        actorId: existing.id,
+        action: 'user.login_rejected_inactive',
+        entityType: 'users',
+        entityId: existing.id,
+        changes: { status: existing.status },
+      });
+      throw new ForbiddenException(
+        existing.status === 'deactivated'
+          ? 'This account has been closed.'
+          : 'This account is not active. Please contact Sua support.',
+      );
+    }
+
     // Committed to logging in / registering — consume the single-use code now.
     await this.otp.consume(dto.phoneE164);
 

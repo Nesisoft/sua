@@ -12,10 +12,19 @@ import type { EscrowHold } from '../database/entities';
  * funded.
  */
 export function holdCovers(hold: EscrowHold, day: string): boolean {
+  return holdPeriodContains(hold, day) && hold.releasedMinor + hold.refundedMinor < hold.amountMinor;
+}
+
+/**
+ * Does this hold's PERIOD contain `day`, ignoring what is left in it?
+ *
+ * Separate from `holdCovers` because reserving money has to reason about a hold
+ * whose balance it is itself consuming: "could this hold ever have paid for that
+ * day" is a question about the period alone.
+ */
+export function holdPeriodContains(hold: EscrowHold, day: string): boolean {
   return (
-    (!hold.periodStart || hold.periodStart <= day) &&
-    (!hold.periodEnd || day < hold.periodEnd) &&
-    hold.releasedMinor + hold.refundedMinor < hold.amountMinor
+    (!hold.periodStart || hold.periodStart <= day) && (!hold.periodEnd || day < hold.periodEnd)
   );
 }
 
@@ -42,4 +51,61 @@ export function orderHolds(holds: EscrowHold[]): EscrowHold[] {
     if (ap !== bp) return ap < bp ? -1 : 1;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
+}
+
+/** One unsettled session's claim on escrow: the day it falls on, and what it will draw. */
+export interface EscrowDraw {
+  day: string;
+  minor: number;
+}
+
+/**
+ * How much of each hold is already spoken for by work that has not settled yet.
+ *
+ * Periods overlap in normal operation — carrying credit forward EXTENDS an old
+ * hold over the new month — and settlement walks them in `orderHolds` order,
+ * taking the first with any balance left and spilling the next lesson into the
+ * hold behind it. So a reserve cannot simply charge every session to the first
+ * hold that covers its day: the overflow is real money the holds behind it will
+ * pay, and treating them as spare hands the family escrow the tutor has already
+ * earned.
+ *
+ * Demand therefore cascades: take what each covering hold can still give, carry
+ * the remainder to the next. A draw no covering hold can fund reserves nothing —
+ * settlement cannot pay it out of escrow either (`findHoldForSession` returns
+ * null), so holding money against it would only strand the family's surplus.
+ *
+ * Pure, so both the cancellation refund and the parent's surplus refund ask this
+ * one question the same way.
+ */
+export function reserveByHold(holds: EscrowHold[], draws: EscrowDraw[]): Map<string, number> {
+  const ordered = orderHolds(holds);
+  const capacity = new Map<string, number>(
+    ordered.map((h) => [h.id, Math.max(0, h.amountMinor - h.releasedMinor - h.refundedMinor)]),
+  );
+  const reserved = new Map<string, number>();
+  // Oldest first: the order settlement itself works through them, and the only
+  // one that is stable when capacity is tight enough for the order to matter.
+  for (const draw of [...draws].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))) {
+    let unmet = draw.minor;
+    for (const h of ordered) {
+      if (unmet <= 0) break;
+      if (!holdPeriodContains(h, draw.day)) continue;
+      const left = capacity.get(h.id) ?? 0;
+      if (left <= 0) continue;
+      const take = Math.min(left, unmet);
+      capacity.set(h.id, left - take);
+      reserved.set(h.id, (reserved.get(h.id) ?? 0) + take);
+      unmet -= take;
+    }
+  }
+  return reserved;
+}
+
+/** What a hold could still be refunded or carried forward, after that reserve. */
+export function spareMinor(hold: EscrowHold, reserved: Map<string, number>): number {
+  return Math.max(
+    0,
+    hold.amountMinor - hold.releasedMinor - hold.refundedMinor - (reserved.get(hold.id) ?? 0),
+  );
 }

@@ -14,6 +14,8 @@ import {
   Ward,
 } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
+import { LedgerService } from '../src/wallet/ledger.service';
+import { SettlementService } from '../src/wallet/settlement.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
 import { resetAndMigrate } from './utils/reset-db';
@@ -323,6 +325,110 @@ describe('monthly escrow billing (roadmap #2)', () => {
       .post(`/contracts/${contractId}/escrow/refund-credit`)
       .set(auth(teacherToken))
       .expect(403);
+  });
+
+  it('does not hand back credit a lesson already taught is still waiting on', async () => {
+    // "Refund my credit instead" is parent-facing and self-serve. A lesson
+    // delivered near the end of a month is still `logged` when that month's
+    // period closes — the dispute window alone is 48h — so its hold reads as
+    // ended with money left. Refunding the whole balance takes the tutor's pay
+    // for work they did: settlement can then find nothing to draw on.
+    const y = new Date().getUTCFullYear();
+    const m = new Date().getUTCMonth();
+    const start = new Date(Date.UTC(y, m - 2, 1));
+    const end = new Date(Date.UTC(y, m - 1, 1));
+    const hold = await ds.getRepository(EscrowHold).save(
+      ds.getRepository(EscrowHold).create({
+        contractId,
+        amountMinor: 13000, // one GH₵100 lesson delivered + GH₵30 genuinely spare
+        currency: 'GHS',
+        periodStart: start.toISOString().slice(0, 10),
+        periodEnd: end.toISOString().slice(0, 10), // period has ENDED
+      }),
+    );
+    await app.get(LedgerService).post(
+      `test:reserve:fund:${hold.id}`,
+      [
+        { account: { type: 'momo_clearing' }, amountMinor: -13000 },
+        { account: { type: 'escrow_holding' }, amountMinor: 13000 },
+      ],
+      { description: 'test escrow', currency: 'GHS' },
+    );
+    const delivered = await seedSession('logged', new Date(Date.UTC(y, m - 2, 20, 10)));
+
+    const status = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
+    expect(status.body.creditMinor).toBe(3000); // NOT 13000
+
+    const refunded = await http
+      .post(`/contracts/${contractId}/escrow/refund-credit`)
+      .set(auth(parentToken))
+      .expect(200);
+    expect(refunded.body.refundedMinor).toBe(3000);
+
+    // The decisive assertion: the lesson can still be paid for.
+    await ds
+      .getRepository(Session)
+      .update({ id: delivered.id }, { status: 'verified', verifiedAt: new Date() });
+    const row = await ds.getRepository(Session).findOneByOrFail({ id: delivered.id });
+    await app.get(SettlementService).settleSession(row);
+    expect((await ds.getRepository(Session).findOneByOrFail({ id: delivered.id })).status).toBe(
+      'settled',
+    );
+
+    const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+    expect(rec.body.ok).toBe(true);
+  });
+
+  it('pays a lesson out of two holds when carried-forward credit cannot cover it alone', async () => {
+    // Carrying credit forward EXTENDS the old hold over the new month, and it is
+    // the oldest so settlement reaches for it first. `escrow_holds` carries
+    // CHECK (released + refunded <= amount), so drawing a whole lesson from a
+    // hold holding less than one — a no-show's 70% remainder, say — violates the
+    // constraint and the lesson can never settle at all.
+    const y = new Date().getUTCFullYear();
+    const m = new Date().getUTCMonth();
+    const carried = await ds.getRepository(EscrowHold).save(
+      ds.getRepository(EscrowHold).create({
+        contractId,
+        amountMinor: 7000, // less than one GH₵100 lesson
+        currency: 'GHS',
+        periodStart: new Date(Date.UTC(y, m - 4, 1)).toISOString().slice(0, 10),
+        periodEnd: new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10), // carried over
+      }),
+    );
+    const current = await ds.getRepository(EscrowHold).save(
+      ds.getRepository(EscrowHold).create({
+        contractId,
+        amountMinor: 3000, // the rest of that lesson
+        currency: 'GHS',
+        periodStart: new Date(Date.UTC(y, m - 3, 1)).toISOString().slice(0, 10),
+        periodEnd: new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10),
+      }),
+    );
+    await app.get(LedgerService).post(
+      `test:split:fund:${carried.id}`,
+      [
+        { account: { type: 'momo_clearing' }, amountMinor: -10000 },
+        { account: { type: 'escrow_holding' }, amountMinor: 10000 },
+      ],
+      { description: 'test escrow', currency: 'GHS' },
+    );
+    const lesson = await seedSession('verified', new Date(Date.UTC(y, m - 3, 12, 10)));
+    await ds.getRepository(Session).update({ id: lesson.id }, { verifiedAt: new Date() });
+
+    await app
+      .get(SettlementService)
+      .settleSession(await ds.getRepository(Session).findOneByOrFail({ id: lesson.id }));
+
+    expect((await ds.getRepository(Session).findOneByOrFail({ id: lesson.id })).status).toBe(
+      'settled',
+    );
+    // Drawn oldest first: the carried credit is spent, the rest comes from the month's own hold.
+    expect((await ds.getRepository(EscrowHold).findOneByOrFail({ id: carried.id })).releasedMinor).toBe(7000);
+    expect((await ds.getRepository(EscrowHold).findOneByOrFail({ id: current.id })).releasedMinor).toBe(3000);
+
+    const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+    expect(rec.body.ok).toBe(true);
   });
 
   it('lets a parent edit a child, and refuses to delete one with lessons on record', async () => {

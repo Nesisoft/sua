@@ -18,6 +18,7 @@ function item(over: Partial<ContractEscrowDto> = {}): ContractEscrowDto {
     creditMinor: 0,
     unfundedSessions: 0,
     unfundedMinor: 0,
+    contractStatus: 'active',
     exposureCapSessions: 2,
     paused: false,
     wardNames: ['Ama'],
