@@ -117,6 +117,10 @@ const TEMPLATES: Record<string, RenderedNotification> = {
     body: 'Your lesson location and phone number are now visible to your assigned tutor.',
   },
   ops_stuck_session: { title: 'Stuck session', body: 'A session has been open well past its end time.' },
+  ops_settlement_stuck: {
+    title: 'A session cannot be paid out',
+    body: 'Settlement has given up on a session after repeated failures. The tutor has not been paid and the escrow behind it is still held.',
+  },
 };
 
 const FALLBACK: RenderedNotification = { title: 'Sua', body: 'You have a new notification.' };

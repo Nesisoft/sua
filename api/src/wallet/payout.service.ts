@@ -356,6 +356,24 @@ export class PayoutService {
     return this.toDto(await this.payouts.findOneByOrFail({ id: payoutId }));
   }
 
+  /**
+   * Money already requested and not yet settled or failed.
+   *
+   * Public and lock-free on purpose: this is the read used to SHOW a tutor what
+   * is on its way. The authoritative check still happens under the wallet-row
+   * lock in `availableBalance` — this one must never be used to authorise a
+   * withdrawal.
+   */
+  async inFlightMinor(teacherId: string): Promise<number> {
+    const row = await this.payouts
+      .createQueryBuilder('p')
+      .select('COALESCE(SUM(p.amount_minor), 0)', 'sum')
+      .where('p.teacher_id = :teacherId', { teacherId })
+      .andWhere("p.status IN ('requested', 'processing')")
+      .getRawOne<{ sum: string }>();
+    return Number(row?.sum ?? 0);
+  }
+
   listForTeacher(teacherId: string): Promise<PayoutDto[]> {
     return this.payouts
       .find({ where: { teacherId }, order: { requestedAt: 'DESC' } })

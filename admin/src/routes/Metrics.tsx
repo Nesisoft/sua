@@ -62,6 +62,13 @@ export function Metrics() {
           <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <Stat label="Failed payouts" value={m.failedPayouts} hint="Manual fallback queue" />
             <Stat label="Stuck sessions" value={m.stuckSessions} hint="Open beyond the threshold" />
+            {/* The one alert reconciliation cannot raise: nothing was posted, so
+                the ledger reads clean while a tutor goes unpaid. */}
+            <Stat
+              label="Unpayable sessions"
+              value={m.quarantinedSettlements}
+              hint="Settlement gave up — tutor unpaid, escrow locked"
+            />
           </div>
 
           {live && (

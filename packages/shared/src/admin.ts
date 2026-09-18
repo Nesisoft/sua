@@ -53,5 +53,11 @@ export interface OpsMetricsDto {
   teacherRetention: number;
   failedPayouts: number;
   stuckSessions: number;
+  /**
+   * Sessions the settle sweep has abandoned. Distinct from every other counter
+   * here: the ledger still reconciles to zero on these, because the failure is
+   * that nothing was posted at all.
+   */
+  quarantinedSettlements: number;
   liveOps: LiveOpsDto;
 }

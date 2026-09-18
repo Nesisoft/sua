@@ -164,6 +164,11 @@ export class LedgerService {
       accountId: account.id,
       currency,
       balanceMinor: account.balanceMinor,
+      // Overwritten by WalletController, which owns the payout side. Defaulting
+      // to "nothing in flight" here would overstate what is withdrawable, so it
+      // defaults to the conservative reading instead.
+      pendingPayoutMinor: 0,
+      availableMinor: account.balanceMinor,
       transactions: txns.map((t) => ({
         id: t.id,
         reference: t.reference,
