@@ -82,6 +82,10 @@ const TEMPLATES: Record<string, RenderedNotification> = {
     title: 'You are verified',
     body: 'Your Sua tutor profile has been approved. Set your availability and rates so families can find and book you.',
   },
+  verification_reopened: {
+    title: 'Your application is being reviewed again',
+    body: 'An admin has reopened your verification. You do not need to re-apply — we will be in touch with the outcome.',
+  },
   verification_rejected: {
     title: 'Verification not approved',
     body: 'Your Sua tutor application was not approved. Open the app to see why and when you can apply again.',

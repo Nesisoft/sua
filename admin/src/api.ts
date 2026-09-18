@@ -311,6 +311,11 @@ export class SuaAdminApi {
     );
   }
 
+  /** Undo a rejection — back to `under_review` so the normal decision flow applies. */
+  reopen(teacherId: string, note: string): Promise<VerificationDetailDto> {
+    return this.request('POST', `/admin/verifications/${teacherId}/reopen`, { note });
+  }
+
   decide(teacherId: string, body: VerificationDecisionRequest): Promise<VerificationDetailDto> {
     return this.request('POST', `/admin/verifications/${teacherId}/decision`, body);
   }

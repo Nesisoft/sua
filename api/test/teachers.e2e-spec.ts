@@ -325,6 +325,63 @@ describe('teacher onboarding & verification (Phase 1)', () => {
     await http.get('/admin/verifications').expect(401); // unauthenticated
   });
 
+  it('lets an admin undo a rejection instead of locking the tutor out for 30 days', async () => {
+    const teacher = await registerUser('+233260000041', 'teacher');
+    await completeGates(teacher.token, 'GHA-111111112-1', false);
+    await http.post('/teachers/me/submit').set(auth(teacher.token)).expect(200);
+    await adminPost(`/admin/verifications/${teacher.userId}/claim`).expect(200);
+    await adminPost(`/admin/verifications/${teacher.userId}/decision`)
+      .send({ decision: 'rejected', note: 'Wrong person — reviewer error' })
+      .expect(200);
+
+    // The dead end: a rejected profile can reach neither claim nor decision,
+    // and the tutor is barred from re-applying for TEACHER_REAPPLY_AFTER_DAYS.
+    await adminPost(`/admin/verifications/${teacher.userId}/claim`).expect(400);
+    await adminPost(`/admin/verifications/${teacher.userId}/decision`)
+      .send({ decision: 'approved' })
+      .expect(400);
+    const blocked = await http.post('/teachers/me/submit').set(auth(teacher.token)).expect(403);
+    expect(blocked.body.message).toContain('re-apply');
+
+    // A reason is required — an unexplained reversal is as hard to audit as the
+    // mistake it corrects.
+    await adminPost(`/admin/verifications/${teacher.userId}/reopen`).send({}).expect(400);
+
+    const reopened = await adminPost(`/admin/verifications/${teacher.userId}/reopen`)
+      .send({ note: 'Confused with another applicant' })
+      .expect(200);
+    expect(reopened.body.verificationStatus).toBe('under_review');
+
+    // The tutor's screen stops showing a reason that no longer stands, and they
+    // are told — they have no other way to find out.
+    const status = await http.get('/teachers/me/status').set(auth(teacher.token)).expect(200);
+    expect(status.body.verificationStatus).toBe('under_review');
+    expect(status.body.rejectedReason).toBeNull();
+    const notes = await ds
+      .getRepository(Notification)
+      .count({ where: { userId: teacher.userId, template: 'verification_reopened' } });
+    expect(notes).toBe(1);
+
+    // And the normal decision flow applies again, all the way to approval —
+    // which is the whole point of undoing a rejection made in error.
+    const detail = await adminGet(`/admin/verifications/${teacher.userId}`).expect(200);
+    for (const doc of detail.body.documents) {
+      if (doc.status !== 'accepted') {
+        await adminPost(`/admin/verifications/${teacher.userId}/documents/${doc.id}/review`)
+          .send({ status: 'accepted' })
+          .expect(200);
+      }
+    }
+    await adminPost(`/admin/verifications/${teacher.userId}/decision`)
+      .send({ decision: 'approved' })
+      .expect(200);
+
+    // Only a rejection can be reopened.
+    await adminPost(`/admin/verifications/${teacher.userId}/reopen`)
+      .send({ note: 'not rejected' })
+      .expect(400);
+  });
+
   it('supports the more_info_required → resubmit → approve loop', async () => {
     const teacher = await registerUser('+233260000040', 'teacher');
     await completeGates(teacher.token, 'GHA-111111111-1', false);

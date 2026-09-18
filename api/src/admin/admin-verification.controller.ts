@@ -19,6 +19,7 @@ import { AdminVerificationService } from './admin-verification.service';
 import { GrantBadgeDto } from './dto/grant-badge.dto';
 import { LogReferenceContactDto } from './dto/log-reference-contact.dto';
 import { ReviewDocumentDto } from './dto/review-document.dto';
+import { ReopenVerificationDto } from './dto/reopen-verification.dto';
 import { VerificationDecisionDto } from './dto/verification-decision.dto';
 import { VerificationQueueQueryDto } from './dto/verification-queue.query.dto';
 
@@ -49,6 +50,17 @@ export class AdminVerificationController {
   @HttpCode(HttpStatus.OK)
   claim(@CurrentUser() user: AuthUser, @Param('teacherId', ParseUUIDPipe) teacherId: string) {
     return this.verification.claim(user.userId, teacherId);
+  }
+
+  /** Undo a rejection: back to `under_review` so the normal decision flow applies. */
+  @Post(':teacherId/reopen')
+  @HttpCode(HttpStatus.OK)
+  reopen(
+    @CurrentUser() user: AuthUser,
+    @Param('teacherId', ParseUUIDPipe) teacherId: string,
+    @Body() dto: ReopenVerificationDto,
+  ) {
+    return this.verification.reopen(user.userId, teacherId, dto.note);
   }
 
   @Post(':teacherId/documents/:documentId/review')

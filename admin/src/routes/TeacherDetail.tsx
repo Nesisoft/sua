@@ -50,6 +50,9 @@ export function TeacherDetail() {
   const status = d.verificationStatus;
   const canClaim = status === 'documents_submitted';
   const canDecide = status === 'under_review';
+  // A rejection locks the tutor out of earning for 30 days and there was no
+  // route back — a reviewer mistake could only be undone in the database.
+  const canReopen = status === 'rejected';
 
   return (
     <>
@@ -240,7 +243,15 @@ export function TeacherDetail() {
               }}>
                 Reject
               </Button>
-              {!canDecide && !canClaim && <p className="pt-1 text-xs text-muted-foreground">No actions available in the current status.</p>}
+              {canReopen && (
+                <Button variant="secondary" className="w-full" disabled={busy} onClick={() => {
+                  const note = window.prompt('Why is this rejection being reopened?');
+                  if (note) void run(() => api.reopen(teacherId, note), 'Application reopened for review');
+                }}>
+                  Reopen for review
+                </Button>
+              )}
+              {!canDecide && !canClaim && !canReopen && <p className="pt-1 text-xs text-muted-foreground">No actions available in the current status.</p>}
             </CardContent>
           </Card>
         </div>

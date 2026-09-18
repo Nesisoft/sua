@@ -111,6 +111,7 @@ export const NOTIFICATION_TEMPLATES = [
   'booking_matched',
   'booking_rejected',
   'verification_approved',
+  'verification_reopened',
   'verification_rejected',
   'verification_more_info',
   'lesson_location_needed',
@@ -164,6 +165,9 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'booking_matched',
   'booking_rejected',
   'verification_approved',
+  // A tutor locked out of earning by a rejection must learn it is being looked
+  // at again — they have no other way to find out.
+  'verification_reopened',
   'verification_rejected',
   'verification_more_info',
 ];
