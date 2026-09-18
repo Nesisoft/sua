@@ -98,6 +98,7 @@ describe('money engine (Phase 4)', () => {
   let teacherToken: string;
   let parentToken: string;
   let adminToken: string;
+  let adminId: string;
   let teacherId: string;
   let contractId: string;
   let csId: string;
@@ -165,6 +166,7 @@ describe('money engine (Phase 4)', () => {
 
     teacherToken = (await tokens.issuePair({ id: teacherId, role: 'teacher' })).accessToken;
     parentToken = (await tokens.issuePair({ id: parent.id, role: 'parent' })).accessToken;
+    adminId = admin.user.id;
     adminToken = (await tokens.issuePair({ id: admin.user.id, role: 'admin' })).accessToken;
 
     const booking = await ds.getRepository(Booking).save(
@@ -412,7 +414,8 @@ describe('money engine (Phase 4)', () => {
     expect(await balanceOf('teacher_wallet', teacherId)).toBe(before); // ledger not debited
 
     // Raw balance is still `before`, but requesting all of it must be REJECTED —
-    // in-flight payouts (the pending 2000 + the earlier failed 1000) are reserved.
+    // the pending 2000 is reserved. (The earlier FAILED payout is deliberately not
+    // reserved: that transfer never happened, so the money is still the tutor's.)
     // Pre-fix this over-withdrew because it only checked the raw balance.
     await http
       .post('/wallet/me/payouts')
@@ -420,6 +423,22 @@ describe('money engine (Phase 4)', () => {
       .send({ amountMinor: before, momoNumber: '0241112222' })
       .expect(400);
     expect(await balanceOf('teacher_wallet', teacherId)).toBe(before); // nothing moved
+
+    // The wallet the tutor SEES must match the rule the server enforces. Showing
+    // the raw balance offers money already on its way to MoMo, so the obvious
+    // action is refused with "Insufficient wallet balance" for money on screen.
+    const view = await http.get('/wallet/me').set(auth(teacherToken)).expect(200);
+    expect(view.body.balanceMinor).toBe(before);
+    expect(view.body.pendingPayoutMinor).toBe(2000); // only the in-flight one
+    expect(view.body.availableMinor).toBe(before - 2000);
+    // The figure on screen is exactly the server's boundary: one pesewa more is
+    // refused. (Asserted by rejection rather than by actually withdrawing — a
+    // real payout here would move the balance the later tests build on.)
+    await http
+      .post('/wallet/me/payouts')
+      .set(auth(teacherToken))
+      .send({ amountMinor: view.body.availableMinor + 1, momoNumber: '0241112222' })
+      .expect(400);
   });
 
   it('reconciles the ledger to zero imbalance', async () => {
@@ -683,4 +702,37 @@ describe('money engine (Phase 4)', () => {
     await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
     expect(Number(await redis.get(key))).toBe(5);
   });
+
+  it('tells an operator about a quarantined settlement, and says why', async () => {
+    // The whole hazard: nothing was POSTED, so reconciliation reads clean while
+    // the tutor goes unpaid and the family's escrow stays locked. Without this
+    // the only signal is one log line in the hosting provider's stream.
+    const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+    expect(rec.body.ok).toBe(true); // green, and yet money is stuck
+
+    const before = await countNotifications(adminId, 'ops_settlement_stuck');
+    const run = await http.post('/admin/scheduler/monitor').set(auth(adminToken)).expect(200);
+    expect(run.body.quarantinedSettlements).toBe(1);
+    expect(await countNotifications(adminId, 'ops_settlement_stuck')).toBe(before + 1);
+
+    const alert = await ds.getRepository(Notification).findOne({
+      where: { userId: adminId, template: 'ops_settlement_stuck' },
+      order: { createdAt: 'DESC' },
+    });
+    expect(alert?.payload).toMatchObject({ sessionId: poisonSessionId });
+    // The reason is the one thing the count cannot tell an operator.
+    expect(String((alert?.payload as { reason?: string })?.reason ?? '')).toContain('escrow');
+
+    // It also shows up on the metrics snapshot an operator actually opens.
+    const metrics = await http.get('/admin/metrics').set(auth(adminToken)).expect(200);
+    expect(metrics.body.quarantinedSettlements).toBe(1);
+
+    // De-duped: a second sweep the same day must not re-page anyone.
+    await http.post('/admin/scheduler/monitor').set(auth(adminToken)).expect(200);
+    expect(await countNotifications(adminId, 'ops_settlement_stuck')).toBe(before + 1);
+  });
+
+  async function countNotifications(userId: string, template: string): Promise<number> {
+    return ds.getRepository(Notification).count({ where: { userId, template: template as never } });
+  }
 });

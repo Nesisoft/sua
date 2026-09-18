@@ -26,7 +26,20 @@ export interface LedgerTransactionDto {
 export interface WalletDto {
   accountId: string;
   currency: string;
+  /**
+   * The raw ledger balance. A payout's debit only posts when the transfer
+   * SUCCEEDS, so money already on its way to MoMo is still counted here.
+   */
   balanceMinor: number;
+  /** Already requested and not yet settled or failed (`requested`/`processing`). */
+  pendingPayoutMinor: number;
+  /**
+   * What can actually be withdrawn right now: `balanceMinor - pendingPayoutMinor`.
+   * This is the figure the server enforces, so it is the only honest one to show
+   * a tutor — offering the raw balance invites a withdrawal that is refused with
+   * "Insufficient wallet balance" for money they can plainly see.
+   */
+  availableMinor: number;
   transactions: LedgerTransactionDto[];
 }
 

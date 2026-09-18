@@ -21,6 +21,12 @@ import { NotificationsService } from '../comms/notifications.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { orderHolds, spareMinor } from './escrow-cover';
+import {
+  SETTLE_FAILURE_TTL_SECONDS,
+  SETTLE_MAX_ATTEMPTS,
+  settleFailureKey,
+  settleReasonKey,
+} from './settle-guard';
 import { EscrowService } from './escrow.service';
 import { RefundsService } from './refunds.service';
 import { LedgerService, type LedgerLeg } from './ledger.service';
@@ -32,16 +38,7 @@ export interface ContractCancellationResult {
   cancelledSessions: number;
 }
 
-/**
- * Consecutive failures before a session is quarantined out of the sweeps. The
- * sweeps run hourly, so this is ~5 hours of automatic retry before a human is
- * asked to look — long enough to ride out a transient gateway/DB blip, short
- * enough that a genuinely poisoned row stops burning attempts.
- */
-const SETTLE_MAX_ATTEMPTS = 5;
 
-/** Failure counters self-expire, so a fixed row heals without manual cleanup. */
-const SETTLE_FAILURE_TTL_SECONDS = 7 * 86_400;
 
 @Injectable()
 export class SettlementService {
@@ -61,10 +58,6 @@ export class SettlementService {
     private readonly refunds: RefundsService,
   ) {}
 
-  private failureKey(sessionId: string): string {
-    return `settle:fail:${sessionId}`;
-  }
-
   /**
    * Run one session's settlement in isolation.
    *
@@ -83,7 +76,7 @@ export class SettlementService {
     session: Session,
     run: () => Promise<void>,
   ): Promise<boolean> {
-    const key = this.failureKey(session.id);
+    const key = settleFailureKey(session.id);
     const priorFailures = Number((await this.redis.client.get(key)) ?? 0);
     if (priorFailures >= SETTLE_MAX_ATTEMPTS) {
       return false; // quarantined — already alerted; needs an operator
@@ -93,7 +86,7 @@ export class SettlementService {
       // Recovered after a transient failure: clear the counter so the row is
       // never quarantined for failures it has since outlived.
       if (priorFailures > 0) {
-        await this.redis.client.del(key);
+        await this.redis.client.del(key, settleReasonKey(session.id));
       }
       return true;
     } catch (err) {
@@ -101,9 +94,17 @@ export class SettlementService {
       if (attempts === 1) {
         await this.redis.client.expire(key, SETTLE_FAILURE_TTL_SECONDS);
       }
-      const detail = `kind=${kind} session=${session.id} attempt=${attempts}: ${
-        err instanceof Error ? err.message : String(err)
-      }`;
+      const reason = err instanceof Error ? err.message : String(err);
+      // Kept alongside the counter (same TTL) so the monitor can tell an operator
+      // WHY a row is stuck, not merely that it is. A count alone sends them to the
+      // logs, which is the failure mode this whole alert exists to remove.
+      await this.redis.client.set(
+        settleReasonKey(session.id),
+        `${kind}: ${reason}`,
+        'EX',
+        SETTLE_FAILURE_TTL_SECONDS,
+      );
+      const detail = `kind=${kind} session=${session.id} attempt=${attempts}: ${reason}`;
       if (attempts >= SETTLE_MAX_ATTEMPTS) {
         this.logger.error(`alert.settlement_quarantined ${detail}`);
       } else {

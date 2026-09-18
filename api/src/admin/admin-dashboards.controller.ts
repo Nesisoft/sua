@@ -24,14 +24,16 @@ export class AdminDashboardsController {
   /** Single observability snapshot: KPIs + live-ops + alert counters (Phase 8). */
   @Get('metrics')
   async metrics(): Promise<OpsMetricsDto> {
-    const [completion, dispute, payout, retention, liveOps, stuckSessions] = await Promise.all([
-      this.kpi.completionRate(),
-      this.kpi.disputeResolutionTime(),
-      this.kpi.payoutSuccessRate(),
-      this.kpi.teacherRetention(),
-      this.kpi.liveOps(),
-      this.monitoring.countStuck(),
-    ]);
+    const [completion, dispute, payout, retention, liveOps, stuckSessions, quarantinedSettlements] =
+      await Promise.all([
+        this.kpi.completionRate(),
+        this.kpi.disputeResolutionTime(),
+        this.kpi.payoutSuccessRate(),
+        this.kpi.teacherRetention(),
+        this.kpi.liveOps(),
+        this.monitoring.countStuck(),
+        this.monitoring.countQuarantined(),
+      ]);
     return {
       generatedAt: new Date().toISOString(),
       completionRate: completion.value,
@@ -40,6 +42,7 @@ export class AdminDashboardsController {
       teacherRetention: retention.value,
       failedPayouts: payout.failed,
       stuckSessions,
+      quarantinedSettlements,
       liveOps,
     };
   }

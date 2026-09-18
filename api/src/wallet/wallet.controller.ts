@@ -35,9 +35,24 @@ export class WalletController {
     private readonly earnings: EarningsService,
   ) {}
 
+  /**
+   * The wallet view, with in-flight withdrawals subtracted.
+   *
+   * Composed here rather than inside `getWalletView` because the ledger knows
+   * nothing about payouts and shouldn't: the balance is one fact, what is
+   * already spoken for is another.
+   */
   @Get()
-  wallet(@CurrentUser() user: AuthUser) {
-    return this.ledger.getWalletView(user.userId);
+  async wallet(@CurrentUser() user: AuthUser) {
+    const [view, pendingPayoutMinor] = await Promise.all([
+      this.ledger.getWalletView(user.userId),
+      this.payouts.inFlightMinor(user.userId),
+    ]);
+    return {
+      ...view,
+      pendingPayoutMinor,
+      availableMinor: Math.max(0, view.balanceMinor - pendingPayoutMinor),
+    };
   }
 
   @Get('earnings')

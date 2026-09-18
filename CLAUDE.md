@@ -3129,3 +3129,53 @@ sua/
     making it strict would change when lessons **pause**, which is a billing-policy decision. And the #130
     question stands — surplus in an older hold against delivered work in an unfunded month is returned to the
     family rather than carried forward to pay the tutor.
+
+- **Money that silently stops, and a withdrawal screen that lied (DONE).** Two engineering gaps from the
+  open-items audit, both on the money path, both invisible to every check the project already ran.
+  **No migration.**
+  - **A settlement could be abandoned and nothing said so.** `guardRow` quarantines a row after
+    `SETTLE_MAX_ATTEMPTS` so one poisoned session cannot abort every teacher's payout — correct, and until
+    now **completely silent**. `alert.settlement_quarantined` was one `logger.error` line and that string
+    appeared **nowhere else in the repo**: not in `MonitoringService` (which checked only stuck sessions and
+    failed payouts), not in `OpsMetricsDto`, not in the sweep's response. The tutor is never paid, the
+    family's escrow stays locked, and — because the failure is that **nothing was posted** —
+    **`GET /admin/reconciliation` still reads `ok: true`**. The one check an operator trusts says the books
+    are fine. The counter's 7-day TTL then re-admits the row to fail again, silently, forever.
+  - **`MonitoringService.detectQuarantinedSettlements`** SCANs the failure counters (SCAN, not KEYS — this
+    runs on a schedule against the same Redis that serves OTP challenges), alerts admins with a new
+    **critical** `ops_settlement_stuck` template, Redis-dedupes per session per day like
+    `detectStuckSessions`, and feeds `countQuarantined()` into `GET /admin/metrics` + an **Unpayable
+    sessions** tile. `guardRow` now also stores the last error under `settle:why:<id>` at the same TTL —
+    a count alone sends an operator to the logs, which is the failure mode the alert exists to remove.
+  - **New `api/src/wallet/settle-guard.ts`** holds `SETTLE_MAX_ATTEMPTS`, the TTL and the key shapes. The
+    detector and the guard must agree on both or the alert quietly stops firing, so neither owns them —
+    same single-source-of-truth reasoning as `escrow-cover.ts`. Observability→wallet is a file import only
+    (no DI edge, no cycle: WalletModule doesn't import Observability).
+  - **The withdraw screen told tutors money had been sent that had not.** `wallet.tsx` toasted
+    "GH₵X sent to MoMo" the instant the request was created, while Paystack reports a normal Ghana MoMo
+    transfer as `pending` and the row sits `requested`/`processing`. The **ledger debit only posts on
+    transfer success**, so the hero balance still included the in-flight money — the tutor saw an unchanged
+    balance, concluded nothing happened, tried again, and got a bare **"Insufficient wallet balance"** for
+    money plainly on screen. `GET /wallet/me/payouts`, `SuaApi.listPayouts` and `usePayouts` all existed
+    with **zero render callers** — the only reference was an invalidate.
+  - **`WalletDto` now separates the two facts:** `balanceMinor` (raw ledger) vs `pendingPayoutMinor` +
+    `availableMinor`. Composed in `WalletController` from `PayoutService.inFlightMinor` rather than inside
+    `getWalletView` — the ledger knows nothing about payouts and shouldn't. `inFlightMinor` is public and
+    lock-free **for display only**; the authoritative check stays under the `FOR UPDATE` wallet-row lock in
+    `availableBalance`, and a comment says so. The screen shows available, names what is on its way,
+    prefills the withdrawable amount, blocks an over-request before it is sent, lists every withdrawal with
+    an honest per-status label, and the toast says **"requested"**, not "sent".
+  - **A `failed` payout is deliberately NOT reserved** — that transfer never happened, so the money is
+    still the tutor's. My first test asserted otherwise and was wrong; the pre-existing comment in
+    `wallet.e2e` that misled me was corrected too.
+  - **Verified:** `wallet.e2e` **15 → 17** — the alert fires with its reason, dedupes, and appears on
+    `/admin/metrics`, asserted **alongside `reconciliation.ok === true`** so the test states the hazard; and
+    the wallet view is pinned to the server's own boundary (`availableMinor + 1` is refused — asserted by
+    rejection, since a real payout there would move the balance later tests build on). Probed: disabling the
+    detector fails exactly that one test. Full sweep — `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit
+    (api 116, shared 56, admin **41**, mobile-core 62) · **full e2e 28 suites / 224 tests**. The teacher
+    wallet was driven in a real browser against a live API (seeded processing/paid/failed payouts):
+    hero reads **GH₵380 available** against a raw GH₵500 with "GH₵120.00 on its way", the dialog prefills
+    380, and typing 999 disables Withdraw with "That is more than you can withdraw right now" — zero console
+    errors. **typecheck and lint were green through both defects**, which is why the browser pass is not
+    optional on this kind of change.

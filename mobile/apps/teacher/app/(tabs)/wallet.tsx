@@ -23,10 +23,11 @@ import {
   useApi,
   useEarnings,
   usePayoutPreference,
+  usePayouts,
   useToast,
   useWallet,
 } from '@sua/mobile-core';
-import type { LedgerTransactionDto } from '@sua/shared';
+import type { LedgerTransactionDto, PayoutDto } from '@sua/shared';
 import { messageOf } from '../../src/errors';
 
 export default function Wallet() {
@@ -36,18 +37,31 @@ export default function Wallet() {
   const wallet = useWallet();
   const earnings = useEarnings();
   const pref = usePayoutPreference();
+  const payouts = usePayouts();
 
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState('');
   const [momo, setMomo] = useState('');
 
-  const balance = wallet.data ? money(wallet.data.balanceMinor, wallet.data.currency) : '—';
+  // What the server will actually let them take. Showing the raw ledger balance
+  // offers money that is already on its way to MoMo, and the withdrawal is then
+  // refused with a bare "Insufficient wallet balance".
+  const currency = wallet.data?.currency;
+  const availableMinor = wallet.data?.availableMinor ?? 0;
+  const pendingMinor = wallet.data?.pendingPayoutMinor ?? 0;
+  const balance = wallet.data ? money(availableMinor, currency) : '—';
+  const requestedMinor = Math.round(Number(amount) * 100);
+  const overAvailable = Number.isFinite(requestedMinor) && requestedMinor > availableMinor;
 
   const payout = useMutation({
     mutationFn: () =>
       api.requestPayout({ amountMinor: Math.round(Number(amount) * 100), momoNumber: momo || undefined }),
     onSuccess: async () => {
-      toast.success(`${money(Math.round(Number(amount) * 100))} sent to MoMo`);
+      // Deliberately NOT "sent". A Ghana MoMo transfer is reported `pending` by
+      // the gateway and the row sits in `requested`/`processing` until it
+      // resolves — telling a tutor their money has arrived when it has not is
+      // how they conclude Sua lost it.
+      toast.success('Withdrawal requested — we’ll send it to your MoMo shortly');
       setOpen(false);
       setAmount('');
       await Promise.all([
@@ -82,7 +96,20 @@ export default function Wallet() {
             <Text style={{ color: colors.brandInk, fontFamily: fonts.display, fontSize: 38, letterSpacing: -0.8 }}>
               {balance}
             </Text>
-            <Button title="Withdraw to MoMo" tone="white" onPress={() => setOpen(true)} />
+            {pendingMinor > 0 && (
+              <Text style={{ color: 'rgba(255,255,255,0.85)', fontFamily: fonts.medium, fontSize: 13 }}>
+                {money(pendingMinor, currency)} on its way to your MoMo
+              </Text>
+            )}
+            <Button
+              title="Withdraw to MoMo"
+              tone="white"
+              disabled={availableMinor <= 0}
+              onPress={() => {
+                setAmount(String(availableMinor / 100));
+                setOpen(true);
+              }}
+            />
           </View>
         </GreenHeader>
       }
@@ -137,6 +164,23 @@ export default function Wallet() {
         </View>
       </Card>
 
+      {/* withdrawals — a request is not an arrival, so its state has to be visible */}
+      <SectionTitle>Withdrawals</SectionTitle>
+      {(payouts.data ?? []).length === 0 ? (
+        <Card>
+          <Muted>No withdrawals yet. What you take out shows up here with its status.</Muted>
+        </Card>
+      ) : (
+        <Card style={{ gap: 12 }}>
+          {(payouts.data ?? []).map((p, i) => (
+            <View key={p.id} style={{ gap: 12 }}>
+              {i > 0 && <Divider />}
+              <PayoutRow payout={p} />
+            </View>
+          ))}
+        </Card>
+      )}
+
       <SectionTitle>Earnings</SectionTitle>
       {txns.length > 0 ? (
         txns.slice(0, 20).map((t) => <LedgerRow key={t.id} t={t} />)
@@ -148,8 +192,16 @@ export default function Wallet() {
         <Dialog visible={open} onDismiss={() => setOpen(false)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
           <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>Withdraw to MoMo</Dialog.Title>
           <Dialog.Content style={{ gap: 12 }}>
-            <Muted>Available: {balance}</Muted>
+            <Muted>
+              Available: {balance}
+              {pendingMinor > 0 ? ` · ${money(pendingMinor, currency)} already on its way` : ''}
+            </Muted>
             <Field label="Amount (GH₵)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" />
+            {overAvailable && (
+              <Muted style={{ color: colors.danger }}>
+                That is more than you can withdraw right now.
+              </Muted>
+            )}
             <Field
               label="MoMo number (optional if saved)"
               value={momo}
@@ -160,11 +212,62 @@ export default function Wallet() {
           </Dialog.Content>
           <Dialog.Actions>
             <Button title="Cancel" tone="ghost" compact full={false} onPress={() => setOpen(false)} />
-            <Button title="Withdraw" primary compact full={false} loading={payout.isPending} disabled={!amount} onPress={() => payout.mutate()} />
+            <Button
+              title="Withdraw"
+              primary
+              compact
+              full={false}
+              loading={payout.isPending}
+              disabled={!amount || requestedMinor <= 0 || overAvailable}
+              onPress={() => payout.mutate()}
+            />
           </Dialog.Actions>
         </Dialog>
       </Portal>
     </Screen>
+  );
+}
+
+/**
+ * One withdrawal and where it actually is.
+ *
+ * `requested`/`processing` are the normal states for a Ghana MoMo transfer for
+ * some minutes — the tutor needs to see that rather than conclude nothing
+ * happened. `failed` is the one that needs an action, so it says so.
+ */
+function PayoutRow({ payout }: { payout: PayoutDto }) {
+  const done = payout.status === 'paid';
+  const failed = payout.status === 'failed';
+  const cancelled = payout.status === 'cancelled';
+  const tone = failed ? 'danger' : done ? 'brandSoft' : cancelled ? 'brandSoft' : 'accent';
+  const icon = failed
+    ? 'alert-circle-outline'
+    : done
+      ? 'check-circle-outline'
+      : cancelled
+        ? 'close-circle-outline'
+        : 'progress-clock';
+  const label = failed
+    ? 'Failed — we’re on it'
+    : done
+      ? 'Sent to your MoMo'
+      : cancelled
+        ? 'Cancelled — the money is back in your balance'
+        : 'On its way to your MoMo';
+  const when = new Date(payout.completedAt ?? payout.requestedAt).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+  });
+  return (
+    <View style={styles.row}>
+      <IconTile icon={icon} tone={tone} />
+      <View style={{ flex: 1, gap: 1 }}>
+        <Text style={styles.h3}>{money(payout.amountMinor, payout.currency)}</Text>
+        <Muted>
+          {label} · {when}
+        </Muted>
+      </View>
+    </View>
   );
 }
 
