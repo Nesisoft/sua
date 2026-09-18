@@ -61,8 +61,9 @@ export class AdminSafeguardingController {
     return this.safeguarding.resolve(user.userId, id, dto);
   }
 
+  /** All conduct complaints, or one tutor's. Unfiltered is the ops default. */
   @Get('complaints')
-  complaintsForTeacher(@Query() query: ComplaintsQueryDto) {
-    return query.teacherId ? this.complaints.listForTeacher(query.teacherId) : [];
+  listComplaints(@Query() query: ComplaintsQueryDto) {
+    return this.complaints.list(query.teacherId);
   }
 }

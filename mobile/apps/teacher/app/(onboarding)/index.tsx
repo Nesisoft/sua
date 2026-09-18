@@ -301,7 +301,17 @@ export default function Onboarding() {
         </GreenHeader>
       }
     >
-      {status.rejectedReason ? <AlertNote tone="danger">Reason: {status.rejectedReason}</AlertNote> : null}
+      {/* What the reviewer actually said. `rejectedReason` is only written on a
+          rejection, so a tutor told "more information needed" — a decision that
+          REQUIRES a note — previously saw nothing at all and had to guess, with
+          their livelihood blocked meanwhile. */}
+      {status.verificationStatus === 'more_info_required' && (status.reviewerNote || status.rejectedReason) ? (
+        <AlertNote tone="warn" icon="information-outline">
+          What we still need: {status.reviewerNote ?? status.rejectedReason}
+        </AlertNote>
+      ) : status.rejectedReason || status.reviewerNote ? (
+        <AlertNote tone="danger">Reason: {status.rejectedReason ?? status.reviewerNote}</AlertNote>
+      ) : null}
 
       {step === 'profile' && (
         <>

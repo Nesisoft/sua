@@ -147,6 +147,16 @@ export interface TeacherVerificationStatusDto {
   };
   /** Reviewer notes on rejected documents (shown when more_info_required). */
   documentNotes: { docType: DocumentType; status: DocumentStatus; reviewNote: string | null }[];
+  /**
+   * The note from the most recent review decision.
+   *
+   * `rejectedReason` is only written on a rejection, and a `more_info_required`
+   * decision REQUIRES a note — which until now was recorded in
+   * `verification_reviews` and sent as a notification payload, and rendered
+   * nowhere. A tutor told "more information needed" had no way, anywhere in the
+   * app, to learn what was missing, with their livelihood blocked meanwhile.
+   */
+  reviewerNote: string | null;
 }
 
 // --- Public discovery view (GET /teachers, GET /teachers/:id) ---------------

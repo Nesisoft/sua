@@ -44,6 +44,28 @@ export function Safeguarding() {
   const [category, setCategory] = useState<ConductComplaintCategory>('conduct');
   const [detail, setDetail] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tutorSearch, setTutorSearch] = useState('');
+
+  // The picker's source. Approved tutors are the ones a concern can be about,
+  // and this queue already carries name + phone, so no new endpoint is needed.
+  const tutors = useQuery({
+    queryKey: ['admin', 'verifications', 'approved'],
+    queryFn: () => api.listQueue('approved'),
+    enabled: logOpen,
+  });
+  const tutorMatches = (tutors.data ?? []).filter((t) => {
+    const q = tutorSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (t.fullName ?? '').toLowerCase().includes(q) || (t.phoneE164 ?? '').includes(q);
+  });
+  const chosenTutor = (tutors.data ?? []).find((t) => t.teacherId === teacherId);
+
+  // Every complaint, not just one tutor's — one below the auto-pause threshold
+  // is otherwise recorded, audited and seen by nobody until the third strike.
+  const complaints = useQuery({
+    queryKey: ['admin', 'complaints'],
+    queryFn: () => api.listComplaints(),
+  });
 
   async function fileConcern() {
     setBusy(true);
@@ -56,6 +78,7 @@ export function Safeguarding() {
       );
       setLogOpen(false);
       setTeacherId('');
+      setTutorSearch('');
       setDetail('');
       setCategory('conduct');
       await queryClient.invalidateQueries({ queryKey: ['admin'] });
@@ -158,6 +181,54 @@ export function Safeguarding() {
         </Card>
       )}
 
+      {/* Every complaint on record, including the ones below the auto-pause
+          threshold — those open no case, so this is the only place they appear. */}
+      <div className="mt-8">
+        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+          All complaints
+        </h2>
+        {complaints.isLoading ? (
+          <Loading label="Loading complaints…" />
+        ) : complaints.isError ? (
+          <ErrorState>Couldn’t load complaints.</ErrorState>
+        ) : (complaints.data ?? []).length === 0 ? (
+          <EmptyState>No conduct complaints on record.</EmptyState>
+        ) : (
+          <Card>
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Tutor</TableHead>
+                    <TableHead>Category</TableHead>
+                    <TableHead>Detail</TableHead>
+                    <TableHead>Filed</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(complaints.data ?? []).map((c) => (
+                    <TableRow key={c.id}>
+                      <TableCell>
+                        {c.teacherName ?? <IdTag id={c.teacherId} />}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={c.isWelfare ? 'destructive' : 'secondary'} className="capitalize">
+                          {humanize(c.category)}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="max-w-md text-sm text-muted-foreground">
+                        {c.detail ?? '—'}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-sm">{dateTime(c.createdAt)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
       {/* Log a concern — the only mechanism that suspends a tutor. */}
       <Dialog open={logOpen} onOpenChange={setLogOpen}>
         <DialogContent>
@@ -175,16 +246,55 @@ export function Safeguarding() {
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <Label htmlFor="teacher">Tutor user id</Label>
+              <Label htmlFor="teacher">Tutor</Label>
+              {/* Chosen from a list, never typed. A mis-pasted UUID suspends an
+                  innocent tutor and cancels their families' lessons — and the id
+                  was only obtainable from a browser URL in the first place. */}
               <Input
                 id="teacher"
-                value={teacherId}
-                onChange={(e) => setTeacherId(e.target.value)}
-                placeholder="teacher UUID"
+                value={tutorSearch}
+                onChange={(e) => {
+                  setTutorSearch(e.target.value);
+                  setTeacherId('');
+                }}
+                placeholder="Search by name or phone"
+                autoComplete="off"
               />
-              <p className="text-xs text-muted-foreground">
-                Copy it from the tutor’s row in Verifications or an existing case.
-              </p>
+              {tutors.isLoading && <p className="text-xs text-muted-foreground">Loading tutors…</p>}
+              {tutors.isError && (
+                <p className="text-xs text-destructive">
+                  Could not load the tutor list — {messageOf(tutors.error)}
+                </p>
+              )}
+              {chosenTutor ? (
+                <p className="text-xs">
+                  Selected: <span className="font-medium">{chosenTutor.fullName ?? 'Unnamed'}</span>{' '}
+                  <span className="text-muted-foreground">{chosenTutor.phoneE164}</span>
+                </p>
+              ) : (
+                tutors.data && (
+                  <div className="max-h-40 overflow-y-auto rounded-md border border-input">
+                    {tutorMatches.length === 0 ? (
+                      <p className="px-3 py-2 text-xs text-muted-foreground">No approved tutor matches.</p>
+                    ) : (
+                      tutorMatches.slice(0, 25).map((t) => (
+                        <button
+                          key={t.teacherId}
+                          type="button"
+                          onClick={() => {
+                            setTeacherId(t.teacherId);
+                            setTutorSearch(t.fullName ?? t.phoneE164 ?? '');
+                          }}
+                          className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-muted"
+                        >
+                          <span>{t.fullName ?? 'Unnamed'}</span>
+                          <span className="text-xs text-muted-foreground">{t.phoneE164}</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="category">Category</Label>
