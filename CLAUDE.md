@@ -3217,3 +3217,27 @@ sua/
     renders both seeded complaints **by name**, the picker filters and selects, and **Log concern stays
     disabled with a name typed but not selected, with junk typed, and with nothing typed** — armed only by
     an actual selection.
+
+- **A rejected tutor now has a route back (DONE).** A verification rejection locked the tutor out of
+  earning for `TEACHER_REAPPLY_AFTER_DAYS` (30) and there was **no way to undo it**: `claim` requires
+  `documents_submitted` and `decide` requires `under_review`, so a `rejected` profile could reach neither.
+  A reviewer mistake — likeliest in the pilot, when reviewers are least practised — was correctable only
+  with raw SQL, and the tutor had no appeal route anywhere in the product. **No migration.**
+  - **`POST /admin/verifications/:id/reopen`** (`AdminVerificationService.reopen`) moves a `rejected`
+    profile back to `under_review` so the ordinary decision flow applies again, clears `rejectedReason`
+    (the tutor's screen should stop showing a reason that no longer stands; the rejection itself remains in
+    `verification_reviews`), writes the transition + an `admin.teacher_review_reopened` audit row, and
+    notifies the tutor with a new **critical** `verification_reopened` template — they have no other way to
+    find out.
+  - **Scoped to `rejected` on purpose.** `more_info_required` already lets the tutor resubmit, so it is not
+    a dead end; only a rejection is. **The note is mandatory** (`ReopenVerificationDto`, `@MinLength(5)`):
+    an unexplained reversal is as hard to audit afterwards as the mistake it corrects.
+  - Admin **TeacherDetail** gains a **Reopen for review** action, shown only on a `rejected` profile.
+  - **Verified:** `teachers.e2e` **8 → 9** walking the whole dead end — claim 400, decision 400, the
+    tutor's own resubmit **403** ("re-apply") — then reopen (missing note 400), status back to
+    `under_review` with `rejectedReason` null and exactly one `verification_reopened` notification, then
+    documents accepted and **approved**, and finally a reopen of a non-rejected profile 400. Probed:
+    breaking the guard fails exactly that test. Two of my own expectations were wrong and the code was
+    right: the re-apply gate throws **403**, not 400, and approval legitimately requires every required
+    document `accepted` first. Full sweep — `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (admin 41) ·
+    **full e2e 28 suites / 226 tests**.

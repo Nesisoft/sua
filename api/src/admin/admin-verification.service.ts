@@ -185,6 +185,44 @@ export class AdminVerificationService {
     return toTeacherReferenceDto(ref);
   }
 
+  /**
+   * Put a rejected application back under review.
+   *
+   * A rejection locks the tutor out of earning for TEACHER_REAPPLY_AFTER_DAYS
+   * and there was no way back: `claim` requires `documents_submitted` and
+   * `decide` requires `under_review`, so a `rejected` profile could reach
+   * neither. A reviewer mistake — likeliest in the pilot, when reviewers are
+   * least practised — could only be undone with raw SQL, and the tutor had no
+   * appeal route at all.
+   *
+   * Deliberately scoped to `rejected`: `more_info_required` already lets the
+   * tutor resubmit, so it is not a dead end. Requires a note, because an
+   * un-explained reversal is as hard to audit as the mistake it corrects.
+   */
+  async reopen(adminId: string, teacherId: string, note: string): Promise<VerificationDetailDto> {
+    const profile = await this.mustGet(teacherId);
+    if (profile.verificationStatus !== 'rejected') {
+      throw new BadRequestException('Only a rejected application can be reopened');
+    }
+    // Cleared so the tutor's screen stops showing a reason that no longer
+    // stands; the rejection itself remains in verification_reviews.
+    profile.rejectedReason = null;
+    await this.recordTransition(profile, 'under_review', adminId, note);
+    await this.audit.record({
+      actorId: adminId,
+      action: 'admin.teacher_review_reopened',
+      entityType: 'teacher_profiles',
+      entityId: teacherId,
+      changes: { note },
+    });
+    await this.notifications.record({
+      userId: teacherId,
+      template: 'verification_reopened',
+      payload: { note },
+    });
+    return this.getDetail(teacherId);
+  }
+
   async decide(
     adminId: string,
     teacherId: string,
