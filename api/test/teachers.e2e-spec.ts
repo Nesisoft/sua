@@ -348,6 +348,11 @@ describe('teacher onboarding & verification (Phase 1)', () => {
     expect(
       status.body.documentNotes.some((n: { reviewNote: string }) => n.reviewNote === 'Photo is too blurry'),
     ).toBe(true);
+    // The DECISION note, which is what a more_info_required decision requires and
+    // what actually tells the tutor what to do. It was recorded on the transition
+    // and rendered nowhere: `rejectedReason` is only written on a rejection, so
+    // this test's own name ("sees the reviewer's note") was previously untrue.
+    expect(status.body.reviewerNote).toBe('Please re-upload a clear Ghana Card front');
     expect(status.body.checklist.canSubmit).toBe(false);
 
     // Re-upload and resubmit.

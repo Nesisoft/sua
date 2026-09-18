@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { WELFARE_COMPLAINT_CATEGORIES, type ConductComplaintDto } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
 import { ConductComplaint, User } from '../database/entities';
@@ -51,5 +51,28 @@ export class ComplaintsService {
     return this.complaints
       .find({ where: { teacherId }, order: { createdAt: 'DESC' } })
       .then((rows) => rows.map(toComplaintDto));
+  }
+
+  /**
+   * Every complaint, newest first — the ops view.
+   *
+   * The admin route previously returned `[]` unless a `teacherId` was supplied,
+   * so a complaint that did NOT trip the auto-pause threshold was recorded,
+   * audited and then seen by no human: an operator can only pass an id they
+   * already have. One or two complaints against a tutor working with children
+   * sat invisible until the automatic third strike.
+   */
+  async list(teacherId?: string, limit = 200): Promise<ConductComplaintDto[]> {
+    const rows = await this.complaints.find({
+      where: teacherId ? { teacherId } : {},
+      order: { createdAt: 'DESC' },
+      take: limit,
+    });
+    if (rows.length === 0) return [];
+    const teachers = await this.users.find({
+      where: { id: In([...new Set(rows.map((r) => r.teacherId))]) },
+    });
+    const names = new Map(teachers.map((t) => [t.id, t.fullName]));
+    return rows.map((r) => ({ ...toComplaintDto(r), teacherName: names.get(r.teacherId) ?? null }));
   }
 }

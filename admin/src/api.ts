@@ -383,6 +383,15 @@ export class SuaAdminApi {
     return this.request('POST', '/conduct/complaints', body);
   }
 
+  /**
+   * Every conduct complaint, or one tutor's. Unfiltered matters: a complaint
+   * below the auto-pause threshold is otherwise recorded and seen by nobody.
+   */
+  listComplaints(teacherId?: string): Promise<ConductComplaintDto[]> {
+    const qs = teacherId ? `?teacherId=${encodeURIComponent(teacherId)}` : '';
+    return this.request('GET', `/admin/complaints${qs}`);
+  }
+
   // --- welfare reports (a concern about a child or household) ---
   listWelfareReports(status?: WelfareReportStatus): Promise<WelfareReportDto[]> {
     return this.request('GET', `/admin/welfare-reports${status ? `?status=${status}` : ''}`);

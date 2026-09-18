@@ -762,6 +762,29 @@ describe('trust & operations (Phase 5)', () => {
       expect(rec.body.accounts.every((a: { driftMinor: number }) => a.driftMinor === 0)).toBe(true);
     });
 
+    it('lists every complaint, including the ones that opened no case', async () => {
+      // The route previously returned [] unless the caller already knew a
+      // teacherId, so a complaint below the three-in-thirty auto-pause threshold
+      // was recorded, audited and then seen by nobody — an operator cannot pass
+      // an id they have no way to obtain.
+      const all = await http.get('/admin/complaints').set(auth(adminToken)).expect(200);
+      expect(all.body.length).toBeGreaterThan(0);
+      // Readable: a name, not a bare UUID an operator cannot act on.
+      expect(all.body.every((c: { teacherName?: string | null }) => 'teacherName' in c)).toBe(true);
+      expect(all.body.some((c: { teacherName?: string | null }) => !!c.teacherName)).toBe(true);
+
+      // Still filterable to one tutor.
+      const mine = await http
+        .get(`/admin/complaints?teacherId=${teacherBId}`)
+        .set(auth(adminToken))
+        .expect(200);
+      expect(mine.body.length).toBeGreaterThan(0);
+      expect(mine.body.every((c: { teacherId: string }) => c.teacherId === teacherBId)).toBe(true);
+      expect(mine.body.length).toBeLessThan(all.body.length);
+
+      await http.get('/admin/complaints').set(auth(parentToken)).expect(403);
+    });
+
     it('enforces auth on trust routes', async () => {
       await http.post('/conduct/complaints').expect(401);
       await http.get('/admin/disputes').set(auth(parentToken)).expect(403);

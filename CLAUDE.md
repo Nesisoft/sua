@@ -3179,3 +3179,41 @@ sua/
     380, and typing 999 disables Withdraw with "That is more than you can withdraw right now" — zero console
     errors. **typecheck and lint were green through both defects**, which is why the browser pass is not
     optional on this kind of change.
+
+- **Child-safety work an operator could not see or do safely (DONE).** Three gaps from the open-items
+  audit, all on the safeguarding path. **No migration.**
+  - **Complaints below the auto-pause threshold were recorded and seen by nobody.**
+    `GET /admin/complaints` returned **`[]`** unless the caller passed a `teacherId` — which an operator can
+    only do for a tutor they already suspect, and the id was obtainable only from a browser URL. So one or
+    two conduct complaints against a tutor working with children sat filed, audited and invisible until the
+    automatic third strike opened a case. `ComplaintsService.list()` now returns every complaint (newest
+    first, bounded, still filterable) with the **tutor's name batch-resolved** — a queue of raw UUIDs would
+    have reproduced the same uselessness — and the admin Safeguarding screen renders them.
+  - **The one action that suspends a tutor was performed by pasting a UUID.** A welfare or safety entry
+    suspends immediately, cancels every upcoming session and notifies the families; a mis-paste does that to
+    an innocent tutor. The dialog's own hint was wrong too (the Verifications table shows name and phone,
+    not the id). Replaced with a **searchable picker** over the existing `listQueue('approved')` — no new
+    endpoint — and `teacherId` is now settable **only by choosing a row**, so a typed string can never be
+    submitted.
+  - **A tutor told "more information needed" had no way to learn what was missing.** The decision note is
+    *required* for that outcome and was written to `verification_reviews` and a notification payload —
+    neither of which any screen renders. `rejectedReason` is only written on a **rejection**, so the
+    onboarding screen showed nothing at all and the tutor's livelihood was blocked with no reachable reason.
+    `TeacherVerificationStatusDto` gains **`reviewerNote`**, read from the latest review row **scoped to the
+    current status** (so a stale note from an earlier round cannot masquerade as this one's) — no migration,
+    because the data was already being recorded. The onboarding screen renders it as "What we still need",
+    and the teacher inbox now deep-links `verification_*` alerts there.
+  - **Another test that overclaimed:** `teachers.e2e`'s "supports the more_info_required → resubmit →
+    approve loop" said *"Teacher sees the status and the reviewer's note"* while asserting only the
+    per-DOCUMENT note. The decision note was never checked, and was in fact invisible. Same class as the
+    `trust.e2e` refund test in #129 — **a test named after a behaviour it does not check is a standing
+    claim that the behaviour works.**
+  - **Verified:** `trust.e2e` **23 → 24** (unfiltered list is non-empty and carries names; still filterable;
+    a parent gets 403) · `teachers.e2e` asserts `reviewerNote`. Probed: reverting both fixes fails **exactly
+    two** tests. Note the first probe attempt printed **"Tests: 0 total"** — it left `lastReview` unused, so
+    the suite never compiled and a *filtered* signal read like a pass; use `(true as boolean) ? … : …` so
+    every binding stays referenced. Full sweep — `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (admin 41)
+    · **full e2e 28 suites / 225 tests**. Driven in a real browser against a live API: the complaints table
+    renders both seeded complaints **by name**, the picker filters and selects, and **Log concern stays
+    disabled with a name typed but not selected, with junk typed, and with nothing typed** — armed only by
+    an actual selection.

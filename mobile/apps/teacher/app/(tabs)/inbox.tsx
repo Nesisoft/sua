@@ -25,6 +25,10 @@ export default function Inbox() {
             router.push('/wallet');
           else if (n.template === 'sessions_paused_unpaid' || n.template === 'sessions_resumed')
             router.push('/sessions');
+          // A verification decision is the tutor's livelihood. The reviewer's note
+          // lives on the onboarding/status screen, so send them where they can
+          // read what is actually being asked of them.
+          else if (n.template.startsWith('verification_')) router.push('/(onboarding)');
         }}
       />
     </Screen>

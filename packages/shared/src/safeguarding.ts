@@ -22,6 +22,8 @@ export interface ConductComplaintDto {
   detail: string | null;
   isWelfare: boolean;
   createdAt: string;
+  /** Resolved by the admin list so an operator reads a name, not a UUID. */
+  teacherName?: string | null;
 }
 
 export interface SafeguardingCaseDto {

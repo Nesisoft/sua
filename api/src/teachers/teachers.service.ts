@@ -575,6 +575,14 @@ export class TeachersService {
       .filter((d) => d.status === 'rejected')
       .map((d) => ({ docType: d.docType, status: d.status, reviewNote: d.reviewNote }));
 
+    // The decision note is already recorded on every transition — it just had no
+    // reader. Scoped to the CURRENT status so a stale note from an earlier round
+    // can't be shown as if it explained this one.
+    const lastReview = await this.reviews.findOne({
+      where: { teacherId: userId, toStatus: profile.verificationStatus },
+      order: { createdAt: 'DESC' },
+    });
+
     return {
       verificationStatus: profile.verificationStatus,
       rejectedReason: profile.rejectedReason,
@@ -590,6 +598,7 @@ export class TeachersService {
         canSubmit,
       },
       documentNotes,
+      reviewerNote: lastReview?.note ?? null,
     };
   }
 
