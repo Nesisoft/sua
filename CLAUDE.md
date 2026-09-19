@@ -3554,3 +3554,35 @@ sua/
     the shared bound-parent, and Jest runs `it` blocks in declaration order.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
     mobile-core 68) · **full e2e 28 suites / 236 tests**.
+
+- **The ward-device pairing promise is withdrawn until it can be kept (DONE).** The parent Wards screen
+  handed every family with a JHS+ child a one-time code and told them *"Enter this one-time code on your
+  child's device to pair it"* — and **nothing anywhere can redeem it**: `POST /ward-devices/pair` and
+  `POST /sessions/:id/ward-scan-open` had **zero callers** in either app, because there is no device
+  client. **Client-only; the backend is untouched.**
+  - **⚠️ Building the surface would have been WORSE than the false promise, which is why this removes
+    rather than completes it.** A paired device can only ever **open** a session: `closeCode` is
+    parent-only (`assertContractParent`) and `scanClose` is teacher-only. So a child who checked their
+    tutor in would leave a lesson nobody present could close — it would sit `open` until the 6h
+    `ops_stuck_session` alert, which is exactly the unpayable state the monitoring work exists to catch.
+    Shipping half of it would have created real stranded sessions in place of a harmless untruth.
+  - **Removing the button removes no capability, because there is none** — in-person check-in already
+    works through the parent's own device, on every device strategy. The `DEVICE_LABEL` badge was also
+    reworded ("Has their own device", not "Own device · you're notified") because it described a Sua
+    capability that does not exist; it now describes the child's device, which is true.
+  - **The endpoints, service, entity and tests all stay** — the ward-as-scanner decision is recorded and
+    implemented, and this is the client a device surface would need. `SuaApi.listWardDevices`/
+    `createWardDevice`/`revokeWardDevice` are kept with a comment saying they are deliberately unwired,
+    so nobody re-adds the button without meeting the close-side hole. (Unlike `placeholderUploader`, they
+    are not dangerous if rewired — they just cannot finish a lesson yet.)
+  - **⚠️ FOR THE USER — a decision, not a bug.** Completing ward-as-scanner needs (a) a device-authenticated
+    "which session am I for?" endpoint (none exists — `ward-scan-open` takes a session id the device has no
+    way to learn), (b) a redemption surface, most naturally an API-served page in the `GET /join/:code`
+    mould since the API is the only public host Sua controls, and (c) **a ruling on who may CLOSE a session
+    a child opened.** (c) is a change to the co-presence actor model and is safeguarding-adjacent — who
+    attests the tutor actually left a home with a minor in it — so it is not mine to invent.
+  - **Verified in a real browser:** the Wards screen renders the child card with the reworded badge, Edit
+    and Remove, and **no Pair button**; the add-child form and the class picker are untouched. (The cold-load
+    401 in that capture is the pre-existing fire-before-hydrate behaviour on stack routes, not this change.)
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
+    mobile-core 68) · **full e2e 28 suites / 236 tests** (backend untouched).

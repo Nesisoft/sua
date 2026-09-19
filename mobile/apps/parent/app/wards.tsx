@@ -32,10 +32,21 @@ import {
 import type { WardDto, WardDeviceStrategy } from '@sua/shared';
 import { messageOf } from '../src/errors';
 
+/**
+ * How this child is expected to check in.
+ *
+ * Every strategy currently resolves to the parent's own device. `ward_devices`
+ * and `POST /ward-devices/pair` exist and are tested, but nothing can redeem a
+ * pairing code — there is no device client — and a paired device could only ever
+ * OPEN a session: `closeCode` is parent-only and `scanClose` is teacher-only, so
+ * a child-opened lesson would sit `open` until the 6h stuck-session alert. The
+ * badge therefore describes the child's device, not a Sua capability, and the
+ * "Pair a device" button that handed out an unusable code is gone.
+ */
 const DEVICE_LABEL: Record<WardDeviceStrategy, string> = {
-  parent_device: 'Uses your device',
-  own_device_with_parent_notify: 'Own device · you’re notified',
-  own_device: 'Own device',
+  parent_device: 'Checks in on your device',
+  own_device_with_parent_notify: 'Has their own device',
+  own_device: 'Has their own device',
 };
 
 export default function Wards() {
@@ -59,7 +70,6 @@ export default function Wards() {
   const [school, setSchool] = useState('');
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pairing, setPairing] = useState<{ code: string; ward: string } | null>(null);
 
   const add = useMutation({
     mutationFn: () =>
@@ -81,15 +91,6 @@ export default function Wards() {
       await qc.invalidateQueries({ queryKey: qk.wards });
     },
     onError: (err) => setError(messageOf(err)),
-  });
-
-  const pair = useMutation({
-    mutationFn: (wardId: string) => api.createWardDevice(wardId, 'Child device'),
-    onSuccess: (res, wardId) => {
-      const ward = wards.data?.find((w) => w.id === wardId)?.fullName ?? 'your child';
-      setPairing({ code: res.pairingCode, ward });
-    },
-    onError: (err) => toast.error(messageOf(err)),
   });
 
   const save = useMutation({
@@ -152,17 +153,6 @@ export default function Wards() {
           )}
           <View style={[styles.row, { gap: 8 }]}>
             <Button title="Edit" tone="ghost" icon="pencil" compact full={false} onPress={() => openEdit(w)} />
-            {w.deviceStrategy !== 'parent_device' && (
-              <Button
-                title="Pair a device"
-                tone="ghost"
-                icon="cellphone-link"
-                compact
-                full={false}
-                loading={pair.isPending && pair.variables === w.id}
-                onPress={() => pair.mutate(w.id)}
-              />
-            )}
             <Button
               title="Remove"
               tone="danger"
@@ -264,19 +254,6 @@ export default function Wards() {
           </Dialog.Actions>
         </Dialog>
 
-        <Dialog visible={!!pairing} onDismiss={() => setPairing(null)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
-          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>Pair {pairing?.ward}’s device</Dialog.Title>
-          <Dialog.Content style={{ gap: 12, alignItems: 'center' }}>
-            <Text style={{ fontFamily: fonts.display, fontSize: 34, letterSpacing: 4, color: colors.brand }}>{pairing?.code}</Text>
-            <Muted style={{ textAlign: 'center' }}>
-              Enter this one-time code on your child’s device to pair it. The paired device can only scan to check in —
-              it can’t book or pay, and you’re notified of every action.
-            </Muted>
-          </Dialog.Content>
-          <Dialog.Actions>
-            <Button title="Done" primary compact full={false} onPress={() => setPairing(null)} />
-          </Dialog.Actions>
-        </Dialog>
       </Portal>
     </Screen>
   );
