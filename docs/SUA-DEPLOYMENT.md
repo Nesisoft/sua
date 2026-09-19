@@ -91,9 +91,11 @@ without them): `OTP_SENDER=sms` plus **one** SMS gateway — `SMS_SENDER=hubtel`
 ## 5. Database migrations
 
 The base schema (`docs/sua_engine_init.sql`) is migration `0001`; incremental SQL
-migrations live in `api/db/migrations/NNNN_*.sql` (latest: **`0009`**, the
-per-session/per-level model). The runner is checksum-guarded and
-line-ending-insensitive; already-applied migrations are immutable.
+migrations live in `api/db/migrations/NNNN_*.sql`. The runner applies **every
+pending file in order** — there is no target to choose, so this doc deliberately
+does not name a head revision (one would go stale the next time a migration
+lands). The runner is checksum-guarded and line-ending-insensitive;
+already-applied migrations are immutable.
 
 - The container's `CMD` runs migrations **then** starts the API:
   `node api/dist/database/migrate.cli.js && node api/dist/main.js`.
