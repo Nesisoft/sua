@@ -198,6 +198,13 @@ export default function Profile() {
           carry on as normal.
         </Muted>
         <ReportWelfareConcernButton />
+        <ListRow
+          icon="clipboard-text-clock-outline"
+          iconTone="brandSoft"
+          title="Concerns you reported"
+          subtitle="See that a concern arrived and was reviewed"
+          onPress={() => router.push('/welfare-reports')}
+        />
       </Card>
 
       <SectionTitle>Help</SectionTitle>

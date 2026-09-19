@@ -15,6 +15,7 @@ export default function HelpScreen() {
           payments: () => router.push('/(tabs)/wallet'),
           privacy: () => router.push('/(tabs)/profile'),
           legal: () => router.push('/legal/terms'),
+          myWelfareReports: () => router.push('/welfare-reports'),
         }}
       />
     </Screen>

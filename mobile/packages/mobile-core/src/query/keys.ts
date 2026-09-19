@@ -20,6 +20,7 @@ export const qk = {
   amendments: (contractId: string) => ['amendments', contractId] as const,
   reviews: (teacherId: string) => ['teacher', teacherId, 'reviews'] as const,
   disputes: ['disputes'] as const,
+  welfareReports: ['welfare-reports'] as const,
   dispute: (id: string) => ['disputes', id] as const,
   dataExport: ['me', 'data-export'] as const,
   // parent

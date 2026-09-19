@@ -8,11 +8,13 @@ import {
   type ConductComplaintCategory,
   type DisputeDto,
   type WelfareReportCategory,
+  type WelfareReportDto,
 } from '@sua/shared';
 import { useApi } from '../provider';
 import { useToast } from '../ui/toast';
 import { qk } from '../query/keys';
-import { useDispute } from '../query/hooks';
+import { useDispute, useMyWelfareReports } from '../query/hooks';
+import { loadState } from '../query/load-state';
 import {
   AlertNote,
   Button,
@@ -21,8 +23,10 @@ import {
   Field,
   IconTile,
   Label,
+  EmptyState,
   Loading,
   Muted,
+  SkeletonCard,
   StatusBadge,
 } from '../ui';
 import { colors, fonts, styles } from '../theme';
@@ -96,6 +100,7 @@ export function ReportWelfareConcernButton({
   label?: string;
 }) {
   const api = useApi();
+  const qc = useQueryClient();
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState<WelfareReportCategory>('welfare');
@@ -103,11 +108,12 @@ export function ReportWelfareConcernButton({
 
   const file = useMutation({
     mutationFn: () => api.createWelfareReport({ category, detail: detail.trim(), wardId, contractId }),
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success('Reported — our safeguarding team will review this today');
       setOpen(false);
       setDetail('');
       setCategory('welfare');
+      await qc.invalidateQueries({ queryKey: qk.welfareReports });
     },
     onError: (err) => toast.error(messageOf(err)),
   });
@@ -303,5 +309,95 @@ export function DisputeDetailView({ id }: { id: string }) {
         </Card>
       )}
     </>
+  );
+}
+
+/**
+ * The concerns THIS user has raised about a child, and where each one got to.
+ *
+ * Every verified tutor signs a declaration promising to report concerns through
+ * the app. Before this screen, that path swallowed them: no acknowledgement, no
+ * status, no word when a human closed it — which is how a reporter concludes
+ * nothing happened and escalates somewhere else, or files the same concern again.
+ *
+ * What it deliberately does NOT show is as load-bearing as what it does. The
+ * narrative is decrypted on exactly one admin-only endpoint and never comes back
+ * here; the outcome and the reviewing admin are withheld by `listMine` (telling a
+ * tutor a family was referred to an outside agency puts them in the family's home
+ * holding information about it). The reporter learns that it arrived and that it
+ * was reviewed — which is what they actually need to trust the path.
+ */
+export function MyWelfareReportsView() {
+  const reports = useMyWelfareReports();
+  const state = loadState(reports);
+
+  if (state === 'loading') {
+    return (
+      <View style={{ gap: 12 }}>
+        <SkeletonCard />
+        <SkeletonCard />
+      </View>
+    );
+  }
+
+  if (state === 'error') {
+    return (
+      <Card>
+        <Muted>We couldn&rsquo;t load your reports just now. Check your connection and try again.</Muted>
+        <Button title="Try again" tone="ghost" onPress={() => void reports.refetch()} />
+      </Card>
+    );
+  }
+
+  const rows = reports.data ?? [];
+
+  return (
+    <View style={{ gap: 12 }}>
+      <AlertNote tone="info" icon="information-outline">
+        Reports go to Sua&rsquo;s safeguarding team for same-day review. The family is
+        never told who raised a concern, and your sessions carry on as normal.
+      </AlertNote>
+
+      {rows.length === 0 ? (
+        <EmptyState
+          icon="shield-check-outline"
+          text="You haven’t reported any concerns. If something about a child worries you, tell us — you don’t need to be certain."
+        />
+      ) : (
+        rows.map((r) => <WelfareReportCard key={r.id} report={r} />)
+      )}
+    </View>
+  );
+}
+
+function WelfareReportCard({ report }: { report: WelfareReportDto }) {
+  const done = report.status === 'resolved';
+  // "Open" is queue language. The reporter needs to know it arrived and that
+  // somebody is on it, which is the same fact in words they'd use.
+  const label = done ? 'Reviewed' : report.status === 'reviewing' ? 'Being reviewed' : 'Received';
+  const when = new Date(report.createdAt).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  return (
+    <Card>
+      <View style={styles.row}>
+        <IconTile icon={done ? 'shield-check-outline' : 'shield-alert-outline'} tone={done ? 'brandSoft' : 'accent'} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.h3} numberOfLines={1}>
+            {report.category.charAt(0).toUpperCase() + report.category.slice(1)}
+            {report.wardName ? ` · ${report.wardName}` : ''}
+          </Text>
+          <Muted>Reported {when}</Muted>
+        </View>
+        <StatusBadge status={label} tone={done ? 'approved' : 'open'} />
+      </View>
+      <Muted>
+        {done
+          ? 'Our safeguarding team has reviewed this. We don’t share what was decided — it can involve the family’s private circumstances.'
+          : 'With our safeguarding team. We’ll let you know once it has been reviewed.'}
+      </Muted>
+    </Card>
   );
 }

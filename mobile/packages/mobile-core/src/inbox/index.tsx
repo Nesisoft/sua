@@ -57,6 +57,7 @@ const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   safeguarding_complaint_threshold: { title: 'Safeguarding alert', icon: 'shield-alert-outline' },
   safeguarding_welfare_escalation: { title: 'Welfare escalation', icon: 'shield-alert-outline' },
   ops_welfare_report: { title: 'Welfare concern reported', icon: 'shield-alert-outline' },
+  welfare_report_resolved: { title: 'Your report has been reviewed', icon: 'shield-check-outline' },
   ops_stuck_session: { title: 'Stuck session', icon: 'alert-circle-outline' },
   // Lessons.
   lesson_location_needed: { title: 'Add your lesson location', icon: 'map-marker-alert-outline' },

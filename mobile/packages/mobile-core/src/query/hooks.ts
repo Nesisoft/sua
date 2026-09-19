@@ -122,6 +122,12 @@ export function useDisputes() {
   return useQuery({ queryKey: qk.disputes, queryFn: () => api.listMyDisputes() });
 }
 
+/** The concerns this user has raised about a child — their own history only. */
+export function useMyWelfareReports() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.welfareReports, queryFn: () => api.listMyWelfareReports() });
+}
+
 export function useProgressSummaries() {
   const api = useApi();
   return useQuery({ queryKey: qk.progressSummaries, queryFn: () => api.listProgressSummaries() });
