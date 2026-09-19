@@ -3693,3 +3693,39 @@ sua/
     "Tests: 0 total" trap.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **123**, shared 64, admin 42,
     mobile-core 68) · **full e2e 29 suites / 243 tests**.
+
+- **A published statement can no longer drift from the system silently (DONE).** Two documentation gaps
+  with the same shape as the admin-console batch — a claim written down once, true then, with nothing to
+  notice when it stopped being true. No migration.
+  - **The privacy policy's processor table and `SMS_SENDER` could diverge with no signal.**
+    `docs/legal/privacy-policy.md` §4 names **Hubtel** as the processor that receives a user's mobile
+    number and the message text. `SMS_SENDER` is `log|hubtel|arkesel`, so a deployment set to
+    **`arkesel`** discloses every phone number to a processor the published document does not name — an
+    Act 843 problem that **no test can catch**, because the code is entirely correct and only the CONFIG
+    is out of step with the text.
+    - **The document was deliberately NOT edited.** Naming Arkesel while production runs Hubtel would
+      make the table *less* accurate, and it would cost a version bump plus a **second forced re-consent
+      within days of the 2026-09-10 one** — and consent fatigue is itself an Act 843 problem (already
+      flagged in the frozen-contract entry). The right fix is to make the divergence visible, not to
+      pre-emptively disclose a processor we do not use.
+    - `PoliciesService.warnOnUndisclosedProcessor()` (beside the existing version-drift check) warns at
+      boot when the configured gateway's name is absent from the privacy text. **Warn, not refuse to
+      boot:** taking the platform down over a wording gap would strand every user, and the remedy (amend
+      the table → bump `POLICY_VERSION_PRIVACY` → re-consent) is a deliberate legal step, not something
+      to force at 3am. `log` reaches no third party and is exempt.
+    - `processor-disclosure.spec` (3) pins the other half — that the gateway production actually runs IS
+      named, in the section that says what each processor receives — so deleting it from the table fails
+      here rather than in a regulator's hands.
+    - **Verified by booting the real API three ways:** `SMS_SENDER=arkesel` logs *"sends phone numbers to
+      Arkesel, which the published privacy policy does not name as a processor…"*; `hubtel` and `log`
+      boot silent (0 warnings each).
+  - **Three docs named a migration head that had rotted** (`SUA-DEPLOYMENT` §5 and `SUA-GO-LIVE-CHECKLIST`
+    said `0009`, `SUA-LOCAL-SETUP` said `0001…0012`; the real head is **`0013`**). Rather than bump the
+    number — which rots again on the next migration — they now say what the runner actually does: it
+    **applies every pending file in order**, and there is no target to choose. A number nobody can act on
+    is pure drift surface.
+  - **⚠️ Known and NOT fixed here: `docs/SUA-API-REFERENCE.md` documents 130 routes; the controllers
+    declare 187.** A reference missing a third of the API is worse than none, because an integrator
+    trusts it. Left as its own task — and it needs a route-set test alongside it, or it drifts straight
+    back.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · api unit policies (8) · e2e policies+auth (23).

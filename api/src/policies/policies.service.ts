@@ -19,6 +19,20 @@ const ENV_VAR: Record<PolicyType, string> = {
   child_safety: 'POLICY_VERSION_CHILD_SAFETY',
 };
 
+/**
+ * The name the privacy policy's processor table must use for each SMS gateway.
+ *
+ * `SMS_SENDER` is the one processor a deployment can swap by env — the gateway
+ * receives a user's mobile number and the message text, so switching it makes
+ * the published "Who we share data with" table untrue, silently. `log` sends
+ * nothing and reaches no third party.
+ */
+const SMS_PROCESSOR_NAME: Record<string, string | null> = {
+  log: null,
+  hubtel: 'Hubtel',
+  arkesel: 'Arkesel',
+};
+
 const FILES: Record<PolicyType, string> = {
   terms: 'terms-of-service.md',
   privacy: 'privacy-policy.md',
@@ -58,6 +72,31 @@ export class PoliciesService implements OnModuleInit {
       }
     }
     this.warnOnVersionDrift();
+    this.warnOnUndisclosedProcessor();
+  }
+
+  /**
+   * A deployment that sends SMS through a gateway the privacy policy does not
+   * name is disclosing a user's number to an undisclosed processor — an Act 843
+   * problem that no test can catch, because the code is correct and only the
+   * CONFIG is out of step with the published text. Warn rather than refuse to
+   * boot: taking the platform down would strand every user over a wording gap,
+   * and the remedy (amend the table, bump the version, re-consent) is a
+   * deliberate legal step, not something to force at 3am.
+   */
+  private warnOnUndisclosedProcessor(): void {
+    const gateway = this.config.env.SMS_SENDER;
+    const name = SMS_PROCESSOR_NAME[gateway];
+    if (!name) return;
+    const privacy = this.cache.get('privacy');
+    if (!privacy) return;
+    if (!privacy.body.includes(name)) {
+      this.logger.warn(
+        `SMS_SENDER=${gateway} sends phone numbers to ${name}, which the published privacy ` +
+          'policy does not name as a processor — amend the "Who we share data with" table and ' +
+          'bump POLICY_VERSION_PRIVACY before running this in production',
+      );
+    }
   }
 
   /**
