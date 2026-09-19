@@ -3640,3 +3640,44 @@ sua/
   - **Probed adversarially:** unwrapping the response fails exactly the two new cases and nothing else.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
     mobile-core 68) · **full e2e 29 suites / 243 tests**.
+
+- **The admin console tells the truth about what it can run and who it is showing (DONE).** A batch of
+  small ops-surface gaps that share one shape: a **hand-maintained copy of something the backend already
+  knows**, drifting silently because nothing can fail when a list is merely incomplete. No migration.
+  - **Two live scheduler jobs had no button.** `POST /admin/scheduler/escrow-billing` and
+    `/advance-contracts` shipped as routes and were never added to the console's `JOBS` array — so during
+    an incident an operator could not run the billing sweep (remind/chase/pause/resume) or advance a
+    contract's lifecycle, and nothing anywhere said they existed. **The fix is structural, not another
+    entry in a list:** `SCHEDULER_JOBS` + `SchedulerJob` moved to **`@sua/shared`**, the console's
+    catalogue became a **`Record<SchedulerJob, JobInfo>`** (a missing card now **fails to compile** —
+    verified by deleting one), and the display order is `SCHEDULER_JOBS`' order, so that is single-sourced
+    too. New **`admin-scheduler.routes.spec`** reads the controller's `@Post()` metadata off the class
+    (not the Express router — adapter-independent) and asserts the two sets are equal **in both
+    directions**; dropping a job from the list fails it.
+  - **Two job descriptions had gone stale**, which on an ops screen is the same class of defect: Monitor
+    still claimed only "stuck sessions and failed payouts" (it also raises quarantined settlements and the
+    refund backlog), and Retention still said "from settled sessions" (it now runs off `scheduled_start`
+    across every session, plus event payloads and dispute-evidence snapshots). Auto-payouts said "retry
+    in-flight payouts" when #133 made it *reconcile* them — the whole point being that it never re-sends.
+  - **The admin showed people as raw UUIDs where the name was already on the wire.** `SessionDto.teacherName`
+    has existed since the UX enrichment pass and `Sessions.tsx` rendered `<IdTag>` anyway. `BookingDto`
+    carried `teacherName` but **no `parentName`** — so the match console showed the family as
+    `ae44bbcd…`, which is not something an operator can act on. `parentName` now comes out of the **same
+    batched `users` lookup** `enrichBookings` already ran (add the payer's id to the existing `In()` — no
+    extra query). A booking is parent-scoped (`getBookingDetail` filters by `parentId`) so only that parent
+    or an admin ever sees it. The **contract column keeps its `IdTag`** — a contract has no name, and it is
+    the operator's filter key.
+  - **`placeholderUploader` deleted.** Zero callers, but exported from the package barrel, and unlike the
+    deliberately-unwired ward-device methods it is *dangerous* if ever rewired: it PUTs a text marker, so a
+    tutor's Ghana Card upload would "succeed" and verification would review a file that is not the document.
+  - **⚠️ The browser pass caught the API serving stale code.** The first render still showed the parent as
+    a UUID — not a bug in the change, but `ts-node` without watch on a dev API started before the edit. Worth
+    remembering: when a client renders the old value after a server-side DTO change, **check the server was
+    restarted before debugging the client**.
+  - **Verified in a real browser against a live API:** all **11** scheduler cards render; clicking the two
+    new ones POSTs `/admin/scheduler/escrow-billing` and `/advance-contracts` and shows real returned counts
+    (`toActive 1`); the Sessions table reads *"Kwesi Boateng"* where it read a UUID; the booking summary
+    reads *"Ama Mensah"* / *"Kofi Tutor"*. Zero console errors. e2e asserts `parentName`/`teacherName` on
+    `GET /admin/bookings/:id`.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **125**, shared 64, admin 42,
+    mobile-core 68) · **full e2e 29 suites / 243 tests**.

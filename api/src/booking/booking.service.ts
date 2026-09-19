@@ -280,9 +280,13 @@ export class BookingService {
     const out = new Map<string, BookingEnrichment>();
     if (bookings.length === 0) return out;
 
-    const teacherIds = [...new Set(bookings.map((b) => b.teacherId))];
-    const teachers = await this.users.find({ where: { id: In(teacherIds) } });
-    const teacherName = new Map(teachers.map((u) => [u.id, u.fullName ?? null]));
+    // Both parties come out of the SAME batched lookup — adding the payer costs
+    // nothing, and the admin match console otherwise shows the family as a UUID.
+    const userIds = [
+      ...new Set([...bookings.map((b) => b.teacherId), ...bookings.map((b) => b.parentId)]),
+    ];
+    const people = await this.users.find({ where: { id: In(userIds) } });
+    const nameById = new Map(people.map((u) => [u.id, u.fullName ?? null]));
 
     const contracts = [...contractByBooking.values()];
     const contractIds = contracts.map((c) => c.id);
@@ -325,7 +329,8 @@ export class BookingService {
     for (const b of bookings) {
       const c = contractByBooking.get(b.id);
       out.set(b.id, {
-        teacherName: teacherName.get(b.teacherId) ?? null,
+        teacherName: nameById.get(b.teacherId) ?? null,
+        parentName: nameById.get(b.parentId) ?? null,
         wardNames: c ? [...new Set(wardsByContract.get(c.id) ?? [])] : [],
         subjectNames: c ? [...(subjectsByContract.get(c.id) ?? [])] : [],
       });
@@ -563,6 +568,7 @@ export class BookingService {
       contractStatus: contract?.status ?? null,
       createdAt: booking.createdAt.toISOString(),
       teacherName: enrich?.teacherName ?? null,
+      parentName: enrich?.parentName ?? null,
       wardNames: enrich?.wardNames ?? [],
       subjectNames: enrich?.subjectNames ?? [],
     };
@@ -592,6 +598,7 @@ export class BookingService {
 
 interface BookingEnrichment {
   teacherName: string | null;
+  parentName: string | null;
   wardNames: string[];
   subjectNames: string[];
 }

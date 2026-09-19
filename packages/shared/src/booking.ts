@@ -127,6 +127,12 @@ export interface BookingDto {
   teacherName?: string | null;
   wardNames?: string[];
   subjectNames?: string[];
+  /**
+   * The payer's name. A booking is parent-scoped (`getBookingDetail` filters by
+   * `parentId`) so only that parent or an admin ever sees this — it exists for
+   * the admin match console, which otherwise showed the family as a raw UUID.
+   */
+  parentName?: string | null;
 }
 
 export interface BookingDetailDto extends BookingDto {

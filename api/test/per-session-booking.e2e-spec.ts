@@ -185,6 +185,12 @@ describe('per-session / per-level booking', () => {
       .set('x-paystack-signature', signWebhook(wh))
       .send(wh)
       .expect(200);
+    // The admin match console shows both parties by NAME; before this the family
+    // was a raw UUID, which is not something an operator can act on.
+    const adminView = await http.get(`/admin/bookings/${bookingId}`).set(auth(adminToken)).expect(200);
+    expect(adminView.body.parentName).toBe('Parent');
+    expect(adminView.body.teacherName).toBe('Session Tutor');
+
     await http.post(`/admin/bookings/${bookingId}/confirm`).set(auth(adminToken)).send({}).expect(200);
     await http.post('/admin/scheduler/generate').set(auth(adminToken)).expect(200);
 

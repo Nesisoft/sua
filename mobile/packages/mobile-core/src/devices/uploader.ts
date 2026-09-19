@@ -98,19 +98,6 @@ async function putToSignedUrl(api: SuaApi, file: PickedFile): Promise<string> {
   return key;
 }
 
-/** Dev/preview uploader — no native picker; PUTs a small marker payload. */
-export const placeholderUploader: DocumentUploader = {
-  async upload(api, docType) {
-    const { url, key } = await api.createUpload('text/plain');
-    await fetch(url, {
-      method: 'PUT',
-      body: `sua placeholder document: ${docType}`,
-      headers: { 'content-type': 'text/plain' },
-    });
-    return key;
-  },
-};
-
 /** Real uploader — image (Ghana Card) or image/PDF (certificate, licence) → signed URL → object key. */
 export const imagePickerUploader: DocumentUploader = {
   async upload(api, docType) {
