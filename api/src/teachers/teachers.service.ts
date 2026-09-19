@@ -24,8 +24,8 @@ import {
   type TeacherSort,
   type TeacherVerificationStatusDto,
   type VerificationDetailDto,
+  geohashDistanceKm,
 } from '@sua/shared';
-import { geohashDistanceKm } from '../common/geohash';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
 import { ConsentService } from '../compliance/consent.service';

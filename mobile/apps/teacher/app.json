@@ -30,6 +30,12 @@
           "resizeMode": "contain",
           "backgroundColor": "#08654b"
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Sua uses your location once, only to set the coarse ~5km area you teach in so nearby families can find you. Your exact position is never stored or shown."
+        }
       ]
     ],
     "web": {
