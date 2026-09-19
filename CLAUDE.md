@@ -3344,3 +3344,49 @@ sua/
     `(true as boolean) ? … : …` so every binding stays referenced. Sweep: `pnpm -r typecheck` (6) ·
     `pnpm lint` (6) · unit (api **119**, shared 56, admin 41, mobile-core 62) · **full e2e 28 suites /
     229 tests**.
+
+- **A child-safety policy bump no longer locks out every tutor (DONE).** `POLICY_VERSION_CHILD_SAFETY` was a
+  time bomb. `currentSafetyDeclaration` looks a signature up **by the current version**, so bumping it un-signs
+  every tutor at once and reopens gate-2 — which is arguably correct for a material revision. What made it
+  **un-shippable** is that the app could not then re-sign: `CHILD_SAFETY_POLICY_VERSION` was an
+  `EXPO_PUBLIC_*` constant **baked into the bundle**, so every installed build kept POSTing the old version
+  and got *"The current Child Safety policy version is X"* — 400, forever, for the entire tutor base until a
+  store release. **No migration.**
+  - **The deeper defect was the same shape:** the 7-section declaration text lived in a
+    `CHILD_SAFETY_SECTIONS` constant **inside the teacher app**. So the version bumps, the bundled wording does
+    not, and a tutor signs a version whose text they were never shown — the exact Act 843 informed-consent
+    problem the Terms/Privacy publication fixed. Fixing only the version number would have left that in place,
+    which is why this publishes the **document**, not just the string.
+  - **`docs/legal/child-safety-policy.md`** carries that same text (so nothing changes about what tutors have
+    agreed to — the version is deliberately **NOT** bumped) plus the reporting routes the app now actually has
+    and a DOVVSU/police line, and ends with the same "NOT YET LEGALLY REVIEWED" checklist as the other two
+    (mandatory-reporting duties, the correct referral bodies, the Children's Act 1998).
+  - **`POLICY_TYPES` now means PUBLISHED** (`terms | privacy | child_safety`) and a new
+    **`RECONSENT_POLICY_TYPES`** (`terms | privacy`) means "revising this forces every user to re-accept".
+    Merging the two is the trap the audit flagged: publishing child-safety must not drag it into the re-consent
+    gate in front of every parent — it is signed once per version through the tutor verification flow
+    (`safety_declarations`), and is not a `consents` row at all. **The compiler proved the split was needed**:
+    `OutdatedConsentDto.type` fed `consent.recordMany`, so widening `PolicyType` immediately failed to assign
+    to `ConsentType`.
+  - **Client:** the onboarding step renders **`PolicyDocument type="child_safety"`** and signs
+    `usePolicy('child_safety').data.version`. It **refuses to guess** — with the document unloaded the sign
+    button is disabled and says so, because signing the wrong version is a 400 and signing a document that
+    failed to load is not consent. `CHILD_SAFETY_POLICY_VERSION`, `CHILD_SAFETY_SECTIONS` and the
+    `EXPO_PUBLIC_CHILD_SAFETY_VERSION` env entry are all gone.
+  - **Verified against a live API by walking the real wizard, which is the only way to see this:** the step
+    renders the **published** text and signs `{"policyVersion":"2026-01-01"}` → 200 → "✓ Child-Safety
+    declaration signed". Then the API was **restarted with `POLICY_VERSION_CHILD_SAFETY=2026-10-01` and no
+    rebuild**: the same bundle showed "Version 2026-10-01", signed it, and `safety_declarations` now holds
+    **both** rows for that tutor. The counterfactual was checked too — POSTing the old compiled-in
+    `2026-01-01` against the bumped server returns **400**, which is exactly what every installed build would
+    have done. The boot-time drift warning fired correctly while the text still declared the old version.
+  - **Probed adversarially:** looping the re-consent gate over `POLICY_TYPES` again fails exactly the
+    "keeps child_safety OUT of the re-consent gate" test; un-publishing the document fails exactly the two
+    publication tests. (The first probe printed **"Tests: 0 total"** yet again — an unused import, TS6133 —
+    so both probes use `(true as boolean) ? … : …` to keep every binding referenced.)
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 119, shared 56, admin 41, mobile-core 62)
+    · **full e2e 28 suites / 231 tests**.
+  - **⚠️ Still deliberately unresolved:** a bump still silently reopens gate-2 for every existing tutor with
+    no prompt telling them to re-sign — closing that needs a sweep over `safety_declarations` and a new
+    notification, and whether a revision should *retroactively* un-verify an approved tutor is a
+    child-safety policy call, not a code one.

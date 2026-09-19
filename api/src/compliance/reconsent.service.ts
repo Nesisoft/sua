@@ -2,10 +2,10 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import {
-  POLICY_TYPES,
+  RECONSENT_POLICY_TYPES,
   type ConsentStatusDto,
   type OutdatedConsentDto,
-  type PolicyType,
+  type ReconsentPolicyType,
   type ReacceptConsentsRequest,
 } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
@@ -41,7 +41,7 @@ export class ReconsentService {
   ) {}
 
   /** The published version a fresh acceptance is stamped with. */
-  private currentVersion(type: PolicyType): string {
+  private currentVersion(type: ReconsentPolicyType): string {
     return type === 'terms'
       ? this.config.env.POLICY_VERSION_TERMS
       : this.config.env.POLICY_VERSION_PRIVACY;
@@ -55,7 +55,7 @@ export class ReconsentService {
     });
 
     const outdated: OutdatedConsentDto[] = [];
-    for (const type of POLICY_TYPES) {
+    for (const type of RECONSENT_POLICY_TYPES) {
       const current = this.currentVersion(type);
       const mine = rows
         .filter((r) => r.consentType === type)

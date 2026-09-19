@@ -1,5 +1,5 @@
 import { ArrayNotEmpty, IsArray, IsIn } from 'class-validator';
-import { POLICY_TYPES, type PolicyType } from '@sua/shared';
+import { RECONSENT_POLICY_TYPES, type ReconsentPolicyType } from '@sua/shared';
 
 export class ReacceptConsentsDto {
   /**
@@ -9,6 +9,6 @@ export class ReacceptConsentsDto {
    */
   @IsArray()
   @ArrayNotEmpty()
-  @IsIn(POLICY_TYPES, { each: true })
-  types!: PolicyType[];
+  @IsIn(RECONSENT_POLICY_TYPES, { each: true })
+  types!: ReconsentPolicyType[];
 }
