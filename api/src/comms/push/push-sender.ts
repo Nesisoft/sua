@@ -21,6 +21,15 @@ export interface PushResult {
 
 export interface PushSender {
   readonly name: string;
+  /**
+   * The `user_devices.platform` values this sender can actually deliver to.
+   *
+   * Load-bearing: the dispatcher picks ONE device per notification, so without
+   * this it would happily hand an iPhone's APNs token to FCM — and a user who
+   * adds an iPhone would stop receiving push on the Android phone they use
+   * every day.
+   */
+  readonly platforms: readonly string[];
   /** Send a push to a device token. Throws on a hard failure. */
   send(pushToken: string, message: PushMessage): Promise<PushResult>;
 }
@@ -31,6 +40,10 @@ export const PUSH_SENDER = Symbol('PUSH_SENDER');
 @Injectable()
 export class LogPushSender implements PushSender {
   readonly name = 'log';
+  // Every platform: a dev sender's job is to show what WOULD be sent, and
+  // narrowing it would hide iOS pushes from developers entirely. It can never
+  // satisfy a critical notification anyway — see `pushIsReal` in the dispatcher.
+  readonly platforms = ['android', 'ios', 'web'] as const;
   private readonly logger = new Logger('PushSender');
 
   async send(pushToken: string, message: PushMessage): Promise<PushResult> {
@@ -59,6 +72,16 @@ const DEFAULT_TOKEN_URI = 'https://oauth2.googleapis.com/token';
 @Injectable()
 export class FcmPushSender implements PushSender {
   readonly name = 'fcm';
+  /**
+   * NOT 'ios', deliberately. The app registers with `getDevicePushTokenAsync()`,
+   * which on iOS returns an **APNs** token, while FCM v1 `messages:send` requires
+   * an **FCM registration token** — so an iOS row today carries a token this
+   * gateway cannot use, and sending to it only burns a request and a failure.
+   *
+   * Add 'ios' here the moment the iOS app registers through the Firebase SDK for
+   * a real FCM token (or a separate APNs sender is introduced). One line.
+   */
+  readonly platforms = ['android', 'web'] as const;
 
   constructor(
     private readonly config: AppConfigService,
