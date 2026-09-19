@@ -58,7 +58,9 @@ import type {
   WelfareReportDto,
   WelfareReportStatus,
   ResolveWelfareReportRequest,
+  SchedulerJob,
 } from '@sua/shared';
+export type { SchedulerJob };
 
 export interface AuthSession {
   accessToken: string;
@@ -67,18 +69,6 @@ export interface AuthSession {
   role: string;
   fullName: string | null;
 }
-
-/** The manual scheduler-trigger jobs under POST /admin/scheduler/:job. */
-export type SchedulerJob =
-  | 'generate'
-  | 'reminders'
-  | 'timeouts'
-  | 'settle'
-  | 'auto-payouts'
-  | 'dispatch-notifications'
-  | 'progress'
-  | 'monitor'
-  | 'retention';
 
 // --- catalog reference (public read endpoints; shapes mirror the ORM entities) ---
 export interface CatalogCurrency {

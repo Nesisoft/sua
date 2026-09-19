@@ -178,8 +178,8 @@ export function BookingDetail() {
               <CardTitle>Summary</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 pt-0 text-sm">
-              <Row label="Parent" value={<IdTag id={b.parentId} />} />
-              <Row label="Teacher" value={<IdTag id={b.teacherId} />} />
+              <Row label="Parent" value={b.parentName ?? <IdTag id={b.parentId} />} />
+              <Row label="Teacher" value={b.teacherName ?? <IdTag id={b.teacherId} />} />
               <Row label="Duration" value={`${b.durationMonths} month${b.durationMonths === 1 ? '' : 's'}`} />
               <Row label="Estimated total" value={money(b.estimatedTotalMinor, b.currency)} />
               <Row label="Booking fee" value={money(b.bookingFeeMinor, b.currency)} />

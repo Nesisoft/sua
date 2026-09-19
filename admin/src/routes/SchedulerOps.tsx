@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Play, Loader2 } from 'lucide-react';
-import type { SchedulerJob } from '@/api';
+import { SCHEDULER_JOBS, type SchedulerJob } from '@sua/shared';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { dateTime, humanize } from '@/lib/format';
@@ -19,25 +19,81 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-interface JobDef {
-  job: SchedulerJob;
+interface JobInfo {
   title: string;
   description: string;
   /** Money-moving or destructive jobs get a sterner confirm. */
   danger?: boolean;
 }
 
-const JOBS: JobDef[] = [
-  { job: 'generate', title: 'Generate sessions', description: 'Materialise upcoming sessions from contract schedules over a rolling 28-day window (idempotent).' },
-  { job: 'reminders', title: 'Send reminders', description: 'Queue reminder notifications for sessions starting soon.' },
-  { job: 'timeouts', title: 'Sweep timeouts', description: 'Move past-window sessions to teacher-no-show / expired.', danger: true },
-  { job: 'settle', title: 'Settle money', description: 'Verify sessions past the dispute window, then release escrow → teacher wallet + platform revenue for due sessions.', danger: true },
-  { job: 'auto-payouts', title: 'Auto-payouts', description: 'Run threshold auto-withdrawals and retry in-flight payouts.', danger: true },
-  { job: 'dispatch-notifications', title: 'Dispatch notifications', description: 'Drain queued notifications over FCM push, with Hubtel SMS fallback for critical templates.' },
-  { job: 'progress', title: 'Progress summaries', description: 'Generate due monthly per-ward progress summaries and notify parents.' },
-  { job: 'monitor', title: 'Monitor', description: 'Detect stuck open sessions and failed payouts, raising admin alerts.' },
-  { job: 'retention', title: 'Retention purge', description: 'Scrub transient check-in GPS from settled sessions past the retention window.', danger: true },
-];
+/**
+ * A `Record` keyed by the union, not a hand-written array: adding a route to
+ * `SCHEDULER_JOBS` without a card here stops the console compiling. The previous
+ * array silently omitted two live jobs, and nothing could have caught it.
+ */
+const JOB_INFO: Record<SchedulerJob, JobInfo> = {
+  'advance-contracts': {
+    title: 'Advance contracts',
+    description:
+      'Move confirmed contracts through pending → trial → active → completed as their trial-end and end dates pass.',
+    danger: true,
+  },
+  generate: {
+    title: 'Generate sessions',
+    description:
+      'Materialise upcoming sessions from contract schedules over a rolling 28-day window (idempotent).',
+  },
+  reminders: {
+    title: 'Send reminders',
+    description: 'Queue reminder notifications for sessions starting soon.',
+  },
+  timeouts: {
+    title: 'Sweep timeouts',
+    description: 'Move past-window sessions to teacher-no-show / expired.',
+    danger: true,
+  },
+  settle: {
+    title: 'Settle money',
+    description:
+      'Verify sessions past the dispute window, then release escrow → teacher wallet + platform revenue for due sessions.',
+    danger: true,
+  },
+  'auto-payouts': {
+    title: 'Auto-payouts',
+    description: 'Run threshold auto-withdrawals and reconcile in-flight transfers with the gateway.',
+    danger: true,
+  },
+  'escrow-billing': {
+    title: 'Escrow billing',
+    description:
+      'Remind and chase families for the month, pause lessons once a tutor’s unpaid work hits the exposure cap, and resume them when it is funded.',
+    danger: true,
+  },
+  'dispatch-notifications': {
+    title: 'Dispatch notifications',
+    description:
+      'Drain queued notifications over FCM push, with Hubtel SMS fallback for critical templates.',
+  },
+  progress: {
+    title: 'Progress summaries',
+    description: 'Generate due monthly per-ward progress summaries and notify parents.',
+  },
+  monitor: {
+    title: 'Monitor',
+    description:
+      'Raise admin alerts for stuck open sessions, failed payouts, settlements that can never settle, and an ageing or drifting refund queue.',
+  },
+  retention: {
+    title: 'Retention purge',
+    description:
+      'Scrub transient check-in GPS past the retention window — from the session, its events and any dispute-evidence snapshot.',
+    danger: true,
+  },
+};
+
+/** Display order is the shared list's order, so it is single-sourced too. */
+const JOBS = SCHEDULER_JOBS.map((job) => ({ job, ...JOB_INFO[job] }));
+type JobDef = (typeof JOBS)[number];
 
 interface RunState {
   result: Record<string, number>;
