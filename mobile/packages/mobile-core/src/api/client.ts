@@ -487,7 +487,19 @@ export class SuaApi {
   deleteWard(id: string): Promise<void> {
     return this.request('DELETE', `/parents/me/wards/${id}`);
   }
-  // ward-device pairing (parent issues a code; the child's device redeems it, scan-only)
+  /*
+   * Ward-device pairing. DELIBERATELY UNWIRED — no screen calls these.
+   *
+   * The endpoints are real and tested, but nothing can redeem a pairing code
+   * (there is no device client), and a paired device could only ever OPEN a
+   * session: `closeCode` is parent-only and `scanClose` is teacher-only, so a
+   * child-opened lesson would sit `open` until the 6h stuck-session alert. The
+   * parent screen used to hand out a code that led nowhere; that button is gone.
+   *
+   * Kept because they are exactly the client a device surface would need. Before
+   * wiring one back up, settle who may CLOSE a session a child opened — that is
+   * a change to the co-presence actor model, not a UI task.
+   */
   listWardDevices(wardId: string): Promise<WardDeviceDto[]> {
     return this.request('GET', `/parents/me/wards/${wardId}/devices`);
   }
