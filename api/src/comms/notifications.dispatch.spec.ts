@@ -1,4 +1,4 @@
-import { Repository } from 'typeorm';
+import type { FindOneOptions, Repository } from 'typeorm';
 import { AppConfigService } from '../config/app-config.service';
 import { Notification, User, UserDevice } from '../database/entities';
 import { NotificationsService } from './notifications.service';
@@ -13,7 +13,8 @@ import type { SmsRateLimiter } from './sms/sms-rate-limiter';
  */
 describe('NotificationsService.dispatchQueued', () => {
   let queued: Notification[];
-  let device: UserDevice | null;
+  /** Every device the user has registered — the fake repo filters like TypeORM. */
+  let devices: UserDevice[];
   let user: User | null;
   let pushSend: jest.Mock;
   let smsSend: jest.Mock;
@@ -33,15 +34,49 @@ describe('NotificationsService.dispatchQueued', () => {
       ...over,
     }) as Notification;
 
+  /** A registered handset. `lastSeenAt` is what the dispatcher orders by. */
+  const dev = (
+    platform: string,
+    pushToken: string,
+    lastSeenAt = new Date(),
+    createdAt = new Date(),
+  ): UserDevice =>
+    ({ id: `d_${pushToken}`, userId: 'u1', platform, pushToken, lastSeenAt, createdAt } as UserDevice);
+  const android = (pushToken: string, lastSeenAt?: Date, createdAt?: Date) =>
+    dev('android', pushToken, lastSeenAt, createdAt);
+
   function build(
-    opts: { pushThrows?: boolean; smsBudgetExhausted?: boolean; pushSenderName?: string } = {},
+    opts: {
+      pushThrows?: boolean;
+      smsBudgetExhausted?: boolean;
+      pushSenderName?: string;
+      pushPlatforms?: string[];
+    } = {},
   ): NotificationsService {
     const notifRepo = {
       find: jest.fn(async () => queued),
       save: jest.fn(async (n: Notification) => n),
     } as unknown as Repository<Notification>;
+    // Honours the platform filter and the last-seen ordering for real. A fake that
+    // returns a fixed row regardless of `where` cannot tell a correct device
+    // selection from a broken one, which is the entire subject of these cases.
     const deviceRepo = {
-      findOne: jest.fn(async () => device),
+      findOne: jest.fn(async (opts: FindOneOptions<UserDevice>) => {
+        const where = (opts.where ?? {}) as { platform?: { _value?: string[] } };
+        const allowed: string[] | undefined = where.platform?._value;
+        const matches = devices
+          .filter((d) => d.pushToken)
+          .filter((d) => !allowed || allowed.includes(d.platform));
+        // Sort by whatever the CALLER asked for. Hardcoding the order here would
+        // make the ordering case assert the fake's behaviour rather than the
+        // service's — a test that passes with the fix reverted.
+        const order = (opts.order ?? {}) as Record<string, unknown>;
+        const key = Object.keys(order)[0] as 'lastSeenAt' | 'createdAt' | undefined;
+        if (key) {
+          matches.sort((a, b) => (b[key]?.getTime() ?? 0) - (a[key]?.getTime() ?? 0));
+        }
+        return matches[0] ?? null;
+      }),
     } as unknown as Repository<UserDevice>;
     const userRepo = {
       findOne: jest.fn(async () => user),
@@ -52,7 +87,11 @@ describe('NotificationsService.dispatchQueued', () => {
         })
       : jest.fn(async () => ({ providerRef: 'push_1' }));
     smsSend = jest.fn(async () => ({ providerRef: 'sms_1' }));
-    const push: PushSender = { name: opts.pushSenderName ?? 'fake', send: pushSend };
+    const push: PushSender = {
+      name: opts.pushSenderName ?? 'fake',
+      platforms: opts.pushPlatforms ?? ['android', 'web'],
+      send: pushSend,
+    };
     const sms: SmsSender = { name: 'fake', send: smsSend };
     const config = { env: { NOTIFICATION_DISPATCH_BATCH_SIZE: 100 } } as AppConfigService;
     smsBudget = jest.fn(async () => opts.smsBudgetExhausted !== true);
@@ -61,12 +100,62 @@ describe('NotificationsService.dispatchQueued', () => {
   }
 
   beforeEach(() => {
-    device = null;
+    devices = [];
     user = { id: 'u1', phoneE164: '+233241234567' } as User;
   });
 
+  it('ignores a device the gateway cannot reach, and keeps pushing to one it can', async () => {
+    // The real shape of this bug: FCM v1 needs an FCM registration token, but the
+    // app's getDevicePushTokenAsync() hands back an APNs token on iOS. Adding an
+    // iPhone therefore used to shadow the Android phone the user carries daily —
+    // ONE device is picked, and the newest row won.
+    devices = [
+      android('tok_android', new Date('2026-01-01T00:00:00Z')),
+      dev('ios', 'apns_token', new Date('2026-06-01T00:00:00Z')),
+    ];
+    queued = [makeNotification({ template: 'session_reminder' })];
+    const svc = build({ pushPlatforms: ['android', 'web'] });
+
+    const report = await svc.dispatchQueued();
+
+    expect(report.pushed).toBe(1);
+    expect(pushSend).toHaveBeenCalledWith('tok_android', expect.anything());
+  });
+
+  it('falls back rather than sending to a platform the gateway cannot deliver to', async () => {
+    // iPhone only. Handing FCM an APNs token buys a guaranteed failure and a
+    // wasted request, so push is skipped outright and the critical alert takes
+    // the SMS route — which is the whole reason the fallback exists.
+    devices = [dev('ios', 'apns_token')];
+    queued = [makeNotification({ template: 'teacher_no_show' })];
+    const svc = build({ pushPlatforms: ['android', 'web'] });
+
+    const report = await svc.dispatchQueued();
+
+    expect(pushSend).not.toHaveBeenCalled();
+    expect(report.smsFallback).toBe(1);
+  });
+
+  it('prefers the handset most recently used, not the one registered first', async () => {
+    // upsertDevice refreshes lastSeenAt on every launch but never createdAt, so
+    // ordering by creation keeps pointing at a phone someone registered once and
+    // abandoned.
+    devices = [
+      // Registered LAST but never opened again — createdAt ordering picks this one.
+      android('tok_abandoned', new Date('2026-01-01T00:00:00Z'), new Date('2026-06-01T00:00:00Z')),
+      // Registered first, still in daily use.
+      android('tok_current', new Date('2026-06-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z')),
+    ];
+    queued = [makeNotification({ template: 'session_reminder' })];
+    const svc = build();
+
+    await svc.dispatchQueued();
+
+    expect(pushSend).toHaveBeenCalledWith('tok_current', expect.anything());
+  });
+
   it('delivers via push when the recipient has a device token', async () => {
-    device = { pushToken: 'tok_abc' } as UserDevice;
+    devices = [android('tok_abc')];
     queued = [makeNotification({ template: 'session_reminder' })];
     const svc = build();
     const report = await svc.dispatchQueued();
@@ -78,7 +167,7 @@ describe('NotificationsService.dispatchQueued', () => {
   });
 
   it('falls back to SMS for a critical template when there is no push token', async () => {
-    device = null;
+    devices = [];
     queued = [makeNotification({ template: 'session_reminder' })];
     const svc = build();
     const report = await svc.dispatchQueued();
@@ -89,7 +178,7 @@ describe('NotificationsService.dispatchQueued', () => {
   });
 
   it('falls back to SMS when the push send throws (critical template)', async () => {
-    device = { pushToken: 'tok_abc' } as UserDevice;
+    devices = [android('tok_abc')];
     queued = [makeNotification({ template: 'teacher_no_show' })];
     const svc = build({ pushThrows: true });
     const report = await svc.dispatchQueued();
@@ -99,7 +188,7 @@ describe('NotificationsService.dispatchQueued', () => {
   });
 
   it('does not SMS a non-critical template; marks it delivered in-app', async () => {
-    device = null;
+    devices = [];
     queued = [makeNotification({ template: 'message_received' })];
     const svc = build();
     const report = await svc.dispatchQueued();
@@ -114,7 +203,7 @@ describe('NotificationsService.dispatchQueued', () => {
     // device token while PUSH_SENDER was still 'log' marked every critical row 'sent'
     // over push and returned before the SMS fallback — delivering nothing, including
     // ops_welfare_report (child-welfare escalation to admins).
-    device = { pushToken: 'tok_abc' } as UserDevice;
+    devices = [android('tok_abc')];
     queued = [makeNotification({ template: 'ops_welfare_report' })];
     const svc = build({ pushSenderName: 'log' });
     const report = await svc.dispatchQueued();
@@ -126,7 +215,7 @@ describe('NotificationsService.dispatchQueued', () => {
   });
 
   it('still uses the log push sender for NON-critical templates (dev stays quiet)', async () => {
-    device = { pushToken: 'tok_abc' } as UserDevice;
+    devices = [android('tok_abc')];
     queued = [makeNotification({ template: 'message_received' })];
     const svc = build({ pushSenderName: 'log' });
     const report = await svc.dispatchQueued();
@@ -136,7 +225,7 @@ describe('NotificationsService.dispatchQueued', () => {
   });
 
   it('marks failed when a critical template has no push token and no phone', async () => {
-    device = null;
+    devices = [];
     user = { id: 'u1', phoneE164: null } as User;
     queued = [makeNotification({ template: 'dispute_opened' })];
     const svc = build();
@@ -147,7 +236,7 @@ describe('NotificationsService.dispatchQueued', () => {
   });
 
   it('defers a critical SMS when the minute budget is spent — stays queued, not failed', async () => {
-    device = null; // force the SMS fallback path
+    devices = []; // force the SMS fallback path
     queued = [makeNotification({ template: 'session_reminder' })];
     const svc = build({ smsBudgetExhausted: true });
 

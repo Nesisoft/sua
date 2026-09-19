@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Not, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import { isCriticalTemplate, type NotificationChannel, type NotificationDto } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 import { Notification, User, UserDevice } from '../database/entities';
@@ -116,10 +116,22 @@ export class NotificationsService {
   private async dispatchOne(n: Notification): Promise<keyof Omit<DispatchReport, 'processed'>> {
     const content = renderNotification(n.template, n.payload);
 
-    // 1. Try push if the recipient has a registered device token.
+    // 1. Try push if the recipient has a registered device token THIS GATEWAY CAN
+    //    REACH. Filtering by platform is the whole point: only one device is
+    //    picked, so an unreachable newer row (an iPhone, whose token is APNs
+    //    while FCM v1 needs an FCM registration token) would otherwise shadow the
+    //    Android phone the user actually carries — every push silently failing.
+    //
+    //    Ordered by last seen, not by creation: `upsertDevice` refreshes
+    //    `lastSeenAt` on every launch but never `createdAt`, so creation order
+    //    keeps pointing at a handset someone registered once and abandoned.
     const device = await this.devices.findOne({
-      where: { userId: n.userId, pushToken: Not(IsNull()) },
-      order: { createdAt: 'DESC' },
+      where: {
+        userId: n.userId,
+        pushToken: Not(IsNull()),
+        platform: In([...this.push.platforms]),
+      },
+      order: { lastSeenAt: { direction: 'DESC', nulls: 'LAST' }, createdAt: 'DESC' },
     });
     // The log sender ALWAYS resolves, so treating it as delivery would mark a row
     // 'sent' and return before the SMS fallback below — silently dropping every

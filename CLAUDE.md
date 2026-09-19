@@ -3312,3 +3312,35 @@ sua/
     change.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 116, shared 56, admin 41, mobile-core 62)
     · **full e2e 28 suites / 228 tests**.
+
+- **Push goes to a device the gateway can actually reach (DONE).** The dispatcher picked **one** device per
+  notification — `findOne({ pushToken: Not(IsNull()) }, order: createdAt DESC)` — with **no platform filter**.
+  The backend push sender is FCM HTTP v1, which needs an **FCM registration token**, while the app registers
+  with `getDevicePushTokenAsync()`, which on iOS returns an **APNs** token. So a user who added an iPhone had
+  every push routed to a token FCM cannot use: the Android phone they carry daily went silent, and each send
+  burned a request for a guaranteed failure. Critical templates still reached them by SMS, so the damage was
+  invisible; non-critical ones were marked `delivered` in-app with no banner. **No migration.**
+  - **`PushSender.platforms`** declares the `user_devices.platform` values a sender can deliver to —
+    `FcmPushSender` is **`['android', 'web']`**, deliberately not `ios` (add it the moment the iOS app
+    registers through the Firebase SDK for a real FCM token, or a separate APNs sender exists: one line).
+    `LogPushSender` claims all three, because a dev sender's job is to show what *would* be sent and it can
+    never satisfy a critical notification anyway (`pushIsReal`). The dispatcher filters on it, and a user whose
+    only device is unreachable now **skips push entirely** rather than spending a call on a certain failure —
+    falling through to the SMS/in-app routes that already exist.
+  - **Ordering moved from `createdAt` to `lastSeenAt` (nulls last, `createdAt` as tiebreak).** `upsertDevice`
+    refreshes `lastSeenAt` on every launch but never `createdAt`, so creation order keeps pointing at a handset
+    someone registered once and abandoned — the newest *row*, not the phone in their pocket.
+  - **The unit fake now honours `where.platform` AND `opts.order`.** A repo fake that returns a fixed row
+    regardless of the query cannot tell a correct device selection from a broken one — it would have passed
+    with either fix reverted, which is the same vacuous-test trap as `trust.e2e`'s refund case. The e2e fake is
+    now `implements PushSender`, since a `useValue` provider is the one way a sender can skip the interface.
+  - **The e2e case is not redundant with the unit one:** the unit fake reads TypeORM's `In` internals
+    (`where.platform._value`), so only the e2e proves the filter actually reaches SQL.
+  - **Verified:** `notifications.dispatch.spec` **8 → 11**, `comms.e2e` **14 → 15** (register Android, then
+    iOS, then dispatch → the Android token is used and the APNs one never is). Probed adversarially: defeating
+    the platform filter fails exactly those 2 unit cases + the e2e one; reverting the ordering fails exactly 1.
+    Note the first probe printed **"Tests: 0 total"** again — deleting the filter line left `In` unused
+    (TS6133), so nothing compiled and a *filtered* signal read like a pass; probe with
+    `(true as boolean) ? … : …` so every binding stays referenced. Sweep: `pnpm -r typecheck` (6) ·
+    `pnpm lint` (6) · unit (api **119**, shared 56, admin 41, mobile-core 62) · **full e2e 28 suites /
+    229 tests**.

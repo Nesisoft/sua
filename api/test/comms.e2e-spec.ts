@@ -16,7 +16,7 @@ import {
 } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
-import { PUSH_SENDER, type PushMessage } from '../src/comms/push/push-sender';
+import { PUSH_SENDER, type PushMessage, type PushSender } from '../src/comms/push/push-sender';
 import { SMS_SENDER } from '../src/comms/sms/sms-sender';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp } from './utils/test-app';
@@ -26,8 +26,11 @@ const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
 const pushCalls: { token: string; message: PushMessage }[] = [];
 const smsCalls: { to: string; body: string }[] = [];
 
-class FakePush {
+// `implements PushSender` on purpose: a useValue fake is the one way a sender can
+// skip the interface, and the dispatcher now reads `platforms` off it.
+class FakePush implements PushSender {
   readonly name = 'fake';
+  readonly platforms = ['android', 'web'];
   async send(token: string, message: PushMessage) {
     pushCalls.push({ token, message });
     return { providerRef: `push_${pushCalls.length}` };
@@ -217,6 +220,29 @@ describe('comms & notifications (Phase 6)', () => {
         .expect(200);
       expect(res.body.pushed).toBeGreaterThanOrEqual(1);
       expect(pushCalls.some((c) => c.token === 'fcm_tok_teacher')).toBe(true);
+    });
+
+    it('keeps pushing to the Android phone after the tutor adds an iPhone', async () => {
+      // The real query, against the real repository — the unit test's fake reads
+      // TypeORM's `In` internals, so only this proves the filter actually runs in
+      // SQL. Registered LAST and therefore the newest device row: before the
+      // platform filter this one won, and every push went to FCM with an APNs
+      // token the gateway cannot use.
+      await http
+        .put('/me/devices')
+        .set(auth(teacherToken))
+        .send({ platform: 'ios', pushToken: 'apns_tok_teacher' })
+        .expect(204);
+      await ds.getRepository(Notification).save(
+        ds
+          .getRepository(Notification)
+          .create({ userId: teacherId, template: 'session_reminder', payload: {}, channel: 'in_app', status: 'queued' }),
+      );
+
+      await http.post('/admin/scheduler/dispatch-notifications').set(auth(adminToken)).expect(200);
+
+      expect(pushCalls.some((c) => c.token === 'fcm_tok_teacher')).toBe(true);
+      expect(pushCalls.some((c) => c.token === 'apns_tok_teacher')).toBe(false);
     });
 
     it('falls back to SMS for a critical alert when push is unavailable', async () => {
