@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Not, IsNull, Repository } from 'typeorm';
-import type { ReviewDto, TeacherReviewsResponse } from '@sua/shared';
+import type { ContractReviewResponse, ReviewDto, TeacherReviewsResponse } from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
 import { Contract, Review, Session, TeacherProfile } from '../database/entities';
@@ -77,7 +77,12 @@ export class ReviewsService {
     return toReviewDto(review);
   }
 
-  async getForContract(userId: string, contractId: string): Promise<ReviewDto | null> {
+  /**
+   * Wrapped, not a bare `ReviewDto | null` — returning `null` from a Nest
+   * handler sends a 200 with an EMPTY body, which both Sua clients throw on
+   * (`res.json()` runs for any non-204). See `ContractReviewResponse`.
+   */
+  async getForContract(userId: string, contractId: string): Promise<ContractReviewResponse> {
     const contract = await this.contracts.findOne({ where: { id: contractId } });
     if (!contract) {
       throw new NotFoundException('Contract not found');
@@ -86,7 +91,7 @@ export class ReviewsService {
       throw new ForbiddenException('Not your contract');
     }
     const review = await this.reviews.findOne({ where: { contractId, parentId: userId } });
-    return review ? toReviewDto(review) : null;
+    return { review: review ? toReviewDto(review) : null };
   }
 
   async listPublicForTeacher(teacherId: string): Promise<TeacherReviewsResponse> {

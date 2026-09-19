@@ -13,6 +13,7 @@ import {
   GreenScreen,
   Icon,
   IconTile,
+  ListRow,
   Loading,
   MeetingLinkCard,
   MeetingPointCard,
@@ -28,6 +29,7 @@ import {
   shortDateTime,
   styles,
   useApi,
+  useContractReview,
   useSession,
   useToast,
 } from '@sua/mobile-core';
@@ -46,6 +48,11 @@ export default function ParentSession() {
   const [closeExpiry, setCloseExpiry] = useState<string | null>(null);
   const [joinLink, setJoinLink] = useState<{ code: string; link: string } | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
+  // A review is one per CONTRACT, but this screen is per SESSION — on a term
+  // contract that is well over a hundred sessions all offering "Leave a review",
+  // every one after the first dead-ending in a raw 400 AFTER the parent had
+  // picked stars and typed a comment. So ask first and show what they left.
+  const myReview = useContractReview(session?.contractId);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
@@ -262,9 +269,26 @@ export default function ParentSession() {
           </View>
         </Card>
       )}
-      {['verified', 'settled'].includes(s) && (
-        <Button title="Leave a review" tone="ghost" icon="star-outline" onPress={() => setReviewOpen(true)} />
-      )}
+      {['verified', 'settled'].includes(s) &&
+        // Only decide once the answer is in: offering the button while the
+        // lookup is still in flight is the same "claim from absent data" that
+        // flashed the wrong empty states on Home.
+        (myReview.data ? (
+          <Card>
+            <ListRow
+              icon="star"
+              iconTone="accent"
+              title={`You rated ${session.teacherName ?? 'your tutor'} ${myReview.data.rating}/5`}
+              subtitle={
+                myReview.data.comment
+                  ? `"${myReview.data.comment}"`
+                  : 'One review covers the whole arrangement, not each lesson.'
+              }
+            />
+          </Card>
+        ) : myReview.isSuccess ? (
+          <Button title="Leave a review" tone="ghost" icon="star-outline" onPress={() => setReviewOpen(true)} />
+        ) : null)}
 
       {['logged', 'verified'].includes(s) && <ReportProblemButton sessionId={id} />}
 
@@ -315,6 +339,9 @@ export default function ParentSession() {
                   await Promise.all([
                     qc.invalidateQueries({ queryKey: qk.teacher(session.teacherId) }),
                     qc.invalidateQueries({ queryKey: qk.reviews(session.teacherId) }),
+                    // …and this contract's own review, so every other session
+                    // on it stops offering the button immediately.
+                    qc.invalidateQueries({ queryKey: qk.contractReview(session.contractId) }),
                   ]);
                   setReviewOpen(false);
                   setComment('');

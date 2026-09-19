@@ -95,6 +95,20 @@ export function useTeacherReviews(teacherId: string | undefined) {
   });
 }
 
+/**
+ * Whether this parent has already reviewed a contract. A review is one per
+ * contract, so a screen that offers "Leave a review" per SESSION has to ask
+ * first — otherwise every session after the first dead-ends in a 400.
+ */
+export function useContractReview(contractId: string | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.contractReview(contractId ?? 'none'),
+    queryFn: () => api.getContractReview(contractId as string),
+    enabled: !!contractId,
+  });
+}
+
 export function useConversations() {
   const api = useApi();
   return useQuery({ queryKey: qk.conversations, queryFn: () => api.listConversations() });

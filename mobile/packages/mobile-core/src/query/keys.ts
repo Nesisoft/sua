@@ -19,6 +19,8 @@ export const qk = {
   progressSummaries: ['progress-summaries'] as const,
   amendments: (contractId: string) => ['amendments', contractId] as const,
   reviews: (teacherId: string) => ['teacher', teacherId, 'reviews'] as const,
+  /** This parent's own review of one contract — null until they leave one. */
+  contractReview: (contractId: string) => ['contracts', contractId, 'review'] as const,
   disputes: ['disputes'] as const,
   welfareReports: ['welfare-reports'] as const,
   dispute: (id: string) => ['disputes', id] as const,
