@@ -3391,6 +3391,53 @@ sua/
     notification, and whether a revision should *retroactively* un-verify an approved tutor is a
     child-safety policy call, not a code one.
 
+- **An approved tutor can correct their own profile (DONE).** `api.updateProfile` had exactly **one call
+  site** — inside `(onboarding)/index.tsx`, which **early-returns a static "you're verified" page** the
+  moment a tutor is approved. So from approval onwards a tutor could not change their **service area**
+  (discovery kept matching them to the neighbourhood they moved away from, and the fix was invisible: they
+  simply stopped getting bookings) and could not switch off **`in_person`** after losing transport — they
+  would keep being offered for, and then have to decline or no-show, lessons at a stranger's house.
+  Meanwhile `docs/legal/privacy-policy.md` §7 promises *"**Correct it.** Edit your details in the app."*
+  **No schema/API change** — `PUT /teachers/me/profile` already accepted all of it and has **no status
+  guard**; nothing ever called it.
+  - **New `/profile-details` screen** (teacher app) covering capability, languages, bio, years and the
+    service area, reached from Profile — including from the **existing "Service area" and "Languages" rows**,
+    which displayed values and were **not tappable**, i.e. they showed a tutor exactly what they could not
+    change.
+  - **The legal name is deliberately read-only.** It is what the Ghana Card was checked against and what
+    families see in search, so letting an approved tutor rename themselves would quietly undo the identity
+    check approval was based on. The row says so and points at Help — a support job, not a self-serve one.
+  - **Capability changes are forward-only, and the copy says it:** `contract_subjects.mode` is snapshotted
+    per line, so already-arranged lessons keep their booked mode and a change is a `mode_change` amendment.
+    Without that sentence a tutor would switch to Online and expect tomorrow's in-person lesson to follow.
+  - **`encodeGeohash` moved to `@sua/shared`** (`packages/shared/src/geohash.ts`) and the API's
+    `common/geohash.ts` — decode + haversine + distance — was **merged into it and deleted**. The encoder
+    and decoder have to agree on the bit interleaving; split across packages a sign slip is invisible until
+    a tutor surfaces in the wrong region, and keeping them together is what makes a **round-trip** assertable.
+    The client encodes so the device fix becomes a ~5km cell **before** it is sent — the server only ever
+    decodes, and a precise coordinate never leaves the phone.
+  - **The 200m accuracy floor is deliberately NOT applied here.** `ACCEPTABLE_ACCURACY_METRES` guards the
+    lesson-location picker, which sends a stranger to a door. This picks a **~5km cell**, so a coarse
+    cell-tower fix is still the *right* cell and refusing it would only block a tutor with nothing gained.
+  - **⚠️ I fabricated a test fixture and it was wrong.** I asserted Accra encodes to `"ea2ec"` — which
+    contains **`a`, not in the geohash base32 alphabet**, so it could not be any coordinate's encoding. The
+    encoder was correct all along (Wikipedia's canonical `ezs42` passed). The test was rewritten around
+    **external fixtures and round-trip properties** — decode(encode(Accra)) within 5km, sign of lat/lng,
+    Accra↔Kumasi 180–230km — rather than a remembered string. **Rule: never assert a remembered opaque
+    string; assert a property, or a fixture from a source you actually read.**
+  - **Verified in a real browser** against a live API, with an approved tutor seeded to `capability: 'both'`,
+    `serviceGeohash5: 'ww8p1'` (China — "moved house"): the Profile rows now navigate, the editor renders
+    with the read-only name, **"Use my current location"** with the browser geolocated at Independence Square
+    produced **`ebzze`**, and Save sent `PUT /teachers/me/profile {"capability":"virtual",…,
+    "serviceGeohash5":"ebzze"}` → the DB read back `virtual|ebzze`. Zero console errors.
+  - **Probed adversarially:** adding a post-approval status guard to `updateProfile` fails exactly the new
+    e2e assertions and nothing else — which is the point of putting them in the approved-tutor path rather
+    than a fresh fixture.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **115**, shared **64**, admin 41,
+    mobile-core 62 — the 4 API geohash tests moved to shared, which gained 4 more) · **full e2e 28 suites /
+    231 tests**. New dep `expo-location ~57.0.2` in the **teacher** app (SDK-57 bundled, so Expo Go works;
+    the parent app already had it), lazily imported behind the existing `devices/location` interface.
+
 - **The refund worklist is now watched, and a failed send no longer swallows a family's money (DONE).**
   #126 built the queue that gives every `refund_clearing` credit a name and a phone number. **Nothing
   watched it.** `grep refund api/src/observability api/src/scheduler` returned nothing: no monitor, no
@@ -3440,5 +3487,5 @@ sua/
   - **Probed adversarially:** reverting the drift accounting fails exactly the 2 accounting tests, restoring
     the `markPaid` refusal fails exactly the retry test, and disabling the monitor fails exactly the alert
     test — nothing else moves.
-  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 119, shared 56, admin **42**,
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin **42**,
     mobile-core 62) · **full e2e 28 suites / 235 tests**.

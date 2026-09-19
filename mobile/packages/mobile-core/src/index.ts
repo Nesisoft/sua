@@ -59,6 +59,10 @@ export * from './meeting';
 export * from './devices/uploader';
 export { QrView, CheckinScanner, CheckinCapture, ManualCodeEntry, formatCheckinCode } from './devices/qr';
 export { registerForPush } from './devices/push';
+// Reading the device's position. The tutor app turns a fix into a COARSE
+// geohash cell for its service area; the parent app pins a lesson location.
+export { getCurrentFix, isPreciseEnough, ACCEPTABLE_ACCURACY_METRES } from './devices/location';
+export type { Fix, FixResult } from './devices/location';
 
 // The one route a user can always reach — works signed out.
 export { HelpView } from './support';

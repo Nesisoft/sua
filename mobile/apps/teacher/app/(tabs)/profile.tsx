@@ -163,14 +163,31 @@ export default function Profile() {
         )}
         <Divider />
         <View style={{ paddingVertical: 12 }}>
+          {/* Both of these used to be dead ends: the onboarding wizard was the only
+              caller of updateProfile and it stops accepting edits once a tutor is
+              approved, so a tutor who moved house kept being matched to their old
+              neighbourhood with nothing in the app to change it. */}
           <ListRow
             title="Service area"
             value={p?.serviceGeohash5 ? `~${p.serviceRadiusKm} km` : 'Not set'}
+            onPress={() => router.push('/profile-details')}
           />
         </View>
         <Divider />
         <View style={{ paddingVertical: 12 }}>
-          <ListRow title="Languages" value={(p?.languages ?? []).join(', ') || '—'} />
+          <ListRow
+            title="Languages"
+            value={(p?.languages ?? []).join(', ') || '—'}
+            onPress={() => router.push('/profile-details')}
+          />
+        </View>
+        <Divider />
+        <View style={{ paddingVertical: 12 }}>
+          <ListRow
+            title="Your details"
+            subtitle="Teaching mode, bio, experience and service area"
+            onPress={() => router.push('/profile-details')}
+          />
         </View>
         <Divider />
         <View style={{ paddingVertical: 12 }}>

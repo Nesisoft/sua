@@ -207,6 +207,24 @@ describe('teacher onboarding & verification (Phase 1)', () => {
     expect(wallet).toBeTruthy();
     expect(wallet?.balanceMinor).toBe(0);
 
+    // An APPROVED tutor can still correct their own details. This is the property
+    // the post-approval editor rests on: the onboarding wizard stops accepting
+    // edits once approved, so if a status guard were ever added here a tutor who
+    // moved house would be stuck being matched to their old neighbourhood with
+    // nothing in the app to change it — and the Privacy Policy says "Correct it.
+    // Edit your details in the app."
+    const edited = await http
+      .put('/teachers/me/profile')
+      .set(auth(teacher.token))
+      .send({ capability: 'virtual', serviceGeohash5: 'ebzze', languages: ['English', 'Twi'] })
+      .expect(200);
+    expect(edited.body.capability).toBe('virtual');
+    expect(edited.body.serviceGeohash5).toBe('ebzze');
+    expect(edited.body.verificationStatus).toBe('approved'); // editing does not un-verify
+    // ...and the change is what discovery now reads.
+    const afterEdit = await http.get(`/teachers/${teacher.userId}`).expect(200);
+    expect(afterEdit.body.capability).toBe('virtual');
+
     // Approval-time KPI is recording.
     const kpi = await adminGet('/admin/verifications/kpi/approval-time').expect(200);
     expect(kpi.body.sampleSize).toBeGreaterThanOrEqual(1);
