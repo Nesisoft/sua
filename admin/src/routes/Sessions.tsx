@@ -127,7 +127,9 @@ export function Sessions() {
                     </TableCell>
                     <TableCell className="capitalize">{humanize(s.mode)}</TableCell>
                     <TableCell>
-                      <IdTag id={s.teacherId} />
+                      {/* SessionDto carries teacherName from enrich(); a raw UUID
+                          is unreadable to the operator who has to act on the row. */}
+                      {s.teacherName ?? <IdTag id={s.teacherId} />}
                     </TableCell>
                     <TableCell>
                       <IdTag id={s.contractId} />

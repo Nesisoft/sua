@@ -75,3 +75,29 @@ export interface OpsMetricsDto {
   refundDriftMinor: number;
   liveOps: LiveOpsDto;
 }
+
+/**
+ * Every manual trigger under `POST /admin/scheduler/*`.
+ *
+ * This lives in shared, not in the admin client, because a hand-maintained copy
+ * drifts silently: `escrow-billing` and `advance-contracts` shipped as routes
+ * but were never added to the console's list, so two jobs an operator may need
+ * during an incident had no button and nothing failed. `admin-scheduler.routes.spec`
+ * asserts this list and the controller's `@Post()` decorators are the same set,
+ * in both directions.
+ */
+export const SCHEDULER_JOBS = [
+  'advance-contracts',
+  'generate',
+  'reminders',
+  'timeouts',
+  'settle',
+  'auto-payouts',
+  'escrow-billing',
+  'dispatch-notifications',
+  'progress',
+  'monitor',
+  'retention',
+] as const;
+
+export type SchedulerJob = (typeof SCHEDULER_JOBS)[number];
