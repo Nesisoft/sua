@@ -3694,6 +3694,73 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **123**, shared 64, admin 42,
     mobile-core 68) · **full e2e 29 suites / 243 tests**.
 
+- **A published statement can no longer drift from the system silently (DONE).** Two documentation gaps
+  with the same shape as the admin-console batch — a claim written down once, true then, with nothing to
+  notice when it stopped being true. No migration.
+  - **The privacy policy's processor table and `SMS_SENDER` could diverge with no signal.**
+    `docs/legal/privacy-policy.md` §4 names **Hubtel** as the processor that receives a user's mobile
+    number and the message text. `SMS_SENDER` is `log|hubtel|arkesel`, so a deployment set to
+    **`arkesel`** discloses every phone number to a processor the published document does not name — an
+    Act 843 problem that **no test can catch**, because the code is entirely correct and only the CONFIG
+    is out of step with the text.
+    - **The document was deliberately NOT edited.** Naming Arkesel while production runs Hubtel would
+      make the table *less* accurate, and it would cost a version bump plus a **second forced re-consent
+      within days of the 2026-09-10 one** — and consent fatigue is itself an Act 843 problem (already
+      flagged in the frozen-contract entry). The right fix is to make the divergence visible, not to
+      pre-emptively disclose a processor we do not use.
+    - `PoliciesService.warnOnUndisclosedProcessor()` (beside the existing version-drift check) warns at
+      boot when the configured gateway's name is absent from the privacy text. **Warn, not refuse to
+      boot:** taking the platform down over a wording gap would strand every user, and the remedy (amend
+      the table → bump `POLICY_VERSION_PRIVACY` → re-consent) is a deliberate legal step, not something
+      to force at 3am. `log` reaches no third party and is exempt.
+    - `processor-disclosure.spec` (3) pins the other half — that the gateway production actually runs IS
+      named, in the section that says what each processor receives — so deleting it from the table fails
+      here rather than in a regulator's hands.
+    - **Verified by booting the real API three ways:** `SMS_SENDER=arkesel` logs *"sends phone numbers to
+      Arkesel, which the published privacy policy does not name as a processor…"*; `hubtel` and `log`
+      boot silent (0 warnings each).
+  - **Three docs named a migration head that had rotted** (`SUA-DEPLOYMENT` §5 and `SUA-GO-LIVE-CHECKLIST`
+    said `0009`, `SUA-LOCAL-SETUP` said `0001…0012`; the real head is **`0013`**). Rather than bump the
+    number — which rots again on the next migration — they now say what the runner actually does: it
+    **applies every pending file in order**, and there is no target to choose. A number nobody can act on
+    is pure drift surface.
+  - **⚠️ Known and NOT fixed here: `docs/SUA-API-REFERENCE.md` documents 130 routes; the controllers
+    declare 187.** A reference missing a third of the API is worse than none, because an integrator
+    trusts it. Left as its own task — and it needs a route-set test alongside it, or it drifts straight
+    back.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · api unit policies (8) · e2e policies+auth (23).
+
+- **`SUA-API-REFERENCE.md` is complete, and can no longer quietly stop being complete (DONE).** The
+  reference documented **130** routes; the controllers declared **187** — a third of the API missing. A
+  reference is worse than useless when incomplete, because an integrator *trusts* it, and nothing could
+  notice: **an incomplete document cannot fail.** Same shape as the scheduler-jobs list and the privacy
+  processor table — a hand-maintained copy of something the source already knows. No migration, no code
+  behaviour change.
+  - **All 57 missing endpoints written** from the actual controllers and DTOs (not from memory), in the
+    file's existing per-endpoint format (description → Auth → Request → Response → Notes): the published
+    legal + support + student-join pages, re-consent and self-serve account deletion, the meeting point
+    and its admin audit trail, contract/`me` escrow and the surplus refund, the refunds worklist (6) and
+    `GET /me/refunds`, payment listing + reconcile on both sides, the tutor earnings pipeline, the unfunded
+    chase list, the tutor's availability windows / per-level rates / referee delete, welfare reports (5),
+    admin catalog CRUD (10), verification reopen, admin contract + session cancel, and the two scheduler
+    jobs. **Zero ghosts** — every one of the original 130 turned out to still exist.
+  - **`api/src/api-reference.spec.ts` is the actual fix.** It extracts every `@Controller` prefix and
+    `@Get/@Post/@Put/@Patch/@Delete` from the source **as text** (no Nest context, and it keeps working if
+    a controller cannot be constructed) and diffs it against the document's `#### \`VERB\` /path` headings
+    **in both directions**. It also pins the header/footer totals and the per-audience counts in Contents —
+    every one of which was wrong, and a count a reader uses to decide whether to keep scrolling is worth
+    pinning.
+  - **⚠️ The extractor has to split each file at every `@Controller`.** Six files declare more than one
+    controller class, and a naive "first prefix in the file" regex silently attributed their methods to the
+    wrong prefix — my first diff was full of impossible paths like `GET /:contractId/messages` and reported
+    68 missing / 11 ghosts. **Do not trust a route inventory that reports ghosts in a codebase where
+    nothing was deleted** — that is the extractor being wrong, not the doc.
+  - **Probed adversarially, all four drift directions:** delete a documented entry → fails; document a
+    route that does not exist → fails; stale section count → fails; **add a route in code** (the direction
+    that actually happened) → fails 3 of the 5. Clean on the real file.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **128**, shared 64, admin 42,
+    mobile-core 68).
+
 - **The admin console tells the truth about what it can run and who it is showing (DONE).** A batch of
   small ops-surface gaps that share one shape: a **hand-maintained copy of something the backend already
   knows**, drifting silently because nothing can fail when a list is merely incomplete. No migration.

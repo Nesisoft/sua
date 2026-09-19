@@ -84,7 +84,7 @@ pnpm --filter @sua/shared build
 ## 6. Migrate the database
 
 ```bash
-pnpm --filter @sua/api db:migrate    # creates the DB if absent, applies 0001…0012
+pnpm --filter @sua/api db:migrate    # creates the DB if absent, applies every pending migration
 pnpm --filter @sua/api db:reset      # dev only: drop + re-migrate from scratch
 ```
 
