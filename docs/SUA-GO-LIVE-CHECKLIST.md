@@ -31,7 +31,7 @@ detailed how-to lives in two runbooks:
 - [ ] Provision Postgres 16 + Redis 7 (TLS) + storage bucket.
 - [ ] Fill the secret store from [`.env.production.example`](../.env.production.example); generate + **back up** `FIELD_ENCRYPTION_KEY` / `BLIND_INDEX_KEY`.
 - [ ] Flip integrations to prod: `PAYSTACK_SECRET_KEY=sk_live_…`, `OTP_SENDER=sms` + `SMS_SENDER=hubtel` (+ creds), `PUSH_SENDER=fcm` (+ their creds).
-- [ ] Run migrations once (through `0009`); deploy the API container.
+- [ ] Run migrations once (`db:migrate` applies every pending file); deploy the API container.
 - [ ] `SCHEDULER_ENABLED=true` on **exactly one** instance (nothing settles/pays out otherwise).
 - [ ] `GET /health/ready` → 200 (Redis + storage + migrations OK).
 - [ ] Create the first admin (`admin:create`).
