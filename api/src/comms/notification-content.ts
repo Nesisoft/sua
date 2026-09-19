@@ -133,6 +133,10 @@ const TEMPLATES: Record<string, RenderedNotification> = {
     title: 'A session cannot be paid out',
     body: 'Settlement has given up on a session after repeated failures. The tutor has not been paid and the escrow behind it is still held.',
   },
+  ops_refund_backlog: {
+    title: 'Refunds are waiting to be sent',
+    body: 'Money owed back to families has not gone out. Open the refunds queue — sending it is a manual mobile-money transfer, so nothing happens until someone does it.',
+  },
 };
 
 const FALLBACK: RenderedNotification = { title: 'Sua', body: 'You have a new notification.' };

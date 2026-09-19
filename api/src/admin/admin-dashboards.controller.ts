@@ -4,6 +4,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { MonitoringService } from '../observability/monitoring.service';
+import { RefundsService } from '../wallet/refunds.service';
 import { AdminKpiService } from './admin-kpi.service';
 
 /** Live-ops dashboard + operational KPI views (architecture §9). */
@@ -14,6 +15,7 @@ export class AdminDashboardsController {
   constructor(
     private readonly kpi: AdminKpiService,
     private readonly monitoring: MonitoringService,
+    private readonly refunds: RefundsService,
   ) {}
 
   @Get('dashboards/live-ops')
@@ -24,16 +26,25 @@ export class AdminDashboardsController {
   /** Single observability snapshot: KPIs + live-ops + alert counters (Phase 8). */
   @Get('metrics')
   async metrics(): Promise<OpsMetricsDto> {
-    const [completion, dispute, payout, retention, liveOps, stuckSessions, quarantinedSettlements] =
-      await Promise.all([
-        this.kpi.completionRate(),
-        this.kpi.disputeResolutionTime(),
-        this.kpi.payoutSuccessRate(),
-        this.kpi.teacherRetention(),
-        this.kpi.liveOps(),
-        this.monitoring.countStuck(),
-        this.monitoring.countQuarantined(),
-      ]);
+    const [
+      completion,
+      dispute,
+      payout,
+      retention,
+      liveOps,
+      stuckSessions,
+      quarantinedSettlements,
+      refunds,
+    ] = await Promise.all([
+      this.kpi.completionRate(),
+      this.kpi.disputeResolutionTime(),
+      this.kpi.payoutSuccessRate(),
+      this.kpi.teacherRetention(),
+      this.kpi.liveOps(),
+      this.monitoring.countStuck(),
+      this.monitoring.countQuarantined(),
+      this.refunds.summary(),
+    ]);
     return {
       generatedAt: new Date().toISOString(),
       completionRate: completion.value,
@@ -43,6 +54,11 @@ export class AdminDashboardsController {
       failedPayouts: payout.failed,
       stuckSessions,
       quarantinedSettlements,
+      refundsOwed: refunds.owedCount,
+      refundsOwedMinor: refunds.owedMinor,
+      refundsStuck: refunds.stuckCount,
+      refundsStale: refunds.staleCount,
+      refundDriftMinor: refunds.driftMinor,
       liveOps,
     };
   }

@@ -5,6 +5,7 @@ import { NotificationsService } from '../comms/notifications.service';
 import { AppConfigService } from '../config/app-config.service';
 import { Payout, Session, User } from '../database/entities';
 import { RedisService } from '../redis/redis.service';
+import { RefundsService } from '../wallet/refunds.service';
 import {
   SETTLE_FAILURE_KEY_GLOB,
   SETTLE_MAX_ATTEMPTS,
@@ -18,10 +19,11 @@ const SCAN_COUNT = 200;
 
 /**
  * Operational monitoring (Phase 8): surfaces conditions that need a human —
- * sessions stuck `open` past their end, and payouts in the failed queue. Alerts
- * are recorded as admin notifications (critical → SMS fan-out) plus a structured
- * `alert.*` log line. Stuck-session alerts are de-duped in Redis so a repeatable
- * job doesn't spam.
+ * sessions stuck `open` past their end, payouts in the failed queue, settlements
+ * the sweep has abandoned, and refunds owed to families that nobody is sending.
+ * Alerts are recorded as admin notifications (critical → SMS fan-out) plus a
+ * structured `alert.*` log line, de-duped in Redis so a repeatable job doesn't
+ * spam.
  */
 @Injectable()
 export class MonitoringService {
@@ -34,6 +36,7 @@ export class MonitoringService {
     private readonly notifications: NotificationsService,
     private readonly redis: RedisService,
     private readonly config: AppConfigService,
+    private readonly refunds: RefundsService,
   ) {}
 
   /** Alert admins about sessions still open well past their scheduled end. */
@@ -146,6 +149,64 @@ export class MonitoringService {
       .map(sessionIdFromFailureKey);
   }
 
+  /**
+   * Money owed back to families that nobody is sending.
+   *
+   * Paying a refund is a MANUAL mobile-money transfer, so the queue only moves
+   * when a human opens it — and nothing anywhere watched it. Three distinct ways
+   * that goes wrong, all silent:
+   *
+   *  - **Ageing.** A refund sits owed indefinitely. The family is told it is
+   *    coming and then simply waits.
+   *  - **Stuck.** `markFailed` moves no money, so the obligation stands and the
+   *    cash is still in `refund_clearing` — but the row leaves the active queue.
+   *  - **Drift.** `refund_clearing` holds more than this queue accounts for, i.e.
+   *    a credit exists with no obligation row behind it. That is the one signal
+   *    that the worklist is incomplete rather than merely empty.
+   *
+   * Reconciliation reads green through every one of them: the books balance
+   * whether or not a family is ever actually paid.
+   */
+  async detectRefundBacklog(now: Date = new Date()): Promise<number> {
+    const s = await this.refunds.summary('GHS', now);
+    const reasons: string[] = [];
+    if (s.staleCount > 0) {
+      reasons.push(`${s.staleCount} owed over ${this.config.env.REFUND_ALERT_AFTER_HOURS}h`);
+    }
+    if (s.stuckCount > 0) reasons.push(`${s.stuckCount} could not be sent`);
+    if (s.driftMinor !== 0) reasons.push(`ledger drift ${s.driftMinor}`);
+    if (reasons.length === 0) return 0;
+
+    const reason = reasons.join('; ');
+    // De-duped on the REASON, not just a flag: a backlog that grows or changes
+    // shape raises a fresh alert, while an unchanged one stays quiet for a day.
+    const fresh = await this.redis.client.set(
+      `alert:refunds:${reason}`,
+      '1',
+      'EX',
+      ALERT_DEDUP_TTL_SECONDS,
+      'NX',
+    );
+    if (fresh === null) return 0;
+
+    this.logger.error(`alert.refund_backlog ${reason}`);
+    const admins = await this.users.find({ where: [{ role: 'admin' }, { role: 'super_admin' }] });
+    await this.notifications.recordMany(
+      admins.map((a) => ({
+        userId: a.id,
+        template: 'ops_refund_backlog' as const,
+        payload: {
+          reason,
+          staleCount: s.staleCount,
+          stuckCount: s.stuckCount,
+          driftMinor: s.driftMinor,
+          owedMinor: s.owedMinor,
+        },
+      })),
+    );
+    return 1;
+  }
+
   /** Count payouts sitting in the manual fallback queue; log an alert if any. */
   async detectFailedPayouts(): Promise<number> {
     const failed = await this.payouts.count({ where: { status: 'failed' } });
@@ -156,14 +217,18 @@ export class MonitoringService {
   }
 
   /** Run all monitors (scheduler `monitor` job). */
-  async runAll(
-    now: Date = new Date(),
-  ): Promise<{ stuckSessions: number; failedPayouts: number; quarantinedSettlements: number }> {
-    const [stuckSessions, failedPayouts, quarantinedSettlements] = await Promise.all([
+  async runAll(now: Date = new Date()): Promise<{
+    stuckSessions: number;
+    failedPayouts: number;
+    quarantinedSettlements: number;
+    refundBacklog: number;
+  }> {
+    const [stuckSessions, failedPayouts, quarantinedSettlements, refundBacklog] = await Promise.all([
       this.detectStuckSessions(now),
       this.detectFailedPayouts(),
       this.detectQuarantinedSettlements(),
+      this.detectRefundBacklog(now),
     ]);
-    return { stuckSessions, failedPayouts, quarantinedSettlements };
+    return { stuckSessions, failedPayouts, quarantinedSettlements, refundBacklog };
   }
 }

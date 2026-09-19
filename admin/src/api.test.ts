@@ -227,6 +227,15 @@ describe('SuaAdminApi', () => {
     expect(s.driftMinor).toBe(0);
   });
 
+  it('reads the refunds a first attempt could not send', async () => {
+    // Its own list because these leave the owed queue while still being owed —
+    // without it, one failed send hid a family's money from the console entirely.
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listRefundsStuck();
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/refunds/stuck', method: 'GET' });
+  });
+
   it('reads the location disclosure trail, not the location', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi(
