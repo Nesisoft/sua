@@ -3729,3 +3729,34 @@ sua/
     trusts it. Left as its own task — and it needs a route-set test alongside it, or it drifts straight
     back.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · api unit policies (8) · e2e policies+auth (23).
+
+- **`SUA-API-REFERENCE.md` is complete, and can no longer quietly stop being complete (DONE).** The
+  reference documented **130** routes; the controllers declared **187** — a third of the API missing. A
+  reference is worse than useless when incomplete, because an integrator *trusts* it, and nothing could
+  notice: **an incomplete document cannot fail.** Same shape as the scheduler-jobs list and the privacy
+  processor table — a hand-maintained copy of something the source already knows. No migration, no code
+  behaviour change.
+  - **All 57 missing endpoints written** from the actual controllers and DTOs (not from memory), in the
+    file's existing per-endpoint format (description → Auth → Request → Response → Notes): the published
+    legal + support + student-join pages, re-consent and self-serve account deletion, the meeting point
+    and its admin audit trail, contract/`me` escrow and the surplus refund, the refunds worklist (6) and
+    `GET /me/refunds`, payment listing + reconcile on both sides, the tutor earnings pipeline, the unfunded
+    chase list, the tutor's availability windows / per-level rates / referee delete, welfare reports (5),
+    admin catalog CRUD (10), verification reopen, admin contract + session cancel, and the two scheduler
+    jobs. **Zero ghosts** — every one of the original 130 turned out to still exist.
+  - **`api/src/api-reference.spec.ts` is the actual fix.** It extracts every `@Controller` prefix and
+    `@Get/@Post/@Put/@Patch/@Delete` from the source **as text** (no Nest context, and it keeps working if
+    a controller cannot be constructed) and diffs it against the document's `#### \`VERB\` /path` headings
+    **in both directions**. It also pins the header/footer totals and the per-audience counts in Contents —
+    every one of which was wrong, and a count a reader uses to decide whether to keep scrolling is worth
+    pinning.
+  - **⚠️ The extractor has to split each file at every `@Controller`.** Six files declare more than one
+    controller class, and a naive "first prefix in the file" regex silently attributed their methods to the
+    wrong prefix — my first diff was full of impossible paths like `GET /:contractId/messages` and reported
+    68 missing / 11 ghosts. **Do not trust a route inventory that reports ghosts in a codebase where
+    nothing was deleted** — that is the extractor being wrong, not the doc.
+  - **Probed adversarially, all four drift directions:** delete a documented entry → fails; document a
+    route that does not exist → fails; stale section count → fails; **add a route in code** (the direction
+    that actually happened) → fails 3 of the 5. Clean on the real file.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **128**, shared 64, admin 42,
+    mobile-core 68).

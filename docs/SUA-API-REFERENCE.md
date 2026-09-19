@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **129 endpoints across 28 controllers**. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **187 endpoints across 51 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -49,12 +49,12 @@ Standard NestJS error envelope:
 
 ## Contents
 
-- [Public — no authentication](#public-no-authentication) — 15 endpoints
-- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 27 endpoints
-- [Teacher](#teacher) — 21 endpoints
-- [Parent](#parent) — 20 endpoints
+- [Public — no authentication](#public-no-authentication) — 23 endpoints
+- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 38 endpoints
+- [Teacher](#teacher) — 27 endpoints
+- [Parent](#parent) — 24 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 43 endpoints
+- [Admin & operations](#admin-operations) — 72 endpoints
 
 ---
 
@@ -324,6 +324,120 @@ UssdResponse: { type: 'Response' | 'Release', message: string }  // 'Response' k
 
 **Notes:** Public webhook (Hubtel USSD callback shape). If USSD_SHARED_SECRET env is set, the x-ussd-secret header must match or 403. Returns HTTP 200 (@HttpCode). Stateless: transient menu state stored in Redis keyed by USSD sessionId (120s TTL). Caller looked up by normalized MSISDN → E.164; unregistered numbers get a 'not registered' Release. Menu: 1=next session, 2=last session (then 1=confirm attendance). Attendance confirmation writes an audit_log row ('ussd.attendance_confirmed') only and does NOT drive the session state machine — mutual-scan check-in remains the sole co-presence mechanism.
 
+### Legal documents
+
+#### `GET` /policies
+
+Lists the published legal documents and the version stamped onto consent records for each (PoliciesService.list).
+
+**Auth:** Public — no auth
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+PolicySummaryDto[]  // [{ type: 'terms'|'privacy'|'child_safety', title: string, version: string }]
+```
+
+**Notes:** Unauthenticated by design — someone deciding whether to sign up must be able to read the terms first, and both app stores require a privacy policy reachable without an account. The documents live in `docs/legal/*.md` and are loaded at boot; `version` is the env var (`POLICY_VERSION_TERMS` / `_PRIVACY` / `_CHILD_SAFETY`), and the service warns at boot if the text's own front matter disagrees with it, or if `SMS_SENDER` names a gateway the privacy policy does not disclose as a processor.
+
+#### `GET` /policies/:type
+
+Returns one document's Markdown body plus its title and version (PoliciesService.get).
+
+**Auth:** Public — no auth
+
+**Request:** _none_ — `:type` is `terms` | `privacy` | `child_safety`
+
+**Response:**
+
+```ts
+PolicyDocumentDto { type: PolicyType, title: string, version: string, body: string /* Markdown */ }
+```
+
+**Notes:** An unknown type is **404** (an unrecognised policy simply does not exist), not 400. Both apps fetch rather than bundle the text, so what a user reads can never drift from the version stamped on their consent; the teacher onboarding signs `version` from here rather than a compiled-in constant.
+
+#### `GET` /legal
+
+The same documents as a plain HTML index page (renderPolicyPage).
+
+**Auth:** Public — no auth
+
+**Request:** _none_
+
+**Response:** `text/html` — a list linking to each document.
+
+**Notes:** App-store listings need a URL, not an API response, and there is no marketing site. Rendered server-side with no inline script (helmet's CSP is `script-src 'self'`).
+
+#### `GET` /legal/:type
+
+One document as an HTML page.
+
+**Auth:** Public — no auth
+
+**Request:** _none_ — `:type` is `terms` | `privacy` | `child_safety`
+
+**Response:** `text/html`
+
+**Notes:** Unknown type → 404. These are the Terms and Privacy URLs given to the app-store listings.
+
+### Support
+
+#### `GET` /support
+
+The published ways to reach Sua, read by both apps' in-app help screen (SupportService.channels).
+
+**Auth:** Public — no auth
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+SupportChannelsDto { phoneE164: string|null, whatsappE164: string|null, email: string|null, hours: string|null, available: boolean }
+```
+
+**Notes:** Rate-limited 30/min. **Unauthenticated by design** — every other inbound route (dispute, conduct complaint, welfare report) sits behind the JWT guard, so anyone who cannot sign in was categorically outside all of them. Every field is optional and comes from `SUPPORT_PHONE_E164` / `SUPPORT_WHATSAPP_E164` / `SUPPORT_EMAIL` / `SUPPORT_HOURS`, all **empty by default**: a hardcoded default would publish a number nobody answers. `available` is false when nothing is configured, and the service refuses a value that cannot produce a working link (e.g. a local-format number behind `wa.me/`) and warns at boot.
+
+#### `GET` /help
+
+The public help page — the Support URL an app-store listing requires (renderHelpPage).
+
+**Auth:** Public — no auth
+
+**Request:** _none_
+
+**Response:** `text/html` — the configured channels as live `wa.me` / `tel:` / `mailto:` links, plus what to do when none is published.
+
+**Notes:** Rate-limited 30/min. No inline script (CSP `script-src 'self'`). With nothing configured the page still serves and says so rather than showing a placeholder.
+
+### Student join (account-free)
+
+#### `GET` /join/:code
+
+The page a child opens from the link their parent shared for a virtual lesson.
+
+**Auth:** Public — no auth
+
+**Request:** _none_ — `:code` is the one-time join code
+
+**Response:** `text/html` — the lesson, a Join button, or "Invalid or expired join code".
+
+**Notes:** Rate-limited. **Rendering the page does NOT redeem the code.** The code is single-use, and a link pasted into WhatsApp is fetched by a preview crawler before the child taps anything — that would spend it. Joining is an explicit button that posts to `POST /sessions/student-join`. The API serves this itself (as it does `/legal/:type`) because there is no web front end, and the link is built from the request's own origin (`x-forwarded-proto` / `x-forwarded-host`), so it is correct on localhost and behind Render's proxy with nothing to configure.
+
+#### `GET` /join/app.js
+
+The join page's behaviour, served as a file rather than inline.
+
+**Auth:** Public — no auth
+
+**Request:** _none_
+
+**Response:** `application/javascript`
+
+**Notes:** Declared **before** `/join/:code` so the param route cannot swallow it and return HTML as JavaScript. It exists because helmet's CSP (`script-src 'self'`) silently blocks an inline `<script>` — and `page.on('pageerror')` does not catch a CSP violation, so the first version's Join button did nothing while the browser check looked clean. The code is read from `location.pathname`, so no user-controlled value is ever written into executable script.
+
 ### Health
 
 #### `GET` /health
@@ -500,6 +614,108 @@ VirtualJoinResponse = { status: SessionStatus, bothJoined: boolean }
 
 ### Contracts & amendments
 
+#### `GET` /contracts/:contractId/meeting-point
+
+Where an in-person lesson happens, and the counterpart's phone number (MeetingPointService.get).
+
+**Auth:** JWT + roles `parent`, `teacher` — **party-scoped in the service**; a non-party gets **403**
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+MeetingPointDto {
+  contractId: string,
+  needsLocation: boolean,                  // false for a fully virtual contract
+  location: { latitude: number, longitude: number, label: string|null, setAt: string|null } | null,
+  contact: { userId: string, fullName: string|null, phoneE164: string|null, role: 'parent'|'teacher' } | null,
+  disclosed: boolean
+}
+```
+
+**Notes:** **This reverses the original "coarse geohash only, never precise coordinates" rule, with explicit approval (2026-09), and the Terms + Privacy Policy were rewritten and re-versioned to `2026-09-10` for it.** Disclosure is gated on `confirmed_by IS NOT NULL` **and** contract status ∈ `pending|trial|active` — `confirmed_by` because an unconfirmed booking is a scaffold the parent can abandon, and `pending` only alongside it because the lifecycle sweep advances to `trial` asynchronously. **`suspended` is excluded**, so a tutor under safeguarding review stops seeing where the child lives immediately, without waiting for an outcome. Every **tutor** read writes a `contract.meeting_point_read` audit row (the parent's own reads are not recorded — looking at your own home is not a disclosure), and the audit row carries `{hasLabel}`/`{hadLocation}`, **never the coordinates**. Roles alone prove nothing here (every parent has the `parent` role), which is why the check is in the service.
+
+#### `PUT` /contracts/:contractId/location
+
+The parent pins where lessons happen (MeetingPointService.setLocation).
+
+**Auth:** JWT + roles `parent`, `teacher` — **parent-only in the service**; anyone else gets **404**
+
+**Request:**
+
+```ts
+{ latitude: number, longitude: number, label?: string /* ≤280 chars */ }
+```
+
+**Response:**
+
+```ts
+MeetingPointDto  // the refreshed meeting point
+```
+
+**Notes:** A tutor gets **404**, not 403 — a non-owner must not learn the contract exists, and a tutor must never write the place they are sent to. `@IsLatitude`/`@IsLongitude` bound the values but accept `0,0` and a swapped pair, both of which look like real places; the semantic check is `isPlausibleCoordinate` (shared, unit-tested, rejects 0,0 **by name** — it is ~380km off the coast and is what a device returns when it never got a fix), applied in the service so client and API use exactly the same rule. A DB CHECK (`contracts_location_complete`) also forbids a half-set pair. Per **contract**, not per parent — the venue is not always the home. The parent is told at confirmation (`contact_shared`), not on their own pin-drop.
+
+#### `GET` /contracts/:id/escrow
+
+This month's escrow position for one contract (EscrowLifecycleService.statusForParty).
+
+**Auth:** JWT + roles `parent`, `teacher` — party-scoped; an admin gets **403**
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ContractEscrowDto {
+  contractId: string, period: string /* 'YYYY-MM' */, currency: string,
+  dueMinor: number, fundedMinor: number, heldMinor: number, funded: boolean,
+  dueOn: string|null, firstSessionOn: string|null, overdue: boolean,
+  creditMinor: number,                    // paid for but never delivered, carried forward
+  unfundedSessions: number, unfundedMinor: number,   // delivered with no funded hold — the tutor's exposure
+  exposureCapSessions: number,            // unpaid delivered lessons tolerated before sessions pause
+  paused: boolean,                        // DERIVED, never stored
+  contractStatus: ContractStatus
+}
+```
+
+**Notes:** Open to **both** parties on purpose — a tutor needs to know whether the month behind their upcoming lessons is funded, not just the parent. It is a party-scoped read, so an admin is refused (they use `GET /admin/escrow/unfunded`). `paused` is derived from the same question settlement asks — is there a funded hold covering this session? — via the shared `pickCoveringHold`, so a flag can never drift out of step with the money. `contractStatus` is here because both parties read this endpoint, making it the one place a shared screen can tell whether an arrangement is live, ended, or frozen by a safeguarding review.
+
+#### `POST` /contracts/:id/escrow/refund-credit
+
+Asks for carried-forward credit back instead of it covering next month (EscrowService.refundSurplus).
+
+**Auth:** JWT + role `parent` (party-scoped)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ refundedMinor: number }  // pesewas moved escrow_holding → refund_clearing
+```
+
+**Notes:** Returns 200 (@HttpCode). Posts one balanced `escrow_holding → refund_clearing` transaction and marks the holds refunded; **idempotent** on `escrow:refund:<holdId>`, so asking twice refunds once. Only counts holds whose period has **ended** and subtracts the reserve for delivered-but-unsettled lessons — the current month legitimately holds money for lessons still to come, and a lesson taught near month-end is still `logged` when the period closes. This creates the obligation (and a named row in the refunds worklist); **the MoMo reversal to the parent stays a manual ops step**, as there is no parent wallet to pay from.
+
+
+#### `GET` /me/escrow
+
+What the caller owes across every live arrangement, worst first (EscrowLifecycleService.listForParty).
+
+**Auth:** JWT + roles `parent`, `teacher`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ContractEscrowDto[]  // one per trial/active contract the caller is a party to, plus
+                     // `counterpartName` and `wardNames` (first names only), which only
+                     // this list endpoint sets — a contract UUID is not actionable
+```
+
+**Notes:** Ordered paused → overdue → due. Sua bills monthly in advance but nothing on any screen said so: funding sat behind Wallet → a booking → its detail, and the only nudge was a notification. **A tutor gets this too** — they have the same question about the month behind their lessons, and they are the one carrying the exposure the pause cap is built around. Ward names come from `contract_subjects` (the per-ward billing line under the per-session model, so it exists for anything that can be owed on), **not** `contract_wards`, which carries the multi-ward discount and is not always seeded. Counterpart names and wards are batched, never resolved per contract. The parent client turns this into one prompt (the most urgent thing to say) with a **Pay now** action; the tutor client only surfaces a contract once an unpaid lesson has actually been **taught** — a merely-due or even overdue month with nothing delivered costs the tutor nothing and is the family's own business.
+
 #### `POST` /contracts/:contractId/amendments
 
 Proposes a mutual contract amendment (mode_change | schedule_change | rate_change) on a trial/active contract, pending counter-party approval.
@@ -577,6 +793,43 @@ Proposing party withdraws their own still-open amendment.
 **Notes:** 200 OK. Only the proposing party (requestedBy) may withdraw (else 403); amendment must still be 'proposed' (else 400). Sets status='cancelled' and records an 'amendment.cancelled' audit_log entry. No counter-party notification.
 
 ### Trust & safeguarding
+
+#### `POST` /welfare-reports
+
+Raises a welfare concern about a **child or household** — the path every tutor's signed child-safety declaration promises (WelfareReportsService.create).
+
+**Auth:** JWT + roles `teacher`, `parent`, `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ category: 'welfare'|'safety'|'neglect'|'other', detail: string /* 10–4000 chars */, contractId?: string, wardId?: string }
+```
+
+**Response:**
+
+```ts
+WelfareReportDto { id, reporterId, reporterName, contractId: string|null, wardId: string|null, wardName: string|null, category, status: 'open'|'reviewing'|'resolved', assignedTo: string|null, outcome: null, createdAt, resolvedAt: null }
+```
+
+**Notes:** Returns 201. **A separate table from `conduct_complaints`, deliberately** (migration `0010`): that pipeline is strictly teacher-as-subject (`teacher_id NOT NULL`) and drives the tutor auto-pause, whereas a tutor reporting what they saw in a home is the *opposite* subject relationship — recording it there would make the **reporter** the subject of a safeguarding case. `contractId`/`wardId` are optional because a reporter must never be blocked by a field they cannot fill. **Triage is ALERT-ONLY:** filing pages the admins (`ops_welfare_report`, critical → SMS fallback) for same-day review and changes nothing else — **no auto-pause** (suspending a family's tutoring on one unverified report could cut a child off from the adult who noticed something) and **the parent is NOT notified** (in a genuine case they may be the subject of the concern). `detail` is **encrypted at rest** (AES-256-GCM, the same helper as Ghana Card numbers) and `MinLength(10)` because an empty "concern" burns a same-day escalation and tells the reviewer nothing. The audit row records *that* a report was filed, never its contents.
+
+#### `GET` /welfare-reports/me
+
+The reporter's own history — confirmation a concern was received and reviewed (WelfareReportsService.listMine).
+
+**Auth:** JWT + roles `teacher`, `parent`, `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+WelfareReportDto[]  // WITHOUT `outcome` and `assignedTo`; never `detail`
+```
+
+**Notes:** **`outcome` and `assignedTo` are deliberately withheld.** `referred_externally` would tell a tutor that Sua reported this family to an outside agency — and that tutor is in the family's home twice a week; `supported` discloses that the family is receiving intervention. The reviewing admin is not the reporter's business either. The ward's **first name IS** resolved: it is a child they already teach, it discloses nothing new, and with two reports open it is the only way to tell them apart. The clients render status in the reporter's words (`open` → "Received", `resolved` → "Reviewed"), since "open" is queue language.
+
 
 #### `POST` /sessions/:sessionId/dispute
 
@@ -790,6 +1043,86 @@ ProgressSummaryDto[] where ProgressSummaryDto = { id: string, contractId: string
 
 ### Compliance (Act 843)
 
+#### `GET` /me/consents/status
+
+Whether the caller still needs to accept a revised legal document (ReconsentService.status).
+
+**Auth:** JWT (any authenticated user)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ConsentStatusDto {
+  upToDate: boolean,                       // true → the app proceeds straight to its tabs
+  outdated: OutdatedConsentDto[]           // [{ type: 'terms'|'privacy', title, currentVersion, acceptedVersion: string|null }]
+}
+```
+
+**Notes:** Both apps call this once per launch and gate their tab stack on it. A consent is stored **per (type, version) and never updated in place** — the history of what someone agreed to is the record's whole point — so "outstanding" means the published version has moved past the newest one this user granted. Versions are ISO dates so the **max** is taken, not the newest row (an out-of-order backfill must not read as a downgrade); withdrawn consents do not count. `child_safety` is published but is deliberately **not** in this set: tutors sign it per version through verification (`safety_declarations`), so including it would put it in front of every parent too. The client gate **fails open** — while this is loading or failing, the app runs normally, because blocking a signed-in user behind a network call would turn a dropped connection into "the app is broken".
+
+#### `POST` /me/consents/reaccept
+
+Accepts the revised documents, writing a fresh consent row per type at the currently published version (ReconsentService.reaccept).
+
+**Auth:** JWT (any authenticated user)
+
+**Request:**
+
+```ts
+{ types: ('terms'|'privacy')[] }  // non-empty
+```
+
+**Response:**
+
+```ts
+ConsentStatusDto  // the post-acceptance state, which the client seeds straight into its cache
+```
+
+**Notes:** Returns 200 (@HttpCode). **Every outstanding type must be named** — accepting revised Terms while declining the revised Privacy Policy is not a state the product has, so a partial accept is **400**. Idempotent on retry. The response is the new status so the gate cannot flash back over the app the user just unlocked.
+
+#### `GET` /me/account/deletion-check
+
+Pre-flight for self-serve deletion: can this account be deleted, and if not, who can clear each blocker (DataRightsService.checkAccountDeletion).
+
+**Auth:** JWT (any authenticated user)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+AccountDeletionCheckDto {
+  canDelete: boolean,
+  blockers: [{
+    code: 'live_contracts'|'wallet_balance'|'pending_payouts'|'open_disputes',
+    message: string,                        // safe to show in-app
+    resolution: 'you'|'waiting'|'support',  // who can actually clear it
+    count?: number,
+    amountMinor?: number                    // wallet_balance only, pesewas
+  }]
+}
+```
+
+**Notes:** Four outstanding-obligation guards — live contracts (`pending|trial|active|suspended`), an unwithdrawn `teacher_wallet` balance, in-flight payouts (`requested|processing`), and open disputes. **`resolution` is decided per case, not per code**: withdrawing a dispute is raiser-only and nothing times a dispute out, so a dispute the *other* party opened is `support` (Sua finishes it via the admin erase path) while the caller's own is `you`. `pending_payouts` is `waiting` — a transfer settles or fails on its own. A right the user cannot exercise, and is not told how to exercise, is not a right; the app shows a **Get help** action for any `support` blocker.
+
+#### `POST` /me/account/delete
+
+Deletes the caller's own account — anonymize-and-preserve-ledger (DataRightsService.deleteOwnAccount).
+
+**Auth:** JWT (any authenticated user) — **admin/super_admin are refused (403)**
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+EraseUserResponse { userId: string, scrubbed: Record<string, number> }  // rows anonymized per table
+```
+
+**Notes:** Returns 200 (@HttpCode). Required by Apple 5.1.1(v) / Play data-deletion. Re-runs the four guards and **409s** with the blockers if any hold — refusing is always the safe direction, because erasure is irreversible and must never strand money. Staff are **403** (provisioned out-of-band, so another admin's job). Same erasure as the admin path: PII is scrubbed across users / teacher & parent profiles / wards / referees / contract lesson locations, KYC document rows and storage objects are deleted, consents are withdrawn and `status` becomes `deactivated` — while ledger, session and payment rows are **kept** so the books still reconcile. Because the JWT guard rejects a non-active user, deletion also signs the user out everywhere.
+
 #### `GET` /me/data-export
 
 Exports the calling user's Act 843 DSAR bundle — their user record, teacher/parent profile, wards, consents, plus the sessions/payments/reviews tied to their contracts — never including the Ghana Card ciphertext or blind index.
@@ -881,6 +1214,91 @@ Require a JWT with the `teacher` role. Onboarding/verification, profile, availab
 | `POST` | `/wallet/me/payouts` | Requests a withdrawal to MoMo: validates balance, creates the payout, and attempts the transfer once via the payout provider. |
 
 ### Teachers
+
+#### `GET` /teachers/me/availability/windows
+
+The tutor's recurring weekly availability (TeachersService.getAvailabilityWindows).
+
+**Auth:** JWT + role `teacher`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+TeacherAvailabilityWindow[]  // [{ weekday: 0-6 (Sun=0), startTime: 'HH:MM', endTime: 'HH:MM' }]
+```
+
+**Notes:** Distinct from `PUT /teachers/me/availability`, which is the accepting-new-bookings toggle. Stored in `teacher_availability` (migration `0008`), unique per (teacher, weekday, start), `end > start`.
+
+#### `PUT` /teachers/me/availability/windows
+
+Replaces the tutor's weekly availability (TeachersService.setAvailabilityWindows).
+
+**Auth:** JWT + role `teacher`
+
+**Request:**
+
+```ts
+{ windows: [{ weekday: number /* 0-6 */, startTime: 'HH:MM', endTime: 'HH:MM' }] }
+```
+
+**Response:**
+
+```ts
+TeacherProfileDto  // including the refreshed availabilityWindows
+```
+
+**Notes:** **Replace-all**, validated and applied in one transaction. **A tutor with zero windows is hidden from discovery** (`enrichPublic` skips them, on top of approved + active + accepting + ≥1 priced level), so setting availability is a required post-approval step — without it they are unbookable and, before the visibility card existed, never found out why. The slot maths lives in shared `availability.ts` (`slotWithinWindows`, `slotsOverlap`, `validateAvailabilityWindows`) so the parent's booking picker and the API's booking validation apply exactly the same rule; `timeToMinutes` accepts both `'HH:MM'` and the DB's `'HH:MM:SS'`.
+
+#### `GET` /teachers/me/levels
+
+The tutor's per-level session rates (TeachersService.getLevels).
+
+**Auth:** JWT + role `teacher`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+TeacherLevelDto[]  // [{ levelId: number, levelCode: string, levelName: string, hourlyRateMinor: number, currency: string }]
+```
+
+**Notes:** Under the per-session/per-level model (migration `0009`) a lesson is billed **once per session at the tutor's level rate × session hours**, not per subject — so `teacher_levels` is both the price and the set of levels the tutor teaches, and it is what discovery matches on. `teacher_subjects` are *strengths* (rate always 0).
+
+#### `PUT` /teachers/me/levels
+
+Replaces the tutor's per-level rates (TeachersService.setLevels).
+
+**Auth:** JWT + role `teacher`
+
+**Request:**
+
+```ts
+{ levels: [{ levelId: number, hourlyRateMinor: number /* pesewas */, currency?: string /* default GHS */ }] }
+```
+
+**Response:**
+
+```ts
+TeacherProfileDto  // including the refreshed levels
+```
+
+**Notes:** **Replace-all in one transaction.** A duplicate `levelId` → 400. Each rate is validated against the **active `pricing_bands` row for that level**, and the error is formatted in Cedis via the shared `formatMinor` ("between GH₵70.00 and GH₵120.00 per hour") — it once reported the band in minor units against a field that takes Cedis, so a tutor read "4000–5000", typed it, and looped on the same error forever. **Gate-2 submission gates on ≥1 priced level** (`hasLevels`), not on subjects, and a tutor with zero priced levels is skipped by discovery. Writes a `teacher.levels_set` audit row.
+
+#### `DELETE` /teachers/me/references/:id
+
+Removes one of the tutor's referees (TeachersService.removeReference).
+
+**Auth:** JWT + role `teacher`
+
+**Request:** _none_
+
+**Response:** 204 No Content
+
+**Notes:** 404 if the reference is not theirs. Mirrors `DELETE /teachers/me/subjects/:id`. The onboarding shows referees as removable cards and hides the add form once `MIN_TEACHER_REFERENCES` (2) are provided — removing one brings it back, so this is how a referee is *replaced* before submission.
+
 
 #### `GET` /teachers/me
 
@@ -1153,6 +1571,30 @@ SessionLogDto = { sessionId: string, topicsCovered: string, engagement: number|n
 **Notes:** SessionsController. HTTP 201. Requires status 'closed'; persists the log, transitions -> logged (log_submitted event), and queues a session_log_submitted notification to the parent. logged starts the Phase-4 dispute/settlement window.
 
 ### Wallet & money
+
+#### `GET` /wallet/me/earnings
+
+The tutor's earnings pipeline — what is coming in, not just what has settled (EarningsService.getEarnings).
+
+**Auth:** JWT + role `teacher`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+TeacherEarningsDto {
+  currency: string,
+  availableMinor: number,            // settled, in teacher_wallet — withdrawable now
+  inFlightMinor: number,             // delivered, not yet settled (closed/logged/verified) → net
+  upcomingMinor: number,             // scheduled/reminded/teacher_arrived/open → net, projected
+  thisMonthProjectedMinor: number,   // net of every earning session this calendar month, incl. settled
+  escrowSecuredMinor: number         // net share of funded-but-unreleased escrow, capped at the pipeline it backs
+}
+```
+
+**Notes:** Read-only; no ledger writes. It is a **server** endpoint rather than a client derivation because net earnings need each contract's `commissionBps`, which the client never has — a client-side estimate would simply be wrong. Net of an unsettled session is `splitCommission(amountMinor, commissionBps).netMinor` (the same function the settlement engine uses); a settled session carries its actual `netToTeacherMinor`. `no_access` and the terminal non-earning statuses (`cancelled`/`expired`/`teacher_no_show`/`disputed`) are excluded. `escrowSecuredMinor` is **capped at the pipeline it backs**, so parent over-funding cannot inflate it. Two bounded session queries plus batched contract/hold lookups — no N+1. The UI labels **"Available now" vs "Coming in"** and never sums them: they are distinct views, not addends.
+
 
 #### `GET` /wallet/me
 
@@ -1572,6 +2014,52 @@ StudentJoinCodeResponse = { sessionId: string, code: string, link: string, expir
 
 ### Payments
 
+#### `GET` /me/payments
+
+The caller's own inbound charges — booking fees and escrow funding (PaymentsService.listForPayer).
+
+**Auth:** JWT + role `parent`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+PaymentDto[] { id, bookingId: string|null, contractId: string|null, paymentType, channel, amountMinor, currency, status, provider: string|null, providerRef: string|null, createdAt, updatedAt }
+```
+
+**Notes:** Answers "it says pending but I paid — can I check?". Surfaced on the parent booking detail.
+
+#### `POST` /me/payments/:id/reconcile
+
+Re-verifies a charge against the gateway and settles it if it actually succeeded (PaymentsService.reconcile).
+
+**Auth:** JWT + role `parent` — **restricted to the payer** (another parent gets 403)
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ReconcilePaymentResponse extends PaymentDto { settled: boolean }
+```
+
+**Notes:** Returns 200 (@HttpCode). The fix for a **missed or late webhook**: calls Paystack's verify and, on success, runs the shared `settleSucceeded` — the same path the webhook takes, so the `status==='success'` guard plus ledger-reference idempotency prevent a double-post. This is the reliable "I've paid — re-check" action the booking wizard prefers over re-opening checkout, because it creates no new payment row.
+
+
+#### `GET` /me/refunds
+
+A family's own refunds, so they can see money owed without having to ask (RefundsService.listForParent).
+
+**Auth:** JWT + role `parent`
+
+**Request:** _none_
+
+**Response:** `RefundDto[]`
+
+**Notes:** The `refund_owed` notification says "open the app to see the amount", and for a while no screen existed. A `failed` row is shown honestly rather than as "on its way".
+
+
 #### `POST` /contracts/:id/escrow/fund
 
 Initializes the monthly escrow prepayment for a contract by creating an escrow_funding payment row and a Paystack hosted-checkout transaction, returning the checkout URL for the parent to pay that month's total.
@@ -1796,6 +2284,132 @@ Role-guard smoke/demo endpoint that confirms admin-level access and echoes the c
 
 ### Wallet & money
 
+#### `GET` /admin/escrow/unfunded
+
+Live contracts whose current month has not been paid for — the ops chase list (EscrowLifecycleService.listUnfunded).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+UnfundedContractDto[] {
+  contractId, parentId, teacherId, period /* 'YYYY-MM' */,
+  dueMinor, fundedMinor, currency,
+  overdue: boolean, paused: boolean,
+  unfundedSessions: number, unfundedMinor: number
+}
+```
+
+**Notes:** Worst first — paused, then overdue, then the size of the hole. Sua bills monthly in advance, and before the escrow-billing lifecycle **nothing in the product ever asked a parent to pay** (`computeMonthAmount` had exactly one caller, the parent-initiated pull), so non-funding was the default failure mode and stayed invisible until settlement died. An unfunded month does **not** stop lessons — a family is not cut off over a late MoMo payment — but once the tutor's unpaid delivered work reaches `ESCROW_EXPOSURE_WEEKS × sessionsPerWeek` (default ~1 week) upcoming sessions pause until it is funded. `paused` is derived, never stored.
+
+
+#### `GET` /admin/refunds
+
+The ops worklist of money Sua owes back to parents, oldest first (RefundsService.listOwed).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+RefundDto[] {
+  id, parentId, parentName: string|null, parentPhoneE164: string|null,
+  bookingId: string|null, contractId: string|null,
+  amountMinor: number, currency: string, status: PaymentStatus, reason: RefundReason,
+  sourceRef: string|null,   // the ledger reference of the credit that created the obligation
+  paidRef: string|null, note: string|null, failReason: string|null,
+  createdAt, updatedAt
+}
+```
+
+**Notes:** Five code paths credit `refund_clearing` (dispute full/partial refund, contract cancellation, escrow surplus, admin escrow refund, no-match booking reject) and **paying it is a manual MoMo transfer** — there is no parent wallet to pay from. So this queue *is* the mechanism: without it a refund is a balanced ledger entry with nobody's name on it. An obligation is a `pending` row of `payment_type='refund'` (no migration — the type is in `0001`), recorded **inside** each settle transaction and idempotent on the credit's own `sourceRef`, so a replayed refund owes the family once. Oldest first, because the family that has waited longest is at the top. `parentName`/`parentPhoneE164` are resolved because you cannot send MoMo to a UUID.
+
+#### `GET` /admin/refunds/paid
+
+Recently settled refunds, for audit (RefundsService.listPaid).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:** `RefundDto[]`
+
+**Notes:** **`success` only.** It once returned `failed` rows too under the heading "what was paid" — a failed send was not paid.
+
+#### `GET` /admin/refunds/stuck
+
+Refunds ops tried to send and could not (RefundsService.listStuck).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:** `RefundDto[]` — each carrying `failReason`
+
+**Notes:** Still owed, still backed by cash in `refund_clearing`, and previously **visible nowhere in the console**: `listOwed` filtered them out, nothing rendered `listPaid`, and `markPaid` refused them outright. They need a *different* action — chase the family for a working number, not send a transfer — which is why they are their own list. `failReason` (what ops typed when the send failed) was recorded since the queue was built and never returned, so the operator picking the row up again could not see the one thing they needed.
+
+#### `GET` /admin/refunds/summary
+
+Totals, plus whether the worklist agrees with the ledger (RefundsService.summary).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+RefundsSummaryDto {
+  currency: string,
+  owedCount: number, owedMinor: number,       // pending/initiated — the active worklist
+  stuckCount: number, stuckMinor: number,     // counted separately, still owed
+  staleCount: number,                         // owed longer than REFUND_ALERT_AFTER_HOURS (default 72)
+  ledgerBalanceMinor: number,
+  driftMinor: number,                         // refund_clearing − (owed + stuck)
+  oldestOwedAt: string|null
+}
+```
+
+**Notes:** **`driftMinor` is the number that matters** — it is what proves the queue is *complete* rather than merely plausible. Non-zero means money was credited with no obligation row behind it, or left without being recorded. Stuck refunds are subtracted for exactly that reason: marking one failed must not permanently pin the alarm on and destroy the only signal the queue has. The `monitor` job alerts on ageing, stuck and drift (`ops_refund_backlog`, critical), deduped on the **reason string** so an unchanged backlog stays quiet for a day while one that grows raises a fresh alert.
+
+#### `POST` /admin/refunds/:id/mark-paid
+
+Records the manual transfer, discharging the debt in the ledger (RefundsService.markPaid).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ providerRef: string /* 3–120 chars, REQUIRED */, channel?: PaymentChannel, provider?: string, note?: string /* ≤500 */ }
+```
+
+**Response:** `RefundDto`
+
+**Notes:** Returns 200 (@HttpCode). Posts `refund_clearing −X / momo_clearing +X` under `refund:paid:<id>`. **`providerRef` is required** — an untraceable "paid" is worse than none. A **`failed` row is deliberately still payable**: `markFailed` moves no money and nothing in the product can raise a replacement (`recordOwed` is idempotent on `sourceRef` and only settlement paths call it), so refusing here stranded the family's money in `refund_clearing` forever.
+
+#### `POST` /admin/refunds/:id/mark-failed
+
+Records that ops could not send it — a dead number, a rejected transfer (RefundsService.markFailed).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ reason: string }
+```
+
+**Response:** `RefundDto`
+
+**Notes:** Returns 200 (@HttpCode). **Moves no money** — the obligation stands and the cash stays in `refund_clearing`. The row moves to `GET /admin/refunds/stuck` and stays payable once ops has a working number.
+
+
 #### `GET` /admin/reconciliation
 
 Runs the ledger reconciliation check: for every account compares its denormalised balance against the sum of its entries and reports any drift.
@@ -1860,7 +2474,86 @@ Refunds all unreleased escrow for a contract into refund_clearing (e.g. on cance
 
 **Notes:** Returns HTTP 200. :id validated as UUID (ParseUUIDPipe) → 400 if malformed. For each hold posts a balanced ledger txn (escrow_holding -remaining / refund_clearing +remaining, reference `escrow:refund:<holdId>`) and marks it refunded; MoMo reversal to the parent remains a manual ops step. refundedMinor is total pesewas moved (0 if nothing to refund).
 
+### Payments
+
+#### `GET` /admin/payments
+
+Ops view of inbound payments (PaymentsService.listAll).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `?status=pending|initiated|success|failed|refunded|reversed` (optional; an unrecognised value is ignored rather than rejected)
+
+**Response:** `PaymentDto[]`
+
+**Notes:** The console defaults the filter to `pending` — the rows that need a human.
+
+#### `POST` /admin/payments/:id/reconcile
+
+Re-verifies any charge against the gateway and settles it idempotently (PaymentsService.reconcile).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:** `ReconcilePaymentResponse extends PaymentDto { settled: boolean }`
+
+**Notes:** Returns 200 (@HttpCode). Same service as the payer-facing route, unscoped. Safe to re-run.
+
 ### Trust & safeguarding
+
+#### `GET` /admin/welfare-reports
+
+The welfare-report queue — metadata only (WelfareReportsService.list).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `?status=open|reviewing|resolved` (optional)
+
+**Response:**
+
+```ts
+WelfareReportDto[]  // newest first; NO `detail`
+```
+
+**Notes:** The listing **deliberately omits the narrative** — it is the most sensitive free text in the product and can contain a minor's personal data, so need-to-know plus Act 843 minimisation means only the per-report detail call decrypts it. Ward names are **first name only**.
+
+#### `GET` /admin/welfare-reports/:id
+
+One report, with the narrative decrypted (WelfareReportsService.getDetail).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+WelfareReportDetailDto extends WelfareReportDto { detail: string, resolutionNote: string|null }
+```
+
+**Notes:** **The only endpoint anywhere that decrypts `detail`.** One report at a time, by design.
+
+#### `POST` /admin/welfare-reports/:id/resolve
+
+Closes a report with an outcome (WelfareReportsService.resolve).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ outcome: 'no_action'|'supported'|'referred_externally', note?: string }
+```
+
+**Response:**
+
+```ts
+WelfareReportDetailDto
+```
+
+**Notes:** Returns 200 (@HttpCode). Notifies the reporter with `welfare_report_resolved` — **not critical** (it needs no action, and SMS-ing it would spend the gateway minute-budget that OTP logins share), and the copy carries **no outcome and no detail**: a push body is read off a lock screen, sometimes in the very household the concern is about, so it is titled "Sua safeguarding" and says only that the report was reviewed.
+
 
 #### `GET` /admin/disputes
 
@@ -2376,6 +3069,221 @@ TeacherRetentionKpiDto: { metric: 'teacher_retention', value: number, unit: 'rat
 
 **Notes:** retained = distinct teacherId across sessions with verifiedAt set; approved counts teacher_profiles with verificationStatus='approved'; value = retained/approved (0 when none); sampleSize = approved. Emits a kpi.teacher_retention log line.
 
+#### `POST` /admin/verifications/:teacherId/reopen
+
+Reverses a verification rejection so the ordinary decision flow applies again (AdminVerificationService.reopen).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ note: string /* 5–1000 chars, REQUIRED */ }
+```
+
+**Response:** `VerificationDetailDto`
+
+**Notes:** A rejection locked the tutor out of earning for `TEACHER_REAPPLY_AFTER_DAYS` (30) and there was **no way to undo it**: `claim` requires `documents_submitted` and `decide` requires `under_review`, so a `rejected` profile could reach neither — a reviewer mistake was correctable only with raw SQL, and the tutor had no appeal route. Moves the profile back to `under_review` and clears `rejectedReason` (the tutor's screen should stop showing a reason that no longer stands; the rejection itself remains in `verification_reviews`). **Scoped to `rejected` only** — `more_info_required` already lets the tutor resubmit, so it is not a dead end; anything else → 400. Writes the transition plus an `admin.teacher_review_reopened` audit row and notifies the tutor (`verification_reopened`, **critical**) — they have no other way to find out. **The note is mandatory**: an unexplained reversal is as hard to audit afterwards as the mistake it corrects.
+
+#### `POST` /admin/contracts/:id/cancel
+
+Force-cancels a contract, bypassing counter-party approval (AmendmentsService.adminCancel).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ initiatedBy: 'parent'|'teacher', reason?: string /* ≤500 */ }
+```
+
+**Response:** the applied `ContractAmendmentDto`
+
+**Notes:** Returns 200 (@HttpCode). Records an `applied` `contract_cancellation` amendment row and runs the same `settleContractCancellation` as the mutual path: future `scheduled`/`reminded` sessions are cancelled and undelivered escrow is refunded, **minus a one-session penalty only when `initiatedBy` is `parent` and the cancellation is after `trial_ends_on`** — a within-trial parent cancel or a teacher-initiated one carries no penalty. Delivered-but-unsettled sessions are deliberately untouched: they keep settling through the status-based sweeps.
+
+#### `GET` /admin/contracts/:contractId/meeting-point-access
+
+Who has opened a contract's meeting point, and when (MeetingPointService.auditTrail).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+MeetingPointAuditDto {
+  contractId: string,
+  needsLocation: boolean, hasLocation: boolean, hasLabel: boolean,
+  locationSetAt: string|null,
+  disclosed: boolean,
+  reads: [{ actorId: string|null, actorName: string|null, at: string }]   // newest first
+}
+```
+
+**Notes:** **Metadata ONLY — no coordinates and no phone number, deliberately.** Privacy Policy §3a says the lesson location goes to "the matched tutor only", so putting it on a console screen would make the published text untrue. What §3a *does* promise is that Sua can name who looked and when, which is exactly this and nothing more. It is a **separate controller with its own guard**, so an admin route can never be reached by relaxing the party-scoped one. Reading it is not itself audited (nothing personal is disclosed), and the trail deliberately **outlives the contract** — a concern is raised after an arrangement goes wrong. An e2e asserts no coordinate ever appears in this response; adding a `location` field fails that one test and no other.
+
+#### `GET` /admin/sessions
+
+Every session, filterable — the operator's session list (SessionLifecycleService.listForAdmin).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `?status=<SessionStatus>` and/or `?contractId=<uuid>` (both optional; an unrecognised status is ignored)
+
+**Response:**
+
+```ts
+SessionDto[]  // newest scheduled first, max 200; enriched with levelCode, subjectNames, wardName (first name only) and teacherName
+```
+
+**Notes:** Rows are enriched by the same batched `enrich()` the party-facing lists use, so the console shows a readable session rather than four UUIDs.
+
+#### `POST` /admin/sessions/:id/cancel
+
+Cancels a single not-yet-started session (SessionLifecycleService.adminCancel).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ reason?: string /* ≤500 */ }
+```
+
+**Response:** `SessionDto`
+
+**Notes:** Returns 200 (@HttpCode). Only `scheduled`/`reminded` — anything delivered, in progress or settled is **400**. Moves no escrow; notifies with `session_cancelled`.
+
+### Catalog management
+
+> **Soft-delete only, never hard-delete.** Subjects / levels / currencies toggle `isActive`; pricing bands and fee rules are effective-dated and closed with `effectiveTo`. Existing `teacher_subjects`, `teacher_levels` and `contract_subjects` rows reference these, so removing one would break referential integrity on live contracts. Migration `0006` added `curriculum_levels.is_active` — the only table that lacked a deactivation flag.
+
+#### `POST` /admin/catalog/subjects
+
+Creates a subject at a curriculum level (CatalogService.createSubject).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `{ name: string, levelId: number }`
+
+**Response:** the created `CatalogSubject`
+
+**Notes:** `subjects` is level-scoped with `UNIQUE(name, level_id)`, so the same name legitimately recurs across levels ("English Language" exists at Primary, JHS and SHS).
+
+#### `PUT` /admin/catalog/subjects/:id
+
+Edits a subject, or deactivates it (CatalogService.updateSubject).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `{ name?: string, levelId?: number, isActive?: boolean }`
+
+**Response:** the updated `CatalogSubject`
+
+**Notes:** `isActive: false` is the soft delete — it drops out of the pickers without orphaning anything that references it.
+
+#### `POST` /admin/catalog/levels
+
+Creates a curriculum level (CatalogService.createLevel).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `{ id?: number, code: string, name: string, examContext?: string|null, sortOrder?: number }`
+
+**Response:** the created `CatalogLevel`
+
+**Notes:** Ids are small integers; the API assigns `max(id)+1` when `id` is omitted.
+
+#### `PUT` /admin/catalog/levels/:id
+
+Edits a level, or deactivates it (CatalogService.updateLevel).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `{ code?: string, name?: string, examContext?: string|null, sortOrder?: number, isActive?: boolean }`
+
+**Response:** the updated `CatalogLevel`
+
+#### `POST` /admin/catalog/pricing-bands
+
+Creates a pricing band for a level (CatalogService.createPricingBand).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `{ levelId: number, currency?: string /* default GHS */, minRateMinor: number, maxRateMinor: number, effectiveFrom?: string /* ISO date, default today */ }`
+
+**Response:** the created `CatalogPricingBand`
+
+**Notes:** Validates `minRateMinor ≤ maxRateMinor` and that the currency exists. Bands bound every tutor's per-level rate (`validateLevelRate`) and every `rate_change` amendment.
+
+#### `PUT` /admin/catalog/pricing-bands/:id
+
+Edits a band, or closes it (CatalogService.updatePricingBand).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `{ minRateMinor?: number, maxRateMinor?: number, effectiveFrom?: string, effectiveTo?: string|null }`
+
+**Response:** the updated `CatalogPricingBand`
+
+**Notes:** `effectiveTo` closes the band (soft-retire); `null` re-opens it. The "active" band for a level is the newest un-expired `effectiveFrom` — see the shared `activePricingBand`, which mirrors the server filter so the tutor's app can show the allowed range before submitting.
+
+#### `POST` /admin/catalog/fee-rules
+
+Creates a fee-rule version (CatalogService.createFeeRule).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{
+  currency?: string, bookingFeeMinMinor: number, bookingFeeMaxMinor: number,
+  bookingFeePctBps?: number, commissionBps?: number,
+  ward2DiscountBps?: number, ward3plusDiscountBps?: number, noAccessFeeBps?: number,
+  trialDays?: number, minContractMonths?: number,
+  escrowAutoreleaseHours?: number, disputeWindowHours?: number,   // both accept 0
+  effectiveFrom?: string
+}
+```
+
+**Response:** the created `CatalogFeeRule`
+
+**Notes:** Fee rules drive the booking fee (`clamp(applyBps(total, pctBps), min, max)`), the 15% default commission snapshotted per contract, the multi-ward discounts, the 30% no-access compensation (migration `0012`) and both settlement windows. **`escrowAutoreleaseHours` and `disputeWindowHours` accept `0`** — with both at zero a single `settle` sweep runs `logged → verified → settled` in one pass, which is how the money flow is exercised without waiting 48h+72h. `0` on the dispute window means **no dispute buffer**: the parent cannot contest before the tutor is paid. That is intended for testing and is a product decision in production.
+
+#### `PUT` /admin/catalog/fee-rules/:id
+
+Edits a fee-rule version, or closes it (CatalogService.updateFeeRule).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** every `CreateFeeRuleRequest` field, all optional, plus `effectiveTo?: string|null`
+
+**Response:** the updated `CatalogFeeRule`
+
+**Notes:** Fee rules are **edited, never created or deleted from the console** in normal operation. Commission is entered in the UI as a **percent** and converted to bps on submit — the match dialog once asked for bps while the catalog asked for percent, so an operator typing `15` created a contract at 15 bps (0.15%), under-charging 100×.
+
+#### `POST` /admin/catalog/currencies
+
+Adds a currency (CatalogService.createCurrency).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `{ code: string, name: string, symbol: string, minorUnit?: number }`
+
+**Response:** the created `CatalogCurrency`
+
+#### `PUT` /admin/catalog/currencies/:code
+
+Edits a currency, or deactivates it (CatalogService.updateCurrency).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `{ name?: string, symbol?: string, minorUnit?: number, isActive?: boolean }`
+
+**Response:** the updated `CatalogCurrency`
+
 ### Scheduler
 
 #### `POST` /admin/scheduler/generate
@@ -2522,6 +3430,38 @@ Scrubs transient check-in GPS (sessions.open_lat/open_lng) from settled sessions
 
 **Notes:** HttpCode 200. Cutoff = now - RETENTION_SESSION_GEO_DAYS (Act 843 retention); mirrors the BullMQ retention job.
 
+#### `POST` /admin/scheduler/escrow-billing
+
+Runs the monthly billing sweep on demand (EscrowLifecycleService.sweep).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ reminded: number, overdue: number, paused: number, resumed: number }
+```
+
+**Notes:** Returns 200 (@HttpCode). Remind → chase → pause → resume. Sua bills monthly in advance and nothing in the product asked a parent to pay until this existed. An unfunded month does **not** stop lessons; once the tutor's unpaid delivered work reaches `ESCROW_EXPOSURE_WEEKS × sessionsPerWeek` (default ~1 week, min 1) upcoming sessions are cancelled and **both** parties are told (`sessions_paused_unpaid`, critical) — the family so they can pay, the tutor so they do not travel to a lesson that is not happening. Funding regenerates the timetable (`sessions_resumed`). Reminders are Redis-deduped per contract+period+kind so a daily sweep cannot nag. The same pause check also runs inside `generate` (which fires hourly against this job's daily cadence), or the two would fight and churn sessions every day. Also runs as a repeatable daily BullMQ job.
+
+#### `POST` /admin/scheduler/advance-contracts
+
+Advances contract lifecycle states on demand (ContractLifecycleService.advanceDue).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ toTrial: number, toActive: number, toCompleted: number }
+```
+
+**Notes:** Returns 200 (@HttpCode). Implements architecture §5.2: `pending → trial` (self-healing for a **confirmed** contract still stuck at `pending`; an unconfirmed scaffold with `confirmed_by IS NULL` is left alone), `trial → active` once `trial_ends_on < today`, and `active → completed` once `end_date < today`. Idempotent. `BookingMatchService.confirm` now enters `trial` directly, so the first step is the safety net for contracts confirmed before that; before this existed a confirmed contract stayed `pending` forever, which also meant subject-level amendments (gated on `trial`/`active`) never opened in the happy path. Also runs as a repeatable daily BullMQ job.
+
 ---
 
-_Generated 129 endpoints across 28 controllers. Keep this file in sync when routes change._
+_**187 endpoints across 38 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
