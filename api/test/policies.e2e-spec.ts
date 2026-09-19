@@ -33,10 +33,14 @@ describe('legal policies', () => {
     await app.close();
   });
 
-  it('serves both documents without a login', async () => {
+  it('serves every document without a login', async () => {
     // A person deciding whether to sign up must be able to read the terms first.
     const list = await http.get('/policies').expect(200);
-    expect(list.body.map((p: { type: string }) => p.type).sort()).toEqual(['privacy', 'terms']);
+    expect(list.body.map((p: { type: string }) => p.type).sort()).toEqual([
+      'child_safety',
+      'privacy',
+      'terms',
+    ]);
 
     const terms = await http.get('/policies/terms').expect(200);
     expect(terms.body.title).toBe('Terms of Service');
@@ -45,6 +49,51 @@ describe('legal policies', () => {
 
     const privacy = await http.get('/policies/privacy').expect(200);
     expect(privacy.body.body).toMatch(/Act 843/);
+  });
+
+  it('publishes the child-safety declaration and the version to sign', async () => {
+    // The teacher app used to carry this text AND its version compiled into the
+    // bundle. Bumping POLICY_VERSION_CHILD_SAFETY then 400'd every installed
+    // build on "the current version is X" — nobody could re-sign and gate-2
+    // submission was blocked for the whole tutor base until a store release.
+    const doc = await http.get('/policies/child_safety').expect(200);
+    expect(doc.body.title).toBe('Child Safety & Code of Conduct');
+    expect(doc.body.version).toBe(process.env.POLICY_VERSION_CHILD_SAFETY ?? '2026-01-01');
+    // The substance a tutor signs, not a stub.
+    expect(doc.body.body).toMatch(/report it to Sua immediately through the app/);
+    expect(doc.body.body).toMatch(/Act 843/);
+  });
+
+  it('keeps the child-safety document OUT of the re-consent gate', async () => {
+    // Publishing it must not drag it in front of every parent: it is signed once
+    // per version through the tutor verification flow, not ticked at
+    // registration, and it is not a `consents` row at all.
+    const phone = '+233255000111';
+    await http.post('/auth/otp/request').send({ phoneE164: phone }).expect(202);
+    const signUp = await http
+      .post('/auth/otp/verify')
+      .send({
+        phoneE164: phone,
+        code: otp.lastCodeFor(phone) as string,
+        role: 'parent',
+        fullName: 'Parent',
+        acceptTerms: true,
+        acceptPrivacy: true,
+      })
+      .expect(200);
+    const token = signUp.body.accessToken as string;
+
+    const status = await http
+      .get('/me/consents/status')
+      .set({ Authorization: `Bearer ${token}` })
+      .expect(200);
+    expect(status.body.outdated.map((o: { type: string }) => o.type)).not.toContain('child_safety');
+
+    await http
+      .post('/me/consents/reaccept')
+      .set({ Authorization: `Bearer ${token}` })
+      .send({ types: ['child_safety'] })
+      .expect(400);
   });
 
   it('404s an unknown document', async () => {

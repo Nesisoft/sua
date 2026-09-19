@@ -120,8 +120,23 @@ export interface AccountDeletionCheckDto {
 // --- published legal documents ----------------------------------------------
 
 /** The documents a user is asked to agree to at registration. */
-export const POLICY_TYPES = ['terms', 'privacy'] as const;
+/**
+ * Every document Sua publishes at `GET /policies/:type` and `/legal/:type`.
+ *
+ * `child_safety` is published but is deliberately NOT in the re-consent set
+ * below: it is signed once per version through the tutor verification flow
+ * (`safety_declarations`), not ticked at registration, so pulling it into the
+ * re-consent gate would put it in front of every parent as well.
+ */
+export const POLICY_TYPES = ['terms', 'privacy', 'child_safety'] as const;
 export type PolicyType = (typeof POLICY_TYPES)[number];
+
+/**
+ * The documents whose revision forces an existing user to re-accept before the
+ * app will let them continue. A strict subset of the published set — see above.
+ */
+export const RECONSENT_POLICY_TYPES = ['terms', 'privacy'] as const;
+export type ReconsentPolicyType = (typeof RECONSENT_POLICY_TYPES)[number];
 
 export interface PolicySummaryDto {
   type: PolicyType;
@@ -148,7 +163,10 @@ export interface PolicyDocumentDto extends PolicySummaryDto {
  * existing consent row pointing at wording that no longer describes reality.
  */
 export interface OutdatedConsentDto {
-  type: PolicyType;
+  // Not PolicyType: a re-consent row becomes a `consents` row, and `child_safety`
+  // is published without being a consent type (it is signed per version through
+  // the tutor verification flow instead).
+  type: ReconsentPolicyType;
   title: string;
   /** The version now published — what a fresh acceptance will be stamped with. */
   currentVersion: string;
@@ -165,5 +183,5 @@ export interface ConsentStatusDto {
 /** What changed, so the re-consent screen can say more than "please accept again". */
 export interface ReacceptConsentsRequest {
   /** Must name every outstanding type — accepting one of two is not consent. */
-  types: PolicyType[];
+  types: ReconsentPolicyType[];
 }

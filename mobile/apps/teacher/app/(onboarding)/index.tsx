@@ -29,7 +29,6 @@ import {
   ProgressSteps,
   Screen,
   UploadRow,
-  CHILD_SAFETY_POLICY_VERSION,
   MIN_TEACHER_REFERENCES,
   ONBOARDING_STEPS,
   TEACHING_CAPABILITIES,
@@ -44,6 +43,8 @@ import {
   styles,
   useApi,
   useToast,
+  usePolicy,
+  PolicyDocument,
   validateGhanaCard,
   type CatalogLevel,
   type CatalogPricingBand,
@@ -60,37 +61,6 @@ const MAX_SUBJECTS = 3;
 const RATE_CURRENCY = 'GHS';
 
 /** The Child-Safety & Code of Conduct a tutor reads before signing the declaration. */
-const CHILD_SAFETY_SECTIONS: { heading: string; body: string }[] = [
-  {
-    heading: 'Your safeguarding commitment',
-    body: 'Every child’s safety and wellbeing comes before everything else. As a Sua tutor you agree to treat every ward with respect, care and dignity, and to put their welfare first at all times — regardless of the child’s or family’s background, gender, ability, religion or circumstances.',
-  },
-  {
-    heading: 'One-to-one contact',
-    body: 'Sessions take place in an open, visible setting with a parent or guardian aware and nearby. Never arrange to be alone with a child in a private or hidden space, never take a child to another location, and never meet a ward outside a scheduled, agreed session. For virtual sessions, keep the camera on and the session within the app’s check-in.',
-  },
-  {
-    heading: 'Communication & boundaries',
-    body: 'Keep all communication about the child through the parent and Sua’s in-app messaging. Do not contact a ward on personal phone numbers or social media, do not share your personal contact details, and never ask a child to keep a secret from their parents. Keep the relationship professional at all times.',
-  },
-  {
-    heading: 'Physical contact',
-    body: 'Avoid unnecessary physical contact. Any contact must be appropriate to teaching, brief, in full view of others, and welcome to the child. Never use physical punishment, intimidation, or humiliation of any kind.',
-  },
-  {
-    heading: 'Recognising & reporting concerns',
-    body: 'If you see signs a child may be at risk — of abuse, neglect or harm from any source — or a child discloses something to you, take it seriously, do not investigate it yourself, and report it to Sua immediately through the app. Report any concern about another tutor or adult the same way. Reporting in good faith will never count against you.',
-  },
-  {
-    heading: 'Online & data conduct',
-    body: 'Do not photograph or record a child without the parent’s consent, and never share a child’s images or personal information. Handle every child’s data only as needed for the session, in line with the Data Protection Act, 2012 (Act 843).',
-  },
-  {
-    heading: 'Consequences',
-    body: 'Breaching this code — or any conduct that puts a child at risk — leads to immediate suspension and removal from Sua, and, where the law requires, referral to the appropriate authorities. Verified tutors uphold these standards on and off the platform.',
-  },
-];
-
 const STEP_KICKER: Record<OnboardingStep, string> = {
   profile: 'Your profile',
   levels: 'Levels & rates',
@@ -132,6 +102,15 @@ export default function Onboarding() {
   const [refPhone, setRefPhone] = useState('');
   const [refRel, setRefRel] = useState('');
   const [safetyChecked, setSafetyChecked] = useState(false);
+
+  // The version to sign comes from the server, never from a compiled-in constant.
+  // It used to be an EXPO_PUBLIC_* baked into the bundle, so the day
+  // POLICY_VERSION_CHILD_SAFETY was bumped every installed build would have
+  // 400'd on "the current version is X" — nobody could re-sign, and gate-2
+  // submission would have been blocked for the whole tutor base until a store
+  // release. A child-safety policy update has to be shippable on its own.
+  const safetyPolicy = usePolicy('child_safety');
+  const safetyVersion = safetyPolicy.data?.version ?? null;
 
   const refresh = useCallback(async () => {
     // Refetch status + the profile's lists so add/remove of subjects, referees and
@@ -684,33 +663,41 @@ export default function Onboarding() {
           >
             <ScrollView style={{ maxHeight: 300 }} nestedScrollEnabled showsVerticalScrollIndicator>
               <View style={{ gap: 14, paddingVertical: 10 }}>
-                {CHILD_SAFETY_SECTIONS.map((s) => (
-                  <View key={s.heading} style={{ gap: 3 }}>
-                    <Text style={styles.h3}>{s.heading}</Text>
-                    <Muted style={{ lineHeight: 20 }}>{s.body}</Muted>
-                  </View>
-                ))}
-                <Muted style={{ fontSize: 12 }}>Declaration version {CHILD_SAFETY_POLICY_VERSION}</Muted>
+                {/* The published document, fetched — so the text a tutor signs can
+                    never drift from the version stamped on their declaration. */}
+                <PolicyDocument type="child_safety" />
               </View>
             </ScrollView>
           </View>
 
           <CheckCard
             title="Child-Safety & Code of Conduct"
-            description={`I have read and sign the safeguarding declaration (v${CHILD_SAFETY_POLICY_VERSION}). I will safeguard every child, never be alone inappropriately, and report any concern.`}
+            description={`I have read and sign the safeguarding declaration${safetyVersion ? ` (v${safetyVersion})` : ''}. I will safeguard every child, never be alone inappropriately, and report any concern.`}
             value={safetyChecked || checklist.safetyDeclarationSigned}
             onToggle={() => setSafetyChecked((v) => !v)}
           />
           {checklist.safetyDeclarationSigned ? (
             <AlertNote tone="info" icon="check">Declaration signed.</AlertNote>
           ) : (
-            <Button
-              title="I agree & sign"
-              primary
-              disabled={busy || !safetyChecked}
-              loading={busy}
-              onPress={() => run(() => api.signSafetyDeclaration(CHILD_SAFETY_POLICY_VERSION), { next: 'review', done: 'Declaration signed' })}
-            />
+            <>
+              {/* Never guess the version: signing the wrong one is refused by the
+                  server, and a tutor cannot sign a document that failed to load. */}
+              {!safetyVersion && !safetyPolicy.isLoading ? (
+                <AlertNote tone="warn" icon="cloud-off-outline">
+                  We couldn&apos;t load the declaration. Check your connection and try again.
+                </AlertNote>
+              ) : null}
+              <Button
+                title="I agree & sign"
+                primary
+                disabled={busy || !safetyChecked || !safetyVersion}
+                loading={busy || safetyPolicy.isLoading}
+                onPress={() =>
+                  safetyVersion &&
+                  run(() => api.signSafetyDeclaration(safetyVersion), { next: 'review', done: 'Declaration signed' })
+                }
+              />
+            </>
           )}
           <StepNav onNext={next ? () => setStep(next) : undefined} canNext={checklist.safetyDeclarationSigned} />
         </>

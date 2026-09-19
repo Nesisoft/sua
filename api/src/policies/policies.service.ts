@@ -12,9 +12,17 @@ interface LoadedPolicy {
   body: string;
 }
 
+/** The env var that sets each document's published version (named in the drift warning). */
+const ENV_VAR: Record<PolicyType, string> = {
+  terms: 'POLICY_VERSION_TERMS',
+  privacy: 'POLICY_VERSION_PRIVACY',
+  child_safety: 'POLICY_VERSION_CHILD_SAFETY',
+};
+
 const FILES: Record<PolicyType, string> = {
   terms: 'terms-of-service.md',
   privacy: 'privacy-policy.md',
+  child_safety: 'child-safety-policy.md',
 };
 
 /**
@@ -65,16 +73,21 @@ export class PoliciesService implements OnModuleInit {
       const stamped = this.versionFor(type);
       if (doc.declaredVersion && doc.declaredVersion !== stamped) {
         this.logger.warn(
-          `${type} policy text declares version ${doc.declaredVersion} but consents are stamped ${stamped} — bump POLICY_VERSION_${type.toUpperCase()} or fix the front matter`,
+          `${type} policy text declares version ${doc.declaredVersion} but records are stamped ${stamped} — bump ${ENV_VAR[type]} or fix the front matter`,
         );
       }
     }
   }
 
   private versionFor(type: PolicyType): string {
-    return type === 'terms'
-      ? this.config.env.POLICY_VERSION_TERMS
-      : this.config.env.POLICY_VERSION_PRIVACY;
+    switch (type) {
+      case 'terms':
+        return this.config.env.POLICY_VERSION_TERMS;
+      case 'privacy':
+        return this.config.env.POLICY_VERSION_PRIVACY;
+      case 'child_safety':
+        return this.config.env.POLICY_VERSION_CHILD_SAFETY;
+    }
   }
 
   private load(type: PolicyType): LoadedPolicy {
