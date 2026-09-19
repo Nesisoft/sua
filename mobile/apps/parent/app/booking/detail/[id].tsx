@@ -5,6 +5,7 @@ import {
   AlertNote,
   AmendmentsPanel,
   MeetingPointCard,
+  ReportConcernButton,
   Button,
   Card,
   Divider,
@@ -453,6 +454,23 @@ export default function BookingDetail() {
         <AlertNote tone="info" icon="information-outline">
           Escrow funding and changes unlock once your tutor is matched and the plan goes active.
         </AlertNote>
+      )}
+
+      {/* A concern about the tutor. Until now this control existed ONLY on a
+          session screen, so a parent with no session row yet — or who simply
+          looked where the arrangement lives — found nothing. Naming the tutor is
+          what lets a welfare or safety report suspend them. */}
+      {b.teacherId && (
+        <>
+          <SectionTitle>Something wrong?</SectionTitle>
+          <Card style={{ gap: 10 }}>
+            <Muted>
+              Tell us about {b.teacherName ?? 'your tutor'}. Welfare and safety concerns are acted on the
+              same day.
+            </Muted>
+            <ReportConcernButton teacherId={b.teacherId} label="Report a concern about your tutor" />
+          </Card>
+        </>
       )}
 
       {canCancel && (

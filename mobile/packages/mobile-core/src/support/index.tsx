@@ -1,4 +1,4 @@
-import { Linking, View } from 'react-native';
+import { Linking, Text, View } from 'react-native';
 import { mailtoUrl, supportSubject, telUrl, whatsappUrl, type SupportChannelsDto } from '@sua/shared';
 import { ReportWelfareConcernButton } from '../trust';
 import { useSupport } from '../query/hooks';
@@ -6,6 +6,7 @@ import { loadState } from '../query/load-state';
 import { useAuth } from '../provider';
 import { useToast } from '../ui/toast';
 import { AlertNote, Button, Card, ListRow, Muted, SectionTitle, Skeleton } from '../ui';
+import { fonts } from '../theme';
 
 /** Where the host app should navigate for each self-service route. */
 export interface HelpRoutes {
@@ -13,6 +14,12 @@ export interface HelpRoutes {
   payments?: () => void;
   privacy?: () => void;
   legal?: () => void;
+  /**
+   * Where a parent goes to report a concern ABOUT A TUTOR. Naming a tutor is
+   * required, so it cannot be done from here — the arrangements list is where
+   * they pick one.
+   */
+  tutorConcern?: () => void;
 }
 
 /**
@@ -76,6 +83,15 @@ export function HelpView({ routes = {} }: { routes?: HelpRoutes }) {
           onPress: routes.privacy,
         }
       : null,
+    session?.role === 'parent' && routes.tutorConcern
+      ? {
+          key: 'tutor-concern',
+          icon: 'account-alert' as const,
+          title: 'A concern about your tutor',
+          subtitle: 'Open the arrangement and report it — welfare and safety act the same day',
+          onPress: routes.tutorConcern,
+        }
+      : null,
     routes.legal
       ? {
           key: 'legal',
@@ -87,7 +103,7 @@ export function HelpView({ routes = {} }: { routes?: HelpRoutes }) {
       : null,
   ].filter(Boolean) as {
     key: string;
-    icon: 'gavel' | 'cash-refund' | 'shield-account' | 'file-document-outline';
+    icon: 'gavel' | 'cash-refund' | 'shield-account' | 'file-document-outline' | 'account-alert';
     title: string;
     subtitle: string;
     onPress: () => void;
@@ -114,8 +130,11 @@ export function HelpView({ routes = {} }: { routes?: HelpRoutes }) {
           <SectionTitle>Raise a concern</SectionTitle>
           <Card>
             <Muted>
-              Worried about a child&rsquo;s safety or wellbeing? Tell us and our
-              safeguarding team reviews it the same day.
+              Worried about a <Text style={{ fontFamily: fonts.semibold }}>child&rsquo;s</Text> safety or
+              wellbeing? Tell us and our safeguarding team reviews it the same day.
+              {session?.role === 'parent'
+                ? ' To report a concern about your tutor, use the arrangement below — that one names them.'
+                : ''}
             </Muted>
             <ReportWelfareConcernButton />
           </Card>

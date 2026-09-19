@@ -1,6 +1,7 @@
 import { Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
+  ReportConcernButton,
   Avatar,
   Badge,
   Button,
@@ -119,6 +120,10 @@ export default function TeacherProfile() {
           {rate != null ? `From ${money(rate)}/hr` : 'Contact for rates'}
         </Muted>
         <Button title="Book this tutor" primary icon="calendar-check" onPress={book} />
+        {/* Reachable without a booking or a session — a parent may be worried
+            about a tutor they are only considering, or one whose sessions have
+            not started. */}
+        <ReportConcernButton teacherId={id} label="Report a concern about this tutor" />
       </View>
     </Screen>
   );

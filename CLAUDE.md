@@ -3241,3 +3241,29 @@ sua/
     right: the re-apply gate throws **403**, not 400, and approval legitimately requires every required
     document `accepted` first. Full sweep — `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (admin 41) ·
     **full e2e 28 suites / 226 tests**.
+
+- **A parent can report a tutor without a session (DONE).** `ReportConcernButton` was mounted in exactly
+  **one** place — the parent's `session/[id].tsx` — and it requires a `teacherId`. So a parent with no
+  session row yet (a fresh arrangement, or one whose lessons had not started), or who simply looked where
+  the tutor or the arrangement lives, found nothing. Filing a conduct complaint is the **only** mechanism
+  that suspends a tutor, so the one safety action a family has was reachable from a single screen.
+  **Client-only; no API change.**
+  - **Two new mount points, both places the tutor is unambiguously identified:** the parent **booking
+    detail** ("Something wrong? — Tell us about <tutor>") and the **tutor profile** (`teacher/[id]`),
+    which is reachable before any booking exists — a parent may be worried about a tutor they are only
+    considering.
+  - **The booking-detail control keys off the BOOKING's `teacherId`, not the `useTeacher` discovery
+    query** — that endpoint 404s for a tutor already dropped from search (unpriced, paused, or **suspended**),
+    which is exactly when a family most needs to report them.
+  - **Help was actively misdirecting parents.** Its "Raise a concern" is `ReportWelfareConcernButton` — a
+    **welfare report about a child or household**, which never names a tutor and cannot trigger the
+    auto-pause. A parent arriving there with "I'm worried about our tutor" filed the wrong thing. The card
+    now says *child's* safety explicitly, the button reads "Report a concern about a child", and parents get
+    a new self-serve row — **"A concern about your tutor"** → the arrangements list — via a new optional
+    `HelpRoutes.tutorConcern` (role-gated to `parent`; Help itself cannot name a tutor, so it routes rather
+    than reimplementing the form).
+  - **Verified in a real browser** against a live API (tests cannot see client-only routing): the booking
+    detail renders "Something wrong? / Tell us about Kofi Tutor / Report a concern about your tutor", and
+    Help shows the corrected wording plus the tutor row. The residual `GET /teachers/:id` 404 in that run is
+    the discovery gate working correctly for a fixture tutor with no priced level — and is precisely why the
+    control does not depend on it. Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · mobile-core unit (62).

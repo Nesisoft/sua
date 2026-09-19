@@ -15,6 +15,10 @@ export default function HelpScreen() {
           payments: () => router.push('/refunds'),
           privacy: () => router.push('/(tabs)/profile'),
           legal: () => router.push('/legal/terms'),
+          // Reporting a tutor requires naming one, which Help cannot do — the
+          // Wallet lists the parent's arrangements, each of which identifies its
+          // tutor and now carries the report control.
+          tutorConcern: () => router.push('/(tabs)/wallet'),
         }}
       />
     </Screen>
