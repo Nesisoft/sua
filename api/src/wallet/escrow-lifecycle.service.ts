@@ -207,7 +207,8 @@ export class EscrowLifecycleService {
       const status = await this.statusFor(contract.id, now);
       out.push({
         ...status,
-        teacherName: nameById.get(contract.parentId === userId ? contract.teacherId : contract.parentId) ?? null,
+        counterpartName:
+          nameById.get(contract.parentId === userId ? contract.teacherId : contract.parentId) ?? null,
         wardNames: wardsByContract.get(contract.id) ?? [],
       });
     }

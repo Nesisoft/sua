@@ -16,6 +16,7 @@ import {
   SessionCard,
   Skeleton,
   SkeletonCard,
+  UnpaidWorkCard,
   colors,
   discoveryBlockers,
   fonts,
@@ -168,7 +169,13 @@ export default function Home() {
         </Card>
       )}
 
-      {/* 4. Invisible to parents — nothing else on this screen will ever fill up
+      {/* 4. Work already taught that nobody has paid for. Above the day's
+             sessions because it is the tutor's own money, and because the first
+             they used to hear of it was their lessons being cancelled. Renders
+             nothing when every family is paid up. */}
+      <UnpaidWorkCard onMessage={(contractId) => router.push(`/chat/${contractId}`)} />
+
+      {/* 5. Invisible to parents — nothing else on this screen will ever fill up
              until this is fixed, so it sits above the day's work. */}
       {visibility && (
         <Card
@@ -192,7 +199,7 @@ export default function Home() {
         </Card>
       )}
 
-      {/* 5. The daily job: what's happening today */}
+      {/* 6. The daily job: what's happening today */}
       <SectionTitle>{today.length > 0 ? "Today's sessions" : 'Next up'}</SectionTitle>
       {sessions.isPending ? (
         <SkeletonCard lines={2} />
