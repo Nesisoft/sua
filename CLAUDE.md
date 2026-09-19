@@ -3640,3 +3640,56 @@ sua/
   - **Probed adversarially:** unwrapping the response fails exactly the two new cases and nothing else.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
     mobile-core 68) · **full e2e 29 suites / 243 tests**.
+
+- **Registering in the wrong app is recoverable (DONE).** Sua ships as two apps over one account table and
+  `registerOrVerify` **409s** on a role conflict, while the only write to `users.role` anywhere is
+  `provisionStaff`. So someone who signed up in the Parent app meaning to tutor (or the reverse) had exactly
+  one escape: **delete the account** — which for a tutor mid-verification destroys every KYC upload, referee
+  and signed declaration. Ops had no tool at all, so a support call ended in hand-written SQL against
+  `users`. **No schema change.**
+  - **New `pnpm --filter @sua/api user:role`** (`api/src/identity/user-role.cli.ts` +
+    `UsersService.changeRole`), mirroring `admin:phone`: `--find <phone fragment>`, then
+    `--phone <+233…>`/`--id <uuid>` with `--to parent|teacher`. It flips the role **keeping the user id**,
+    which is the whole point — a fresh signup at the same number would be a different account, and the
+    phone is UNIQUE so the old row would have to be deleted first anyway.
+  - **It REFUSES unless the account has no footprint under its current role**, and that restraint is the
+    design, not a limitation. A role change is not a column write: a parent carries wards, consents given on
+    a child's behalf and contracts; a tutor carries an encrypted Ghana Card, a verification history and a
+    wallet — none of which has a counterpart under the other role. `roleChangeBlockers` counts **nine**
+    tables for a tutor and five for a parent, plus a non-`registered` verification status or a saved Ghana
+    Card even with no documents left attached, and names what it found (*"has already used Sua as a parent
+    (1 children)"*). The tool serves the case that actually happens — someone who signed up minutes ago in
+    the wrong app — and anything else is a real support decision, not a rename. **Refusing is the
+    recoverable direction**, so the counting is deliberately broad.
+  - **Staff are excluded in both directions** — those roles are provisioned out-of-band by `admin:create`
+    and must never be reachable from a tool an operator runs casually. This turned out to be enforced by the
+    **type system**, not just the guard: removing the check un-narrows `previousRole` from the full role
+    union and `roleChangeBlockers(user.id, previousRole)` stops compiling. A structural guard beats a test.
+  - **The old role's empty profile row is dropped** (`dropEmptyProfile`). It is that role's own scaffold, and
+    leaving a `teacher_profiles` row on a parent makes them look like an unverified tutor to every checklist
+    that reads it.
+  - **Client signposting, and the copy had to be walked back to something true.** The wrong-app rejection
+    (#cross-app-login) offered only **"Open Sua Tutor"** — the right answer for someone who opened the wrong
+    app, and the *wrong* answer for someone who signed up in it: it reads as "you are the other thing, go
+    away", with nothing saying a fix exists. `WrongAppHelp` gains an optional **`onGetHelp`** (a callback —
+    mobile-core is router-free, same shape as `DeleteAccountRow`) wired to `/help` from both login screens.
+    My first draft said *"we can move your account over — nothing is lost"*, which the tool **cannot always
+    honour**: a tutor who has uploaded KYC is refused. It now states the real condition — *"if you signed up
+    in the wrong app and have not used the account yet, we can move it across instead of you starting
+    again"*. It stays **role-blind** (it names the app the user is standing in, never the role the server
+    found).
+  - **Verified end-to-end against the dev DB**, as `admin:phone` was: `--find` lists both seeded accounts;
+    the move flips `parent → teacher` **keeping uuid `0ae4ad58…`** and drops the `parent_profiles` scaffold;
+    a parent holding one ward is refused naming *"1 children"* with **exit 1**; an admin number is refused;
+    an unknown number is refused; a no-op prints "already a teacher" with exit 0; and a bare invocation
+    prints usage **without booting a Nest context**.
+  - **Probed adversarially:** disabling the footprint guard fails exactly 3 of the 8
+    `change-role.spec.ts` cases. The spec's repo fake **reads the SQL** it is handed (`/FROM (\w+)/`) rather
+    than returning a fixed row — a fake that ignores the query cannot tell a correct blocker scan from a
+    broken one (the same vacuous-test trap as `trust.e2e`'s refund case).
+  - **⚠️ Watch `Test Suites:`, not just `Tests:`.** A first cut of the spec passed `{ id: 'u1' }` where
+    `changeRole` takes `{ userId }`, so the suite **failed to compile** — and `grep "Tests:"` printed
+    "115 passed" from the suites that did run. A filtered signal reads like a pass, one level up from the
+    "Tests: 0 total" trap.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **123**, shared 64, admin 42,
+    mobile-core 68) · **full e2e 29 suites / 243 tests**.

@@ -15,7 +15,8 @@
     "db:migrate": "ts-node -r tsconfig-paths/register src/database/migrate.cli.ts",
     "db:reset": "ts-node -r tsconfig-paths/register src/database/migrate.cli.ts --reset",
     "admin:create": "ts-node -r tsconfig-paths/register src/identity/admin.cli.ts",
-    "admin:phone": "ts-node -r tsconfig-paths/register src/identity/admin-phone.cli.ts"
+    "admin:phone": "ts-node -r tsconfig-paths/register src/identity/admin-phone.cli.ts",
+    "user:role": "ts-node -r tsconfig-paths/register src/identity/user-role.cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.620.0",

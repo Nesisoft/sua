@@ -130,7 +130,7 @@ export default function Login() {
             /* The rejection is role-blind, so it cannot say which app to use;
                WrongAppHelp offers every other Sua app instead. Log in is gone —
                retrying the same number here cannot succeed. */
-            <WrongAppHelp />
+            <WrongAppHelp onGetHelp={() => router.push('/help')} />
           ) : (
             <Button title="Log in" primary loading={busy} disabled={!code} onPress={verify} />
           )}
