@@ -44,12 +44,19 @@ export class ParentsService {
     private readonly config: AppConfigService,
   ) {}
 
+  /**
+   * The parent's profile row, created on first touch. Same insert-or-ignore as
+   * the teacher side and for the same reason: the app issues several parallel
+   * requests on first load, and a plain find-then-save made every one of them
+   * try to insert, so all but one 500'd on the primary key.
+   */
   async ensureProfile(userId: string): Promise<ParentProfile> {
     const existing = await this.profiles.findOne({ where: { userId } });
     if (existing) {
       return existing;
     }
-    return this.profiles.save(this.profiles.create({ userId }));
+    await this.profiles.createQueryBuilder().insert().values({ userId }).orIgnore().execute();
+    return this.profiles.findOneOrFail({ where: { userId } });
   }
 
   async getProfileDto(userId: string): Promise<ParentProfileDto> {

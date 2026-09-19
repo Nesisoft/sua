@@ -3526,3 +3526,28 @@ sua/
     only after the cap trips fails exactly the at-risk test.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
     mobile-core **68**) · **full e2e 28 suites / 235 tests**.
+
+- **A brand-new account's first app launch no longer 500s (DONE).** `TeachersService.ensureProfile` and
+  `ParentsService.ensureProfile` were **find-then-save**, and both apps fire several `/teachers/*` or
+  `/parents/*` queries in **parallel** on load. For a user with no profile row yet — their very first
+  launch, the one moment that path actually inserts — every one of those requests saw null and every one
+  inserted: one won and the rest 500'd with `duplicate key value violates unique constraint
+  "teacher_profiles_pkey"`. **Found live in the dev API log while verifying something else.** It
+  self-heals on the next load, which is exactly why a 500 on first launch went unnoticed. **No migration.**
+  - **Fix:** `INSERT … ON CONFLICT DO NOTHING` (`.orIgnore()`) then **read back**. The re-read is
+    load-bearing — `DO NOTHING` returns no row when someone else won, so the insert's own result cannot be
+    trusted to contain one. The explicit column defaults are unchanged.
+  - **⚠️ The lesson is about the TEST, not the fix.** The first version raced four concurrent calls. With
+    the fix reverted the **parent** case failed and the **tutor** case happened to serialise and pass — so
+    a timing-based test would have let the regression through on the very path it was written for. Wall-clock
+    concurrency is not a detector. The decisive cases now **force the interleaving**: what a race actually
+    *produces* is "insert while a row already exists", so the test produces that directly by making the
+    lookup miss a row that is really there (`blindOnce`). Re-probed: the two forced cases both fail, the
+    timing one still passes with the bug present. **Prefer reproducing the state a race creates over
+    reproducing the race.**
+  - The concurrency cases are kept (they assert one row, shared identity and that the defaults land) with a
+    comment saying plainly that they are not the regression detector.
+  - **Also hit "Tests: 0 total" twice more** — an unused `auth`/`http`/`token` after rewriting the test, and
+    a vestigial generic parameter. A suite that does not compile reads exactly like a pass.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
+    mobile-core 68) · **full e2e 29 suites / 240 tests**.
