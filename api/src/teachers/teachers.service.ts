@@ -99,6 +99,20 @@ export class TeachersService {
   // --- profile lifecycle ----------------------------------------------------
 
   /** Get the teacher's profile row, creating a fresh `registered` one on first touch. */
+  /**
+   * The tutor's profile row, created on first touch.
+   *
+   * INSERT ... ON CONFLICT DO NOTHING, then read back — NOT find-then-save. The
+   * app fires several `/teachers/*` queries in parallel on load, so for a tutor
+   * who has no row yet (their very first launch, the one moment this path
+   * actually inserts) every one of them saw null and every one of them inserted:
+   * one won and the rest 500'd with `duplicate key ... teacher_profiles_pkey`.
+   * It self-heals on the next load, which is exactly why it went unnoticed.
+   *
+   * The re-read after the insert is load-bearing: `DO NOTHING` returns no row
+   * when someone else won the race, so the insert's own result cannot be
+   * trusted to contain one.
+   */
   async ensureProfile(userId: string): Promise<TeacherProfile> {
     const existing = await this.profiles.findOne({ where: { userId } });
     if (existing) {
@@ -107,17 +121,22 @@ export class TeachersService {
     // Set the defaulted columns explicitly: the row is created here only, and
     // relying on entity-level defaults at runtime is fragile (TypeORM uses them
     // for schema generation, which we don't run).
-    const created = this.profiles.create({
-      userId,
-      capability: 'in_person',
-      serviceRadiusKm: 10,
-      languages: [],
-      acceptingBookings: true,
-      verificationStatus: 'registered',
-      ratingAvg: 0,
-      completedSessions: 0,
-    });
-    return this.profiles.save(created);
+    await this.profiles
+      .createQueryBuilder()
+      .insert()
+      .values({
+        userId,
+        capability: 'in_person',
+        serviceRadiusKm: 10,
+        languages: [],
+        acceptingBookings: true,
+        verificationStatus: 'registered',
+        ratingAvg: 0,
+        completedSessions: 0,
+      })
+      .orIgnore()
+      .execute();
+    return this.profiles.findOneOrFail({ where: { userId } });
   }
 
   async getProfileDto(userId: string): Promise<TeacherProfileDto> {
