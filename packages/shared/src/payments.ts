@@ -86,6 +86,12 @@ export interface RefundDto {
   /** The gateway/MoMo reference ops recorded when they sent it. */
   paidRef: string | null;
   note: string | null;
+  /**
+   * Why a send failed, as ops typed it. Recorded on the row since the queue was
+   * built and never returned, so the operator picking it up again could not see
+   * what went wrong — which is the one thing they need before trying again.
+   */
+  failReason: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -108,9 +114,30 @@ export interface MarkRefundPaidRequest {
  */
 export interface RefundsSummaryDto {
   currency: string;
+  /** Refunds still to send: `pending`/`initiated`. The active worklist. */
   owedCount: number;
   owedMinor: number;
+  /**
+   * Refunds ops tried to send and could not (a dead MoMo number, a rejected
+   * transfer). Counted SEPARATELY but still owed — `markFailed` moves no money,
+   * so the cash is still in `refund_clearing` and the family is still due it.
+   * They are broken out because they need a different action: chase the family
+   * for a working number, not send a transfer.
+   */
+  stuckCount: number;
+  stuckMinor: number;
+  /** Owed refunds older than the ageing threshold — a family waiting too long. */
+  staleCount: number;
   ledgerBalanceMinor: number;
+  /**
+   * `refund_clearing` minus everything this queue accounts for (owed + stuck).
+   *
+   * Non-zero means money was credited with no obligation row behind it, or left
+   * without being recorded — i.e. the worklist is INCOMPLETE. Stuck refunds are
+   * subtracted for exactly this reason: they are accounted for, so marking one
+   * failed must not permanently pin the drift alarm on and destroy the only
+   * signal that proves the queue is complete.
+   */
   driftMinor: number;
   oldestOwedAt: string | null;
 }

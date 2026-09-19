@@ -59,5 +59,19 @@ export interface OpsMetricsDto {
    * that nothing was posted at all.
    */
   quarantinedSettlements: number;
+  /**
+   * Money owed back to families and not yet sent. Like the counter above, the
+   * ledger reconciles to zero throughout — the books balance whether or not a
+   * refund is ever actually paid, so nothing else surfaces these.
+   *
+   * `refundsStuck` are ones ops tried to send and could not; `refundDriftMinor`
+   * is `refund_clearing` minus everything the queue accounts for, so non-zero
+   * means an obligation exists in the books with no row to act on.
+   */
+  refundsOwed: number;
+  refundsOwedMinor: number;
+  refundsStuck: number;
+  refundsStale: number;
+  refundDriftMinor: number;
   liveOps: LiveOpsDto;
 }

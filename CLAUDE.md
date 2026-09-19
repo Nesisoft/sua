@@ -3390,3 +3390,55 @@ sua/
     no prompt telling them to re-sign — closing that needs a sweep over `safety_declarations` and a new
     notification, and whether a revision should *retroactively* un-verify an approved tutor is a
     child-safety policy call, not a code one.
+
+- **The refund worklist is now watched, and a failed send no longer swallows a family's money (DONE).**
+  #126 built the queue that gives every `refund_clearing` credit a name and a phone number. **Nothing
+  watched it.** `grep refund api/src/observability api/src/scheduler` returned nothing: no monitor, no
+  metric, no job. Sending a refund is a **manual mobile-money transfer** — there is no parent wallet to pay
+  from — so the queue only ever moved when a human happened to open the page, and **reconciliation reads
+  green throughout**, because the books balance whether or not a family is ever actually paid. **No
+  migration.**
+  - **⚠️ The sharpest fault was `markFailed`, and it was worse than "unwatched".** It moves no money by
+    design (the obligation stands, the cash stays in `refund_clearing`) but sets `status='failed'` — which
+    `listOwed` filters out, which nothing rendered (`listRefundsPaid` had **zero callers in any screen**),
+    and which `markPaid` then **refused outright**, telling ops to "raise a new one" when nothing in the
+    product can (`recordOwed` is idempotent on `sourceRef` and only settlement paths call it). **Proved
+    against the live API before touching anything:** after one `mark-failed` the summary read
+    `owedCount: 0, owedMinor: 0` — the obligation gone entirely — with GH₵125 still in the ledger and
+    **`driftMinor` pinned at 12500 forever**. So one bad MoMo number hid a family's money AND permanently
+    disabled the single number that proves the queue is complete. Both are fixed: stuck refunds are their
+    own list (`GET /admin/refunds/stuck`), counted separately in the summary, **subtracted from the drift**,
+    and payable again once ops has a working number.
+  - **`MonitoringService.detectRefundBacklog`** (same shape as `detectStuckSessions`/
+    `detectQuarantinedSettlements`) pages admins on three distinct conditions — **ageing**
+    (`REFUND_ALERT_AFTER_HOURS`, default 72: an ops response target, not a system latency), **stuck**, and
+    **drift** — with a new **critical** `ops_refund_backlog` template (SMS fallback). De-duped in Redis on
+    the **reason string, not a flag**, so an unchanged backlog stays quiet for a day while one that grows or
+    changes shape raises a fresh alert. Folded into `runAll` and into `GET /admin/metrics`
+    (`refundsOwed`/`refundsOwedMinor`/`refundsStuck`/`refundsStale`/`refundDriftMinor`).
+  - **`ObservabilityModule` now imports `WalletModule`** for `RefundsService` — the backlog IS its summary,
+    so re-deriving it in the monitor would let the alarm and the console drift apart. Cycle-free: Wallet →
+    Sessions → Comms/Parents, and only Admin and Scheduler import Observability.
+  - **Two smaller lies fixed while there.** `listPaid` returned `success` **and** `failed` under the heading
+    "the audit trail of what was paid" — a failed send was not paid; it is `success` only now. And
+    `failReason` — what ops typed when the send failed — was written to `rawResponse` and **never returned
+    by the DTO**, so the operator picking the row up again could not see the one thing they needed. It is on
+    `RefundDto` and in the stuck table.
+  - **Also fixed: `POST /admin/scheduler/monitor` declared `{stuckSessions, failedPayouts}`** while `runAll`
+    returned more. TypeScript allows the wider object and NestJS serialises it, so every monitor added since
+    was on the wire but invisible to a typed caller. It now returns `ReturnType<MonitoringService['runAll']>`
+    — **that narrowing is exactly how a new counter goes unnoticed.**
+  - **Verified in a real browser against a live API** (typecheck and lint were green through all of it):
+    the live summary reports `stuckCount: 1, staleCount: 3, driftMinor: 0` where the old code read 12500;
+    the monitor returns `refundBacklog: 1` then **0 on an unchanged re-run**, and both admins hold an alert
+    reading *"3 owed over 72h; 1 could not be sent"*; the console shows a **Couldn't be sent** section
+    carrying the name, number and *"Number is not registered for mobile money"*; **clicking Mark paid on it
+    posted `{"providerRef":"MOMO-RETRY-77"}` and moved `refund_clearing` 215000 → 202500 with
+    `momo_clearing` credited exactly 12500** (that click was a 400 before); and poisoning the ledger raised
+    both the drift banner with the corrected arithmetic and a **fresh** alert naming the drift. Zero console
+    errors.
+  - **Probed adversarially:** reverting the drift accounting fails exactly the 2 accounting tests, restoring
+    the `markPaid` refusal fails exactly the retry test, and disabling the monitor fails exactly the alert
+    test — nothing else moves.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 119, shared 56, admin **42**,
+    mobile-core 62) · **full e2e 28 suites / 235 tests**.

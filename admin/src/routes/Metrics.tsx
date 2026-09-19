@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useApi } from '@/lib/auth';
-import { dateTime, formatDuration, percent } from '@/lib/format';
+import { dateTime, formatDuration, money, percent } from '@/lib/format';
 import { ErrorState, Loading, PageHeader, Stat } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -68,6 +68,27 @@ export function Metrics() {
               label="Unpayable sessions"
               value={m.quarantinedSettlements}
               hint="Settlement gave up — tutor unpaid, escrow locked"
+            />
+            {/* Also invisible to reconciliation: the books balance whether or not
+                a family is ever actually paid, and sending a refund is manual. */}
+            <Stat
+              label="Refunds to send"
+              value={m.refundsOwed}
+              hint={
+                m.refundsStale
+                  ? `${money(m.refundsOwedMinor)} · ${m.refundsStale} waiting too long`
+                  : `${money(m.refundsOwedMinor)} owed to families`
+              }
+            />
+            <Stat
+              label="Refunds stuck"
+              value={m.refundsStuck}
+              hint="Could not be sent — family needs chasing"
+            />
+            <Stat
+              label="Refund ledger drift"
+              value={m.refundDriftMinor === 0 ? 'Balanced' : money(m.refundDriftMinor)}
+              hint="Money owed with no row to act on"
             />
           </div>
 

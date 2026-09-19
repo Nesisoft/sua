@@ -98,6 +98,7 @@ export const NOTIFICATION_TEMPLATES = [
   'ward_joined_session',
   'ops_stuck_session',
   'ops_settlement_stuck',
+  'ops_refund_backlog',
   'ops_welfare_report',
   'welfare_report_resolved',
   'escrow_funding_due',
@@ -147,6 +148,9 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   // Money has stopped moving for a specific session and reconciliation still
   // reads clean, so nothing else will ever surface it.
   'ops_settlement_stuck',
+  // Money owed to a family that nobody is sending. Nothing else surfaces it —
+  // the books balance whether or not a refund is ever paid.
+  'ops_refund_backlog',
   // A child-welfare concern must reach an on-call admin even with no push token.
   'ops_welfare_report',
   // Money and continuity: a family must know a payment is due before lessons
