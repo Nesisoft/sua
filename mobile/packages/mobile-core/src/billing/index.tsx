@@ -7,7 +7,12 @@ import { money } from '../utils/format';
 import { useApi } from '../provider';
 import { useMyEscrow } from '../query/hooks';
 import { qk } from '../query/keys';
-import { billingPrompt, type BillingPrompt } from './prompt';
+import {
+  billingPrompt,
+  tutorBillingPrompt,
+  type BillingPrompt,
+  type TutorBillingPrompt,
+} from './prompt';
 
 export * from './prompt';
 
@@ -71,8 +76,8 @@ export function PaymentDueCard({ onOpenDetail }: { onOpenDetail?: (contractId: s
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[ui.h3, { color: tone.danger ? colors.danger : colors.warn }]}>{prompt.title}</Text>
             <Muted style={{ color: colors.inkSoft }}>{prompt.detail}</Muted>
-            {prompt.item.teacherName ? (
-              <Muted style={{ fontSize: 12 }}>with {prompt.item.teacherName}</Muted>
+            {prompt.item.counterpartName ? (
+              <Muted style={{ fontSize: 12 }}>with {prompt.item.counterpartName}</Muted>
             ) : null}
           </View>
         </View>
@@ -87,6 +92,71 @@ export function PaymentDueCard({ onOpenDetail }: { onOpenDetail?: (contractId: s
           <Muted style={{ fontSize: 12 }}>
             {prompt.alsoDue} other {prompt.alsoDue === 1 ? 'arrangement needs' : 'arrangements need'} paying ·{' '}
             {money(prompt.totalDueMinor)} in total
+          </Muted>
+        ) : null}
+      </View>
+    </Card>
+  );
+}
+
+const TUTOR_TONE: Record<
+  TutorBillingPrompt['urgency'],
+  { danger: boolean; icon: 'alert-octagon' | 'alert' | 'cash-clock' }
+> = {
+  paused: { danger: true, icon: 'alert-octagon' },
+  at_risk: { danger: true, icon: 'alert' },
+  unpaid_work: { danger: false, icon: 'cash-clock' },
+};
+
+/**
+ * "You have taught N lessons this month that aren't paid for."
+ *
+ * The tutor is the one carrying the exposure the pause cap is built around, and
+ * the only surface over `GET /me/escrow` was the parent's "pay now" card — so
+ * the first a tutor knew was their upcoming lessons being cancelled, after they
+ * had already taught the unpaid ones.
+ *
+ * There is no CTA because there is nothing for them to pay. `onMessage` opens
+ * the thread with the family, which is the only useful action; it is optional so
+ * the card stays a plain statement where no route exists.
+ *
+ * Renders nothing when every arrangement is paid up.
+ */
+export function UnpaidWorkCard({
+  onMessage,
+}: {
+  onMessage?: (contractId: string) => void;
+}) {
+  const escrow = useMyEscrow();
+  const prompt = tutorBillingPrompt(escrow.data, money);
+  if (!prompt) return null;
+  const tone = TUTOR_TONE[prompt.urgency];
+
+  return (
+    <Card
+      tone={tone.danger ? 'plain' : 'accent'}
+      style={tone.danger ? { borderColor: colors.danger, borderWidth: 1 } : undefined}
+    >
+      <View style={{ gap: 12 }}>
+        <View style={ui.row}>
+          <IconTile icon={tone.icon} tone={tone.danger ? 'danger' : 'accent'} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[ui.h3, { color: tone.danger ? colors.danger : colors.warn }]}>{prompt.title}</Text>
+            <Muted style={{ color: colors.inkSoft }}>{prompt.detail}</Muted>
+          </View>
+        </View>
+        {onMessage ? (
+          <Button
+            title="Message the family"
+            tone="ghost"
+            icon="message-outline"
+            onPress={() => onMessage(prompt.item.contractId)}
+          />
+        ) : null}
+        {prompt.alsoAffected > 0 ? (
+          <Muted style={{ fontSize: 12 }}>
+            {prompt.alsoAffected} other {prompt.alsoAffected === 1 ? 'family is' : 'families are'} also
+            behind · {money(prompt.totalUnpaidMinor)} unpaid in total
           </Muted>
         ) : null}
       </View>

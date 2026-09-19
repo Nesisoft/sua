@@ -1,5 +1,11 @@
 import type { ContractEscrowDto } from '@sua/shared';
-import { billingPrompt, billingUrgency, formatDueDate } from './prompt';
+import {
+  billingPrompt,
+  billingUrgency,
+  formatDueDate,
+  tutorBillingPrompt,
+  tutorBillingUrgency,
+} from './prompt';
 
 const money = (m: number) => `GH₵${(m / 100).toFixed(2)}`;
 
@@ -95,5 +101,64 @@ describe('billingPrompt', () => {
   it('only counts arrangements that actually owe something', () => {
     const p = billingPrompt([item(), item({ contractId: 'paid', funded: true, dueMinor: 0 })], money)!;
     expect(p.alsoDue).toBe(0);
+  });
+});
+
+describe('tutorBillingPrompt', () => {
+  it('says nothing to the tutor about a month that is merely due, or even overdue', () => {
+    // The tutor cannot pay this and has lost nothing yet. Surfacing it would tell
+    // them their client is late on a bill they have no part in — friction bought
+    // for no benefit, and a disclosure about the family that buys nothing either.
+    expect(tutorBillingUrgency(item())).toBe('none');
+    expect(tutorBillingUrgency(item({ overdue: true }))).toBe('none');
+    expect(tutorBillingPrompt([item({ overdue: true })], money)).toBeNull();
+    expect(tutorBillingPrompt([], money)).toBeNull();
+    expect(tutorBillingPrompt(undefined, money)).toBeNull();
+  });
+
+  it('speaks up the moment an unpaid lesson has actually been taught', () => {
+    const p = tutorBillingPrompt(
+      [item({ unfundedSessions: 1, unfundedMinor: 18000, exposureCapSessions: 4, counterpartName: 'Ama Mensah' })],
+      money,
+    );
+    expect(p?.urgency).toBe('unpaid_work');
+    expect(p?.title).toBe('1 lesson taught unpaid');
+    // It must name what they are owed — that is the tutor's actual stake.
+    expect(p?.detail).toContain('GH₵180.00');
+    expect(p?.detail).toContain('Ama Mensah');
+  });
+
+  it('warns before the cap trips, not after', () => {
+    // The whole defect: the first a tutor knew was their sessions being cancelled,
+    // by which point the unpaid lessons were already taught.
+    expect(tutorBillingUrgency(item({ unfundedSessions: 1, exposureCapSessions: 2 }))).toBe('at_risk');
+    expect(tutorBillingUrgency(item({ unfundedSessions: 1, exposureCapSessions: 4 }))).toBe('unpaid_work');
+    const p = tutorBillingPrompt([item({ unfundedSessions: 3, unfundedMinor: 54000, exposureCapSessions: 4 })], money);
+    expect(p?.urgency).toBe('at_risk');
+    expect(p?.detail).toContain('pause at 4');
+  });
+
+  it('reassures that already-taught work is still paid when lessons pause', () => {
+    const p = tutorBillingPrompt([item({ paused: true, unfundedSessions: 4, unfundedMinor: 72000 })], money);
+    expect(p?.urgency).toBe('paused');
+    expect(p?.detail).toContain('already taught');
+  });
+
+  it('leads with the worst family and totals the rest', () => {
+    const p = tutorBillingPrompt(
+      [
+        item({ contractId: 'a', unfundedSessions: 1, unfundedMinor: 18000, exposureCapSessions: 4 }),
+        item({ contractId: 'b', paused: true, unfundedSessions: 4, unfundedMinor: 72000 }),
+      ],
+      money,
+    );
+    expect(p?.item.contractId).toBe('b');
+    expect(p?.alsoAffected).toBe(1);
+    expect(p?.totalUnpaidMinor).toBe(90000);
+  });
+
+  it('falls back to a neutral noun when the counterpart has no name', () => {
+    const p = tutorBillingPrompt([item({ unfundedSessions: 1, unfundedMinor: 18000 })], money);
+    expect(p?.detail).toContain('this family');
   });
 });

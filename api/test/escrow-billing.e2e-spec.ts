@@ -200,12 +200,21 @@ describe('monthly escrow billing (roadmap #2)', () => {
     expect(row.dueMinor).toBeGreaterThan(0);
     expect(row.funded).toBe(false);
     // A contract UUID is not something a parent can act on — the prompt needs names.
-    expect(row.teacherName).toEqual(expect.any(String));
+    expect(row.counterpartName).toEqual(expect.any(String));
     expect(row.wardNames.length).toBeGreaterThan(0);
 
-    // The tutor sees the same arrangement from their side, labelled with the parent.
+    // The tutor sees the same arrangement from their side, labelled with the
+    // PARENT — the name is the counterpart's, not the teacher's, which is why the
+    // field could not keep being called `teacherName`: on the tutor's own screen
+    // that read as the wrong person entirely.
     const theirs = await http.get('/me/escrow').set(auth(teacherToken)).expect(200);
-    expect(theirs.body.some((r: { contractId: string }) => r.contractId === contractId)).toBe(true);
+    const theirRow = theirs.body.find((r: { contractId: string }) => r.contractId === contractId);
+    expect(theirRow).toBeDefined();
+    expect(theirRow.counterpartName).toBe('Parent');
+    expect(row.counterpartName).not.toBe(theirRow.counterpartName);
+    // What the tutor is actually owed, so their side can say so without guessing.
+    expect(theirRow.unfundedSessions).toEqual(expect.any(Number));
+    expect(theirRow.exposureCapSessions).toBeGreaterThan(0);
 
     // Staff are not a party to anyone's contracts.
     await http.get('/me/escrow').set(auth(adminToken)).expect(403);

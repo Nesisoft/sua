@@ -3490,6 +3490,43 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin **42**,
     mobile-core 62) · **full e2e 28 suites / 235 tests**.
 
+- **The tutor is told when a family hasn't paid (DONE).** `GET /me/escrow` has served **both** parties since
+  the billing work, and `GET /contracts/:id/escrow` explicitly admits `teacher` — but the only surface built
+  on it was the parent's `PaymentDueCard` on parent Home. So the tutor, who is the one **actually carrying
+  the exposure the pause cap is built around**, learned nothing until the cap tripped and their upcoming
+  lessons were cancelled out from under them. By then they had already taught the unpaid ones. **No API,
+  DTO-additive only, no migration.**
+  - **Deliberately NOT the parent's prompt reworded.** A tutor cannot pay this, so there is no CTA to give
+    them; what they need is *how much unpaid work they are carrying* and *when lessons stop*. New pure
+    `tutorBillingPrompt`/`tutorBillingUrgency` sit beside the parent's in `billing/prompt.ts` (unit-tested,
+    RN-free) with three states — `unpaid_work`, `at_risk` (at `exposureCapSessions - 1`, so the warning
+    lands **before** the cap, which was the whole defect) and `paused`. `UnpaidWorkCard` renders it on
+    teacher Home above the day's sessions, with an optional "Message the family" — the only useful action.
+  - **⚠️ The privacy boundary is load-bearing and is what the first test pins.** A month that is merely due,
+    or even **overdue**, with nothing delivered against it costs the tutor nothing and is the family's own
+    business — telling a tutor their client is late on a bill they have no part in is friction bought for no
+    benefit, and a disclosure that buys nothing. The card speaks up only once an unpaid lesson has actually
+    been **taught**. (The data was always on the wire to the tutor; this decides what is *surfaced*.)
+  - **`ContractEscrowDto.teacherName` → `counterpartName`.** It always held the **other** party, so on the
+    tutor's own screen a field called `teacherName` silently read as the wrong person. Same term the inbox
+    already uses for the same idea. Three call sites; the e2e now asserts the tutor's row carries the
+    **parent's** name and that the two parties' rows differ — which is the thing that would have broken
+    silently.
+  - **⚠️ Found while verifying, filed NOT fixed (different area):** `TeachersService.ensureProfile` is a
+    check-then-insert with no upsert, and the teacher app fires several `/teachers/*` queries in parallel on
+    load — so a brand-new tutor's **first** launch races two inserts and one 500s with
+    `duplicate key ... teacher_profiles_pkey`. Observed live in the API log. Self-healing on the next load,
+    which is why it has gone unnoticed.
+  - **Verified in a real browser against a live API across all four states** (a client-only card is invisible
+    to every test): `paused` → *"These lessons are paused · Ama Mensah hasn't paid… You'll still be paid for
+    everything you've already taught"*; `at_risk` → *"3 lessons taught unpaid · …pause at 4… You'll be paid
+    the GH₵600.00"*; a funded month → **no card**; and **overdue with nothing delivered → no card**. Zero
+    console errors.
+  - **Probed adversarially:** leaking merely-overdue to the tutor fails exactly the privacy test; warning
+    only after the cap trips fails exactly the at-risk test.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
+    mobile-core **68**) · **full e2e 28 suites / 235 tests**.
+
 - **A blocked account deletion no longer asks the impossible (DONE).** The pre-flight told everyone to
   "resolve the following before deleting your account" — including people with **no power to**. Withdrawing
   a dispute is **raiser-only** (`DisputesService.withdraw` 403s anyone else) and **nothing times a dispute
@@ -3516,4 +3553,4 @@ sua/
   - **Note on the test:** its fixtures are self-contained because an earlier case in the same file erases
     the shared bound-parent, and Jest runs `it` blocks in declaration order.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
-    mobile-core 62) · **full e2e 28 suites / 236 tests**.
+    mobile-core 68) · **full e2e 28 suites / 236 tests**.
