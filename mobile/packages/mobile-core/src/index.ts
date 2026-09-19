@@ -3,9 +3,20 @@ export * from './config';
 export * from './runtime';
 export * from './app-identity';
 export * from './discovery/visibility';
-export { PaymentDueCard } from './billing';
-export { billingPrompt, billingUrgency, formatDueDate } from './billing/prompt';
-export type { BillingPrompt, BillingUrgency } from './billing/prompt';
+export { PaymentDueCard, UnpaidWorkCard } from './billing';
+export {
+  billingPrompt,
+  billingUrgency,
+  formatDueDate,
+  tutorBillingPrompt,
+  tutorBillingUrgency,
+} from './billing/prompt';
+export type {
+  BillingPrompt,
+  BillingUrgency,
+  TutorBillingPrompt,
+  TutorBillingUrgency,
+} from './billing/prompt';
 export { AuthBrand, WrongAppHelp } from './brand';
 export { SuaProvider, useApi, useAuth } from './provider';
 

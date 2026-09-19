@@ -185,10 +185,13 @@ export interface ContractEscrowDto {
    */
   contractStatus: ContractStatus;
   /**
-   * Who this arrangement is with — set only by the list endpoint (`GET /me/escrow`),
-   * so a "you owe X" prompt can name the tutor and child instead of a contract UUID.
+   * The OTHER party's name — set only by the list endpoint (`GET /me/escrow`), so a
+   * prompt can name a person instead of a contract UUID. Both parties read this
+   * endpoint, so for a parent it is the tutor and for a tutor it is the parent;
+   * it was called `teacherName`, which silently read as the wrong person on the
+   * tutor's own screen. Same term the inbox already uses for the same idea.
    */
-  teacherName?: string | null;
+  counterpartName?: string | null;
   /** Ward FIRST names only — the minimum a parent needs to recognise the contract. */
   wardNames?: string[];
 }
