@@ -3611,3 +3611,32 @@ sua/
     401 in that capture is the pre-existing fire-before-hydrate behaviour on stack routes, not this change.)
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
     mobile-core 68) · **full e2e 29 suites / 241 tests** (backend untouched).
+
+- **"Leave a review" no longer dead-ends after the first one — and the endpoint it needed returned an
+  unparseable 200 (DONE).** A review is **one per contract**, but the parent's session screen is **per
+  session**: it offered the button on every `verified`/`settled` one with no check. On a 12-month contract
+  that is well over a hundred sessions all offering it, each dead-ending in a raw **400 toast** *after* the
+  parent had picked stars and typed a comment. `GET /contracts/:id/review` existed with **zero client
+  methods**. This sits on the flow that feeds discovery ranking. **No migration.**
+  - **⚠️ The endpoint was itself broken, and the naive fix would have been WORSE than the bug.**
+    `getForContract` returned `ReviewDto | null`, and a Nest handler returning `null` sends **HTTP 200 with a
+    completely empty body**. Both Sua clients run `res.json()` on any non-204, which throws
+    `Unexpected end of JSON input` on that — so the lookup would have **errored for every parent who has not
+    reviewed yet**, the common case, and with the button gated on a successful answer **nobody would ever
+    have seen it again**. Proved on the wire first (`expect(before.text.trim()).not.toBe('')` failed), not
+    reasoned about. Fixed at the source: the endpoint now returns **`{ review }`**, wrapped — a 200 nothing
+    can parse is the endpoint's defect, and leaving it would trap the next client too.
+  - **The screen decides only once the answer is in** (`myReview.data ? … : myReview.isSuccess ? button :
+    null`) — offering it while the lookup is in flight is the same "claim from absent data" that flashed the
+    wrong empty states on Home. With a review, it shows what they left: *"You rated <tutor> 5/5"* plus their
+    comment, and a line saying one review covers the whole arrangement rather than each lesson. Submitting
+    invalidates `qk.contractReview` so every other session on the contract stops offering it immediately.
+  - **The endpoint had no e2e coverage at all** — the same zero-caller shape that hid the `removeWard` 500
+    earlier. It has three cases now, including the parseability one.
+  - **Verified in a real browser against a live API**, two delivered sessions on one contract: **before** —
+    both offer the button; **after** a review — both show *"You rated Kofi Tutor 5/5"* and **neither** offers
+    it. (The residual cold-load 401s are the pre-existing fire-before-hydrate behaviour on stack routes; the
+    retry recovers, which is why the content renders.)
+  - **Probed adversarially:** unwrapping the response fails exactly the two new cases and nothing else.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
+    mobile-core 68) · **full e2e 29 suites / 243 tests**.

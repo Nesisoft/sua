@@ -16,6 +16,19 @@ export interface ReviewDto {
   createdAt: string;
 }
 
+/**
+ * This parent's own review of a contract — WRAPPED, never a bare `ReviewDto |
+ * null`.
+ *
+ * A Nest handler returning `null` sends HTTP 200 with a completely empty body,
+ * and a client that runs `res.json()` on any non-204 (both of Sua's do) throws
+ * `Unexpected end of JSON input` on it. That would fail for exactly the common
+ * case — a parent who has not reviewed yet — so the answer is always an object.
+ */
+export interface ContractReviewResponse {
+  review: ReviewDto | null;
+}
+
 export interface SubmitReviewRequest {
   rating: number; // 1–5
   comment?: string;

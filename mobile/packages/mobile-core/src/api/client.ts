@@ -48,6 +48,8 @@ import type {
   SessionDto,
   StudentJoinCodeResponse,
   WardDeviceDto,
+  ContractReviewResponse,
+  ReviewDto,
   SubmitReviewRequest,
   SubmitSessionLogRequest,
   TeacherAvailabilityWindow,
@@ -404,6 +406,20 @@ export class SuaApi {
   }
   submitReview(contractId: string, body: SubmitReviewRequest): Promise<unknown> {
     return this.request('POST', `/contracts/${contractId}/review`, body);
+  }
+  /**
+   * This parent's review of a contract, or null if they have not left one.
+   *
+   * A review is one per contract, but the session screen offered "Leave a
+   * review" on EVERY verified session — on a term contract that is well over a
+   * hundred, each dead-ending in a 400 after the parent had picked stars and
+   * typed a comment. The screen has to know first.
+   */
+  async getContractReview(contractId: string): Promise<ReviewDto | null> {
+    // The endpoint wraps its answer (`{ review }`) because a bare `null` from a
+    // Nest handler is a 200 with an empty body, which `request` throws on.
+    const res = await this.request<ContractReviewResponse>('GET', `/contracts/${contractId}/review`);
+    return res.review;
   }
 
   // --- disputes + safeguarding (trust) ---

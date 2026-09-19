@@ -333,6 +333,23 @@ describe('trust & operations (Phase 5)', () => {
   // --- reviews --------------------------------------------------------------
 
   describe('reviews', () => {
+    it('tells the app whether this parent has already reviewed, in a body it can parse', async () => {
+      // A review is one per CONTRACT but the parent's session screen is per
+      // SESSION, so it offered "Leave a review" on every verified one — on a
+      // term contract that is well over a hundred, each dead-ending in a 400
+      // after the parent had picked stars and typed. The screen now asks first,
+      // which makes this endpoint load-bearing; it had no coverage at all.
+      const before = await http
+        .get(`/contracts/${contractBId}/review`)
+        .set(auth(parentToken))
+        .expect(200);
+      // The body must be PARSEABLE, not merely absent: the mobile client runs
+      // `res.json()` on every non-204, so an empty 200 would throw for exactly
+      // the common case — a parent who has not reviewed yet.
+      expect(before.text.trim()).not.toBe('');
+      expect(before.body).toEqual({ review: null });
+    });
+
     it('lets a parent review a contract with a verified session, updating rating_avg', async () => {
       const res = await http
         .post(`/contracts/${contractAId}/review`)
@@ -346,6 +363,18 @@ describe('trust & operations (Phase 5)', () => {
       expect(list.body.count).toBe(1);
       expect(list.body.ratingAvg).toBe(5);
       expect(list.body.reviews[0].comment).toBe('Excellent tutor');
+    });
+
+    it('returns the review once left, so the button stops being offered', async () => {
+      const res = await http
+        .get(`/contracts/${contractAId}/review`)
+        .set(auth(parentToken))
+        .expect(200);
+      expect(res.body.review.rating).toBe(5);
+      expect(res.body.review.comment).toBe('Excellent tutor');
+
+      // Not the tutor's to read on the parent's behalf.
+      await http.get(`/contracts/${contractAId}/review`).set(auth(teacherAToken)).expect(403);
     });
 
     it('rejects a second review for the same contract', async () => {
