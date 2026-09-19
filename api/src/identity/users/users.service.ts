@@ -172,6 +172,133 @@ export class UsersService {
     return { user: await this.users.save(user), previousPhone, unchanged: false };
   }
 
+  /**
+   * Switch a parent↔teacher account to the other role, KEEPING the user id.
+   *
+   * Sua ships as two apps over one account table, and `registerOrVerify` 409s on
+   * a role conflict — so someone who signed up in the wrong app had exactly one
+   * escape: delete the account. That is undocumented and destructive (a tutor
+   * mid-verification loses every KYC upload and referee), and ops had no tool at
+   * all, so a support call ended in hand-written SQL.
+   *
+   * DELIBERATELY REFUSES unless the account has no footprint under its current
+   * role. A role change is not a column write: a parent carries wards, consents
+   * given on a child's behalf and contracts; a tutor carries an encrypted Ghana
+   * Card, a verification history and a wallet. Moving an account with any of
+   * that would orphan it, so the tool only serves the case that actually
+   * happens — someone who signed up minutes ago in the wrong app. Anything else
+   * is a real support decision, not a rename.
+   *
+   * Staff are excluded in both directions: those roles are provisioned
+   * out-of-band by `admin:create` and must never be reachable from here.
+   */
+  async changeRole(
+    target: { phoneE164?: string; userId?: string },
+    newRole: PublicRegistrationRole,
+  ): Promise<{ user: User; previousRole: string; unchanged: boolean }> {
+    const user = target.userId
+      ? await this.users.findOne({ where: { id: target.userId } })
+      : await this.findByPhone(target.phoneE164 as string);
+    if (!user) {
+      throw new NotFoundException('No user found for that phone number or id');
+    }
+    if (user.role !== 'parent' && user.role !== 'teacher') {
+      throw new BadRequestException(
+        `${user.id} is an account of role '${user.role}' — staff roles are provisioned by ` +
+          'admin:create, not moved here',
+      );
+    }
+    const previousRole = user.role;
+    if (previousRole === newRole) {
+      return { user, previousRole, unchanged: true };
+    }
+
+    const blockers = await this.roleChangeBlockers(user.id, previousRole);
+    if (blockers.length > 0) {
+      throw new BadRequestException(
+        `${user.id} has already used Sua as a ${previousRole} (${blockers.join('; ')}). ` +
+          'Moving it would orphan that history — this tool only fixes an account that signed up ' +
+          'in the wrong app and has not been used yet.',
+      );
+    }
+
+    // The empty profile row for the old role is dropped: it is the role's own
+    // scaffold, and leaving a teacher_profiles row on a parent makes them look
+    // like an unverified tutor to every checklist that reads it.
+    await this.dropEmptyProfile(user.id, previousRole);
+    user.role = newRole;
+    return { user: await this.users.save(user), previousRole, unchanged: false };
+  }
+
+  /**
+   * What the account has done under its current role. Empty means the role is
+   * still a blank scaffold and safe to swap; anything here refuses the change.
+   * Counting broadly is deliberate — refusing is the recoverable direction.
+   */
+  private async roleChangeBlockers(userId: string, role: 'parent' | 'teacher'): Promise<string[]> {
+    const counts: Array<[string, string, string]> =
+      role === 'teacher'
+        ? [
+            ['contracts', 'contracts', 'teacher_id'],
+            ['bookings', 'bookings', 'teacher_id'],
+            ['sessions', 'sessions', 'teacher_id'],
+            ['KYC documents', 'teacher_documents', 'teacher_id'],
+            ['referees', 'teacher_references', 'teacher_id'],
+            ['subjects', 'teacher_subjects', 'teacher_id'],
+            ['priced levels', 'teacher_levels', 'teacher_id'],
+            ['reviews', 'reviews', 'teacher_id'],
+            ['payouts', 'payouts', 'teacher_id'],
+          ]
+        : [
+            ['contracts', 'contracts', 'parent_id'],
+            ['bookings', 'bookings', 'parent_id'],
+            ['children', 'wards', 'parent_id'],
+            ['payments', 'payments', 'parent_id'],
+            ['reviews', 'reviews', 'parent_id'],
+          ];
+
+    const found: string[] = [];
+    for (const [label, table, column] of counts) {
+      const rows = (await this.users.manager.query(
+        `SELECT count(*)::int AS n FROM ${table} WHERE ${column} = $1`,
+        [userId],
+      )) as Array<{ n: number }>;
+      const n = rows[0]?.n ?? 0;
+      if (n > 0) found.push(`${n} ${label}`);
+    }
+
+    if (role === 'teacher') {
+      // A submitted or decided verification is history even with no documents
+      // left attached, and a saved Ghana Card is encrypted PII we must not strand.
+      const rows = (await this.users.manager.query(
+        `SELECT verification_status AS status, (ghana_card_number IS NOT NULL) AS has_card
+           FROM teacher_profiles WHERE user_id = $1`,
+        [userId],
+      )) as Array<{ status: string; has_card: boolean }>;
+      const profile = rows[0];
+      if (profile && profile.status !== 'registered') found.push(`verification ${profile.status}`);
+      if (profile?.has_card) found.push('a saved Ghana Card');
+    }
+    return found;
+  }
+
+  /** Remove the old role's empty profile scaffold. No-op if it was never created. */
+  private async dropEmptyProfile(userId: string, role: 'parent' | 'teacher'): Promise<void> {
+    const table = role === 'teacher' ? 'teacher_profiles' : 'parent_profiles';
+    await this.users.manager.query(`DELETE FROM ${table} WHERE user_id = $1`, [userId]);
+  }
+
+  /** Parent/teacher accounts matching a phone fragment, for the CLI's --find. */
+  async findPublicUsers(fragment: string): Promise<User[]> {
+    return this.users
+      .createQueryBuilder('u')
+      .where('u.role IN (:...roles)', { roles: ['parent', 'teacher'] })
+      .andWhere('u.phone_e164 LIKE :q', { q: `%${fragment}%` })
+      .orderBy('u.created_at', 'ASC')
+      .limit(20)
+      .getMany();
+  }
+
   /** Staff accounts, for the admin CLI's --list. */
   async listStaff(): Promise<User[]> {
     return this.users.find({

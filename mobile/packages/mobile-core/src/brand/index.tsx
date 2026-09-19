@@ -43,8 +43,16 @@ export function AuthBrand({ size = 48 }: { size?: number }) {
  * deliberately role-blind, so the client genuinely does not know which app this
  * number belongs to. Listing both keeps it that way while still being one tap
  * from the right place.
+ *
+ * "Open the other app" is only HALF the answer, and it is the wrong half for the
+ * person who signed up in the wrong app on purpose-by-mistake: telling them to go
+ * and use the app they did not want reads as "you are the other thing, go away".
+ * A phone maps to exactly one role and nothing in the product can change it, so
+ * their only route is an operator running `user:role` — which they will never ask
+ * for if no screen says it is possible. `onGetHelp` is a callback because
+ * mobile-core is router-free (same shape as `DeleteAccountRow`).
  */
-export function WrongAppHelp() {
+export function WrongAppHelp({ onGetHelp }: { onGetHelp?: () => void } = {}) {
   const app = useAppKind();
   const toast = useToast();
   const [busy, setBusy] = useState<AuthApp | null>(null);
@@ -77,6 +85,30 @@ export function WrongAppHelp() {
           onPress={() => void go(target)}
         />
       ))}
+      {onGetHelp ? (
+        <>
+          <Text
+            style={{
+              fontFamily: fonts.body,
+              fontSize: 13.5,
+              lineHeight: 19,
+              color: colors.muted,
+            }}
+          >
+            Meant to use {APP_IDENTITY[app].name}? Get in touch — if you signed up in the wrong
+            app and have not used the account yet, we can move it across instead of you starting
+            again.
+          </Text>
+          <Button
+            title="Ask us to move my account"
+            tone="ghost"
+            icon="account-convert"
+            compact
+            disabled={busy !== null}
+            onPress={onGetHelp}
+          />
+        </>
+      ) : null}
     </View>
   );
 }
