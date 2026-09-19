@@ -244,6 +244,111 @@ describe('refunds owed to parents', () => {
     expect(rows).toHaveLength(1);
   });
 
+  it('keeps a refund it could not send accounted for, and in front of a human', async () => {
+    // A dead MoMo number, a rejected transfer: ops marks it failed. That moves NO
+    // money — the cash is still sitting in refund_clearing and the family is still
+    // owed it. Until now that row then vanished: `listOwed` filters it out,
+    // `listRefundsPaid` has no caller in the console, and because `owedMinor`
+    // stopped counting it while the ledger still held it, the drift number went
+    // permanently non-zero. So one failed refund both hid an obligation AND broke
+    // the single check that proves the queue is complete.
+    const seeded = await ds.getRepository(Payment).save(
+      ds.getRepository(Payment).create({
+        parentId,
+        contractId,
+        paymentType: 'refund',
+        channel: 'mtn_momo',
+        amountMinor: 12_500,
+        currency: 'GHS',
+        status: 'pending',
+        provider: null,
+        providerRef: 'refund:test:stuck',
+        rawResponse: { reason: 'other' },
+      }),
+    );
+    // Back it with real money so the ledger and the queue can be compared.
+    await ds.query(
+      `UPDATE ledger_accounts SET balance_minor = balance_minor + 12500
+         WHERE account_type = 'refund_clearing' AND currency = 'GHS'`,
+    );
+
+    await http
+      .post(`/admin/refunds/${seeded.id}/mark-failed`)
+      .set(auth(adminToken))
+      .send({ reason: 'Number is not registered for mobile money' })
+      .expect(200);
+
+    // Still owed, still backed by cash, so the books and the worklist must agree.
+    const summary = await http.get('/admin/refunds/summary').set(auth(adminToken)).expect(200);
+    expect(summary.body.stuckCount).toBe(1);
+    expect(summary.body.stuckMinor).toBe(12_500);
+    expect(summary.body.driftMinor).toBe(0);
+
+    // And it is reachable — a refund nobody can see is a refund nobody sends.
+    const stuck = await http.get('/admin/refunds/stuck').set(auth(adminToken)).expect(200);
+    expect(stuck.body).toHaveLength(1);
+    expect(stuck.body[0].id).toBe(seeded.id);
+    expect(stuck.body[0].parentPhoneE164).toBe('+233293000002');
+
+    // "Paid" means paid. A failed send does not belong in that audit trail.
+    const paid = await http.get('/admin/refunds/paid').set(auth(adminToken)).expect(200);
+    expect(paid.body.every((r: { status: string }) => r.status === 'success')).toBe(true);
+  });
+
+  it('pages an admin about money nobody is sending, and says what is wrong', async () => {
+    // Nothing anywhere watched this queue: no scheduler job, no monitor, no
+    // metric. Paying a refund is a manual mobile-money transfer, so it only ever
+    // moved when a human happened to open the page — and reconciliation reads
+    // green throughout, because the books balance whether or not a family is
+    // actually paid.
+    const before = await ds
+      .getRepository(Notification)
+      .count({ where: { template: 'ops_refund_backlog' } });
+
+    const run = await http.post('/admin/scheduler/monitor').set(auth(adminToken)).expect(200);
+    expect(run.body.refundBacklog).toBe(1);
+
+    const notes = await ds
+      .getRepository(Notification)
+      .find({ where: { template: 'ops_refund_backlog' } });
+    expect(notes.length).toBeGreaterThan(before);
+    // The alert has to name the problem: "a refund is stuck" and "the books hold
+    // money this queue cannot see" need completely different responses.
+    expect(String(notes[0].payload?.reason)).toContain('could not be sent');
+    expect(notes[0].payload?.stuckCount).toBe(1);
+
+    // De-duped: an unchanged backlog must not page the on-call every sweep.
+    const again = await http.post('/admin/scheduler/monitor').set(auth(adminToken)).expect(200);
+    expect(again.body.refundBacklog).toBe(0);
+  });
+
+  it('carries the refund backlog into the metrics snapshot', async () => {
+    const res = await http.get('/admin/metrics').set(auth(adminToken)).expect(200);
+    expect(res.body.refundsStuck).toBe(1);
+    expect(res.body.refundDriftMinor).toBe(0);
+  });
+
+  it('still lets ops pay a refund the first attempt could not send', async () => {
+    // The other dead end: `markPaid` refused a failed row, telling ops to "raise
+    // a new one" — which nothing in the product can do (`recordOwed` is
+    // idempotent on sourceRef and only settlement calls it). So one bad MoMo
+    // number stranded the family's money in refund_clearing permanently.
+    const stuck = (await http.get('/admin/refunds/stuck').set(auth(adminToken)).expect(200)).body[0];
+    const clearingBefore = await balanceOf('refund_clearing');
+
+    const paid = await http
+      .post(`/admin/refunds/${stuck.id}/mark-paid`)
+      .set(auth(adminToken))
+      .send({ providerRef: 'MOMO-REF-RETRY', note: 'Sent after the family gave a working number' })
+      .expect(200);
+    expect(paid.body.status).toBe('success');
+
+    expect(await balanceOf('refund_clearing')).toBe(clearingBefore - 12_500);
+    const summary = await http.get('/admin/refunds/summary').set(auth(adminToken)).expect(200);
+    expect(summary.body.stuckCount).toBe(0);
+    expect(summary.body.driftMinor).toBe(0);
+  });
+
   it('keeps the queue away from non-admins', async () => {
     await http.get('/admin/refunds').set(auth(parentToken)).expect(403);
     await http.get('/admin/refunds').set(auth(teacherToken)).expect(403);

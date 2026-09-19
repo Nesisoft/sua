@@ -454,6 +454,13 @@ export class SuaAdminApi {
   listRefundsPaid(): Promise<RefundDto[]> {
     return this.request('GET', '/admin/refunds/paid');
   }
+  /**
+   * Refunds a first attempt could not send. Still owed, still backed by cash —
+   * they need the family chased for a working number, not another transfer.
+   */
+  listRefundsStuck(): Promise<RefundDto[]> {
+    return this.request('GET', '/admin/refunds/stuck');
+  }
   /** Totals plus the drift against the ledger — proves the queue is complete. */
   refundsSummary(): Promise<RefundsSummaryDto> {
     return this.request('GET', '/admin/refunds/summary');

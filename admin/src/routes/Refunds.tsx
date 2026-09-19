@@ -42,9 +42,11 @@ export function Refunds() {
 
   const key = ['admin', 'refunds'];
   const owed = useQuery({ queryKey: key, queryFn: () => api.listRefundsOwed() });
+  const stuck = useQuery({ queryKey: [...key, 'stuck'], queryFn: () => api.listRefundsStuck() });
   const summary = useQuery({ queryKey: [...key, 'summary'], queryFn: () => api.refundsSummary() });
 
   const rows = owed.data ?? [];
+  const stuckRows = stuck.data ?? [];
   const s = summary.data;
 
   async function confirmPaid() {
@@ -95,8 +97,17 @@ export function Refunds() {
         description="Money owed back to parents. Sending it is a manual mobile-money transfer; recording it here posts the ledger entry that clears the debt. Oldest first — the family that has waited longest is at the top."
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <Stat label="Owed" value={s ? money(s.owedMinor) : '—'} hint={s ? `${s.owedCount} family/families` : undefined} />
+      <div className="mb-6 grid gap-4 sm:grid-cols-4">
+        <Stat
+          label="Owed"
+          value={s ? money(s.owedMinor) : '—'}
+          hint={s ? `${s.owedCount} family/families${s.staleCount ? ` · ${s.staleCount} waiting too long` : ''}` : undefined}
+        />
+        <Stat
+          label="Couldn’t be sent"
+          value={s ? money(s.stuckMinor) : '—'}
+          hint={s?.stuckCount ? `${s.stuckCount} need a working number` : 'None'}
+        />
         <Stat
           label="Longest waiting"
           value={s?.oldestOwedAt ? dateTime(s.oldestOwedAt) : '—'}
@@ -123,7 +134,8 @@ export function Refunds() {
           <CardContent className="pt-0 text-sm">
             <p>
               <code>refund_clearing</code> holds {money(s.ledgerBalanceMinor)} but this queue accounts for{' '}
-              {money(s.owedMinor)} — a difference of <strong>{money(s.driftMinor)}</strong>.
+              {money(s.owedMinor + s.stuckMinor)} ({money(s.owedMinor)} owed plus {money(s.stuckMinor)} that
+              could not be sent) — a difference of <strong>{money(s.driftMinor)}</strong>.
             </p>
             <p className="mt-2 text-muted-foreground">
               A positive difference means money is owed with no row to act on: a refund was credited by a path
@@ -188,6 +200,71 @@ export function Refunds() {
                         disabled={busy}
                       >
                         Couldn’t send
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {/*
+        Refunds a first attempt could not send. These used to vanish entirely: the
+        owed query filters them out, nothing rendered the paid list, and marking one
+        paid was refused outright — so a single bad MoMo number parked a family's
+        money in refund_clearing with no route back to it anywhere in the console.
+        They are still owed; what they need is a working number, not another send.
+      */}
+      {stuckRows.length > 0 && (
+        <Card className="mt-6 border-destructive/50">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <AlertTriangle className="h-4 w-4 text-destructive" />
+              Couldn’t be sent
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Still owed, and the money is still held. Ring the family for a number that works, send it, then
+              record it here.
+            </p>
+          </CardHeader>
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Parent</TableHead>
+                  <TableHead>Send to</TableHead>
+                  <TableHead>What went wrong</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
+                  <TableHead>Raised</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {stuckRows.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell>
+                      <div className="font-medium">{r.parentName ?? <IdTag id={r.parentId} />}</div>
+                    </TableCell>
+                    <TableCell>
+                      {r.parentPhoneE164 ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-sm">
+                          <Phone className="h-3.5 w-3.5 text-muted-foreground" />
+                          {r.parentPhoneE164}
+                        </span>
+                      ) : (
+                        <Badge variant="destructive">No number on file</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {r.failReason ?? <span className="italic">No reason recorded</span>}
+                    </TableCell>
+                    <TableCell className="text-right font-medium">{money(r.amountMinor, r.currency)}</TableCell>
+                    <TableCell className="text-sm text-muted-foreground">{dateTime(r.createdAt)}</TableCell>
+                    <TableCell className="text-right">
+                      <Button size="sm" onClick={() => setTarget(r)} disabled={busy}>
+                        Mark paid
                       </Button>
                     </TableCell>
                   </TableRow>

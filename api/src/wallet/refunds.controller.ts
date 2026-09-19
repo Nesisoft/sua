@@ -35,10 +35,19 @@ export class AdminRefundsController {
     return this.refunds.listOwed();
   }
 
-  /** Recently settled, for audit. */
+  /** Recently settled, for audit. `success` only — a failed send was not paid. */
   @Get('paid')
   listPaid() {
     return this.refunds.listPaid();
+  }
+
+  /**
+   * Refunds ops could not send. Still owed, still backed by cash in
+   * `refund_clearing`, and previously visible nowhere in the console at all.
+   */
+  @Get('stuck')
+  listStuck() {
+    return this.refunds.listStuck();
   }
 
   /** Totals, plus whether the queue agrees with the `refund_clearing` balance. */

@@ -139,6 +139,11 @@ services:
       - key: ESCROW_EXPOSURE_WEEKS
         value: "1"
 
+      # Ops alert: a refund owed to a family this long is flagged. Sending one is
+      # a manual mobile-money transfer, so nothing moves until someone acts.
+      - key: REFUND_ALERT_AFTER_HOURS
+        value: "72"
+
       # Payments — Paystack live secret key (Transfers enabled for payouts).
       - key: PAYSTACK_SECRET_KEY
         sync: false

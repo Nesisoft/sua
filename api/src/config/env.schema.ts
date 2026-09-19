@@ -143,6 +143,13 @@ export const envSchema = z.object({
   // Phase 8 — retention (Act 843) + observability thresholds.
   RETENTION_SESSION_GEO_DAYS: z.coerce.number().int().positive().default(90),
   STUCK_SESSION_HOURS: z.coerce.number().int().positive().default(6),
+  /**
+   * How long a refund may sit owed before it is flagged as a family kept waiting.
+   * Paying one is a MANUAL mobile-money transfer, so this is an ops-response
+   * target, not a system latency: 72h covers a weekend without nagging, and
+   * anything longer is a family chasing us rather than the other way round.
+   */
+  REFUND_ALERT_AFTER_HOURS: z.coerce.number().int().positive().default(72),
 
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),

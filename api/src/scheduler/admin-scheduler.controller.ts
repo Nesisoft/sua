@@ -81,9 +81,14 @@ export class AdminSchedulerController {
     return { generated: await this.progress.generateDue(new Date()) };
   }
 
+  /**
+   * Return type is `runAll`'s own, not a hand-written subset — the previous
+   * literal here still named only the first two counters, so every monitor added
+   * since was invisible to any typed caller even though it was on the wire.
+   */
   @Post('monitor')
   @HttpCode(HttpStatus.OK)
-  monitor(): Promise<{ stuckSessions: number; failedPayouts: number }> {
+  monitor(): ReturnType<MonitoringService['runAll']> {
     return this.monitoring.runAll(new Date());
   }
 

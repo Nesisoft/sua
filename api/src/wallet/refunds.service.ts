@@ -8,6 +8,7 @@ import type {
   RefundsSummaryDto,
 } from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
+import { AppConfigService } from '../config/app-config.service';
 import { Payment, User } from '../database/entities';
 import { LedgerService } from './ledger.service';
 
@@ -42,6 +43,7 @@ export class RefundsService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly ledger: LedgerService,
     private readonly notifications: NotificationsService,
+    private readonly config: AppConfigService,
   ) {}
 
   /**
@@ -115,12 +117,35 @@ export class RefundsService {
     return this.enrich(rows);
   }
 
-  /** Recently settled refunds, newest first — the audit trail of what was paid. */
+  /**
+   * Recently settled refunds, newest first — the audit trail of what was paid.
+   *
+   * `success` ONLY. A failed send was not paid: the money never left, so listing
+   * it here read as "done" for an obligation that is still outstanding.
+   */
   async listPaid(): Promise<RefundDto[]> {
     const rows = await this.payments.find({
-      where: { paymentType: 'refund', status: In(['success', 'failed']) },
+      where: { paymentType: 'refund', status: 'success' },
       order: { updatedAt: 'DESC' },
       take: 100,
+    });
+    return this.enrich(rows);
+  }
+
+  /**
+   * Refunds ops could not send, oldest first.
+   *
+   * These used to disappear: `listOwed` filters them out, nothing rendered
+   * `listPaid`, and `markPaid` refused them outright — so a single failed send
+   * parked a family's money in `refund_clearing` with no route back to it
+   * anywhere in the product. They need chasing, not sending, so they get their
+   * own list rather than being folded back into the active queue.
+   */
+  async listStuck(): Promise<RefundDto[]> {
+    const rows = await this.payments.find({
+      where: { paymentType: 'refund', status: 'failed' },
+      order: { createdAt: 'ASC' },
+      take: 200,
     });
     return this.enrich(rows);
   }
@@ -129,22 +154,33 @@ export class RefundsService {
    * What is owed, and whether it agrees with the ledger.
    *
    * `refund_clearing` holds every refund ever credited and not yet paid out, so
-   * its balance MUST equal the sum of the pending rows. A drift means either a
-   * credit happened without an obligation row (a path that predates this service,
-   * or a new one that forgot to call it) or money left without being recorded.
-   * Surfacing it is the point: this is the one number that proves the worklist is
-   * complete rather than merely plausible.
+   * its balance MUST equal the sum of everything this queue still owes — the
+   * active rows AND the stuck ones. A drift means either a credit happened
+   * without an obligation row (a path that predates this service, or a new one
+   * that forgot to call it) or money left without being recorded. Surfacing it
+   * is the point: this is the one number that proves the worklist is complete
+   * rather than merely plausible, which is why a failed send must not be allowed
+   * to hold it permanently non-zero.
    */
-  async summary(currency = 'GHS'): Promise<RefundsSummaryDto> {
-    const owed = await this.listOwed();
-    const owedMinor = owed.reduce((sum, r) => sum + r.amountMinor, 0);
+  async summary(currency = 'GHS', now: Date = new Date()): Promise<RefundsSummaryDto> {
+    const [owed, stuck] = await Promise.all([this.listOwed(), this.listStuck()]);
+    const sum = (rows: RefundDto[]): number => rows.reduce((t, r) => t + r.amountMinor, 0);
+    const owedMinor = sum(owed);
+    const stuckMinor = sum(stuck);
     const ledgerMinor = await this.ledger.balanceOf('refund_clearing', null, currency);
+    const staleBefore = now.getTime() - this.config.env.REFUND_ALERT_AFTER_HOURS * 3_600_000;
     return {
       currency,
       owedCount: owed.length,
       owedMinor,
+      stuckCount: stuck.length,
+      stuckMinor,
+      staleCount: owed.filter((r) => new Date(r.createdAt).getTime() < staleBefore).length,
       ledgerBalanceMinor: ledgerMinor,
-      driftMinor: ledgerMinor - owedMinor,
+      // Stuck refunds are subtracted: the money backing them IS accounted for, so
+      // leaving them out pinned the drift permanently non-zero after the first
+      // failed send and destroyed the completeness signal entirely.
+      driftMinor: ledgerMinor - owedMinor - stuckMinor,
       oldestOwedAt: owed[0]?.createdAt ?? null,
     };
   }
@@ -164,9 +200,12 @@ export class RefundsService {
       // Already discharged — return it rather than posting a second time.
       return (await this.enrich([payment]))[0];
     }
-    if (payment.status === 'failed') {
-      throw new BadRequestException('This refund was marked failed. Raise a new one rather than reusing it.');
-    }
+    // A `failed` row is deliberately still payable. `markFailed` moves no money,
+    // and nothing in the product can raise a replacement (`recordOwed` is
+    // idempotent on `sourceRef` and only the settlement paths call it), so
+    // refusing here stranded the family's money in `refund_clearing` forever.
+    // Once ops has a working number they send it and record it here; the ledger
+    // reference keeps that single-posting either way.
 
     await this.ledger.post(
       `refund:paid:${payment.id}`,
@@ -254,6 +293,7 @@ export class RefundsService {
         sourceRef: r.providerRef,
         paidRef: (raw.paidRef as string) ?? null,
         note: (raw.note as string) ?? null,
+        failReason: (raw.failReason as string) ?? null,
         createdAt: r.createdAt.toISOString(),
         updatedAt: r.updatedAt.toISOString(),
       };
