@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { Booking, Consent, Contract, User, Ward } from '../src/database/entities';
+import { Booking, Consent, Contract, Dispute, User, Ward } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { LedgerService } from '../src/wallet/ledger.service';
@@ -117,6 +117,8 @@ describe('self-serve account deletion', () => {
     const blocker = check.body.blockers.find((b: { code: string }) => b.code === 'wallet_balance');
     expect(blocker).toBeTruthy();
     expect(blocker.amountMinor).toBe(7500);
+    // Theirs to clear: withdraw and come back.
+    expect(blocker.resolution).toBe('you');
 
     const res = await http.post('/me/account/delete').set(auth(richTeacherToken)).expect(409);
     expect(res.body.blockers.some((b: { code: string }) => b.code === 'wallet_balance')).toBe(true);
@@ -132,6 +134,7 @@ describe('self-serve account deletion', () => {
     const blocker = check.body.blockers.find((b: { code: string }) => b.code === 'live_contracts');
     expect(blocker).toBeTruthy();
     expect(blocker.count).toBe(1);
+    expect(blocker.resolution).toBe('you');
 
     await http.post('/me/account/delete').set(auth(boundParentToken)).expect(409);
   });
@@ -172,6 +175,80 @@ describe('self-serve account deletion', () => {
 
     // the existing token is now rejected (JWT guard re-validates user status)
     await http.get('/me/data-export').set(auth(cleanParentToken)).expect(401);
+  });
+
+  it('does not tell someone to resolve a dispute only the other party can withdraw', async () => {
+    // The dead end this closes. Withdrawing is raiser-only (DisputesService
+    // .withdraw 403s anyone else) and nothing times a dispute out, so one the
+    // OTHER party opened blocks deletion forever — while the dialog said
+    // "please resolve the following" and never mentioned that an admin can
+    // finish it. A right you cannot exercise, and are not told how to, is not a
+    // right.
+    //
+    // Self-contained fixtures: the shared bound-parent is erased by an earlier
+    // case in this file, and Jest runs `it` blocks in declaration order.
+    const parent = await mk('parent', '+233281000005', 'Disputed Parent');
+    const tutor = await mk('teacher', '+233281000006', 'Disputing Tutor');
+    const token = (await app.get(TokenService).issuePair({ id: parent.id, role: 'parent' })).accessToken;
+    const disputeBooking = await ds.getRepository(Booking).save(
+      ds.getRepository(Booking).create({
+        parentId: parent.id,
+        teacherId: tutor.id,
+        status: 'contract_created',
+        currency: 'GHS',
+        durationMonths: 1,
+        estimatedTotalMinor: 0,
+        bookingFeeMinor: 8000,
+      }),
+    );
+    const contract = await ds.getRepository(Contract).save(
+      ds.getRepository(Contract).create({
+        bookingId: disputeBooking.id,
+        parentId: parent.id,
+        teacherId: tutor.id,
+        status: 'completed', // isolate the dispute as the only blocker
+        currency: 'GHS',
+        commissionBps: 1500,
+        startDate: new Date().toISOString().slice(0, 10),
+      }),
+    );
+    const dispute = await ds.getRepository(Dispute).save(
+      ds.getRepository(Dispute).create({
+        contractId: contract.id,
+        raisedBy: tutor.id, // the TUTOR raised it, not this parent
+        raisedRole: 'teacher',
+        status: 'open',
+        reason: 'Session not as agreed',
+      }),
+    );
+
+    const theirs = await http.get('/me/account/deletion-check').set(auth(token)).expect(200);
+    const blocked = theirs.body.blockers.find((b: { code: string }) => b.code === 'open_disputes');
+    expect(blocked).toBeTruthy();
+    expect(blocked.resolution).toBe('support');
+    expect(blocked.message).toMatch(/Only Sua can close it/);
+    await http.post('/me/account/delete').set(auth(token)).expect(409);
+
+    // The same dispute raised by THIS person is genuinely theirs to withdraw,
+    // so it must not be labelled as needing support.
+    dispute.raisedBy = parent.id;
+    dispute.raisedRole = 'parent';
+    await ds.getRepository(Dispute).save(dispute);
+    const mine = await http.get('/me/account/deletion-check').set(auth(token)).expect(200);
+    const own = mine.body.blockers.find((b: { code: string }) => b.code === 'open_disputes');
+    expect(own.resolution).toBe('you');
+    expect(own.message).toMatch(/Withdraw it/);
+
+    // Support really can finish it — the admin erase path bypasses the blockers,
+    // which is what makes the "we'll do it for you" promise true rather than a
+    // way of saying no politely.
+    await http
+      .post(`/admin/compliance/users/${parent.id}/erase`)
+      .set(auth(adminToken))
+      .send({ reason: 'User asked support to complete deletion' })
+      .expect(200);
+    const erased = await ds.getRepository(User).findOneOrFail({ where: { id: parent.id } });
+    expect(erased.status).toBe('deactivated');
   });
 
   it('does not let an admin self-delete', async () => {

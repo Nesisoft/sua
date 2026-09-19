@@ -24,9 +24,23 @@ function messageOf(err: unknown): string {
  * failing at the point of confirmation. Deletion itself is irreversible, so it
  * sits behind an explicit typed confirmation.
  *
- * `onDeleted` lets the host app navigate (mobile-core stays router-free).
+ * Each blocker now says WHO can clear it (`resolution`), because not all of them
+ * are the person's to clear: a dispute the other party raised cannot be
+ * withdrawn by them and nothing times it out, so "please resolve the following"
+ * was asking the impossible while the admin erase path that CAN finish it went
+ * unmentioned. A support-only blocker gets a route to Help instead.
+ *
+ * `onDeleted`/`onGetHelp` let the host app navigate (mobile-core stays
+ * router-free).
  */
-export function DeleteAccountRow({ onDeleted }: { onDeleted: () => void }) {
+export function DeleteAccountRow({
+  onDeleted,
+  onGetHelp,
+}: {
+  onDeleted: () => void;
+  /** Route to the help screen. Without it a support-only blocker is a dead end. */
+  onGetHelp?: () => void;
+}) {
   const api = useApi();
   const toast = useToast();
   const logout = useAuth((s) => s.logout);
@@ -67,6 +81,8 @@ export function DeleteAccountRow({ onDeleted }: { onDeleted: () => void }) {
   });
 
   const canDelete = blockers.length === 0;
+  const needsSupport = blockers.some((b) => b.resolution === 'support');
+  const yoursToFix = blockers.some((b) => b.resolution === 'you');
 
   return (
     <>
@@ -109,16 +125,35 @@ export function DeleteAccountRow({ onDeleted }: { onDeleted: () => void }) {
               </>
             ) : (
               <>
-                <Muted>Please resolve the following before deleting your account:</Muted>
+                {/*
+                  Not every blocker is the person's to clear. Withdrawing a dispute
+                  is raiser-only and nothing times one out, so a dispute the other
+                  party opened blocks deletion indefinitely — telling them to
+                  "resolve the following" was asking the impossible, and the admin
+                  erase path that CAN finish it was never mentioned anywhere.
+                */}
+                <Muted>
+                  {needsSupport
+                    ? 'We can’t delete your account automatically yet — but we can finish it for you.'
+                    : yoursToFix
+                      ? 'Please sort these out first, then come back:'
+                      : 'Almost — this just needs a little more time:'}
+                </Muted>
                 <View style={{ gap: 8 }}>
                   {blockers.map((b) => (
-                    <AlertNote key={b.code} tone="warn">
+                    <AlertNote key={b.code} tone={b.resolution === 'you' ? 'warn' : 'info'}>
                       {b.code === 'wallet_balance' && b.amountMinor
                         ? `${b.message} (${money(b.amountMinor)})`
                         : b.message}
                     </AlertNote>
                   ))}
                 </View>
+                {needsSupport ? (
+                  <Muted style={{ fontSize: 12 }}>
+                    Your right to have your data deleted still stands — this only affects how it
+                    happens.
+                  </Muted>
+                ) : null}
               </>
             )}
           </Dialog.Content>
@@ -131,6 +166,16 @@ export function DeleteAccountRow({ onDeleted }: { onDeleted: () => void }) {
                 full={false}
                 loading={remove.isPending}
                 onPress={() => remove.mutate()}
+              />
+            ) : needsSupport && onGetHelp ? (
+              <Button
+                title="Get help"
+                primary
+                full={false}
+                onPress={() => {
+                  setOpen(false);
+                  onGetHelp();
+                }}
               />
             ) : null}
           </Dialog.Actions>
