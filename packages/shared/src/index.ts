@@ -23,3 +23,4 @@ export * from './availability';
 export * from './auth';
 export * from './meeting-point';
 export * from './support';
+export * from './geohash';
