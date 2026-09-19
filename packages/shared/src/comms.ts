@@ -99,6 +99,7 @@ export const NOTIFICATION_TEMPLATES = [
   'ops_stuck_session',
   'ops_settlement_stuck',
   'ops_welfare_report',
+  'welfare_report_resolved',
   'escrow_funding_due',
   'escrow_overdue',
   'sessions_paused_unpaid',

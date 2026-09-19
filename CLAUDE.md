@@ -3267,3 +3267,48 @@ sua/
     Help shows the corrected wording plus the tutor row. The residual `GET /teachers/:id` 404 in that run is
     the discovery gate working correctly for a fixture tutor with no priced level — and is precisely why the
     control does not depend on it. Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · mobile-core unit (62).
+
+- **A welfare report no longer disappears into Sua (DONE).** Every verified tutor signs a declaration
+  promising to report concerns about a child "immediately through the app", and #5-part-3 built that path —
+  but only the inbound half. `listMyWelfareReports` had **zero callers in either app**, and
+  `WelfareReportsService.resolve` notified **nobody**. So a tutor raised a child-welfare concern, got a
+  toast, and then silence: no status, no acknowledgement, no word when a human closed it. That is how a
+  reporter concludes nothing happened and either files it again or escalates off-platform — on the one path
+  where both failures matter most. **No migration.**
+  - **`welfare_report_resolved`**, sent to the reporter when an admin resolves. Deliberately **not
+    critical**: it needs no action, and SMS-ing it would spend the gateway minute-budget that **OTP logins**
+    share (same reasoning as `session_earned`). The copy carries **no outcome and no detail** — a push body
+    is read off a lock screen, sometimes in the very household the concern is about — so it is titled "Sua
+    safeguarding" and says only that the report was reviewed.
+  - **The reporter is deliberately NOT told the outcome, and this is the load-bearing decision.**
+    `referred_externally` would tell a tutor that Sua reported this family to an outside agency — and that
+    tutor is in the family's home twice a week. `supported` discloses that the family is receiving
+    intervention. So `listMine` withholds **`outcome`** and **`assignedTo`** (the reviewing admin is not the
+    reporter's business), and the narrative was never in that DTO at all — it decrypts on exactly one
+    admin-only endpoint, per the need-to-know rule this feature already ran on. The ward's **first name IS**
+    resolved: it is a child they already teach, it discloses nothing new, and with two reports open it is the
+    only way to tell them apart. **This is a safeguarding judgement applying an existing recorded principle,
+    not a new one — say so if you want the outcome shared.**
+  - **Client:** shared **`MyWelfareReportsView`** (`mobile-core/src/trust`) + a `/welfare-reports` route in
+    **both** apps (a parent can raise one too). Status is rendered in the reporter's words — `open` →
+    **"Received"**, `resolved` → **"Reviewed"** — because "open" is queue language. Reachable from the
+    teacher Profile's **Child safety** card (where they filed it), from **Help** under "Raise a concern" (new
+    optional `HelpRoutes.myWelfareReports`, session-gated), and by deep-link from the inbox alert. Filing now
+    invalidates `qk.welfareReports`.
+  - **A test I wrote was vacuous and got fixed before it shipped:** the pre-resolve case asserted
+    `assignedTo === null`, which is true in the DB at that point, so it passed with the scoping removed. Moved
+    to the post-resolve case, where `resolve()` has actually stamped it. Both probes then failed exactly their
+    own test (disable the notify → 1 fail; unscope `outcome`/`assignedTo` → 1 fail).
+  - **Verified in a real browser** against a live API with a seeded open + resolved report: the list renders
+    "Safety · Esi — **Reviewed**" and "Welfare · Esi — **Received**" with no outcome and no narrative; Help's
+    "Concerns you've reported" navigates there; the inbox alert **"Your report has been reviewed"** (unread
+    badge 1) deep-links there; Profile carries the row. **Zero console errors.**
+  - **⚠️ Noticed while verifying, NOT fixed here (pre-existing, app-wide):** a stack route opened on a cold
+    load fires its query **before** `hydrate()` installs the token, so the first request goes out with no
+    `Authorization` header, 401s, and is recovered by the client's refresh-and-retry. Confirmed identical on
+    the untouched `/disputes` route, so it is the app's existing behaviour, not this change — the tab screens
+    avoid it only because `AuthedTabs` gates on a session. It costs a wasted round-trip and a refresh rotation
+    per cold visit. Fixing it properly means gating every stack-route query on `hydrated`, which is its own
+    change.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 116, shared 56, admin 41, mobile-core 62)
+    · **full e2e 28 suites / 228 tests**.

@@ -120,13 +120,43 @@ export class WelfareReportsService {
       entityId: report.id,
       changes: { outcome: dto.outcome },
     });
+
+    // Close the loop with whoever raised it. Every verified tutor signs a
+    // declaration promising to report concerns through the app; a path that
+    // swallows them without a word is how people stop using it and start
+    // escalating off-platform instead.
+    //
+    // The outcome is deliberately NOT sent, and neither is the resolution note:
+    // `referred_externally` would tell a tutor that Sua reported this family to
+    // an outside agency, and that tutor is in the family's home twice a week.
+    // Same need-to-know rule that keeps the narrative admin-only.
+    await this.notifications.record({
+      userId: report.reporterId,
+      template: 'welfare_report_resolved',
+      payload: { reportId: report.id },
+    });
+
     return this.toDto(report, null, null);
   }
 
-  /** The tutor's own reports, so they can see a concern was received. */
+  /**
+   * The reporter's own reports, so they can see a concern was received and that
+   * a human has since closed it.
+   *
+   * Scoped down from the admin view: `outcome` and `assignedTo` are withheld (see
+   * `resolve` — the outcome is need-to-know, and the reviewer's identity is not
+   * the reporter's business), and the narrative was never in this DTO at all. The
+   * ward's first name IS resolved: it is a child they already teach, it discloses
+   * nothing new, and with two reports open it is the only way to tell them apart.
+   */
   async listMine(reporterId: string): Promise<WelfareReportDto[]> {
     const rows = await this.reports.find({ where: { reporterId }, order: { createdAt: 'DESC' } });
-    return rows.map((r) => this.toDto(r, null, null));
+    const names = await this.namesFor(rows);
+    return rows.map((r) => ({
+      ...this.toDto(r, null, names.wards.get(r.wardId ?? '') ?? null),
+      outcome: null,
+      assignedTo: null,
+    }));
   }
 
   private async namesFor(rows: WelfareReport[]) {

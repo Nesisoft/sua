@@ -20,6 +20,8 @@ export interface HelpRoutes {
    * they pick one.
    */
   tutorConcern?: () => void;
+  /** The concerns this user has already raised about a child, and their status. */
+  myWelfareReports?: () => void;
 }
 
 /**
@@ -137,6 +139,14 @@ export function HelpView({ routes = {} }: { routes?: HelpRoutes }) {
                 : ''}
             </Muted>
             <ReportWelfareConcernButton />
+            {session && routes.myWelfareReports ? (
+              <Button
+                title="Concerns you’ve reported"
+                tone="ghost"
+                icon="clipboard-text-clock-outline"
+                onPress={routes.myWelfareReports}
+              />
+            ) : null}
           </Card>
         </>
       ) : null}

@@ -34,6 +34,14 @@ const TEMPLATES: Record<string, RenderedNotification> = {
     title: 'Welfare concern reported',
     body: 'A tutor has reported a child-welfare concern. Review it today in the Sua admin console.',
   },
+  // To the person who RAISED a welfare concern. Deliberately says nothing about
+  // the outcome or the child: a push body is read off a lock screen, sometimes in
+  // the very household the concern is about. It confirms a human looked, which is
+  // the whole reason this exists.
+  welfare_report_resolved: {
+    title: 'Sua safeguarding',
+    body: 'The report you sent us has been reviewed. Thank you for raising it.',
+  },
   escrow_funding_due: {
     title: 'Payment due for next month',
     body: 'Your next month of Sua lessons is due. Fund it in the app to keep your child’s sessions running without interruption.',

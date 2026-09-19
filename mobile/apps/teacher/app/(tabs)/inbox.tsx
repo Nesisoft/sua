@@ -13,7 +13,8 @@ export default function Inbox() {
           const p = (n.payload ?? {}) as Record<string, unknown>;
           const sessionId = typeof p.sessionId === 'string' ? p.sessionId : undefined;
           const contractId = typeof p.contractId === 'string' ? p.contractId : undefined;
-          if (n.template === 'message_received' && contractId) router.push(`/chat/${contractId}`);
+          if (n.template === 'welfare_report_resolved') router.push('/welfare-reports');
+          else if (n.template === 'message_received' && contractId) router.push(`/chat/${contractId}`);
           else if (n.template === 'review_received') router.push('/reviews');
           else if (n.template.startsWith('dispute_')) router.push('/disputes');
           else if ((n.template === 'amendment_proposed' || n.template === 'contract_cancelled') && contractId)

@@ -687,6 +687,17 @@ describe('trust & operations (Phase 5)', () => {
       expect(cases).toBe(0);
     });
 
+    it('shows the reporter their own concern, without what they must not see', async () => {
+      // Before this, `GET /welfare-reports/me` had no caller in either app, so a
+      // tutor acting on the declaration they signed got a toast and silence.
+      const mine = await http.get('/welfare-reports/me').set(auth(teacherAToken)).expect(200);
+      const row = mine.body.find((r: { id: string }) => r.id === reportId);
+      expect(row).toBeTruthy();
+      expect(row.status).toBe('open');
+      // The narrative is decrypted on exactly one admin-only endpoint.
+      expect(row.detail).toBeUndefined();
+    });
+
     it('never returns the narrative in the queue listing', async () => {
       const queue = await http.get('/admin/welfare-reports').set(auth(adminToken)).expect(200);
       const row = queue.body.find((r: { id: string }) => r.id === reportId);
@@ -715,6 +726,24 @@ describe('trust & operations (Phase 5)', () => {
         .expect(200);
       expect(res.body.status).toBe('resolved');
       expect(res.body.outcome).toBe('supported');
+    });
+
+    it('tells the reporter it was reviewed, without telling them the outcome', async () => {
+      const notes = await ds.getRepository(Notification).find({ where: { userId: teacherAId } });
+      expect(notes.some((n) => n.template === 'welfare_report_resolved')).toBe(true);
+
+      const mine = await http.get('/welfare-reports/me').set(auth(teacherAToken)).expect(200);
+      const row = mine.body.find((r: { id: string }) => r.id === reportId);
+      expect(row.status).toBe('resolved');
+      // `referred_externally` would tell a tutor that Sua reported this family to
+      // an outside agency — and that tutor is in their home twice a week. The
+      // admin's resolution note is withheld for the same reason.
+      expect(row.outcome).toBeNull();
+      expect(row.resolutionNote).toBeUndefined();
+      // resolve() stamps assignedTo with the reviewing admin; who that is is not
+      // the reporter's business. Asserted HERE, not before the resolve, where the
+      // column is null anyway and the check would pass with the scoping removed.
+      expect(row.assignedTo).toBeNull();
     });
 
     it('rejects an empty concern and keeps the queue admin-only', async () => {
