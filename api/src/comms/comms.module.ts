@@ -10,6 +10,7 @@ import {
   SessionLog,
   User,
   UserDevice,
+  Ward,
 } from '../database/entities';
 import { MessagingController, AdminConversationsController } from './messaging.controller';
 import { MessagingService } from './messaging.service';
@@ -41,6 +42,7 @@ import { UssdService } from './ussd/ussd.service';
       Contract,
       Session,
       SessionLog,
+      Ward,
     ]),
   ],
   controllers: [

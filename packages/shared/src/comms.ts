@@ -199,6 +199,12 @@ export interface ProgressSummaryDto {
   avgEngagement: number | null;
   summary: ProgressSummaryContent;
   generatedAt: string;
+  /**
+   * The child's FIRST name — privacy-minimal, the same rule `SessionDto.wardName`
+   * follows. Resolved server-side so the tutor's app can label a report without
+   * `GET /parents/me/wards`, which is parent-only and always will be.
+   */
+  wardName?: string | null;
 }
 
 // --- USSD (tier-3 low-tech, feature phones) ---
