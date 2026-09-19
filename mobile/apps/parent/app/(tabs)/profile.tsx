@@ -181,7 +181,10 @@ export default function Profile() {
       <Card>
         <DataExportRow />
         <Divider />
-        <DeleteAccountRow onDeleted={() => router.replace('/(auth)/login')} />
+        <DeleteAccountRow
+          onDeleted={() => router.replace('/(auth)/login')}
+          onGetHelp={() => router.push('/help')}
+        />
       </Card>
 
       <Button title="Sign out" tone="danger" icon="logout" onPress={signOut} />

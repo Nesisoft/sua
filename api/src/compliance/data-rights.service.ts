@@ -255,6 +255,7 @@ export class DataRightsService {
     if (liveContracts.length > 0) {
       blockers.push({
         code: 'live_contracts',
+        resolution: 'you',
         count: liveContracts.length,
         message:
           liveContracts.length === 1
@@ -269,6 +270,7 @@ export class DataRightsService {
     if (wallet && wallet.balanceMinor > 0) {
       blockers.push({
         code: 'wallet_balance',
+        resolution: 'you',
         amountMinor: wallet.balanceMinor,
         message: 'You still have earnings in your wallet. Withdraw them before deleting your account.',
       });
@@ -280,25 +282,37 @@ export class DataRightsService {
     if (pendingPayouts > 0) {
       blockers.push({
         code: 'pending_payouts',
+        // Nothing to do but wait — a transfer settles or fails on its own.
+        resolution: 'waiting',
         count: pendingPayouts,
         message: 'A withdrawal is still being processed. Try again once it completes.',
       });
     }
 
     const contractIds = contracts.map((c) => c.id);
-    const openDisputes = contractIds.length
-      ? await this.disputes.count({
+    const open = contractIds.length
+      ? await this.disputes.find({
           where: {
             contractId: In(contractIds),
             status: In(DataRightsService.OPEN_DISPUTE_STATUSES),
           },
         })
-      : 0;
-    if (openDisputes > 0) {
+      : [];
+    if (open.length > 0) {
+      // Withdrawing is raiser-only (`DisputesService.withdraw` 403s anyone else)
+      // and nothing times a dispute out, so one the OTHER party opened is not
+      // something this person can clear at all — only an admin ruling or an
+      // admin erasure ends it. Saying "resolve this" to them would be a lie.
+      const mine = open.filter((d) => d.raisedBy === userId).length;
+      const theirs = open.length - mine;
       blockers.push({
         code: 'open_disputes',
-        count: openDisputes,
-        message: 'You have an unresolved dispute. It must be settled before your account can be deleted.',
+        resolution: theirs > 0 ? 'support' : 'you',
+        count: open.length,
+        message:
+          theirs > 0
+            ? 'There is an unresolved dispute on one of your arrangements. Only Sua can close it, so get in touch and we will finish deleting your account for you.'
+            : 'You have an unresolved dispute. Withdraw it, or wait for it to be settled, before deleting your account.',
       });
     }
 
