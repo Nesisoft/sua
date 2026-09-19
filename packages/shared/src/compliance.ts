@@ -101,10 +101,27 @@ export const ACCOUNT_DELETION_BLOCKERS = [
 ] as const;
 export type AccountDeletionBlockerCode = (typeof ACCOUNT_DELETION_BLOCKERS)[number];
 
+/**
+ * WHO can clear a blocker. Without this the app told everyone to "resolve the
+ * following", including people who have no power to: withdrawing a dispute is
+ * raiser-only, so a dispute the OTHER party opened blocks deletion indefinitely
+ * — nothing times one out — and the only exit is an admin, which the app never
+ * mentioned. A right you cannot exercise and are not told how to exercise is
+ * not a right.
+ *
+ *  - `you`      — there is something the person can go and do.
+ *  - `waiting`  — it clears itself; come back later.
+ *  - `support`  — only Sua can clear it. Say so, and give them the route.
+ */
+export const DELETION_BLOCKER_RESOLVERS = ['you', 'waiting', 'support'] as const;
+export type DeletionBlockerResolver = (typeof DELETION_BLOCKER_RESOLVERS)[number];
+
 export interface AccountDeletionBlocker {
   code: AccountDeletionBlockerCode;
   /** Human-readable explanation, safe to show in-app. */
   message: string;
+  /** Who can actually clear this one. */
+  resolution: DeletionBlockerResolver;
   /** How many offending rows (contracts / payouts / disputes). */
   count?: number;
   /** Outstanding money, in minor units (wallet_balance only). */

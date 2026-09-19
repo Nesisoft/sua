@@ -3527,6 +3527,34 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
     mobile-core **68**) · **full e2e 28 suites / 235 tests**.
 
+- **A blocked account deletion no longer asks the impossible (DONE).** The pre-flight told everyone to
+  "resolve the following before deleting your account" — including people with **no power to**. Withdrawing
+  a dispute is **raiser-only** (`DisputesService.withdraw` 403s anyone else) and **nothing times a dispute
+  out**, so a dispute the OTHER party opened blocks deletion **indefinitely**; the only exit is an admin
+  ruling or the admin erase path, which **bypasses every blocker** and was never mentioned anywhere in the
+  app. A right you cannot exercise, and are not told how to exercise, is not a right — and this is an Apple
+  5.1.1(v) / Play data-deletion surface. **No migration.**
+  - **Each blocker now says WHO can clear it** — new `resolution: 'you' | 'waiting' | 'support'` on
+    `AccountDeletionBlocker`. `live_contracts`/`wallet_balance` → `you`; `pending_payouts` → `waiting` (a
+    transfer settles or fails on its own); **`open_disputes` is decided per case**, since the server knows
+    `raisedBy`: theirs to withdraw → `you`, the other party's → `support` with copy that says Sua will
+    finish it for them. That per-case split is a better answer than any blanket label.
+  - **The dialog reads differently for each**, and a `support` blocker gets a **Get help** action (new
+    optional `onGetHelp`, wired to `/help` in both apps) plus a line that their deletion right still stands
+    — it is the *route* that changed, not the entitlement. Without that button a support-only blocker was a
+    dead end with nothing but Cancel.
+  - **Verified in a real browser against a live API, both branches:** a tutor-raised dispute →
+    *"We can't delete your account automatically yet — but we can finish it for you"* + the blocker + the
+    reassurance + **Get help**, which navigates to `/help`; flipping the same dispute to parent-raised →
+    *"Please sort these out first, then come back"* with **no** Get-help button. Zero console errors.
+  - **Probed adversarially:** treating every dispute as the user's own fails exactly the new e2e case and
+    nothing else. The test also proves the promise is real by running the admin erase and asserting it
+    completes — otherwise "we can finish it for you" would be a polite way of saying no.
+  - **Note on the test:** its fixtures are self-contained because an earlier case in the same file erases
+    the shared bound-parent, and Jest runs `it` blocks in declaration order.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
+    mobile-core 68) · **full e2e 28 suites / 236 tests**.
+
 - **A brand-new account's first app launch no longer 500s (DONE).** `TeachersService.ensureProfile` and
   `ParentsService.ensureProfile` were **find-then-save**, and both apps fire several `/teachers/*` or
   `/parents/*` queries in **parallel** on load. For a user with no profile row yet — their very first
@@ -3550,4 +3578,4 @@ sua/
   - **Also hit "Tests: 0 total" twice more** — an unused `auth`/`http`/`token` after rewriting the test, and
     a vestigial generic parameter. A suite that does not compile reads exactly like a pass.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 115, shared 64, admin 42,
-    mobile-core 68) · **full e2e 29 suites / 240 tests**.
+    mobile-core 68) · **full e2e 29 suites / 241 tests**.
