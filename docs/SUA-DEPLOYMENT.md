@@ -112,6 +112,20 @@ already-applied migrations are immutable.
 Build + run the container from `api/Dockerfile` (multi-stage, `node:22-slim`,
 exposes `:3000`).
 
+- **Build from the repo root, not `api/`.** The image is a workspace build, so the
+  context is the whole repo (`render.yaml` sets `dockerContext: .`):
+  `docker build -f api/Dockerfile -t sua-api .`. The root **`.dockerignore`** is the
+  one Docker reads for that context — it keeps `node_modules`, `.git` and any local
+  `.env` out of the image, and deliberately does **not** exclude `docs/`, which the
+  API needs at runtime (`docs/sua_engine_init.sql` is migration 0001 and
+  `docs/legal/*.md` backs the published policy pages).
+- **The image installs `--frozen-lockfile`**, so it ships exactly the dependency
+  tree CI tested. If the build fails with `ERR_PNPM_OUTDATED_LOCKFILE`, the lockfile
+  and the manifests disagree — run `pnpm install` locally and commit the lockfile;
+  if you added a workspace package, also add its `package.json` to the manifest
+  COPYs in `api/Dockerfile`. CI builds this image on every PR (`docker-image`), so
+  a drift is caught before it reaches a release.
+
 - **Health probes** (use for orchestration):
   - `GET /health` — liveness.
   - `GET /health/ready` — readiness; checks **Redis**, **storage**, and
