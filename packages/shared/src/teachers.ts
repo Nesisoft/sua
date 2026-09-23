@@ -303,3 +303,12 @@ export interface GrantBadgeRequest {
   badge: BadgeType;
   detail?: string;
 }
+
+/**
+ * Withdrawing a badge. The reason is required — a parent may have chosen this
+ * tutor because of the badge, so taking it back is as consequential as awarding
+ * it, and the audit row has to say why.
+ */
+export interface RevokeBadgeRequest {
+  reason: string;
+}

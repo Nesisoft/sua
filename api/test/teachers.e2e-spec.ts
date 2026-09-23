@@ -200,6 +200,45 @@ describe('teacher onboarding & verification (Phase 1)', () => {
     const list = await http.get('/teachers').query({ subjectId }).expect(200);
     expect(list.body.some((t: { id: string }) => t.id === teacher.userId)).toBe(true);
 
+    // --- badges an admin awards by hand, and can take back -------------------
+    // `school_verified`/`community_referred` are documented as admin-granted and
+    // had no console route at all; and `revoked_at` was honoured by every reader
+    // while nothing could set it, so a badge once granted was permanent.
+    const granted = await adminPost(`/admin/verifications/${teacher.userId}/badges`)
+      .send({ badge: 'school_verified', detail: 'Confirmed by the head teacher' })
+      .expect(200);
+    expect(granted.body.map((b: { badge: string }) => b.badge)).toContain('school_verified');
+
+    // It reaches the parent-facing view, which is the only place it matters.
+    const publicBefore = await http.get(`/teachers/${teacher.userId}`).expect(200);
+    expect(publicBefore.body.badges.map((b: { badge: string }) => b.badge)).toContain(
+      'school_verified',
+    );
+
+    await adminPost(`/admin/verifications/${teacher.userId}/badges/school_verified/revoke`)
+      .send({ reason: 'x' })
+      .expect(400); // the reason is mandatory and must say something
+
+    const revoked = await adminPost(
+      `/admin/verifications/${teacher.userId}/badges/school_verified/revoke`,
+    )
+      .send({ reason: 'The school retracted their confirmation' })
+      .expect(200);
+    expect(revoked.body.map((b: { badge: string }) => b.badge)).not.toContain('school_verified');
+    // Gone from discovery too — the badge a parent chooses on.
+    const publicAfter = await http.get(`/teachers/${teacher.userId}`).expect(200);
+    expect(publicAfter.body.badges.map((b: { badge: string }) => b.badge)).not.toContain(
+      'school_verified',
+    );
+    // Idempotent: revoking again is a no-op, so a double-click cannot fail.
+    await adminPost(`/admin/verifications/${teacher.userId}/badges/school_verified/revoke`)
+      .send({ reason: 'The school retracted their confirmation' })
+      .expect(200);
+    // A badge they never held is 404, not a silent success.
+    await adminPost(`/admin/verifications/${teacher.userId}/badges/community_referred/revoke`)
+      .send({ reason: 'Never awarded' })
+      .expect(404);
+
     // Zero-balance teacher wallet provisioned (no money moves until Phase 4).
     const wallet = await ds.getRepository(LedgerAccount).findOne({
       where: { accountType: 'teacher_wallet', ownerId: teacher.userId, currency: 'GHS' },
