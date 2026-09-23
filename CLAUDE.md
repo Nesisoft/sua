@@ -3802,6 +3802,44 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **125**, shared 64, admin 42,
     mobile-core 68) · **full e2e 29 suites / 243 tests**.
 
+- **The tutor can see the report the family reads (DONE).** Monthly progress summaries are rolled up from
+  **the tutor's own session logs** — topics, homework, engagement — and the tutor could never see the
+  result. `GET /me/progress-summaries` was `@Roles('parent')`, and `GET /contracts/:id/progress-summaries`
+  (which *does* admit a teacher) had **zero clients**: `listContractProgressSummaries` existed on the API
+  client and nothing called it. So a parent could quote a report back at a tutor who had nowhere to look
+  it up, and thin logs produced a thin report with no feedback loop saying so. No migration.
+  - **`/me/progress-summaries` is now role-aware** (`listForParty`): a parent gets their contracts, a tutor
+    gets theirs. **No new disclosure either way** — a summary is about a child the tutor already teaches,
+    built from words the tutor themselves wrote. That is what makes widening the role the right fix rather
+    than a per-contract workaround.
+  - **`ProgressSummaryDto.wardName`** (additive, batched in one lookup, never per row) — the tutor's app
+    cannot call `GET /parents/me/wards`, which is parent-only and always will be. **First name only**, the
+    same privacy-minimal rule `SessionDto.wardName` follows. *Behaviour change for the parent:* their
+    screen used to resolve the full name via `useWards()` and now shows the first name — deliberate; it
+    matches how every other surface addresses a child, and it drops a whole query.
+  - **Both parties are notified.** `progress_summary_ready` went to the parent only; the tutor now gets it
+    too, via `recordMany`. The template copy was already role-neutral ("This month's progress summary is
+    ready"), so nothing needed rewording. **Non-critical**, so it stays in-app and never spends the SMS
+    minute-budget that interactive OTP logins share.
+  - **Shared `ProgressSummariesView`** (`mobile-core/src/progress`) — the same component both sides, since
+    it is literally the same document; only the framing differs (the tutor gets "this is what the family
+    reads" and an empty state that explains where reports come from). The parent screen was reduced to a
+    wrapper. New teacher `/progress` route, a Profile row, and an inbox deep-link for the template.
+  - **`monthLabel` parses the `YYYY-MM-DD` parts by hand** — `new Date('2026-08-01')` is UTC midnight and
+    renders as **July** anywhere behind UTC, which would mislabel the month a report covers. Same reason
+    `formatDueDate` does it in the billing module.
+  - **Probed adversarially:** reverting the role widening fails exactly the tutor-read test; notifying only
+    the parent fails exactly the both-parties test; dropping `wardName` fails exactly the two name
+    assertions. (The first `wardName` probe hit **"Tests: 0 total"** again — it left `firstName` unused, so
+    nothing compiled; re-run as `(true as boolean) ? null : …` so every binding stays referenced.)
+  - **Verified in a real browser** against a live API with a seeded summary: the tutor's `/progress` shows
+    *"Kojo · August 2026 · Medium · 6 sessions"* with topics and homework under a "WHAT EACH FAMILY READS"
+    header, the Profile row navigates there, and the parent's screen renders the identical report without
+    the tutor framing. (The single cold-load 401 is the pre-existing fire-before-hydrate behaviour on stack
+    routes; the retry recovers it, which is why the content renders.)
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 131, shared 64, admin 42, mobile-core
+    68) · **full e2e 29 suites / 245 tests**.
+
 - **A trust signal an operator could award but never withdraw (DONE).** A zero-caller scan over both API clients
   found `grantBadge` and `listRefundsPaid` unused in the admin console. Tracing why turned up a matched pair of
   gaps, both on the badges a **parent picks a tutor on**. **No migration** — `teacher_badges.revoked_at` has been
