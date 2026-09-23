@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
 import {
+  activePricingBand,
   estimateLineMinor,
   formatMinor,
   SYSTEM_SENTINEL_USER_ID,
@@ -489,10 +490,11 @@ export class AmendmentsService {
     if (levelId == null) {
       throw new BadRequestException('Cannot determine the level for this session');
     }
-    const today = new Date().toISOString().slice(0, 10);
-    const active = (await this.pricingBands.find({ where: { levelId, currency } }))
-      .filter((b) => !b.effectiveTo || b.effectiveTo >= today)
-      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
+    const active = activePricingBand(
+      await this.pricingBands.find({ where: { levelId, currency } }),
+      levelId,
+      currency,
+    );
     if (!active) {
       throw new BadRequestException(`No pricing band configured for this level in ${currency}`);
     }
