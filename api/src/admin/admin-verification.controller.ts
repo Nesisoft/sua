@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -10,6 +11,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { BADGE_TYPES, type BadgeType } from '@sua/shared';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -20,6 +22,7 @@ import { GrantBadgeDto } from './dto/grant-badge.dto';
 import { LogReferenceContactDto } from './dto/log-reference-contact.dto';
 import { ReviewDocumentDto } from './dto/review-document.dto';
 import { ReopenVerificationDto } from './dto/reopen-verification.dto';
+import { RevokeBadgeDto } from './dto/revoke-badge.dto';
 import { VerificationDecisionDto } from './dto/verification-decision.dto';
 import { VerificationQueueQueryDto } from './dto/verification-queue.query.dto';
 
@@ -103,5 +106,23 @@ export class AdminVerificationController {
     @Body() dto: GrantBadgeDto,
   ) {
     return this.verification.grantBadge(user.userId, teacherId, dto);
+  }
+
+  /**
+   * `revoked_at` was in the schema and honoured by every reader, but nothing
+   * could set it — a badge, once granted, was permanent.
+   */
+  @Post(':teacherId/badges/:badge/revoke')
+  @HttpCode(HttpStatus.OK)
+  revokeBadge(
+    @CurrentUser() user: AuthUser,
+    @Param('teacherId', ParseUUIDPipe) teacherId: string,
+    @Param('badge') badge: string,
+    @Body() dto: RevokeBadgeDto,
+  ) {
+    if (!(BADGE_TYPES as readonly string[]).includes(badge)) {
+      throw new BadRequestException('badge is not a recognised badge type');
+    }
+    return this.verification.revokeBadge(user.userId, teacherId, badge as BadgeType, dto.reason);
   }
 }

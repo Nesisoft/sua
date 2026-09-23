@@ -3801,3 +3801,45 @@ sua/
     `GET /admin/bookings/:id`.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **125**, shared 64, admin 42,
     mobile-core 68) · **full e2e 29 suites / 243 tests**.
+
+- **A trust signal an operator could award but never withdraw (DONE).** A zero-caller scan over both API clients
+  found `grantBadge` and `listRefundsPaid` unused in the admin console. Tracing why turned up a matched pair of
+  gaps, both on the badges a **parent picks a tutor on**. **No migration** — `teacher_badges.revoked_at` has been
+  in the schema since `0001`.
+  - **Two badges could never be awarded.** CLAUDE.md documents `school_verified` and `community_referred` as
+    "admin-granted", and `POST /admin/verifications/:teacherId/badges` is the only thing that can grant them —
+    with **no UI anywhere**. (`verified` and `ges_licensed` are granted automatically on approval, so they were
+    the only badges any tutor ever carried.)
+  - **And none could ever be withdrawn**, because there was no revoke endpoint at all. The striking part is that
+    **every reader already honoured `revoked_at`** — public discovery (`teachers.service.ts:761`), the tutor's own
+    profile (`:716`) and the admin detail all filter `revokedAt IS NULL`, and `grantBadgeInternal` un-revokes on
+    re-grant. Revocation was designed end-to-end; only the write was never built. So a badge granted in error, or
+    on a school's word the school later retracted, was **permanent** — and the sole remedy was hand-written SQL.
+  - **`revokeBadge` sets the flag rather than deleting the row**, so the grant history survives and a re-grant
+    un-revokes it. **The reason is mandatory** (`@MinLength(5)`) and lands in `admin.badge_revoked`: taking a
+    trust signal back is as consequential as awarding one. Idempotent (a double-click cannot fail) but **404 for a
+    badge never held** — a silent success there would tell an operator they had withdrawn something they had not.
+  - **Only the two manual badges are offered for GRANT** (`MANUAL_BADGES`): putting `verified`/`ges_licensed` on
+    the console would let an operator fake a check the system performs. **All four stay revocable** — an automatic
+    grant can rest on a document that later turns out to be forged.
+  - **`listRefundsPaid` now has a screen.** It had no render caller, so an operator could record a MoMo transfer
+    and never see it again, and the one question a family asks — *"you said you sent it, when?"* — had no answer in
+    the console. New **Recently sent** card on Refunds (parent, reference, amount, sent-at). `success` only; a
+    failed send is not "paid" and already has its own section.
+  - **⚠️ `api-reference.spec` caught the new route, and then a stale count it had been missing.** The doc-drift
+    test failed on the undocumented revoke endpoint exactly as intended — but while fixing the totals I found the
+    **footer said "187 endpoints across 38 controllers"** against a header of 51, and had for months. The
+    assertion was `toContain`, which one correct occurrence satisfies. It now checks **every** occurrence of the
+    pattern and requires at least two (header + footer). Probed: reverting the footer to 38 now fails.
+  - **Copy fix found only in the browser:** `humanize` merely strips underscores, so the dialog read *"Award the
+    school verified badge"*. A `BADGE_LABEL` record replaces it everywhere (chip, grant buttons, both dialog
+    titles, the revoke tooltip).
+  - **Verified in a real browser** against a live API, whole cycle: "No badges yet" + both grant buttons → award
+    with a detail note → the chip renders with its revoke X and that grant button disappears → the revoke dialog
+    stays **disabled with an empty reason and with 4 characters**, enabled at a real one → withdrawn → back to
+    "No badges yet" with both buttons returned; the DB keeps the row with `revoked_at` set and the audit row
+    carries the reason. The Refunds card renders *Ama Mensah · MOMO-REF-4471 · GH₵720.00*. Zero console errors.
+  - **Probed adversarially:** a revoke that does not set `revokedAt` fails exactly 1 test; a silent success for a
+    never-held badge fails exactly 1 test; nothing else moves.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **133**, shared 64, admin 42, mobile-core 68)
+    · **full e2e 29 suites / 243 tests** · admin `build`.
