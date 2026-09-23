@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **187 endpoints across 51 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **188 endpoints across 51 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 27 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 72 endpoints
+- [Admin & operations](#admin-operations) — 73 endpoints
 
 ---
 
@@ -2248,6 +2248,7 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `POST` | `/admin/verifications/:teacherId/references/:referenceId/contact` | Records the outcome of contacting a teacher's referee, stamping the contact time. |
 | `POST` | `/admin/verifications/:teacherId/decision` | Records the verification decision (approve, request more info, or reject) and runs the approval side effects when approved. |
 | `POST` | `/admin/verifications/:teacherId/badges` | Grants (or un-revokes) a trust badge on a teacher and returns the teacher's active badges. |
+| `POST` | `/admin/verifications/:teacherId/badges/:badge/revoke` | Withdraws a trust badge, dropping it from search and the tutor's profile. The reason is recorded. |
 | `GET` | `/admin/bookings` | Lists the booking-match queue (paid bookings awaiting an admin match), oldest first, with parent/teacher names resolved server-side. |
 | `GET` | `/admin/bookings/:id` | Returns the full admin detail for one booking (plan lines, multi-ward discounts, and estimated totals) via BookingService.getDetailForAdmin. |
 | `POST` | `/admin/bookings/:id/confirm` | Confirms the match: sets commission bps + start/trial/end dates on the scaffolded contract, moves it into its trial window (status `trial`, §5.2), and flips the booking to contract_created. |
@@ -2910,6 +2911,26 @@ TeacherBadgeDto[]  // { badge: BadgeType, detail: string|null, grantedAt: string
 
 **Notes:** HTTP 200. Idempotent upsert — an existing badge is un-revoked (revokedAt cleared) and its grantedBy/detail updated rather than duplicated. 404 if the teacher profile doesn't exist. Returns only non-revoked badges; audit_log 'admin.badge_granted'.
 
+#### `POST` /admin/verifications/:teacherId/badges/:badge/revoke
+
+Withdraws a trust badge from a teacher and returns the teacher's remaining active badges.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+{ reason: string }  // RevokeBadgeDto; reason minLength 5, maxLength 500
+```
+
+**Response:**
+
+```ts
+TeacherBadgeDto[]  // the badges still held, after the revoke
+```
+
+**Notes:** HTTP 200. Sets `teacher_badges.revoked_at`, which **every reader already honoured** — public discovery, the tutor's own profile and the admin detail all filter `revoked_at IS NULL` — while nothing could set it, so a badge once granted was permanent. The row is kept rather than deleted so the grant history survives and a re-grant un-revokes it. Idempotent: revoking an already-revoked badge is a no-op (200), so a double-click cannot fail. 400 if `:badge` is not a BadgeType or the reason is under 5 characters; 404 if the teacher profile doesn't exist or has never held that badge. Audit_log 'admin.badge_revoked' carries the reason.
+
 #### `GET` /admin/bookings
 
 Lists the booking-match queue (paid bookings awaiting an admin match), oldest first, with parent/teacher names resolved server-side.
@@ -3469,4 +3490,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**187 endpoints across 38 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**188 endpoints across 51 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

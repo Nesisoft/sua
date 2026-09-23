@@ -43,10 +43,12 @@ export function Refunds() {
   const key = ['admin', 'refunds'];
   const owed = useQuery({ queryKey: key, queryFn: () => api.listRefundsOwed() });
   const stuck = useQuery({ queryKey: [...key, 'stuck'], queryFn: () => api.listRefundsStuck() });
+  const paid = useQuery({ queryKey: [...key, 'paid'], queryFn: () => api.listRefundsPaid() });
   const summary = useQuery({ queryKey: [...key, 'summary'], queryFn: () => api.refundsSummary() });
 
   const rows = owed.data ?? [];
   const stuckRows = stuck.data ?? [];
+  const paidRows = paid.data ?? [];
   const s = summary.data;
 
   async function confirmPaid() {
@@ -267,6 +269,52 @@ export function Refunds() {
                         Mark paid
                       </Button>
                     </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {/*
+        The audit trail of what was actually sent. `listRefundsPaid` existed and
+        had no caller, so an operator could record a transfer and never see it
+        again — and the one question a family asks ("you said you sent it, when?")
+        had no answer in the console. `success` only: a failed send was not paid,
+        and those live in the section above.
+      */}
+      {paidRows.length > 0 && (
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle className="text-base">Recently sent</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Transfers ops recorded, newest first. The reference is the only proof the money left.
+            </p>
+          </CardHeader>
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Parent</TableHead>
+                  <TableHead>Reference</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
+                  <TableHead>Sent</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {paidRows.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="font-medium">
+                      {r.parentName ?? <IdTag id={r.parentId} />}
+                    </TableCell>
+                    <TableCell className="font-mono text-sm">
+                      {r.paidRef ?? <span className="italic text-muted-foreground">none recorded</span>}
+                    </TableCell>
+                    <TableCell className="text-right font-medium">
+                      {money(r.amountMinor, r.currency)}
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">{dateTime(r.updatedAt)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

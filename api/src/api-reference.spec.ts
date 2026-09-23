@@ -105,6 +105,13 @@ describe('SUA-API-REFERENCE.md', () => {
       0,
     );
     // A stale count is the cheapest possible lie about a reference document.
-    expect(doc).toContain(`**${declared.length} endpoints across ${controllers} controllers**`);
+    // Check EVERY occurrence, not just that one is right: the header and the
+    // footer both carry the total, and asserting `toContain` let the footer rot
+    // to a different number for months while the test stayed green.
+    const stated = [...doc.matchAll(/\*\*(\d+) endpoints across (\d+) controllers\.?\*\*/g)];
+    expect(stated.length).toBeGreaterThanOrEqual(2); // header + footer
+    for (const m of stated) {
+      expect([Number(m[1]), Number(m[2])]).toEqual([declared.length, controllers]);
+    }
   });
 });
