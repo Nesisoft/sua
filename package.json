@@ -11,7 +11,7 @@
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test && node --test mobile/scripts/build-preview.test.mjs",
+    "test": "pnpm -r test && node --test mobile/scripts/build-preview.test.mjs mobile/scripts/store-config.test.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build:preview": "node mobile/scripts/build-preview.mjs"
