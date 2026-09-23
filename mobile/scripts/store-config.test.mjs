@@ -1,0 +1,106 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// These pin the app configuration a store build depends on. Each one is a value
+// that is correct today, invisible when wrong, and only discovered after a build
+// has been uploaded — or, worse, installed on a tester's phone.
+//
+// They also keep docs/SUA-STORE-SUBMISSION.md honest: that runbook's job is to say
+// what is left to do, and it spent months telling a reader to issue a second Maps
+// key and to replace an API URL that was already correct. Following it meant undoing
+// finished work.
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
+const APPS = ['parent', 'teacher'];
+const read = (app, file) => JSON.parse(readFileSync(join(ROOT, 'mobile/apps', app, file), 'utf8'));
+
+/** Options of an Expo config plugin, or null when the plugin is not used. */
+function pluginOptions(expo, name) {
+  for (const p of expo.plugins ?? []) {
+    if (p === name) return {};
+    if (Array.isArray(p) && p[0] === name) return p[1] ?? {};
+  }
+  return null;
+}
+
+/**
+ * An Info.plist usage string as Expo actually resolves it: set directly under
+ * `ios.infoPlist`, or produced at prebuild from a config plugin option.
+ */
+function usageString(expo, key, plugin, option) {
+  return expo.ios?.infoPlist?.[key] ?? pluginOptions(expo, plugin)?.[option] ?? null;
+}
+
+
+for (const app of APPS) {
+  const expo = read(app, 'app.json').expo;
+  const eas = read(app, 'eas.json');
+
+  test(`${app}: builds point at a real API host`, () => {
+    for (const profile of ['preview', 'production']) {
+      const url = eas.build?.[profile]?.env?.EXPO_PUBLIC_API_URL;
+      assert.ok(url, `${app} eas.json ${profile} has no EXPO_PUBLIC_API_URL`);
+      // Without a real host the app falls back to http://localhost:3000, which on a
+      // phone reaches nothing — and the build looks perfectly fine until someone taps.
+      assert.match(url, /^https:\/\//, `${app} ${profile} API URL must be https`);
+      assert.doesNotMatch(
+        url,
+        /yourdomain|example\.com|localhost|127\.0\.0\.1|REPLACE/i,
+        `${app} ${profile} API URL is still a placeholder: ${url}`,
+      );
+    }
+  });
+
+  test(`${app}: carries the identifiers a store submission needs`, () => {
+    // A bundle identifier is permanent once a listing reserves it, and EAS cannot
+    // rename a project slug — both are expensive to get wrong.
+    assert.match(expo.ios?.bundleIdentifier ?? '', /^com\.nesisoftinc\./);
+    assert.match(expo.android?.package ?? '', /^com\.nesisoftinc\./);
+    assert.ok(expo.extra?.eas?.projectId, `${app} is not linked to an EAS project`);
+    // Play rejects an update whose version did not move; 0.0.0 is the Expo default.
+    assert.match(expo.version ?? '', /^\d+\.\d+\.\d+$/);
+    assert.notEqual(expo.version, '0.0.0');
+  });
+
+  test(`${app}: declares a usage string for every permission it asks for`, () => {
+    // iOS terminates the app the first time it uses a permission with no usage
+    // string, and App Review rejects the build outright.
+    //
+    // A string can arrive from EITHER `ios.infoPlist` OR an Expo config plugin
+    // option, which prebuild merges into Info.plist. Asserting only on infoPlist
+    // reports a false positive: the Teacher app supplies its location string through
+    // the `expo-location` plugin, and `npx expo config --type introspect` shows
+    // NSLocationWhenInUseUsageDescription resolving correctly. Check both sources,
+    // the way Expo resolves them.
+    assert.ok(usageString(expo, 'NSCameraUsageDescription', 'expo-camera', 'cameraPermission'));
+    assert.ok(usageString(expo, 'NSPhotoLibraryUsageDescription', 'expo-image-picker', 'photosPermission'));
+
+    if (pluginOptions(expo, 'expo-location')) {
+      assert.ok(
+        usageString(expo, 'NSLocationWhenInUseUsageDescription', 'expo-location', 'locationWhenInUsePermission'),
+        `${app} uses expo-location with no when-in-use usage string`,
+      );
+      // Background location needs a written justification to both stores. The lesson
+      // pin and the service-area picker are foreground-only; if that ever changes it
+      // must be a deliberate decision, not a default that slipped in.
+      assert.ok(
+        !usageString(expo, 'NSLocationAlwaysAndWhenInUseUsageDescription', 'expo-location', 'locationAlwaysAndWhenInUsePermission'),
+        `${app} asks for background location`,
+      );
+      assert.notEqual(pluginOptions(expo, 'expo-location').isAndroidBackgroundLocationEnabled, true);
+    }
+  });
+}
+
+test('the Parent app can render the lesson-location map', () => {
+  // Parent-only: it is the one screen with a map. Without the key the picker still
+  // works (GPS + a written note) and the map is deliberately hidden rather than shown
+  // as a grey box — so a missing key is silent, which is why it is asserted here.
+  const expo = read('parent', 'app.json').expo;
+  const key = expo.android?.config?.googleMaps?.apiKey;
+  assert.ok(key, 'parent app.json has no android.config.googleMaps.apiKey');
+  assert.doesNotMatch(key, /REPLACE|YOUR_|xxx/i, 'parent Maps key is a placeholder');
+});

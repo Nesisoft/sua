@@ -148,35 +148,41 @@ rejects a build that accesses these without an `NS*UsageDescription`. Both now s
 (The Teacher app needs both; the Parent app needs at least the camera string for
 check-in QR scanning.)
 
-**c2) Location — Parent app only — ⚙️ string DONE, Maps key OUTSTANDING.** The Parent
-app reads the device's location so a family can pin where in-person lessons happen
-(see Privacy Policy §3a). `NSLocationWhenInUseUsageDescription` and the `expo-location`
-config plugin are already set in `mobile/apps/parent/app.json`, which also pulls in
-the two Android location permissions. **Only foreground** — never background, never
-"always" — so no background-location justification is needed for either store.
+**c2) Location — Parent app only — ✅ DONE.** The Parent app reads the device's
+location so a family can pin where in-person lessons happen (see Privacy Policy §3a).
+`NSLocationWhenInUseUsageDescription` and the `expo-location` config plugin are set in
+`mobile/apps/parent/app.json`, which also pulls in the two Android location
+permissions. **Only foreground** — never background, never "always" — so no
+background-location justification is needed for either store.
 
-Still outstanding: a **Google Maps SDK for Android** API key (issue it from the
-existing `sua-gh` Google Cloud project; restrict it to the package name
-`com.nesisoftinc.suaparent` plus your release signing certificate), added as:
-```jsonc
-"android": { "config": { "googleMaps": { "apiKey": "AIza…" } } }
-```
-Without it the app is **not broken** — the picker falls back to "use my current
-location" plus a written note, and the map simply does not render (the client checks
-for a configured key precisely so it never shows a grey box). Navigation needs no key
-at all: the tutor's "Get directions" opens a `geo:` URI or a plain Google Maps URL.
+The **Google Maps SDK for Android** key is also committed, at
+`expo.android.config.googleMaps.apiKey` in `mobile/apps/parent/app.json`. An Android
+Maps key is designed to ship inside the binary and is scoped by package name plus
+signing certificate — the same reasoning that makes `google-services.json`
+committable. **Confirm in the `sua-gh` Google Cloud console that it is actually
+restricted** to `com.nesisoftinc.suaparent` plus your release signing certificate; an
+unrestricted Maps key is billable by anyone who extracts it from the APK. The Teacher
+app needs no key: it uses `expo-location` for the service-area geohash but renders no
+map.
+
+If the key were ever removed the app is **not broken** — the picker falls back to "use
+my current location" plus a written note, and the map simply does not render (the
+client checks for a configured key precisely so it never shows a grey box).
+Navigation needs no key at all: the tutor's "Get directions" opens a `geo:` URI or a
+plain Google Maps URL.
 
 **d) Marketing version — ✅ DONE.** Both apps are now `"version": "1.0.0"`. (Build/version *codes* are managed by EAS —
 `appVersionSource: "remote"` + `autoIncrement` in `eas.json` — so you only maintain
 the human-facing `version`.)
 
-**e) Point the build at prod — ⚙️ wired, replace the placeholder.** The `preview`
-and `production` profiles in both `eas.json` files now carry
-`env.EXPO_PUBLIC_API_URL` (defaults to `https://api.yourdomain.com` — **change it to
-your real API host** before building; without it the app falls back to
-`http://localhost:3000`). Or override inline:
+**e) Point the build at prod — ✅ DONE.** The `preview` and `production` profiles in
+both `eas.json` files carry `env.EXPO_PUBLIC_API_URL=https://sua-api.onrender.com`,
+the live API host. `mobile/scripts/store-config.test.mjs` fails the build if either
+ever reverts to a placeholder — without a real host the app silently falls back to
+`http://localhost:3000`, which on a phone reaches nothing. To build against a
+different host, override inline:
 ```bash
-EXPO_PUBLIC_API_URL=https://api.yourdomain.com eas build --profile production --platform all
+EXPO_PUBLIC_API_URL=https://staging.example.com eas build --profile production --platform all
 ```
 
 **f) `eas submit` credentials — ⚙️ scaffolded, fill in the real values.** The
@@ -386,7 +392,7 @@ eas submit --profile production --platform ios
 - [ ] Apple Developer (org, D-U-N-S) + Google Play Console (org) accounts active.
 - [ ] Privacy Policy + Terms published at stable URLs.
 - [x] Both apps linked to their EAS project (`eas init`), iOS `bundleIdentifier` + usage strings — ✅ done.
-- [ ] Replace the `EXPO_PUBLIC_API_URL` placeholder in both `eas.json`s with the real API host (wired: ✅; real `version` + both apps' `eas init`: ✅).
+- [x] `EXPO_PUBLIC_API_URL` set to the real API host in both `eas.json`s, real `version`, both apps' `eas init`, Parent Maps key — ✅ done (pinned by `mobile/scripts/store-config.test.mjs`).
 - [x] **In-app account-deletion path shipped** (§2).
 - [ ] Listing text, screenshots, feature graphic, content rating, data disclosures ready.
 - [ ] Demo account + OTP instructions written for reviewers.
