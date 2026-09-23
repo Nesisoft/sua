@@ -16,6 +16,7 @@ export default function Inbox() {
           if (n.template === 'welfare_report_resolved') router.push('/welfare-reports');
           else if (n.template === 'message_received' && contractId) router.push(`/chat/${contractId}`);
           else if (n.template === 'review_received') router.push('/reviews');
+          else if (n.template === 'progress_summary_ready') router.push('/progress');
           else if (n.template.startsWith('dispute_')) router.push('/disputes');
           else if ((n.template === 'amendment_proposed' || n.template === 'contract_cancelled') && contractId)
             router.push(`/amendments/${contractId}`);

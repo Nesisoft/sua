@@ -2,7 +2,7 @@ import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nest
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, Not, IsNull, Repository } from 'typeorm';
 import type { ProgressSummaryContent, ProgressSummaryDto } from '@sua/shared';
-import { Contract, ProgressSummary, Session, SessionLog } from '../database/entities';
+import { Contract, ProgressSummary, Session, SessionLog, Ward } from '../database/entities';
 import { toProgressSummaryDto } from './comms-view';
 import { NotificationsService } from './notifications.service';
 
@@ -28,6 +28,7 @@ export class ProgressSummaryService {
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
     @InjectRepository(SessionLog) private readonly logs: Repository<SessionLog>,
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
+    @InjectRepository(Ward) private readonly wards: Repository<Ward>,
     private readonly notifications: NotificationsService,
   ) {}
 
@@ -68,8 +69,22 @@ export class ProgressSummaryService {
     return written;
   }
 
-  async listForParent(userId: string): Promise<ProgressSummaryDto[]> {
-    const contracts = await this.contracts.find({ where: { parentId: userId } });
+  /**
+   * Every summary across the caller's own contracts.
+   *
+   * Role-aware because the TUTOR writes the session logs these are rolled up
+   * from and could never see the result: the endpoint was parent-only, and
+   * `listForContract` (which does admit a teacher) had no client at all. A tutor
+   * whose report a parent quotes back at them had nowhere to look, and no
+   * feedback loop telling them thin logs make a thin report.
+   *
+   * No new disclosure either way — a summary is about a child the tutor already
+   * teaches, built from words the tutor themselves wrote.
+   */
+  async listForParty(userId: string, role: string): Promise<ProgressSummaryDto[]> {
+    const contracts = await this.contracts.find({
+      where: role === 'teacher' ? { teacherId: userId } : { parentId: userId },
+    });
     if (contracts.length === 0) {
       return [];
     }
@@ -77,7 +92,7 @@ export class ProgressSummaryService {
       where: { contractId: In(contracts.map((c) => c.id)) },
       order: { periodStart: 'DESC' },
     });
-    return rows.map(toProgressSummaryDto);
+    return this.withWardNames(rows);
   }
 
   async listForContract(userId: string, role: string, contractId: string): Promise<ProgressSummaryDto[]> {
@@ -93,7 +108,15 @@ export class ProgressSummaryService {
       where: { contractId },
       order: { periodStart: 'DESC' },
     });
-    return rows.map(toProgressSummaryDto);
+    return this.withWardNames(rows);
+  }
+
+  /** One batched lookup, never per row. First names only. */
+  private async withWardNames(rows: ProgressSummary[]): Promise<ProgressSummaryDto[]> {
+    const ids = [...new Set(rows.map((r) => r.wardId))];
+    const wards = ids.length ? await this.wards.find({ where: { id: In(ids) } }) : [];
+    const firstName = new Map(wards.map((w) => [w.id, w.fullName.trim().split(/\s+/)[0] || null]));
+    return rows.map((r) => ({ ...toProgressSummaryDto(r), wardName: firstName.get(r.wardId) ?? null }));
   }
 
   // --- internals ---
@@ -142,11 +165,16 @@ export class ProgressSummaryService {
     );
     const contract = await this.contracts.findOne({ where: { id: contractId } });
     if (contract) {
-      await this.notifications.record({
-        userId: contract.parentId,
-        template: 'progress_summary_ready',
-        payload: { contractId, wardId, periodStart: period.periodStart },
-      });
+      // Both parties: the family reads it, and the tutor wrote what it is made
+      // of. Non-critical, so it stays in-app and never spends the SMS
+      // minute-budget that interactive OTP logins share.
+      await this.notifications.recordMany(
+        [contract.parentId, contract.teacherId].map((userId) => ({
+          userId,
+          template: 'progress_summary_ready' as const,
+          payload: { contractId, wardId, periodStart: period.periodStart },
+        })),
+      );
     }
   }
 }

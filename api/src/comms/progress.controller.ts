@@ -12,10 +12,15 @@ import { ProgressSummaryService } from './progress-summary.service';
 export class ProgressController {
   constructor(private readonly progress: ProgressSummaryService) {}
 
+  /**
+   * Both parties. The tutor writes the session logs these are built from and
+   * could never see the result — `listForContract` admitted a teacher but had no
+   * client, and this route was parent-only.
+   */
   @Get('me/progress-summaries')
-  @Roles('parent')
+  @Roles('parent', 'teacher')
   mine(@CurrentUser() user: AuthUser) {
-    return this.progress.listForParent(user.userId);
+    return this.progress.listForParty(user.userId, user.role);
   }
 
   @Get('contracts/:contractId/progress-summaries')

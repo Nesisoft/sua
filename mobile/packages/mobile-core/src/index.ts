@@ -57,6 +57,7 @@ export * from './account';
 
 // Unified inbox (messages + alerts)
 export * from './inbox';
+export * from './progress';
 
 // Published legal documents (Terms, Privacy) — readable in-app.
 export * from './legal';

@@ -358,6 +358,32 @@ describe('comms & notifications (Phase 6)', () => {
       const res = await http.get('/me/progress-summaries').set(auth(parentToken)).expect(200);
       expect(res.body.length).toBeGreaterThanOrEqual(1);
       expect(res.body[0].summary.topics).toEqual(expect.arrayContaining(['Fractions', 'Decimals']));
+      // The child's FIRST name only — enough to label a report, no more.
+      expect(res.body[0].wardName).toBe('Ama');
+    });
+
+    /**
+     * The tutor writes the session logs these are built from. Until this, the
+     * route was parent-only and `listForContract` (which does admit a teacher)
+     * had no client at all — so a parent could quote a report back at a tutor
+     * who had no way to look it up.
+     */
+    it('lets the tutor read the same report, scoped to their own contracts', async () => {
+      const res = await http.get('/me/progress-summaries').set(auth(teacherToken)).expect(200);
+      expect(res.body.length).toBeGreaterThanOrEqual(1);
+      expect(res.body[0].contractId).toBe(contractId);
+      expect(res.body[0].summary.topics).toEqual(expect.arrayContaining(['Fractions', 'Decimals']));
+      expect(res.body[0].wardName).toBe('Ama');
+    });
+
+    it('tells BOTH parties a report is ready', async () => {
+      for (const token of [parentToken, teacherToken]) {
+        const inbox = await http.get('/me/notifications').set(auth(token)).expect(200);
+        const rows = (inbox.body as { template: string }[]).filter(
+          (n) => n.template === 'progress_summary_ready',
+        );
+        expect(rows.length).toBeGreaterThanOrEqual(1);
+      }
     });
   });
 });

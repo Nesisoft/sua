@@ -199,6 +199,10 @@ export default function Profile() {
         </View>
       </Card>
 
+      <Card onPress={() => router.push('/progress')}>
+        <ListRow icon="file-chart-outline" iconTone="brandSoft" title="Progress reports" subtitle="The monthly report each family reads" onPress={() => router.push('/progress')} />
+      </Card>
+
       <Card onPress={() => router.push('/reviews')}>
         <ListRow icon="star-outline" iconTone="brandSoft" title="Reviews" subtitle="Ratings & feedback from parents" onPress={() => router.push('/reviews')} />
       </Card>
