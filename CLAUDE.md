@@ -3996,3 +3996,32 @@ sua/
     instant-settlement testing shortcut), or accept it as ops discipline. Money + disputes → ask, don't guess.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 138, shared **69**, admin 42,
     mobile-core 68) · **full e2e 29 suites / 246 tests**.
+
+- **Every notification the server can send now renders as words (DONE).** A scan of `NOTIFICATION_TEMPLATES`
+  against the shared inbox map found **three** templates that fire but had no entry, so `templateMeta`'s
+  fallback rendered them as the raw string. The one that mattered: **`verification_reopened`** — the alert
+  telling a rejected tutor their application is being looked at again. It read *"verification reopened"*, on
+  the message that restores their livelihood, to someone told 30 days earlier they were rejected. I added
+  that template in the reopen work and never added the map entry (`ops_settlement_stuck` and
+  `ops_refund_backlog` were the other two, also mine). **Client-only; no API change.**
+  - **The map is a hand-maintained copy of a list the server already owns** — the same shape as the
+    scheduler-jobs array, the privacy processor table and the API reference, and it had already fallen **24
+    entries behind** once. So the fix is the test, not the three lines: `TEMPLATE` + `templateMeta` moved to a
+    pure `inbox/templates.ts` (type-only RN imports, so it runs in the node-env jest the repo already uses for
+    `billing/prompt`, `discovery/visibility` and `query/load-state`), and `templates.test.ts` asserts the two
+    sets match **in both directions** — a template the server can send with no entry, and a stale entry for a
+    template that no longer exists (usually a rename).
+  - **Ops templates are mapped too, deliberately.** Staff cannot sign in to the mobile apps (the cross-app
+    guard admits `admin` only to the console), so an `ops_*` alert never reaches this inbox — but
+    `ops_stuck_session` and `ops_welfare_report` were already mapped, and one uniform rule ("every template
+    has an entry") is worth more than a carve-out someone has to remember.
+  - **The fallback stays, and is now tested:** an installed build must render an unknown template from a
+    newer server readably rather than blank.
+  - **Probed adversarially:** removing `verification_reopened` fails exactly the coverage test; adding a stale
+    entry fails exactly the staleness test.
+  - **Verified in a real browser** against a live API with a seeded `verification_reopened` row: the tutor's
+    Inbox → Alerts renders **"Your application is being reviewed again"** with its icon, not the raw template
+    name. Zero console errors. Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · mobile-core unit **71**.
+  - **⚠️ Operational note:** `pkill -f "expo start …"` in the same command as other work killed the shell's own
+    process group mid-script (exit 144), so a heredoc append silently never ran. Kill a dev server in its own
+    call, and re-check the file rather than assuming the rest of the command completed.
