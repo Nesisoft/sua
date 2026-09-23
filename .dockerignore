@@ -1,0 +1,45 @@
+# Docker reads .dockerignore from the BUILD CONTEXT ROOT. `render.yaml` sets
+# `dockerContext: .`, so this file — not `api/.dockerignore` — is the one that
+# applies. Without it `COPY . .` dragged the host's 847 MB `node_modules` over
+# the tree pnpm had just installed, and would have baked a developer's `api/.env`
+# (JWT secrets, FIELD_ENCRYPTION_KEY, gateway keys) into an image layer.
+
+# Installed by the build stage from the lockfile — never from the host.
+node_modules
+**/node_modules
+
+# Secrets. `.env.example` is a template and carries no values.
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# Build output: regenerated in the image, and a stale host copy would shadow it.
+dist
+**/dist
+build
+**/build
+coverage
+**/coverage
+.expo
+**/.expo
+*.apk
+*.aab
+
+# History and CI config are not needed to run the API.
+.git
+.gitignore
+.github
+
+# Local noise.
+*.log
+**/*.log
+.vscode
+.idea
+.DS_Store
+
+# NOTE: `docs/` is deliberately NOT ignored — the API reads
+# `docs/sua_engine_init.sql` as migration 0001 and `docs/legal/*.md` for the
+# published policy pages (`GET /legal/:type`).
