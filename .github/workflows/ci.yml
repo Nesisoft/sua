@@ -82,3 +82,42 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  # The production image is the one artefact CI never built — which is exactly how
+  # it drifted. It installed without the lockfile and shipped 149 packages at
+  # versions CI had never tested, including @aws-sdk/client-s3 3.1069.0 -> 3.1138.0,
+  # the client that signs KYC document URLs. `--frozen-lockfile` in api/Dockerfile
+  # only has teeth if something actually builds the image, so this job is the guard.
+  docker-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the production API image
+        run: docker build -f api/Dockerfile -t sua-api:ci .
+
+      - name: The image installed the committed lockfile, not a fresh resolve
+        run: |
+          cid=$(docker create sua-api:ci)
+          docker cp "$cid:/repo/pnpm-lock.yaml" image-lock.yaml
+          docker rm -f "$cid" > /dev/null
+          diff -u pnpm-lock.yaml image-lock.yaml
+
+      - name: The image carries what it needs at runtime
+        run: |
+          docker run --rm sua-api:ci sh -c '
+            set -e
+            # Compiled output.
+            test -f /repo/api/dist/main.js
+            test -f /repo/packages/shared/dist/index.js
+            # docs/ is NOT build-time-only: sua_engine_init.sql is migration 0001
+            # and docs/legal/*.md back the published policy pages.
+            test -f /repo/docs/sua_engine_init.sql
+            test -f /repo/docs/legal/privacy-policy.md
+            # node-linker=hoisted, as .npmrc mandates: a real directory at the
+            # root, not a symlink into .pnpm.
+            test -d /repo/node_modules/typeorm && test ! -L /repo/node_modules/typeorm
+            # The root .dockerignore keeps history and secrets out of the image.
+            test ! -e /repo/.git
+            test ! -e /repo/api/.env
+          '

@@ -3881,3 +3881,52 @@ sua/
     never-held badge fails exactly 1 test; nothing else moves.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **133**, shared 64, admin 42, mobile-core 68)
     · **full e2e 29 suites / 243 tests** · admin `build`.
+- **Production shipped a different dependency tree than CI tested (DONE).** `api/Dockerfile` copied the
+  workspace manifests but **not `pnpm-lock.yaml`**, then ran a bare `pnpm install` — so the image resolved
+  fresh from the registry while CI ran `--frozen-lockfile`. **No migration; no runtime code change.**
+  - **Measured, not argued.** Building the old install layer and diffing its generated lockfile against the
+    committed one: **149 packages at different versions**, including **`@aws-sdk/client-s3` 3.1069.0 →
+    3.1138.0** — the client that signs KYC document URLs — plus `typeorm`, `pg`, `@nestjs/*` and the whole
+    `@babel` set. Every Dependabot pin we reason about lives in `pnpm.overrides`, so those held; everything
+    *not* pinned floated.
+  - **A second, independent divergence: `.npmrc` was never copied either.** It sets **`node-linker=hoisted`**
+    (a recorded decision — Metro/Vite/Nest all want a flat tree), so without it pnpm fell back to its default
+    **isolated** linker. Proved in the image: `node_modules/typeorm` was **absent at the root** and only
+    present as a symlink into `.pnpm`. Production resolved modules by different rules than any machine the
+    code had ever run on.
+  - **`api/.dockerignore` was never read.** Docker reads `.dockerignore` from the **build context root** and
+    `render.yaml` sets `dockerContext: .`, so the file sat in `api/` looking like the job was done while
+    every rule in it was inert. Consequences: `COPY . .` copied the host's **847 MB `node_modules`** over the
+    tree pnpm had just installed (with the hoisted linker these are real directories, so it silently *worked*
+    — the image shipped whatever was on the builder's machine), plus `.git`; and a developer following
+    `SUA-LOCAL-SETUP.md` (which says to create `api/.env`) would **bake `FIELD_ENCRYPTION_KEY`, the JWT
+    secrets and the gateway keys into an image layer**.
+  - **Fix:** copy `pnpm-lock.yaml` + `.npmrc` + **all six** workspace manifests, then
+    `pnpm install --frozen-lockfile --filter "@sua/api..." --filter "@sua/shared..."` (`<pkg>...` = the package
+    *and its dependencies*, so `@sua/shared` comes in and the clients stay out). New **root `.dockerignore`**;
+    the misplaced `api/.dockerignore` deleted. **`docs/` is deliberately NOT ignored** — `sua_engine_init.sql`
+    *is* migration 0001 and `docs/legal/*.md` backs the published policy pages.
+  - **⚠️ `--frozen-lockfile` validates the lockfile against EVERY workspace importer**, so all six manifests
+    must be copied even though only two install. A new workspace package that isn't listed fails the build
+    with `ERR_PNPM_OUTDATED_LOCKFILE` — loud, which is the point.
+  - **The real fix is that CI now builds the image.** `--frozen-lockfile` only has teeth if something builds
+    it, and the `docker-image` job is what makes this self-enforcing: it builds, then **diffs the lockfile
+    inside the image against the repo's**, and asserts the image carries `dist/`, `docs/`, a *hoisted*
+    `node_modules/typeorm`, and **no `.git` or `.env`**. The image was never built by CI before — which is
+    exactly how it drifted.
+  - **Verified by building and running the real image** (Docker was down; started it after clearing a stale
+    `/var/run/docker.pid`): lockfile inside the image **byte-identical** to the repo's, `@aws-sdk/client-s3`
+    back to **3.1069.0**, `node_modules/typeorm` a real directory as on the host, no `.git`. It then
+    **migrated a fresh database through all 13 migrations**, served `/health` 200, `/health/ready` with
+    database+redis+migrations up (storage correctly down — no MinIO in the sandbox), and rendered
+    `GET /legal/privacy` at 15,583 bytes, proving `docs/` ships. The in-image assertions were re-run against
+    the OLD image and fail there.
+  - **Probed adversarially:** restoring the old Dockerfile and emptying `.dockerignore` fails **4 of the 5**
+    `dockerfile.spec` cases (the fifth — "does not ignore `docs/`" — correctly passes either way).
+  - **⚠️ Known cost, deliberately NOT chased here: the image grew 994 MB → 1.45 GB**, because it now installs
+    the *correct* tree (847 MB `node_modules`) instead of a smaller isolated one. `pnpm prune --prod` as
+    invoked recovered **nothing**, so trimming devDependencies is a real piece of work, not a one-liner — and
+    it risks a runtime break (TypeORM and the provider senders load dynamically) in the PR whose whole job is
+    to make production match CI. Separate change, separate verification.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **138**, shared 64, admin 42,
+    mobile-core 68) · **full e2e 29 suites / 243 tests** · `docker build` + boot + migrate + serve.
