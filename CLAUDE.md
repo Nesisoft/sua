@@ -3839,3 +3839,32 @@ sua/
     routes; the retry recovers it, which is why the content renders.)
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 131, shared 64, admin 42, mobile-core
     68) · **full e2e 29 suites / 245 tests**.
+
+- **The store-submission runbook told you to redo finished work (DONE).** `docs/SUA-STORE-SUBMISSION.md` is
+  the checklist someone follows once, under pressure, to get the apps into two stores — and two of its
+  "outstanding" items had been done for weeks. **No code change; one new config test.**
+  - **What it was still asking for:** a **Google Maps SDK for Android key**, which is committed at
+    `expo.android.config.googleMaps.apiKey` in `mobile/apps/parent/app.json`; and to *"replace the
+    `EXPO_PUBLIC_API_URL` placeholder"* with the real host, when both `eas.json` files already carry
+    **`https://sua-api.onrender.com`**. Following the doc meant issuing a second billable Maps key and
+    **replacing a correct API URL with `api.yourdomain.com`** — a build that silently falls back to
+    `http://localhost:3000` and reaches nothing from a phone. Only §f (the ASC API key ids, still literally
+    `REPLACE_WITH_…`) was accurately outstanding.
+  - **The fix pins the CONFIG, not the prose.** `mobile/scripts/store-config.test.mjs` (7 cases, run by the
+    root `test` script alongside `build-preview.test.mjs`) asserts what a store build actually depends on:
+    both apps' `EXPO_PUBLIC_API_URL` is https and not a placeholder, the iOS bundle id / Android package /
+    EAS project id / a non-`0.0.0` `version` are present, every permission has a usage string, no app asks
+    for **background** location, and the Parent app carries a Maps key. These are values that are invisible
+    when wrong and only surface after an upload — so the doc becomes a description of a checked state rather
+    than a second copy of it.
+  - **⚠️ The test found what looked like a real bug and was itself wrong — worth remembering.** It reported
+    the Teacher app using `expo-location` with **no `NSLocationWhenInUseUsageDescription`**, which on iOS
+    terminates the app on first use and fails review. I nearly "fixed" the config. **An Expo config plugin
+    supplies Info.plist keys at prebuild**, and the Teacher app sets it via the `expo-location` plugin's
+    `locationWhenInUsePermission` rather than `ios.infoPlist` (the Parent app happens to set both).
+    `npx expo config --type introspect` shows the key resolving correctly. The assertion now reads a usage
+    string **the way Expo resolves it** — `ios.infoPlist` *or* the plugin option. **Rule: never assert on raw
+    `app.json` for anything a config plugin can generate; read the resolved config, or accept both sources.**
+  - **Probed adversarially:** a placeholder API URL, a removed Maps key, `version: 0.0.0` and a background-
+    location plugin option each fail their own case — 4 of the 7 — and nothing else moves.
+  - **Sweep:** `node --test` (16, both script suites) · `pnpm -r typecheck` (6) · `pnpm lint` (6).
