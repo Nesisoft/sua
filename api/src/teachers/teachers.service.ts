@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import {
+  activePricingBand,
   formatMinor,
   MIN_TEACHER_REFERENCES,
   REQUIRED_TEACHER_DOCUMENTS,
@@ -354,11 +355,13 @@ export class TeachersService {
     if (!level || !level.isActive) {
       throw new BadRequestException('Unknown or inactive level');
     }
-    const today = new Date().toISOString().slice(0, 10);
-    const bands = await this.pricingBands.find({ where: { levelId, currency } });
-    const active = bands
-      .filter((b) => !b.effectiveTo || b.effectiveTo >= today)
-      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
+    // Same selector the teacher app pre-validates with, so a rate the client
+    // shows as in-band is never rejected here (and vice versa).
+    const active = activePricingBand(
+      await this.pricingBands.find({ where: { levelId, currency } }),
+      levelId,
+      currency,
+    );
     if (!active) {
       throw new BadRequestException(`No pricing band configured for this level in ${currency}`);
     }

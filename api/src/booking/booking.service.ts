@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import {
+  activeFeeRule,
   addMinor,
   applyBps,
   clampMinor,
@@ -575,13 +576,11 @@ export class BookingService {
   }
 
   private async currentFeeRule(currency: string): Promise<FeeRule> {
-    const today = new Date().toISOString().slice(0, 10);
-    const rules = await this.feeRules.find({ where: { currency } });
-    const active = rules
-      .filter((r) => !r.effectiveTo || r.effectiveTo >= today)
-      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
+    const active = activeFeeRule(await this.feeRules.find({ where: { currency } }), currency);
     if (!active) {
-      throw new BadRequestException(`No fee rules configured for ${currency}`);
+      throw new BadRequestException(
+        `No fee rules in force today for ${currency} — check effective_from/effective_to`,
+      );
     }
     return active;
   }

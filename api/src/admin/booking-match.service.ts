@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import type {
-  AdminBookingQueueItemDto,
-  BookingDetailDto,
-  BookingStatus,
+import {
+  activeFeeRule,
+  type AdminBookingQueueItemDto,
+  type BookingDetailDto,
+  type BookingStatus,
 } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
 import { NotificationsService } from '../comms/notifications.service';
@@ -175,13 +176,11 @@ export class BookingMatchService {
   }
 
   private async currentFeeRule(currency: string): Promise<FeeRule> {
-    const todayStr = today();
-    const rules = await this.feeRules.find({ where: { currency } });
-    const active = rules
-      .filter((r) => !r.effectiveTo || r.effectiveTo >= todayStr)
-      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
+    const active = activeFeeRule(await this.feeRules.find({ where: { currency } }), currency);
     if (!active) {
-      throw new BadRequestException(`No fee rules configured for ${currency}`);
+      throw new BadRequestException(
+        `No fee rules in force today for ${currency} — check effective_from/effective_to`,
+      );
     }
     return active;
   }

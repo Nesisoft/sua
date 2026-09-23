@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import {
   Booking,
   Contract,
+  FeeRule,
   Notification,
   Payment,
   Session,
@@ -464,6 +465,64 @@ describe('discovery & booking (Phase 2)', () => {
       .find({ where: { bookingId, paymentType: 'booking_fee' } });
     expect(feePayments.filter((p) => p.status === 'success')).toHaveLength(1);
     expect(feePayments.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('ignores a fee rule scheduled to start in the future', async () => {
+    // `effective_from` is accepted by PUT /admin/catalog/fee-rules/:id, and every
+    // reader used to test only `effective_to` — so a rule dated to start next term
+    // passed the filter AND sorted first (newest effectiveFrom wins), applying
+    // immediately. An operator scheduling November's terms changed today's.
+    const feeRules = ds.getRepository(FeeRule);
+    const current = await feeRules.findOneOrFail({ where: { currency: 'GHS' } });
+    const future = await feeRules.save(
+      feeRules.create({
+        ...current,
+        id: undefined,
+        // Unmistakable, so the assertion cannot pass by coincidence.
+        bookingFeeMinMinor: 99900,
+        bookingFeeMaxMinor: 99900,
+        effectiveFrom: '2099-01-01',
+        effectiveTo: null,
+      }),
+    );
+
+    const parent = await login('+233271000090', {
+      role: 'parent',
+      fullName: 'Effective Dating Parent',
+      acceptTerms: true,
+      acceptPrivacy: true,
+    });
+    const ptoken = parent.accessToken;
+    const ward = await http
+      .post('/parents/me/wards')
+      .set(auth(ptoken))
+      .send({ fullName: 'Efua', age: 15, levelId: 3, acceptChildDataConsent: true })
+      .expect(201);
+
+    try {
+      const booking = await http
+        .post('/bookings')
+        .set(auth(ptoken))
+        .send({
+          teacherId,
+          durationMonths: 3,
+          lines: [
+            {
+              wardId: ward.body.id,
+              subjectId,
+              mode: 'in_person',
+              hoursPerSession: 1,
+              sessionsPerWeek: 1,
+              schedule: [{ weekday: 6, startTime: '09:00', durationMinutes: 60 }],
+            },
+          ],
+        })
+        .expect(201);
+      // The rule in force today, not the one that starts in 2099.
+      expect(booking.body.bookingFeeMinor).toBe(8000);
+    } finally {
+      await feeRules.delete(future.id);
+    }
   });
 
   it('enforces role-based access on booking routes', async () => {

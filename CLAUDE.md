@@ -3930,3 +3930,40 @@ sua/
     to make production match CI. Separate change, separate verification.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **138**, shared 64, admin 42,
     mobile-core 68) · **full e2e 29 suites / 243 tests** · `docker build` + boot + migrate + serve.
+
+- **`effective_from` was accepted from admins and then ignored by every reader (DONE).** `fee_rules` and
+  `pricing_bands` are both effective-dated in the schema, and `CreateFeeRuleDto`/`UpdateFeeRuleDto` (and the
+  pricing-band DTOs) accept **`effectiveFrom`** — so an operator can schedule next term's commission, booking
+  fee or rate band. **Seven selection sites tested only `effectiveTo`.** A row dated to start in the future
+  therefore passed the filter **and sorted first** (the sort is newest-`effectiveFrom`-wins), so a change
+  scheduled for November applied **today**. No migration; found by tracing the Tier-1 fee-rule item.
+  - **Why seven:** four hand-copied `currentFeeRule` implementations (`booking-match`, `booking`, `escrow`,
+    `settlement`) plus two hand-copied pricing-band lookups (`teachers`, `amendments`) — and the shared
+    `activePricingBand` the **clients** use had the identical defect, so client and server agreed, wrongly.
+    The same hand-maintained-copy shape as the scheduler-jobs list and the privacy processor table.
+  - **One selector now, in `@sua/shared`:** `activeOn` (the predicate — both ends of the window),
+    with `activeFeeRule` and `activePricingBand` as the two typed wrappers. All seven call it. A `FeeRuleLike`
+    structural type keeps shared free of the ORM entity. Dates are compared as **ISO `YYYY-MM-DD` strings**,
+    which sort lexicographically — deliberately not `new Date(...)`, whose UTC midnight would start a fee
+    change a day early in Accra (the same reasoning as `formatDueDate` and `monthLabel`).
+  - **Blast radius of the old behaviour, had anyone used the field:** booking fees, the commission snapshotted
+    onto a new contract, escrow amounts, **both settlement windows**, the amendment rate band, and the rate a
+    tutor is allowed to set — all would have jumped to the scheduled terms early. Today there is exactly one
+    GHS rule with a past `effective_from` and a null `effective_to`, so the live behaviour is unchanged; this
+    is a latent bug with an obvious trigger, not a live incident.
+  - **When nothing is in force the error now says so** ("No fee rules in force today for GHS — check
+    effective_from/effective_to") rather than "not configured", which would send an operator looking for a
+    missing row that is right there.
+  - **Probed adversarially:** restoring the half-checked filter fails **4** shared unit cases and **exactly 1**
+    e2e case, and nothing else moves. The e2e is the real-world one — insert a fee rule dated `2099-01-01` with
+    a `bookingFeeMinMinor` of 99900, create a booking, assert the fee is still the **8000** in force today.
+  - **⚠️ STILL OPEN, and a decision for the user, not a bug fix — the settlement windows are resolved at sweep
+    time, not per contract.** `verifyDueSessions`/`settleDueSessions` read the *current* rule and apply
+    `disputeWindowHours`/`escrowAutoreleaseHours` to **every** already-`logged` session. So editing the rule
+    shortens, retroactively, a window families were already told they had — including to 0, which CLAUDE.md
+    records as a deliberate testing affordance. `contracts.commission_bps` **is** snapshotted precisely so a
+    fee change cannot rewrite live contracts; the two windows are not. Options: snapshot them on the contract
+    (a migration), resolve the rule as of the session's log time (no migration, but it would blunt the
+    instant-settlement testing shortcut), or accept it as ops discipline. Money + disputes → ask, don't guess.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 138, shared **69**, admin 42,
+    mobile-core 68) · **full e2e 29 suites / 246 tests**.

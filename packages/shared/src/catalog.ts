@@ -96,27 +96,78 @@ export interface PricingBandLike {
   effectiveTo: string | null;
 }
 
+/** A row on an effective-dated catalog table (`pricing_bands`, `fee_rules`). */
+export interface EffectiveDated {
+  /** ISO `YYYY-MM-DD`. The row does NOT apply before this date. */
+  effectiveFrom: string;
+  /** ISO `YYYY-MM-DD`, or null for "still open". */
+  effectiveTo: string | null;
+}
+
+export const ISO_TODAY = (): string => new Date().toISOString().slice(0, 10);
+
 /**
- * The active pricing band for a level + currency: not expired as of `today`, and
- * when several are open the newest `effectiveFrom` wins. Mirrors the server-side
- * lookup in `TeachersService.validateRate` so the client can show the allowed
- * hourly-rate range (and pre-validate the teacher's input) before submitting.
+ * The one row in force on `today`, or null.
+ *
+ * **Both halves of the window are checked.** Every reader in the codebase used to
+ * test only `effectiveTo`, so a row dated to START next term passed the filter and
+ * then sorted FIRST (newest `effectiveFrom` wins) — meaning an operator who
+ * scheduled a future fee change, using the `effectiveFrom` field the admin API
+ * accepts, applied it immediately. Effective dating that only ever looks at the
+ * end date is not effective dating.
+ *
+ * Dates are compared as ISO `YYYY-MM-DD` strings, which sort lexicographically —
+ * no Date parsing, so no UTC-midnight drift (the same reason `formatDueDate` and
+ * `monthLabel` slice the parts by hand).
+ */
+export function activeOn<T extends EffectiveDated>(
+  rows: readonly T[],
+  today: string = ISO_TODAY(),
+): T | null {
+  return (
+    rows
+      .filter((r) => r.effectiveFrom <= today && (!r.effectiveTo || r.effectiveTo >= today))
+      .slice()
+      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0] ?? null
+  );
+}
+
+/**
+ * The active pricing band for a level + currency. Mirrors the server-side lookup
+ * in `TeachersService.validateRate`/`AmendmentsService.validateRate` — both of
+ * which now call this — so the client can show the allowed hourly-rate range (and
+ * pre-validate the teacher's input) before submitting.
  */
 export function activePricingBand<T extends PricingBandLike>(
   bands: readonly T[],
   levelId: number,
   currency: string,
-  today: string = new Date().toISOString().slice(0, 10),
+  today: string = ISO_TODAY(),
 ): T | null {
-  return (
-    bands
-      .filter(
-        (b) =>
-          b.levelId === levelId &&
-          b.currency === currency &&
-          (!b.effectiveTo || b.effectiveTo >= today),
-      )
-      .slice()
-      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0] ?? null
+  return activeOn(
+    bands.filter((b) => b.levelId === levelId && b.currency === currency),
+    today,
+  );
+}
+
+/** A `fee_rules` row, structurally — shared must not import the ORM entity. */
+export interface FeeRuleLike extends EffectiveDated {
+  currency: string;
+}
+
+/**
+ * The fee rule in force for a currency on `today`. Four services selected this
+ * independently with four copies of the same (half-correct) expression; they all
+ * call this now, so the platform cannot apply one set of terms to a booking and a
+ * different set to its settlement.
+ */
+export function activeFeeRule<T extends FeeRuleLike>(
+  rules: readonly T[],
+  currency: string,
+  today: string = ISO_TODAY(),
+): T | null {
+  return activeOn(
+    rules.filter((r) => r.currency === currency),
+    today,
   );
 }
