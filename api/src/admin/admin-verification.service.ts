@@ -9,6 +9,7 @@ import { In, IsNull, Repository } from 'typeorm';
 import {
   REQUIRED_TEACHER_DOCUMENTS,
   type ApprovalTimeKpiDto,
+  type BadgeType,
   type TeacherBadgeDto,
   type TeacherDocumentDto,
   type TeacherReferenceDto,
@@ -321,6 +322,46 @@ export class AdminVerificationService {
       entityType: 'teacher_badges',
       entityId: teacherId,
       changes: { badge: dto.badge },
+    });
+    const badges = await this.badges.find({ where: { teacherId, revokedAt: IsNull() } });
+    return badges.map(toTeacherBadgeDto);
+  }
+
+  /**
+   * Withdraw a badge.
+   *
+   * `teacher_badges.revoked_at` has been in the schema since `0001` and **every
+   * reader already honours it** — public discovery, the tutor's own profile and
+   * the admin detail all filter `revokedAt IS NULL` — but nothing could ever
+   * set it. A badge is the trust signal a parent picks a tutor on, so one
+   * granted in error, or on a school's word that the school later retracts, was
+   * permanent. Removing an unearned claim is the safe direction.
+   *
+   * Idempotent: revoking an already-revoked badge is a no-op, so a double-click
+   * cannot fail. Re-granting un-revokes (see `grantBadgeInternal`), which is why
+   * the row is kept rather than deleted — the history of who granted what stays.
+   */
+  async revokeBadge(
+    adminId: string,
+    teacherId: string,
+    badge: BadgeType,
+    reason: string,
+  ): Promise<TeacherBadgeDto[]> {
+    await this.mustGet(teacherId);
+    const row = await this.badges.findOne({ where: { teacherId, badge } });
+    if (!row) {
+      throw new NotFoundException(`This tutor does not hold the '${badge}' badge`);
+    }
+    if (!row.revokedAt) {
+      row.revokedAt = new Date();
+      await this.badges.save(row);
+    }
+    await this.audit.record({
+      actorId: adminId,
+      action: 'admin.badge_revoked',
+      entityType: 'teacher_badges',
+      entityId: teacherId,
+      changes: { badge, reason },
     });
     const badges = await this.badges.find({ where: { teacherId, revokedAt: IsNull() } });
     return badges.map(toTeacherBadgeDto);

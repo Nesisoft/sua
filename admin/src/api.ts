@@ -30,6 +30,7 @@ import type {
   DisputeDto,
   DisputeStatus,
   EraseUserResponse,
+  BadgeType,
   GrantBadgeRequest,
   LogReferenceContactRequest,
   MessagesResponse,
@@ -58,6 +59,7 @@ import type {
   WelfareReportDto,
   WelfareReportStatus,
   ResolveWelfareReportRequest,
+  RevokeBadgeRequest,
   SchedulerJob,
 } from '@sua/shared';
 export type { SchedulerJob };
@@ -312,6 +314,14 @@ export class SuaAdminApi {
 
   grantBadge(teacherId: string, body: GrantBadgeRequest): Promise<TeacherBadgeDto[]> {
     return this.request('POST', `/admin/verifications/${teacherId}/badges`, body);
+  }
+
+  revokeBadge(
+    teacherId: string,
+    badge: BadgeType,
+    body: RevokeBadgeRequest,
+  ): Promise<TeacherBadgeDto[]> {
+    return this.request('POST', `/admin/verifications/${teacherId}/badges/${badge}/revoke`, body);
   }
 
   approvalTimeKpi(): Promise<ApprovalTimeKpiDto> {

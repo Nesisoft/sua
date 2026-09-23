@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Check, ExternalLink, X } from 'lucide-react';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { humanize, money, verifVariant } from '@/lib/format';
@@ -11,6 +11,43 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import type { BadgeType } from '@sua/shared';
+
+/** `humanize` only strips underscores, which reads as "the school verified badge". */
+const BADGE_LABEL: Record<BadgeType, string> = {
+  verified: 'Verified',
+  school_verified: 'School verified',
+  community_referred: 'Community referred',
+  ges_licensed: 'GES licensed',
+};
+
+/**
+ * The two badges an admin awards by hand. `verified` is granted automatically on
+ * approval and `ges_licensed` when a GES licence is accepted, so offering them
+ * here would let an operator fake a check the system is supposed to perform.
+ * Both are still *revocable* — an automatic grant can rest on a document that
+ * later turns out to be forged.
+ */
+const MANUAL_BADGES: { badge: BadgeType; hint: string }[] = [
+  {
+    badge: 'school_verified',
+    hint: 'A school has confirmed this tutor teaches, or taught, there.',
+  },
+  {
+    badge: 'community_referred',
+    hint: 'Vouched for by a community figure Sua has spoken to.',
+  },
+];
 
 export function TeacherDetail() {
   const { teacherId = '' } = useParams();
@@ -18,6 +55,10 @@ export function TeacherDetail() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
+  const [grant, setGrant] = useState<BadgeType | null>(null);
+  const [grantDetail, setGrantDetail] = useState('');
+  const [revoke, setRevoke] = useState<BadgeType | null>(null);
+  const [revokeReason, setRevokeReason] = useState('');
 
   const key = ['admin', 'verification-detail', teacherId];
   const detailQ = useQuery({ queryKey: key, queryFn: () => api.getDetail(teacherId), enabled: !!teacherId });
@@ -213,7 +254,39 @@ export function TeacherDetail() {
               <div className="text-muted-foreground">{d.phoneE164}</div>
               {d.bio && <p>{d.bio}</p>}
               <div className="flex flex-wrap gap-1.5">
-                {d.badges.map((b) => <Badge key={b.badge} variant="outline" className="capitalize">{humanize(b.badge)}</Badge>)}
+                {d.badges.length === 0 && <span className="text-muted-foreground">No badges yet</span>}
+                {d.badges.map((b) => (
+                  <span key={b.badge} className="inline-flex items-center gap-1">
+                    <Badge variant="outline" title={b.detail ?? undefined}>
+                      {BADGE_LABEL[b.badge] ?? humanize(b.badge)}
+                    </Badge>
+                    {/* Every reader already filters `revoked_at`; until now nothing could set it. */}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="size-6 p-0 text-destructive"
+                      title={`Withdraw the ${BADGE_LABEL[b.badge] ?? humanize(b.badge)} badge`}
+                      disabled={busy}
+                      onClick={() => { setRevoke(b.badge); setRevokeReason(''); }}
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {MANUAL_BADGES.filter((m) => !d.badges.some((b) => b.badge === m.badge)).map((m) => (
+                  <Button
+                    key={m.badge}
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    title={m.hint}
+                    onClick={() => { setGrant(m.badge); setGrantDetail(''); }}
+                  >
+                    + {BADGE_LABEL[m.badge]}
+                  </Button>
+                ))}
               </div>
               <CheckLine ok={d.hasGhanaCard} label="Ghana Card on file" />
               <CheckLine ok={d.kycConsentGranted} label="KYC consent granted" />
@@ -256,6 +329,85 @@ export function TeacherDetail() {
           </Card>
         </div>
       </div>
+
+      <Dialog open={grant !== null} onOpenChange={(o) => !o && setGrant(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Award the {grant ? BADGE_LABEL[grant] : ''} badge</DialogTitle>
+            <DialogDescription>
+              {MANUAL_BADGES.find((m) => m.badge === grant)?.hint} Families see this badge in search, so
+              only award it once you have checked it yourself.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="badge-detail">What did you verify? (optional)</Label>
+            <Input
+              id="badge-detail"
+              value={grantDetail}
+              maxLength={160}
+              placeholder="e.g. Confirmed by the head teacher at Achimota School, 12 Sep"
+              onChange={(e) => setGrantDetail(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setGrant(null)} disabled={busy}>Cancel</Button>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                const badge = grant;
+                if (!badge) return;
+                setGrant(null);
+                void run(
+                  () => api.grantBadge(teacherId, { badge, detail: grantDetail.trim() || undefined }),
+                  'Badge awarded',
+                );
+              }}
+            >
+              Award badge
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={revoke !== null} onOpenChange={(o) => !o && setRevoke(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Withdraw the {revoke ? BADGE_LABEL[revoke] : ''} badge</DialogTitle>
+            <DialogDescription>
+              It disappears from search and from the tutor's profile immediately. A family may have chosen
+              this tutor because of it. The reason is recorded in the audit log.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="revoke-reason">Why are you withdrawing it?</Label>
+            <Input
+              id="revoke-reason"
+              value={revokeReason}
+              maxLength={500}
+              placeholder="e.g. The school retracted their confirmation"
+              onChange={(e) => setRevokeReason(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setRevoke(null)} disabled={busy}>Cancel</Button>
+            <Button
+              variant="destructive"
+              disabled={busy || revokeReason.trim().length < 5}
+              onClick={() => {
+                const badge = revoke;
+                if (!badge) return;
+                setRevoke(null);
+                void run(
+                  () => api.revokeBadge(teacherId, badge, { reason: revokeReason.trim() }),
+                  'Badge withdrawn',
+                );
+              }}
+            >
+              Withdraw badge
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
