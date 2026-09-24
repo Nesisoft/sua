@@ -1,7 +1,8 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { LedgerAccount, Notification, Subject } from '../src/database/entities';
+import { Consent, LedgerAccount, Notification, Subject } from '../src/database/entities';
+import { AppConfigService } from '../src/config/app-config.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp, RecordingOtpSender } from './utils/test-app';
@@ -371,6 +372,48 @@ describe('teacher onboarding & verification (Phase 1)', () => {
     await http.put('/teachers/me/ghana-card').set(auth(t2.token)).send({ number: 'GHA-987654321-1' }).expect(409);
     // The owner re-saving their own card is fine (idempotent).
     await http.put('/teachers/me/ghana-card').set(auth(t1.token)).send({ number: 'GHA-987654321-1' }).expect(200);
+  });
+
+  it('re-captures KYC consent when its policy version is bumped', async () => {
+    // POLICY_VERSION_KYC_PROCESSING is the documented way to signal that what
+    // Sua does with a Ghana Card has materially changed. It was a lever nobody
+    // could pull: `hasKycConsent` matched on TYPE ALONE, and `setGhanaCard` only
+    // records consent when that is false — so after a bump the stale row
+    // suppressed the write and NO path anywhere could produce a current-version
+    // row. The compliance report would go red permanently, which is the exact
+    // failure the per-type version exists to avoid.
+    const config = app.get(AppConfigService);
+    const env = config.env as unknown as Record<string, string>;
+    const original = env.POLICY_VERSION_KYC_PROCESSING;
+    const t = await registerUser('+233260000040', 'teacher');
+    const card = 'GHA-444555666-7';
+
+    try {
+      await http.put('/teachers/me/ghana-card').set(auth(t.token)).send({ number: card }).expect(200);
+      const before = await http.get('/teachers/me/status').set(auth(t.token)).expect(200);
+      expect(before.body.checklist.kycConsentGranted).toBe(true);
+
+      // What Sua does with the card changes; ops bumps the version.
+      env.POLICY_VERSION_KYC_PROCESSING = '2027-03-01';
+
+      const stale = await http.get('/teachers/me/status').set(auth(t.token)).expect(200);
+      expect(stale.body.checklist.kycConsentGranted).toBe(false);
+
+      // The renewal path needs no new screen: the checklist routes the tutor
+      // back to the Ghana Card step, and re-saving their own card re-captures.
+      await http.put('/teachers/me/ghana-card').set(auth(t.token)).send({ number: card }).expect(200);
+      const after = await http.get('/teachers/me/status').set(auth(t.token)).expect(200);
+      expect(after.body.checklist.kycConsentGranted).toBe(true);
+
+      // The old agreement is preserved beside the new one — consent rows are a
+      // history of what was agreed and when, never overwritten.
+      const rows = await ds
+        .getRepository(Consent)
+        .find({ where: { userId: t.userId, consentType: 'kyc_processing' } });
+      expect(rows.map((r) => r.policyVersion).sort()).toEqual([original, '2027-03-01'].sort());
+    } finally {
+      env.POLICY_VERSION_KYC_PROCESSING = original;
+    }
   });
 
   it('enforces role-based access on teacher and admin routes', async () => {

@@ -12,6 +12,7 @@ import {
   User,
   Ward,
 } from '../src/database/entities';
+import { AppConfigService } from '../src/config/app-config.service';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { resetAndMigrate } from './utils/reset-db';
@@ -382,5 +383,110 @@ describe('re-consent after a material policy change', () => {
     const rows = await ds.getRepository(Consent).find({ where: { userId, consentType: 'privacy' } });
     // A dropped response or a double-tap must not stack duplicate rows.
     expect(rows).toHaveLength(2);
+  });
+
+  it('records the caller IP on the acceptance', async () => {
+    // Every other consent capture site passes @Ip(). This one declared the
+    // parameter and never supplied it, so the acceptance of the REVISED
+    // documents — the one most likely to be contested — was the only consent in
+    // the product with no IP evidence behind it.
+    const rows = await ds.getRepository(Consent).find({ where: { userId, consentType: 'privacy' } });
+    const fresh = rows.find((r) => r.policyVersion !== '2026-01-01');
+    expect(fresh).toBeTruthy();
+    expect(fresh!.sourceIp).toBeTruthy();
+  });
+});
+
+/**
+ * A version that moves BACKWARDS — a rollback, or a dashboard typo like
+ * '2025-09-10' — must not brick the apps.
+ *
+ * The gate replaces the entire app, and `status` takes the lexical MAX of a
+ * user's accepted versions while `reaccept` stamps the CURRENT one. So under an
+ * exact-equality test the sequence was: accepted 2026-09-10 → env reverts →
+ * outdated → user taps Accept → an older row is written → the max does not move
+ * → still outdated → the response is seeded straight back into the cache and the
+ * gate re-renders. Unclearable, for every user at once, from one env var that is
+ * validated only as a non-empty string and set by hand in a dashboard.
+ */
+describe('a rolled-back policy version does not lock everyone out', () => {
+  let app: INestApplication;
+  let http: ReturnType<typeof request>;
+  let ds: DataSource;
+  let config: AppConfigService;
+  let aheadToken: string;
+  let neverToken: string;
+  let original: string;
+
+  beforeAll(async () => {
+    await resetAndMigrate();
+    const ctx = await createTestApp();
+    app = ctx.app;
+    http = request(app.getHttpServer());
+    ds = app.get(DataSource);
+    config = app.get(AppConfigService);
+    original = config.env.POLICY_VERSION_PRIVACY;
+
+    const mk = async (phone: string, versions: string[] | null) => {
+      const user = await ds.getRepository(User).save(
+        ds.getRepository(User).create({
+          role: 'parent',
+          phoneE164: phone,
+          fullName: 'Rollback Parent',
+          status: 'active',
+          phoneVerifiedAt: new Date(),
+        }),
+      );
+      if (versions) {
+        for (const consentType of ['terms', 'privacy']) {
+          for (const policyVersion of versions) {
+            await ds
+              .getRepository(Consent)
+              .save(
+                ds.getRepository(Consent).create({ userId: user.id, consentType, policyVersion, granted: true }),
+              );
+          }
+        }
+      }
+      return (await app.get(TokenService).issuePair({ id: user.id, role: 'parent' })).accessToken;
+    };
+
+    // Accepted the CURRENT documents, then the env is rolled back beneath them.
+    aheadToken = await mk('+233296000011', [original, config.env.POLICY_VERSION_TERMS]);
+    neverToken = await mk('+233296000012', null);
+  });
+
+  afterAll(async () => {
+    setVersions(original, config.env.POLICY_VERSION_TERMS);
+    await app?.close();
+  });
+
+  const setVersions = (privacy: string, terms: string) => {
+    const env = config.env as unknown as Record<string, string>;
+    env.POLICY_VERSION_PRIVACY = privacy;
+    env.POLICY_VERSION_TERMS = terms;
+  };
+
+  it('treats a consent AHEAD of the published version as up to date', () => {
+    setVersions('2020-01-01', '2020-01-01');
+    return http
+      .get('/me/consents/status')
+      .set(auth(aheadToken))
+      .expect(200)
+      .expect((res) => {
+        expect(res.body.upToDate).toBe(true);
+        expect(res.body.outdated).toEqual([]);
+      });
+  });
+
+  it('still reports someone who never consented at all', async () => {
+    // `undefined < '2020-01-01'` is FALSE in JS, so the missing case has to be
+    // handled explicitly — swapping `!==` for `<` alone would silently mark
+    // every never-consented user as compliant.
+    setVersions('2020-01-01', '2020-01-01');
+    const res = await http.get('/me/consents/status').set(auth(neverToken)).expect(200);
+    expect(res.body.upToDate).toBe(false);
+    expect(res.body.outdated.map((o: { type: string }) => o.type).sort()).toEqual(['privacy', 'terms']);
+    expect(res.body.outdated[0].acceptedVersion).toBeNull();
   });
 });

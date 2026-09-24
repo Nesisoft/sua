@@ -155,6 +155,23 @@ export type PolicyType = (typeof POLICY_TYPES)[number];
 export const RECONSENT_POLICY_TYPES = ['terms', 'privacy'] as const;
 export type ReconsentPolicyType = (typeof RECONSENT_POLICY_TYPES)[number];
 
+/**
+ * The human title of each published document, for a screen that must label the
+ * page before the document itself has loaded.
+ *
+ * A `Record<PolicyType, …>` on purpose: both apps used a two-branch ternary
+ * (`privacy ? 'Privacy Policy' : 'Terms of Service'`), so `/legal/child_safety`
+ * rendered the Child Safety text under the heading "Terms of Service" — the
+ * header lied about which document you were reading. Exhaustive typing means a
+ * new PolicyType cannot be added without a title. `policy-titles.spec` pins
+ * these against each document's own front matter so they cannot drift.
+ */
+export const POLICY_TITLES: Record<PolicyType, string> = {
+  terms: 'Terms of Service',
+  privacy: 'Privacy Policy',
+  child_safety: 'Child Safety & Code of Conduct',
+};
+
 export interface PolicySummaryDto {
   type: PolicyType;
   title: string;

@@ -1438,7 +1438,7 @@ SetGhanaCardDto { number: string — matches /^GHA-\d{9}-\d$/i, e.g. 'GHA-123456
 { hasGhanaCard: true }
 ```
 
-**Notes:** Number stored encrypted; blind index enforces uniqueness → 409 Conflict if already registered to another teacher. Raw number is never returned. First capture records Act-843 kyc_processing consent (POLICY_VERSION_PRIVACY) using the caller IP. Emits audit teacher.ghana_card_set.
+**Notes:** Number stored encrypted; blind index enforces uniqueness → 409 Conflict if already registered to another teacher. Raw number is never returned. First capture records Act-843 kyc_processing consent (POLICY_VERSION_KYC_PROCESSING — its own version, deliberately not the Privacy Policy's: a privacy revision for an unrelated reason must not supersede a purpose-specific consent that has no renewal flow) using the caller IP. Emits audit teacher.ghana_card_set.
 
 #### `POST` /teachers/me/documents
 

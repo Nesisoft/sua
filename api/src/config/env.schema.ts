@@ -56,6 +56,23 @@ export const envSchema = z.object({
   POLICY_VERSION_PRIVACY: z.string().min(1),
   POLICY_VERSION_CHILD_SAFETY: z.string().min(1).default('2026-01-01'),
   POLICY_VERSION_CHILD_DATA: z.string().min(1).default('2026-01-01'),
+  /**
+   * Consent to process a tutor's Ghana Card, versioned SEPARATELY from the
+   * Privacy Policy that describes it.
+   *
+   * It used to be stamped with POLICY_VERSION_PRIVACY, so the 2026-09-10
+   * revision — which changed the lesson-location disclosure and said nothing
+   * about KYC — marked every existing tutor's KYC consent superseded, with no
+   * flow anywhere to renew it. A compliance report that is permanently red for
+   * a reason nobody can act on is how a real gap gets lost in the noise.
+   *
+   * Act 843 consent is specific to a PURPOSE. This one is "you may process my
+   * national ID to verify who I am", and it does not lapse because an unrelated
+   * section of the notice was revised. Bump this only when the KYC processing
+   * itself materially changes — and note there is no re-consent flow for it, so
+   * bumping it needs a capture flow shipped alongside.
+   */
+  POLICY_VERSION_KYC_PROCESSING: z.string().min(1).default('2026-01-01'),
 
   // Payments — Paystack (booking fee). Empty by default so the app boots without
   // it; the client throws a clear error if used while unset.

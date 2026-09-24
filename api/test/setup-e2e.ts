@@ -69,6 +69,7 @@ process.env.SUPPORT_EMAIL = '';
 process.env.SUPPORT_HOURS = '';
 setDefault('POLICY_VERSION_CHILD_SAFETY', '2026-01-01');
 setDefault('POLICY_VERSION_CHILD_DATA', '2026-01-01');
+setDefault('POLICY_VERSION_KYC_PROCESSING', '2026-01-01');
 
 // Paystack test-mode key (HTTP is mocked in tests; this just satisfies config).
 setDefault('PAYSTACK_SECRET_KEY', 'sk_test_dummy');

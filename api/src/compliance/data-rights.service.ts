@@ -348,18 +348,23 @@ export class DataRightsService {
   /**
    * The published version each versioned consent is measured against.
    *
-   * Mirrors what the capture sites stamp: Terms and Privacy from their own env
-   * vars, child-data from its own, and `kyc_processing` from the PRIVACY
-   * version — capturing a Ghana Card is processing described by the Privacy
-   * Policy, so `teachers.service` stamps it with that document's version. Keep
-   * this in lock-step with those call sites, or coverage measures against text
-   * nobody was ever shown.
+   * Mirrors what the capture sites stamp — EVERY consent type against its own
+   * env var. Keep this in lock-step with those call sites, or coverage measures
+   * against text nobody was ever shown.
+   *
+   * `kyc_processing` has its own version rather than borrowing the Privacy
+   * Policy's. It used to borrow it, so the 2026-09-10 revision — which changed
+   * the lesson-location disclosure and said nothing about Ghana Cards — marked
+   * every existing tutor's KYC consent superseded, with no flow anywhere to
+   * renew it. Act 843 consent is specific to a PURPOSE; "you may process my
+   * national ID to verify who I am" does not lapse because an unrelated section
+   * of the notice was rewritten. See POLICY_VERSION_KYC_PROCESSING.
    */
   private currentConsentVersions(): Partial<Record<ConsentType, string>> {
     return {
       terms: this.config.env.POLICY_VERSION_TERMS,
       privacy: this.config.env.POLICY_VERSION_PRIVACY,
-      kyc_processing: this.config.env.POLICY_VERSION_PRIVACY,
+      kyc_processing: this.config.env.POLICY_VERSION_KYC_PROCESSING,
       child_data: this.config.env.POLICY_VERSION_CHILD_DATA,
     };
   }
@@ -412,7 +417,14 @@ export class DataRightsService {
           continue;
         }
         const current = currentVersions[type];
-        if (current && acceptedVersion !== current) outdated.push({ type, acceptedVersion });
+        // Strictly OLDER than what is published, not merely different. Versions
+        // are ISO dates and sort lexicographically (the convention used above
+        // and in ReconsentService), so `<` is "superseded". An exact-equality
+        // test reported a consent given against a NEWER version as outdated —
+        // which happens whenever a version is rolled back, and happened to every
+        // tutor onboarded after 2026-09-10 the moment kyc_processing got its own
+        // (older) version. Being ahead of the published text is not a gap.
+        if (current && acceptedVersion < current) outdated.push({ type, acceptedVersion });
       }
       if (missing.length || outdated.length) {
         gaps.push({ userId: u.id, role: u.role, missing, outdated });

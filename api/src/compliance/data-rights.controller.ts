@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Ip, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { CONSENT_TYPES, type ConsentType } from '@sua/shared';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -33,8 +33,12 @@ export class DataRightsController {
   /** Accept the revised documents. Every outstanding type must be named. */
   @Post('consents/reaccept')
   @HttpCode(HttpStatus.OK)
-  reaccept(@CurrentUser() user: AuthUser, @Body() dto: ReacceptConsentsDto) {
-    return this.reconsent.reaccept(user.userId, dto);
+  reaccept(@CurrentUser() user: AuthUser, @Body() dto: ReacceptConsentsDto, @Ip() ip: string) {
+    // Every other consent capture site records the caller IP; this one declared
+    // the parameter and never passed it, so the acceptance of the REVISED
+    // documents — the one most likely to be contested — had the weakest
+    // evidentiary record of the four.
+    return this.reconsent.reaccept(user.userId, dto, ip);
   }
 
   @Get('data-export')

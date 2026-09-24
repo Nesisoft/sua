@@ -15,6 +15,7 @@ import type {
   SupportChannelsDto,
   PolicySummaryDto,
   PolicyType,
+  ReconsentPolicyType,
   ContractEscrowDto,
   WelfareReportDto,
   ContractAmendmentDto,
@@ -638,7 +639,7 @@ export class SuaApi {
   getConsentStatus(): Promise<ConsentStatusDto> {
     return this.request('GET', '/me/consents/status');
   }
-  reacceptConsents(types: PolicyType[]): Promise<ConsentStatusDto> {
+  reacceptConsents(types: ReconsentPolicyType[]): Promise<ConsentStatusDto> {
     return this.request('POST', '/me/consents/reaccept', { types });
   }
 
