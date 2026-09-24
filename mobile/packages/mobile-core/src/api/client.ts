@@ -140,6 +140,9 @@ export interface CatalogFeeRule {
   bookingFeeMinMinor: number;
   bookingFeeMaxMinor: number;
   commissionBps: number;
+  /** Sibling discount, by the order children are added to a booking. */
+  ward2DiscountBps: number;
+  ward3plusDiscountBps: number;
   minContractMonths: number;
   effectiveFrom: string;
   effectiveTo: string | null;

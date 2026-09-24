@@ -11,6 +11,8 @@ import {
   EmptyState,
   GreenHeader,
   IconTile,
+  Badge,
+  ChildPill,
   Label,
   Loading,
   Muted,
@@ -37,7 +39,9 @@ import {
   clampMinor,
   estimateLineMinor,
   MAX_SESSION_SUBJECTS,
+  slotsOverlap,
   slotWithinWindows,
+  wardDiscountBps,
   weeksForMonths,
   type DeliveryMode,
 } from '@sua/shared';
@@ -62,6 +66,24 @@ function fmtDays(days: number[]): string {
 const RESUMABLE = ['draft', 'payment_pending'];
 
 const STEP_LABEL: Record<string, string> = { child: 'Child', schedule: 'Schedule', review: 'Review' };
+
+/** One child's place in the booking: their session, their timetable, their rate. */
+interface DraftLine {
+  wardId: string;
+  wardName: string;
+  levelId: number | null;
+  subjectIds: string[];
+  subjectsLabel: string;
+  mode: DeliveryMode;
+  weekdays: number[];
+  startTime: string;
+  hours: number;
+  rateMinor: number | null;
+}
+
+/** The weekly slots one line occupies — what a clash is checked against. */
+const slotsOf = (l: DraftLine) =>
+  l.weekdays.map((weekday) => ({ weekday, startTime: l.startTime, durationMinutes: l.hours * 60 }));
 
 export default function Booking() {
   const sp = useLocalSearchParams<{ teacherId: string; wardId?: string; subjectIds?: string; mode?: string }>();
@@ -96,6 +118,11 @@ export default function Booking() {
   const [startTime, setStartTime] = useState('16:00'); // 4pm default
   const [hours, setHours] = useState(2);
   const [months, setMonths] = useState(3);
+  // Siblings already added to this booking. The fields above are the line being
+  // edited; these are the ones already settled. The server takes one line per
+  // ward and applies the sibling discount by the order they arrive in, so the
+  // order here IS the discount order — first child full price, then 10%, then 15%.
+  const [siblings, setSiblings] = useState<DraftLine[]>([]);
   // After Paystack opens, the created booking is `payment_pending`; hold enough to
   // resume it (re-check the charge, or re-open the same checkout URL).
   const [pending, setPending] = useState<{ bookingId: string; paymentId: string; authorizationUrl: string } | null>(null);
@@ -124,11 +151,16 @@ export default function Booking() {
     if (availTimes.length && !availTimes.includes(startTime)) setStartTime(availTimes[0]);
   }, [availTimes, startTime]);
   useEffect(() => {
+    // Not before the tutor's windows have loaded. With none, `slotWithinWindows`
+    // rejects every day, so this used to wipe the default Mon/Wed/Fri on the
+    // first render — and because it only ever removes, they never came back. The
+    // parent landed on Schedule with nothing selected and a dead Next button.
+    if (availWindows.length === 0) return;
     setWeekdays((cur) => {
       const next = cur.filter((d) => availWeekdays.includes(d));
       return next.length === cur.length ? cur : next;
     });
-  }, [availWeekdays]);
+  }, [availWeekdays, availWindows]);
 
   // The child's level drives both the pricing (the tutor's per-level rate) and the
   // subjects a session may cover (the level's catalog subjects).
@@ -177,18 +209,25 @@ export default function Booking() {
   );
   const teachesLevel = rate != null;
 
-  const perSession = rate != null ? estimateLineMinor(rate, hours, 1, 1) : 0;
-  const firstMonth = rate != null ? estimateLineMinor(rate, hours, days, weeksForMonths(1)) : 0;
   // Booking fee mirrors the backend: clamp(applyBps(full-term total, pct), min, max) using the active GHS rule.
-  const bookingFee = useMemo(() => {
-    const total = rate != null ? estimateLineMinor(rate, hours, days, weeksForMonths(months)) : 0;
+  // The rule in force today — the booking fee AND the sibling discount are both
+  // read off it, so they cannot disagree about which schedule applies.
+  const activeRule = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
-    const rule = (feeRules.data ?? [])
+    return (feeRules.data ?? [])
       .filter((r) => r.currency === 'GHS' && (!r.effectiveTo || r.effectiveTo >= today))
       .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
-    if (!rule) return FALLBACK_FEE_MINOR;
-    return clampMinor(applyBps(total, rule.bookingFeePctBps), rule.bookingFeeMinMinor, rule.bookingFeeMaxMinor);
-  }, [rate, hours, days, months, feeRules.data]);
+  }, [feeRules.data]);
+
+  const bookingFee = useMemo(() => {
+    const total = rate != null ? estimateLineMinor(rate, hours, days, weeksForMonths(months)) : 0;
+    if (!activeRule) return FALLBACK_FEE_MINOR;
+    return clampMinor(
+      applyBps(total, activeRule.bookingFeePctBps),
+      activeRule.bookingFeeMinMinor,
+      activeRule.bookingFeeMaxMinor,
+    );
+  }, [rate, hours, days, months, activeRule]);
 
   // Whole-fee credit model (mirrors the backend): credit applies only when it
   // fully covers the fee; a smaller balance is kept for a booking it can cover.
@@ -200,6 +239,112 @@ export default function Booking() {
   const subjectNames = subjectIds.map((id) => subjectNameById.get(id) ?? '…');
   const subjectsLabel = subjectNames.length ? subjectNames.join(', ') : '—';
 
+  /** The line currently being edited, in the same shape as the settled ones. */
+  const draft = useMemo<DraftLine | null>(
+    () =>
+      wardId
+        ? {
+            wardId,
+            wardName,
+            levelId: wardLevelId,
+            subjectIds,
+            subjectsLabel,
+            mode,
+            weekdays,
+            startTime,
+            hours,
+            rateMinor: rate,
+          }
+        : null,
+    [wardId, wardName, wardLevelId, subjectIds, subjectsLabel, mode, weekdays, startTime, hours, rate],
+  );
+
+  /** Every child on this booking, in the order the discount is applied. */
+  const allLines = useMemo(() => (draft ? [...siblings, draft] : siblings), [siblings, draft]);
+
+  /**
+   * Siblings this tutor could actually take.
+   *
+   * A child is only bookable with this tutor if the tutor PRICES their class
+   * level — `createBooking` resolves the level from the ward and 400s if
+   * `teacher_levels` has no rate for it. So the offer is filtered here rather
+   * than letting the parent build a plan the server will refuse after they have
+   * already reached the payment step.
+   */
+  const eligibleSiblings = useMemo(() => {
+    const taken = new Set(allLines.map((l) => l.wardId));
+    const prices = new Set((t?.levels ?? []).map((l) => l.levelId));
+    return (wards.data ?? []).filter(
+      (w) => !taken.has(w.id) && w.levelId != null && prices.has(w.levelId),
+    );
+  }, [wards.data, allLines, t]);
+
+  /**
+   * A clash between two children's timetables.
+   *
+   * The tutor cannot teach two lessons at once, and `assertSchedulable` rejects
+   * the whole booking for it — after the parent has filled the wizard in. Caught
+   * here so it is fixable where it was made.
+   */
+  const clash = useMemo(() => {
+    // Identity is the ward ID, not the name: two children in one family can share
+    // a name, and comparing names would silently skip exactly that clash.
+    const slots = allLines.flatMap((l) =>
+      slotsOf(l).map((sl) => ({ ...sl, wardId: l.wardId, who: l.wardName })),
+    );
+    for (let i = 0; i < slots.length; i += 1) {
+      for (let j = i + 1; j < slots.length; j += 1) {
+        const a = slots[i];
+        const b = slots[j];
+        if (
+          a.wardId !== b.wardId &&
+          slotsOverlap(a.weekday, a.startTime, a.durationMinutes, b.weekday, b.startTime, b.durationMinutes)
+        ) {
+          return `${a.who} and ${b.who} are booked at the same time — your tutor can only teach one at once.`;
+        }
+      }
+    }
+    return null;
+  }, [allLines]);
+
+  /** Per-child first-month escrow, and the sibling discount it earns. */
+  const perChild = useMemo(
+    () =>
+      allLines.map((l, i) => {
+        const gross = l.rateMinor != null ? estimateLineMinor(l.rateMinor, l.hours, l.weekdays.length, weeksForMonths(1)) : 0;
+        const perSessionMinor = l.rateMinor != null ? estimateLineMinor(l.rateMinor, l.hours, 1, 1) : 0;
+        // Mirrors the server: no discount for the first child, then by ward index.
+        const bps = activeRule
+          ? wardDiscountBps(i + 1, activeRule.ward2DiscountBps, activeRule.ward3plusDiscountBps)
+          : 0;
+        return { line: l, grossMinor: gross, perSessionMinor, discountBps: bps, discountMinor: applyBps(gross, bps) };
+      }),
+    [allLines, activeRule],
+  );
+
+  const monthTotal = perChild.reduce((n, p) => n + p.grossMinor, 0);
+  const monthDiscount = perChild.reduce((n, p) => n + p.discountMinor, 0);
+
+  /**
+   * Settle the child being edited and start another.
+   *
+   * The wizard edits one child at a time; adding a sibling banks the current one
+   * and resets the editable fields for the next, so the same Subject/Schedule
+   * steps serve every child. Their timetable starts from the one just chosen —
+   * families usually want siblings on the same days — and the clash check above
+   * catches it if they leave the times identical.
+   */
+  function addSibling(nextWardId: string) {
+    if (!draft) return;
+    setSiblings((cur) => [...cur, draft]);
+    setWardId(nextWardId);
+    setSubjectIds([]);
+    setShowSubjectPicker(true);
+    // Straight to Schedule: the child is already known (they were picked from the
+    // list), so the Child step has nothing left to ask.
+    setStep(STEP_KEYS.indexOf('schedule'));
+  }
+
   // Resume an unfinished booking with THIS tutor instead of stacking duplicates.
   const resumable = useMemo(
     () => (bookings.data ?? []).find((b) => b.teacherId === teacherId && RESUMABLE.includes(b.status)),
@@ -210,22 +355,21 @@ export default function Booking() {
     mutationFn: async () => {
       // Concrete weekly slots so sessions can be generated (one per chosen weekday
       // at the chosen time; durationMinutes mirrors hours/session).
-      const schedule = [...weekdays]
-        .sort((a, b) => a - b)
-        .map((weekday) => ({ weekday, startTime, durationMinutes: hours * 60 }));
+      // One line per child. The server applies the sibling discount by the order
+      // they arrive in, so this order is the discount order.
       const booking = await api.createBooking({
         teacherId,
         durationMonths: months,
-        lines: [
-          {
-            wardId: wardId as string,
-            subjectIds,
-            mode,
-            hoursPerSession: hours,
-            sessionsPerWeek: days,
-            schedule,
-          },
-        ],
+        lines: allLines.map((l) => ({
+          wardId: l.wardId,
+          subjectIds: l.subjectIds,
+          mode: l.mode,
+          hoursPerSession: l.hours,
+          sessionsPerWeek: l.weekdays.length,
+          schedule: [...l.weekdays]
+            .sort((a, b) => a - b)
+            .map((weekday) => ({ weekday, startTime: l.startTime, durationMinutes: l.hours * 60 })),
+        })),
       });
       const pay = await api.payBooking(booking.id);
       return { booking, pay };
@@ -332,13 +476,24 @@ export default function Booking() {
       : stepKey === 'schedule'
         ? subjectIds.length > 0 && teachesLevel && scheduleValid
         : true;
-  const canPay = !!wardId && subjectIds.length > 0 && teachesLevel && weekdays.length > 0 && !book.isPending;
+  // Every child has to be complete, not just the one on screen — a sibling added
+  // and left half-finished would otherwise be sent and rejected after payment
+  // was already under way.
+  const linesComplete =
+    allLines.length > 0 &&
+    allLines.every((l) => l.rateMinor != null && l.subjectIds.length > 0 && l.weekdays.length > 0);
+  const canPay = linesComplete && !clash && !book.isPending;
 
   const goBack = () => (step > 0 ? setStep(step - 1) : router.back());
 
-  const headerSubtitle = needsChild
-    ? `Step ${step + 1} of ${STEP_KEYS.length} · ${STEP_LABEL[stepKey]}`
-    : `${wardName} · ${humanize(mode)}`;
+  // Once siblings are on the booking, naming one child in the header is wrong —
+  // say how many it is for instead.
+  const headerSubtitle =
+    allLines.length > 1
+      ? `${allLines.length} children · ${humanize(mode)}`
+      : needsChild
+        ? `Step ${step + 1} of ${STEP_KEYS.length} · ${STEP_LABEL[stepKey]}`
+        : `${wardName} · ${humanize(mode)}`;
 
   return (
     <Screen
@@ -354,7 +509,9 @@ export default function Booking() {
       }
     >
       {/* Resume an unfinished booking with this tutor rather than duplicating it. */}
-      {step === 0 && resumable && !startFresh && (
+      {/* Only on first entry: once a sibling has been added the parent is mid-plan,
+          and offering to resume a different booking there is just confusing. */}
+      {step === 0 && siblings.length === 0 && resumable && !startFresh && (
         <Card tone="accent" style={{ gap: 10 }}>
           <View style={styles.row}>
             <IconTile icon="progress-clock" tone="accent" />
@@ -381,7 +538,7 @@ export default function Booking() {
               <Chip key={w.id} label={w.fullName} active={wardId === w.id} onPress={() => setWardId(w.id)} />
             ))}
           </View>
-          <Muted>Each booking is for one child. You can book again for another.</Muted>
+          <Muted>Start with one child — you can add their brothers and sisters before you pay.</Muted>
         </View>
       )}
 
@@ -498,18 +655,69 @@ export default function Booking() {
       {stepKey === 'review' && (
         <>
           <SectionTitle>Review your plan</SectionTitle>
-          <Card style={{ gap: 10 }}>
-            <SummaryRow label="Child" value={wardName} />
-            <SummaryRow label="Session covers" value={subjectsLabel} />
-            <SummaryRow label="Mode" value={humanize(mode)} />
-            <SummaryRow label="When" value={`${fmtDays(weekdays)} · ${fmtTime(startTime)}`} />
-            <SummaryRow label="Sessions / week" value={`${days} · ${hours} hr each`} />
-            <SummaryRow label="Term" value={`${months} months`} />
-          </Card>
+
+          {perChild.map((p, i) => (
+            <Card key={p.line.wardId} style={{ gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <ChildPill name={p.line.wardName} />
+                {p.discountBps > 0 && <Badge tone="accent" label={`${p.discountBps / 100}% sibling discount`} />}
+                <View style={{ flex: 1 }} />
+                {i < siblings.length && (
+                  <Button
+                    title="Remove"
+                    tone="ghost"
+                    compact
+                    full={false}
+                    icon="close"
+                    onPress={() => setSiblings((cur) => cur.filter((l) => l.wardId !== p.line.wardId))}
+                  />
+                )}
+              </View>
+              <SummaryRow label="Session covers" value={p.line.subjectsLabel} />
+              <SummaryRow label="Mode" value={humanize(p.line.mode)} />
+              <SummaryRow label="When" value={`${fmtDays(p.line.weekdays)} · ${fmtTime(p.line.startTime)}`} />
+              <SummaryRow label="Sessions / week" value={`${p.line.weekdays.length} · ${p.line.hours} hr each`} />
+              <SummaryRow
+                label={`Per session (${p.line.hours} hr${p.line.hours > 1 ? 's' : ''}${p.line.rateMinor != null ? ` × ${money(p.line.rateMinor)}` : ''})`}
+                value={p.line.rateMinor != null ? money(p.perSessionMinor) : '—'}
+              />
+              <SummaryRow
+                label="First month — escrow"
+                value={p.line.rateMinor != null ? money(p.grossMinor) : '—'}
+              />
+            </Card>
+          ))}
+
+          {clash && (
+            <AlertNote tone="danger" icon="alert-circle-outline">
+              {clash}
+            </AlertNote>
+          )}
+
+          {eligibleSiblings.length > 0 && (
+            <Card style={{ gap: 10 }}>
+              <Label>Another child with the same tutor?</Label>
+              <Muted>
+                Each child gets their own lessons and their own timetable.
+                {activeRule
+                  ? ` Your second child is ${activeRule.ward2DiscountBps / 100}% off, and any after that ${activeRule.ward3plusDiscountBps / 100}%.`
+                  : ''}
+              </Muted>
+              <View style={styles.row}>
+                {eligibleSiblings.map((w) => (
+                  <Chip key={w.id} label={w.fullName} onPress={() => addSibling(w.id)} />
+                ))}
+              </View>
+            </Card>
+          )}
 
           <Card style={{ gap: 10 }}>
-            <SummaryRow label={`Per session (${hours} hr${hours > 1 ? 's' : ''}${rate != null ? ` × ${money(rate)}` : ''})`} value={rate != null ? money(perSession) : '—'} />
-            <SummaryRow label="First month — escrow" value={rate != null ? money(firstMonth) : '—'} />
+            <SummaryRow label="Term" value={`${months} months`} />
+            <SummaryRow
+              label={allLines.length > 1 ? `First month — ${allLines.length} children` : 'First month — escrow'}
+              value={money(monthTotal)}
+            />
+            {monthDiscount > 0 && <SummaryRow label="Sibling discount" value={`− ${money(monthDiscount)}`} />}
             <Divider />
             <SummaryRow label="Booking fee" value={money(bookingFee)} />
             {creditApplied > 0 && <SummaryRow label="Booking credit applied" value={`− ${money(creditApplied)}`} />}
