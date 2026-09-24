@@ -293,6 +293,13 @@ describe('monthly escrow billing (roadmap #2)', () => {
     // A no-show or cancellation leaves its value sitting in that month's hold.
     // Holds are period-scoped, so it cannot pay for a later month by itself —
     // without this it is simply stranded.
+    //
+    // By this point the contract already carries TWO delivered-but-unpaid
+    // lessons (seeded above to trip the exposure cap), each GH₵100. Under
+    // decision 2026-09 the leftover pays for delivered work before it is the
+    // family's to take back, so GH₵100 of the GH₵120 covers the first of them
+    // and only GH₵20 is genuinely spare. The second lesson gets nothing: a
+    // partial reserve would settle nobody, so it is not held back either.
     const lastMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 1));
     const thisMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
     await ds.getRepository(EscrowHold).save(
@@ -306,7 +313,7 @@ describe('monthly escrow billing (roadmap #2)', () => {
     );
 
     const status = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
-    expect(status.body.creditMinor).toBe(12000);
+    expect(status.body.creditMinor).toBe(2000);
 
     // On request it goes back instead — into refund_clearing, from which the
     // MoMo reversal is a manual ops step.
@@ -314,7 +321,7 @@ describe('monthly escrow billing (roadmap #2)', () => {
       .post(`/contracts/${contractId}/escrow/refund-credit`)
       .set(auth(parentToken))
       .expect(200);
-    expect(refunded.body.refundedMinor).toBe(12000);
+    expect(refunded.body.refundedMinor).toBe(2000);
 
     const after = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
     expect(after.body.creditMinor).toBe(0); // consumed

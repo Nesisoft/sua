@@ -416,6 +416,9 @@ export default function BookingDetail() {
                 <AlertNote tone="info" icon="cash-refund">
                   {money(esc.data.creditMinor, esc.data.currency)} credit from lessons that didn’t
                   happen will be applied to this month.
+                  {esc.data.unfundedSessions > 0
+                    ? ' Lessons you’ve already had but not paid for are covered out of it first.'
+                    : ''}
                 </AlertNote>
                 <Button
                   title="Refund my credit instead"

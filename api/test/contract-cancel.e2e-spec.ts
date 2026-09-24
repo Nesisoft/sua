@@ -14,6 +14,7 @@ import {
   User,
   Ward,
 } from '../src/database/entities';
+import { EscrowService } from '../src/wallet/escrow.service';
 import { LedgerService } from '../src/wallet/ledger.service';
 import { SettlementService } from '../src/wallet/settlement.service';
 import { TokenService } from '../src/identity/token/token.service';
@@ -220,7 +221,7 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
    */
   async function seedPeriodContract(
     holdSpecs: { periodStart: string; periodEnd: string; amountMinor: number; releasedMinor: number }[],
-    sessionSpecs: { startDay: string; status: 'logged' | 'scheduled'; amountMinor: number }[],
+    sessionSpecs: { startDay: string; status: 'logged' | 'scheduled' | 'verified'; amountMinor: number }[],
   ) {
     const booking = await ds.getRepository(Booking).save(
       ds.getRepository(Booking).create({
@@ -307,12 +308,15 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
     return { contractId: contract.id, holds, sessions };
   }
 
-  it('refunds surplus that no hold can pay out, instead of reserving it forever', async () => {
+  it('refunds surplus too small to pay the lesson it would be held for', async () => {
     // A delivered lesson in an UNFUNDED month is a state the product designs for
-    // — the escrow exposure cap permits up to a week of them. No hold covers it,
-    // so settlement can never pay it from escrow. Reserving the family's older
-    // surplus against it therefore strands that money: the tutor cannot draw it
-    // and the family never gets it back.
+    // — the escrow exposure cap permits up to a week of them. Surplus from a
+    // finished period is now carried forward onto such a lesson (see the test
+    // below), but only when it covers the lesson IN FULL: `allocateForSession`
+    // refuses to pay a session out of escrow that is short of its value, so a
+    // partial reserve would settle nobody — the tutor still could not draw it
+    // and the family would no longer get it back. Here GH₵20 of surplus faces a
+    // GH₵100 lesson, so it goes back to the family.
     const { contractId, holds } = await seedPeriodContract(
       [{ periodStart: day(-40), periodEnd: day(-10), amountMinor: 20000, releasedMinor: 18000 }],
       [{ startDay: day(-5), status: 'logged', amountMinor: 10000 }], // outside every hold's period
@@ -329,6 +333,94 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
     expect(await balanceOf('refund_clearing', null)).toBe(before + 2000);
     const hold = await ds.getRepository(EscrowHold).findOneByOrFail({ id: holds[0].id });
     expect(hold.refundedMinor).toBe(2000);
+    expect(await reconciles()).toBe(true);
+  });
+
+  it('carries surplus forward onto delivered work the family never funded, and the tutor is paid', async () => {
+    // The case decision 2026-09 settles. A lesson was DELIVERED in a month the
+    // family never funded, and there is surplus sitting in an earlier month
+    // (lessons that were cancelled, say). That surplus used to be refunded in
+    // full while the tutor went unpaid for a lesson they had actually taught —
+    // the one outcome neither side would call fair.
+    //
+    // Note the two halves: reserving the money only stops it being refunded.
+    // `allocateForSession` pays out of a hold whose PERIOD covers the lesson's
+    // day, so the period has to be moved as well or the money is stranded — paid
+    // to nobody. The decisive assertion is therefore not the refund figure but
+    // that the session afterwards SETTLES.
+    const { contractId, holds, sessions } = await seedPeriodContract(
+      // GH₵300 left over from a finished month.
+      [{ periodStart: day(-40), periodEnd: day(-10), amountMinor: 30000, releasedMinor: 0 }],
+      // A GH₵200 lesson delivered five days ago — outside every hold's period.
+      [{ startDay: day(-5), status: 'verified', amountMinor: 20000 }],
+    );
+    const refundBefore = await balanceOf('refund_clearing', null);
+    const walletBefore = await balanceOf('teacher_wallet', teacherId);
+
+    await http
+      .post(`/admin/contracts/${contractId}/cancel`)
+      .set(auth(adminToken))
+      .send({ initiatedBy: 'teacher', reason: 'period test' })
+      .expect(200);
+
+    // Only the TRUE remainder goes back: GH₵300 held − GH₵200 owed = GH₵100.
+    // Before this change the family was refunded the whole GH₵300.
+    expect(await balanceOf('refund_clearing', null)).toBe(refundBefore + 10000);
+    const hold = await ds.getRepository(EscrowHold).findOneByOrFail({ id: holds[0].id });
+    expect(hold.refundedMinor).toBe(10000);
+    // The period was stretched over the delivered lesson, or nothing can reach it.
+    expect(hold.periodEnd! > day(-5)).toBe(true);
+
+    // The proof: the lesson now settles, out of exactly that carried-forward money.
+    const session = await ds.getRepository(Session).findOneByOrFail({ id: sessions[0].id });
+    await app.get(SettlementService).settleSession(session);
+
+    const settled = await ds.getRepository(Session).findOneByOrFail({ id: sessions[0].id });
+    expect(settled.status).toBe('settled');
+    // GH₵200 less 15% commission.
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(walletBefore + 17000);
+    const drained = await ds.getRepository(EscrowHold).findOneByOrFail({ id: holds[0].id });
+    expect(drained.releasedMinor).toBe(20000);
+    expect(drained.releasedMinor + drained.refundedMinor).toBe(drained.amountMinor);
+    expect(await reconciles()).toBe(true);
+  });
+
+  it('keeps back the parent-facing credit for a lesson taught in a month never funded', async () => {
+    // The sibling path: "Refund my credit instead" is parent-facing and
+    // self-serve, so the same rule has to hold there or the family can take the
+    // money out before the contract ever ends. A fresh contract, because this
+    // has to be read off exact figures.
+    const { contractId, holds, sessions } = await seedPeriodContract(
+      [{ periodStart: day(-40), periodEnd: day(-10), amountMinor: 30000, releasedMinor: 0 }],
+      [{ startDay: day(-5), status: 'logged', amountMinor: 20000 }], // delivered, unfunded month
+    );
+
+    const status = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
+    expect(status.body.creditMinor).toBe(10000); // GH₵300 held − GH₵200 owed, NOT GH₵300
+
+    const refunded = await http
+      .post(`/contracts/${contractId}/escrow/refund-credit`)
+      .set(auth(parentToken))
+      .expect(200);
+    expect(refunded.body.refundedMinor).toBe(10000);
+
+    // The tutor's GH₵200 is still there — and, the part that makes holding it
+    // worthwhile, the next month's funding moves the period onto the lesson so
+    // settlement can reach it. Protected but unreachable would be worth no more
+    // to the tutor than refunded away.
+    const kept = await ds.getRepository(EscrowHold).findOneByOrFail({ id: holds[0].id });
+    expect(kept.amountMinor - kept.releasedMinor - kept.refundedMinor).toBe(20000);
+
+    await app.get(EscrowService).carryForward(contractId, day(30));
+    await ds
+      .getRepository(Session)
+      .update({ id: sessions[0].id }, { status: 'verified', verifiedAt: new Date() });
+    await app
+      .get(SettlementService)
+      .settleSession(await ds.getRepository(Session).findOneByOrFail({ id: sessions[0].id }));
+    expect((await ds.getRepository(Session).findOneByOrFail({ id: sessions[0].id })).status).toBe(
+      'settled',
+    );
     expect(await reconciles()).toBe(true);
   });
 

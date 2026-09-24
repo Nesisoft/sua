@@ -493,6 +493,15 @@ export class SettlementService {
       //    family's entire prepayment stayed in escrow_holding with nobody's
       //    name on it. What is refundable is a fact about the MONEY: what is
       //    held, minus what delivered-but-unsettled work will still draw down.
+      //    Before any of that: surplus left in a finished period is stretched
+      //    over delivered work the family never funded, so the tutor can still
+      //    be paid for it. Nothing further will ever fund this contract, so this
+      //    is the last chance for the monthly carry-forward to happen — and
+      //    without it that money is refunded to the family while the lesson it
+      //    owes for can never settle. Under the hold lock, so a concurrent sweep
+      //    cannot draw against a period this is moving.
+      await this.escrow.coverDeliveredWork(locked.id, m);
+
       const holds = orderHolds(
         await m.getRepository(EscrowHold).find({
           where: { contractId: locked.id },
