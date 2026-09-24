@@ -177,9 +177,20 @@ export class SettlementService {
       if (ok) settled++;
     }
 
+    // Anchored on the FIRST `parent_not_available` event, not `updated_at`:
+    // that column is an `@UpdateDateColumn`, so a session that leaves
+    // `no_access` to be contested and comes back would restart the tutor's
+    // wait on every round — a family could hold their payment off forever by
+    // disputing and withdrawing. The event happened once and cannot move.
+    // (Same reasoning as the `teacher_arrived` sweep.)
+    const arrivedAt = await this.events.firstEventAt(
+      noAccess.map((s) => s.id),
+      'parent_not_available',
+    );
     for (const s of noAccess) {
       const windowMs = windows.get(s.id)!.escrowAutoreleaseHours * 3_600_000;
-      if (now.getTime() - s.updatedAt.getTime() < windowMs) continue;
+      const since = (arrivedAt.get(s.id) ?? s.updatedAt).getTime();
+      if (now.getTime() - since < windowMs) continue;
       const ok = await this.guardRow('no_access', s, () => this.settleNoAccess(s));
       if (ok) settled++;
     }
@@ -298,6 +309,15 @@ export class SettlementService {
     resolution: DisputeResolution,
     disputeId: string,
     refundMinor = 0,
+    /**
+     * The status the session was in when the dispute was raised.
+     *
+     * Once it is `disputed` its original status is gone, and the ruling has to
+     * know which it was: a contested "nobody was home" that the TUTOR wins owes
+     * them the no-access share, not a full lesson. Defaults to the delivered
+     * case, which is what every pre-existing caller means.
+     */
+    from: SessionStatus = 'verified',
   ): Promise<void> {
     if (session.status !== 'disputed') {
       throw new BadRequestException(`Session ${session.id} is not disputed`);
@@ -400,7 +420,23 @@ export class SettlementService {
       return;
     }
 
-    // teacher_favour | none → full settlement to the teacher (reuses settleSession).
+    // teacher_favour | none → the tutor is paid what the session was always worth.
+    //
+    // For a contested no-access claim that is the NO-ACCESS SHARE, not the whole
+    // lesson: the ruling says the tutor's account of it stands, not that the
+    // lesson happened. Sending it to `verified` and settling in full would pay
+    // them more for a contested wasted trip than for an uncontested one, which
+    // would make a family's objection profitable for the tutor.
+    if (from === 'no_access') {
+      // `parent_not_available` is the enum's no-access event — `session_event_type`
+      // is a fixed Postgres ENUM, so this reuses it rather than inventing one.
+      await this.events.transition(session, 'no_access', {
+        eventType: 'parent_not_available',
+        payload: { disputeId, restoredAfterDispute: true },
+      });
+      await this.settleNoAccess(session);
+      return;
+    }
     session.verifiedAt = session.verifiedAt ?? new Date();
     await this.events.transition(session, 'verified', { eventType: 'verified' });
     await this.settleSession(session);

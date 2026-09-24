@@ -6,7 +6,8 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import type { ContractParty, DisputeDetailDto, DisputeDto, DisputeStatus } from '@sua/shared';
+import { DISPUTABLE_STATUSES } from '@sua/shared';
+import type { ContractParty, DisputeDetailDto, DisputeDto, DisputeStatus, SessionStatus } from '@sua/shared';
 import { MessagingService } from '../comms/messaging.service';
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
@@ -52,9 +53,14 @@ export class DisputesService {
     }
     const contract = await this.contracts.findOneByOrFail({ id: session.contractId });
     const raisedRole = this.partyOf(contract, userId);
-    if (!['logged', 'verified'].includes(session.status)) {
+    // `no_access` is here deliberately: "nobody was home" is the only money
+    // outcome on the platform decided entirely by one party's word, and until now
+    // it could not be questioned by the family or even by Sua. The window is the
+    // contract's auto-release window — while the session is still `no_access` and
+    // the sweep has not paid the compensation out.
+    if (!(DISPUTABLE_STATUSES as readonly string[]).includes(session.status)) {
       throw new BadRequestException(
-        `A dispute can only be raised on a logged or verified session (status '${session.status}')`,
+        `A dispute can only be raised on a logged, verified or no-access session (status '${session.status}')`,
       );
     }
     const existing = await this.disputes.findOne({
@@ -76,12 +82,18 @@ export class DisputesService {
         refundMinor: 0,
       }),
     );
+    // Captured BEFORE the transition, which mutates `session.status` in place.
+    // Load-bearing, not bookkeeping: once the session is `disputed` its original
+    // status is gone, and the ruling has to know whether this was a no-access
+    // claim (which settles at the no-access share) or a delivered lesson (which
+    // settles in full).
+    const statusAtDispute = session.status;
     await this.events.transition(session, 'disputed', {
       eventType: 'dispute_opened',
       actorId: userId,
-      payload: { disputeId: dispute.id, reason: dto.reason },
+      payload: { disputeId: dispute.id, reason: dto.reason, from: statusAtDispute },
     });
-    await this.snapshotEvidence(dispute.id, session, dto.reason, raisedRole);
+    await this.snapshotEvidence(dispute.id, session, dto.reason, raisedRole, statusAtDispute);
 
     const counterparty = raisedRole === 'parent' ? contract.teacherId : contract.parentId;
     await this.notifications.record({
@@ -139,7 +151,7 @@ export class DisputesService {
     dispute.status = 'withdrawn';
     dispute.resolvedAt = new Date();
     await this.disputes.save(dispute);
-    await this.releaseSessionToVerified(dispute, userId);
+    await this.releaseSession(dispute, userId);
     await this.audit.record({
       actorId: userId,
       action: 'dispute.withdrawn',
@@ -157,6 +169,30 @@ export class DisputesService {
   }
 
   /** Admin ruling: applies the resolution to the ledger + closes the dispute. */
+  /**
+   * What the session was before the dispute froze it.
+   *
+   * Read back off the `dispute_opened` event rather than stored on the dispute
+   * row, because the event is written in the same transition that changed the
+   * status — there is no window in which the two could disagree. Falls back to
+   * the delivered case, which is what every dispute raised before no-access
+   * became contestable was.
+   */
+  private async disputedFrom(disputeId: string, sessionId: string): Promise<SessionStatus> {
+    // Matched on the disputeId in the payload, not on "the most recent
+    // dispute_opened": a session can be disputed, withdrawn and disputed again,
+    // and reading the wrong one would settle a delivered lesson at the
+    // no-access share or vice versa.
+    const opened = await this.sessionEvents
+      .createQueryBuilder('e')
+      .where('e.session_id = :sessionId', { sessionId })
+      .andWhere("e.event_type = 'dispute_opened'")
+      .andWhere("e.payload ->> 'disputeId' = :disputeId", { disputeId })
+      .getOne();
+    const from = (opened?.payload as { from?: string } | null)?.from;
+    return from === 'no_access' ? 'no_access' : 'verified';
+  }
+
   async resolve(
     adminId: string,
     disputeId: string,
@@ -184,6 +220,7 @@ export class DisputesService {
         dto.resolution,
         dispute.id,
         dto.refundMinor ?? 0,
+        await this.disputedFrom(dispute.id, session.id),
       );
       refundApplied =
         dto.resolution === 'full_refund'
@@ -292,13 +329,30 @@ export class DisputesService {
     return dispute;
   }
 
-  private async releaseSessionToVerified(dispute: Dispute, actorId: string): Promise<void> {
+  private async releaseSession(dispute: Dispute, actorId: string): Promise<void> {
     if (!dispute.sessionId) return;
     const session = await this.sessions.findOne({ where: { id: dispute.sessionId } });
-    if (session && session.status === 'disputed') {
-      session.verifiedAt = session.verifiedAt ?? new Date();
-      await this.events.transition(session, 'verified', { eventType: 'verified', actorId });
+    if (!session || session.status !== 'disputed') return;
+
+    // A contested no-access claim goes back to `no_access`, NOT `verified`.
+    // Dropping the objection cannot turn a wasted trip into a full lesson —
+    // otherwise backing down would pay the tutor the whole fee, more than the
+    // family never objecting at all. Everything else lands on `verified`, the
+    // existing behaviour: the dispute window has been spent on the argument.
+    if ((await this.disputedFrom(dispute.id, session.id)) === 'no_access') {
+      // `parent_not_available` is the enum's only no-access event and
+      // `session_event_type` is a fixed Postgres ENUM, so this reuses it. The
+      // settle sweep anchors on the FIRST one, so restoring here does not
+      // restart the tutor's wait.
+      await this.events.transition(session, 'no_access', {
+        eventType: 'parent_not_available',
+        actorId,
+        payload: { disputeId: dispute.id, restoredAfterDispute: true },
+      });
+      return;
     }
+    session.verifiedAt = session.verifiedAt ?? new Date();
+    await this.events.transition(session, 'verified', { eventType: 'verified', actorId });
   }
 
   /** Auto-pull an immutable evidence snapshot at dispute creation. */
@@ -307,6 +361,13 @@ export class DisputesService {
     session: Session,
     statement: string,
     by: ContractParty,
+    /**
+     * The session's status before `open` froze it. Passed in rather than read
+     * off `session`, whose status the transition has already overwritten with
+     * `disputed` by the time this runs — so this field, which exists precisely
+     * to tell the ruling admin what they are looking at, used to say nothing.
+     */
+    statusAtDispute: SessionStatus,
   ): Promise<void> {
     const rows: DisputeEvidence[] = [];
 
@@ -338,7 +399,7 @@ export class DisputesService {
         evidenceType: 'checkin',
         refId: session.id,
         snapshot: {
-          statusAtDispute: session.status,
+          statusAtDispute,
           openedAt: session.openedAt ? session.openedAt.toISOString() : null,
           closedAt: session.closedAt ? session.closedAt.toISOString() : null,
           openLat: session.openLat,

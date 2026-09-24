@@ -4396,3 +4396,70 @@ sua/
     commitment, so an earlier test in the same file had already booked that tutor Mon + Wed — my clash test
     initially passed for the wrong reason (it collided with THAT contract, not with itself). Both new cases
     now use days the suite has not touched.
+
+- **A family can contest "nobody was home" (DONE).** The last of the approved 8-phase plan. `no_access` is the
+  only money outcome on the platform decided **entirely by one party's word** — the tutor taps "Parent not
+  home", the auto-release sweep pays them 30% of the lesson from the family's escrow, and neither the family
+  nor Sua could question it: `ALLOWED.no_access` was `['settled']`, a single exit, and `DisputesService.open`
+  accepted `logged`/`verified` only. **No migration.**
+  - **Scoped to before settlement, deliberately.** The window is the contract's own `escrowAutoreleaseHours`,
+    while the session still sits at `no_access`. After that the compensation is in the tutor's wallet and may
+    already have been withdrawn, so a claw-back could drive it negative — and `settled` is a terminal
+    invariant the whole money engine leans on. **Post-settlement claw-back is left as a money-policy decision
+    for the user, not guessed at.**
+  - **The one thing that must never happen: contesting a claim cannot pay the tutor MORE than not contesting
+    it.** `settleDispute`'s `teacher_favour|none` branch calls `settleSession`, which pays the **full** lesson
+    — so a tutor whose account was upheld would have taken 8500 instead of 3000, making the family's objection
+    profitable for them. `settleDispute` now takes `from` (the status the session was in when the dispute was
+    raised) and routes a contested no-access back through **`settleNoAccess`**: the ruling says the tutor's
+    account stands, not that the lesson happened. New state-machine edges `no_access → disputed` and
+    `disputed → no_access`, the second guarded to that path.
+  - **Withdrawing had the same hole**, one layer down: `releaseSessionToVerified` sent every withdrawn dispute
+    to `verified`, so a family that backed down would have handed the tutor the whole fee. Renamed
+    `releaseSession`; a contested no-access goes back to **`no_access`**.
+  - **`from` is read back off the `dispute_opened` event**, written in the same transition that changed the
+    status, so the two cannot disagree — and matched on the **disputeId in the payload**, not "the most recent
+    one": a session can be disputed, withdrawn and disputed again.
+  - **⚠️ `statusAtDispute` had ALWAYS recorded `disputed`.** `snapshotEvidence` read `session.status` after
+    `transition()` had already overwritten it in place — so the one field that exists to tell the ruling admin
+    what they are looking at said nothing. Latent before; load-bearing now that the ruling turns on it.
+    Captured before the transition and passed in.
+  - **Two knock-ons this change would otherwise have introduced**, both because `session_event_type` is a
+    fixed Postgres ENUM with no "dispute closed" value (CLAUDE.md: do not invent schema), so the restore has to
+    reuse **`parent_not_available`**:
+    - The settle sweep anchored the no-access window on **`sessions.updated_at`**, an `@UpdateDateColumn` — so
+      a dispute/withdraw round trip restarted the tutor's wait, and a family could hold their payment off
+      indefinitely by repeating it. Now anchored on the **FIRST** `parent_not_available` event, batched via
+      new `SessionEventsService.firstEventAt` (same reasoning as the `teacher_arrived` sweep; identical
+      behaviour for every session that was never contested).
+    - `liveOps.recentNoAccess` counted **events**, so one contested wasted trip read as two on the ops
+      dashboard. Now counts **DISTINCT sessions**.
+  - **Client:** `ReportProblemButton` gains `variant="no_access"` — a different thing to say than "the lesson
+    went badly", and it names the consequence ("…which pays them part of the lesson fee"). Surfaced on the
+    parent's session screen. Fixed a contradiction the browser pass exposed: the generic *"This session is no
+    access — no action needed here"* note sat directly under the new contest button; `no_access` now has its
+    own note and the generic one covers the three states a family genuinely cannot act on.
+  - **Verified:** `trust.e2e` **30 → 36** — contest freezes the sweep and the evidence carries
+    `statusAtDispute: 'no_access'`; **`teacher_favour` pays 3000, asserted `not.toBe(8500)`**, with no
+    commission; `full_refund` returns the whole lesson and reconciles to zero; a withdrawn claim returns to
+    `no_access` and then settles at 30% **with only the original arrival backdated**, so it passes only if the
+    window is anchored on the earliest event; a settled claim is refused 400; and live-ops counts the session
+    once where events and sessions genuinely differ. **Probed adversarially — six probes, each failing exactly
+    its own test:** the `from === 'no_access'` branch (2, the second being the KPI test's own premise), the
+    withdraw restore (1), the sweep anchor (1), the evidence capture (1), the distinct count (1), and removing
+    `no_access` from `DISPUTABLE_STATUSES` (5 — the whole feature).
+  - **Browser-verified against a live API**, since none of the client half is testable otherwise: the screen
+    renders the contest button and the corrected note, the dialog carries the no-access copy,
+    `POST /sessions/:id/dispute` round-trips and the screen flips to **disputed**; then ruling `teacher_favour`
+    over the real admin route moved the tutor's wallet **0 → 3000** (not 8500) with `platform_revenue`
+    unchanged, escrow −3000, and **0 unbalanced ledger transactions**. (The dev DB's `reconciliation.ok=false`
+    is pre-existing drift on `refund_clearing`, an account this path never touches.)
+  - **Full sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 158, shared 69, admin 43,
+    mobile-core 71) · **full e2e 30 suites / 275 tests**.
+  - **⚠️ Flagged, NOT decided (money policy — CLAUDE.md says stop and ask):** (1) claw-back after settlement,
+    above; (2) `partial_refund` on a contested no-access still pays the tutor `net(gross − R)` out of the full
+    lesson, so an admin who types a small R hands them most of a lesson they did not teach — the number is
+    explicit and operator-chosen, and the evidence now names the claim, but a no-access-aware cap on R is a
+    product call; (3) `settleNoAccess` reads `fee_rules.no_access_fee_bps` **at sweep time** rather than from a
+    contract snapshot, so editing the rate changes compensation on claims already made — the same defect
+    migration `0014` fixed for the two settlement windows, flagged there and still open.

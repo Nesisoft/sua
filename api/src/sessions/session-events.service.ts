@@ -25,11 +25,19 @@ const ALLOWED: Record<SessionStatus, SessionStatus[]> = {
   logged: ['verified', 'disputed'],
   verified: ['settled', 'disputed'],
   settled: [],
-  no_access: ['settled'], // no-access compensation settles in Phase 4
+  // `disputed` from no_access is the family contesting a "nobody was home" claim:
+  // it is the one money outcome that runs entirely on one party's word, so it has
+  // to be questionable. The window is the auto-release one — before the sweep
+  // settles it — because after that the compensation is in the tutor's wallet and
+  // may already have been withdrawn.
+  no_access: ['settled', 'disputed'], // no-access compensation settles in Phase 4
   teacher_no_show: [],
   cancelled: [],
   expired: [],
-  disputed: ['verified', 'cancelled'],
+  // `no_access` again, so a contested claim the TUTOR wins settles at the
+  // no-access share. Sending it to `verified` would pay the full lesson — more
+  // than not contesting it at all.
+  disputed: ['verified', 'cancelled', 'no_access'],
 };
 
 export interface TransitionOptions {
@@ -72,6 +80,33 @@ export class SessionEventsService {
 
   hasEvent(sessionId: string, eventType: SessionEventType): Promise<boolean> {
     return this.events.existsBy({ sessionId, eventType });
+  }
+
+  /**
+   * When each session FIRST recorded `eventType`, batched (never N+1).
+   *
+   * The immutable anchor for a waiting window. `sessions.updated_at` is an
+   * `@UpdateDateColumn`, so any later touch of the row silently restarts the
+   * clock — a session that leaves `no_access` for a dispute and comes back
+   * would push the tutor's payment out every time. The first event happened
+   * once and cannot move.
+   */
+  async firstEventAt(
+    sessionIds: string[],
+    eventType: SessionEventType,
+  ): Promise<Map<string, Date>> {
+    const out = new Map<string, Date>();
+    if (sessionIds.length === 0) return out;
+    const rows = await this.events
+      .createQueryBuilder('e')
+      .select('e.session_id', 'sessionId')
+      .addSelect('MIN(e.created_at)', 'firstAt')
+      .where('e.session_id IN (:...sessionIds)', { sessionIds })
+      .andWhere('e.event_type = :eventType', { eventType })
+      .groupBy('e.session_id')
+      .getRawMany<{ sessionId: string; firstAt: Date }>();
+    for (const r of rows) out.set(r.sessionId, new Date(r.firstAt));
+    return out;
   }
 
   // --- mappers ---

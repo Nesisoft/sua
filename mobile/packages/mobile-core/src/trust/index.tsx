@@ -35,8 +35,26 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : 'Something went wrong';
 }
 
-/** Raise a dispute on a logged/verified session (either party). */
-export function ReportProblemButton({ sessionId }: { sessionId: string }) {
+/**
+ * Raise a dispute on a session (either party).
+ *
+ * `variant="no_access"` is the family contesting a "nobody was home" claim,
+ * which is a different thing to say than "the lesson went badly" — so it gets
+ * its own wording, and it names the consequence, because the claim otherwise
+ * pays the tutor a share of a lesson the family says they were waiting for.
+ */
+export function ReportProblemButton({
+  sessionId,
+  variant = 'problem',
+}: {
+  sessionId: string;
+  variant?: 'problem' | 'no_access';
+}) {
+  const noAccess = variant === 'no_access';
+  const title = noAccess ? 'We were home — contest this' : 'Report a problem';
+  const blurb = noAccess
+    ? 'Your tutor recorded that nobody was home, which pays them part of the lesson fee. If that is wrong, tell us now — this holds the payment while our team looks at it.'
+    : 'Tell us what went wrong with this session. This pauses settlement while our team reviews.';
   const api = useApi();
   const qc = useQueryClient();
   const toast = useToast();
@@ -61,13 +79,19 @@ export function ReportProblemButton({ sessionId }: { sessionId: string }) {
 
   return (
     <>
-      <Button title="Report a problem" tone="danger" icon="alert-circle-outline" onPress={() => setOpen(true)} />
+      <Button title={title} tone="danger" icon="alert-circle-outline" onPress={() => setOpen(true)} />
       <Portal>
         <Dialog visible={open} onDismiss={() => setOpen(false)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
-          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>Report a problem</Dialog.Title>
+          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>{title}</Dialog.Title>
           <Dialog.Content style={{ gap: 12 }}>
-            <Muted>Tell us what went wrong with this session. This pauses settlement while our team reviews.</Muted>
-            <Field label="What happened?" value={reason} onChangeText={setReason} multiline placeholder="Describe the issue" />
+            <Muted>{blurb}</Muted>
+            <Field
+              label="What happened?"
+              value={reason}
+              onChangeText={setReason}
+              multiline
+              placeholder={noAccess ? 'e.g. we were home all afternoon and nobody came' : 'Describe the issue'}
+            />
           </Dialog.Content>
           <Dialog.Actions>
             <Button title="Cancel" tone="ghost" compact full={false} onPress={() => setOpen(false)} />

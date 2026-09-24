@@ -15,6 +15,7 @@ import {
   User,
   Ward,
   Notification,
+  SessionEvent,
 } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
@@ -508,6 +509,196 @@ describe('trust & operations (Phase 5)', () => {
         .set(auth(parentToken))
         .send({ resolution: 'teacher_favour' })
         .expect(403);
+    });
+  });
+
+  // --- contested no-access --------------------------------------------------
+
+  // "Nobody was home" is the only money outcome on the platform decided entirely
+  // by one party's word: the tutor taps it, a share of the lesson fee is released
+  // to them automatically, and until now neither the family nor Sua could
+  // question it. These pin the three ways that argument can end, and the one
+  // thing that must never happen — contesting it paying the tutor MORE than not
+  // contesting it.
+  describe('contested no-access', () => {
+    const NO_ACCESS_SHARE = 3000; // 30% of 10000 (fee_rules.no_access_fee_bps)
+    const FULL_NET = 8500; // what a DELIVERED lesson pays: 10000 less 15% commission
+
+    let contractDId: string;
+    let sClaimUpheld: string; // tutor wins → must pay the share, not the lesson
+    let sClaimRejected: string; // family wins → full refund
+    let sWithdrawn: string; // family backs down → back to no_access, not verified
+    let sAlreadySettled: string; // window closed → cannot be contested
+    let withdrawnArrivalId: string; // the immutable anchor the sweep must use
+
+    /** The event a real no-access session always carries: the tutor's arrival. */
+    const recordArrival = async (sessionId: string): Promise<string> =>
+      (
+        await ds.getRepository(SessionEvent).save(
+          ds.getRepository(SessionEvent).create({
+            sessionId,
+            eventType: 'parent_not_available',
+            actorId: teacherAId,
+            payload: {},
+          }),
+        )
+      ).id;
+
+    beforeAll(async () => {
+      const ledger = app.get(LedgerService);
+      const d = await makeContract(teacherAId, 'active');
+      contractDId = d.contractId;
+      sClaimUpheld = await makeSession(contractDId, d.csId, teacherAId, 'no_access');
+      sClaimRejected = await makeSession(contractDId, d.csId, teacherAId, 'no_access');
+      sWithdrawn = await makeSession(contractDId, d.csId, teacherAId, 'no_access');
+      sAlreadySettled = await makeSession(contractDId, d.csId, teacherAId, 'settled');
+
+      // Arrivals are recorded at `now`, so the auto-release window has NOT
+      // elapsed and the sweeps these tests fire leave them alone until each one
+      // is ready for it. (Backdating here would settle them out from under
+      // their own tests.)
+      await recordArrival(sClaimUpheld);
+      await recordArrival(sClaimRejected);
+      withdrawnArrivalId = await recordArrival(sWithdrawn);
+
+      await ds.getRepository(EscrowHold).save(
+        ds.getRepository(EscrowHold).create({
+          contractId: contractDId,
+          amountMinor: 30000,
+          currency: 'GHS',
+          periodStart: null,
+          periodEnd: null,
+        }),
+      );
+      await ledger.post(
+        'test:escrow:fund:D',
+        [
+          { account: { type: 'momo_clearing' }, amountMinor: -30000 },
+          { account: { type: 'escrow_holding' }, amountMinor: 30000 },
+        ],
+        { description: 'test escrow', currency: 'GHS' },
+      );
+    });
+
+    it('lets the family contest a no-access claim, freezing the compensation', async () => {
+      const dispute = await openDispute(parentToken, sClaimUpheld, 'We were home all afternoon');
+      expect(dispute.status).toBe('open');
+      expect(await statusOf(sClaimUpheld)).toBe('disputed');
+
+      // The pre-dispute status is what tells the ruling admin whether they are
+      // looking at a contested wasted trip or a delivered lesson. It used to
+      // record `disputed`, because the transition had already overwritten it.
+      const checkin = dispute.evidence.find(
+        (e: { evidenceType: string }) => e.evidenceType === 'checkin',
+      );
+      expect(checkin.snapshot.statusAtDispute).toBe('no_access');
+
+      // Frozen: the sweep pays no compensation while it is being argued about.
+      await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
+      expect(await statusOf(sClaimUpheld)).toBe('disputed');
+    });
+
+    it('pays the NO-ACCESS SHARE, not a full lesson, when the tutor is believed', async () => {
+      const list = await http
+        .get('/admin/disputes')
+        .query({ status: 'open' })
+        .set(auth(adminToken))
+        .expect(200);
+      const open = list.body.find((d: { sessionId: string }) => d.sessionId === sClaimUpheld);
+      expect(open).toBeDefined();
+
+      const before = await balances();
+      await http
+        .post(`/admin/disputes/${open.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ resolution: 'teacher_favour', rulingNote: "The tutor's account stands" })
+        .expect(200);
+
+      expect(await statusOf(sClaimUpheld)).toBe('settled');
+      const after = await balances();
+      // The whole point: a contested wasted trip pays what an uncontested one
+      // pays. Settling it as a delivered lesson would hand the tutor 8500 —
+      // making the family's objection profitable for them.
+      expect(after.wallet - before.wallet).toBe(NO_ACCESS_SHARE);
+      expect(after.wallet - before.wallet).not.toBe(FULL_NET);
+      expect(after.escrow - before.escrow).toBe(-NO_ACCESS_SHARE);
+      expect(after.platform - before.platform).toBe(0); // no commission on a no-access
+    });
+
+    it('refunds the whole lesson and pays the tutor nothing when the family is believed', async () => {
+      const dispute = await openDispute(parentToken, sClaimRejected, 'Nobody ever came');
+      const before = await balances();
+      const res = await http
+        .post(`/admin/disputes/${dispute.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ resolution: 'full_refund', rulingNote: 'No evidence the tutor attended' })
+        .expect(200);
+      expect(res.body.refundMinor).toBe(10000);
+      expect(await statusOf(sClaimRejected)).toBe('cancelled');
+
+      const after = await balances();
+      expect(after.wallet - before.wallet).toBe(0);
+      expect(after.refund - before.refund).toBe(10000);
+      expect(after.escrow - before.escrow).toBe(-10000);
+
+      const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+      expect(rec.body.ok).toBe(true);
+    });
+
+    it('returns a withdrawn claim to no_access — backing down cannot pay a full lesson', async () => {
+      const dispute = await openDispute(parentToken, sWithdrawn, 'Actually we may have missed them');
+      expect(await statusOf(sWithdrawn)).toBe('disputed');
+
+      await http.post(`/disputes/${dispute.id}/withdraw`).set(auth(parentToken)).expect(200);
+      // NOT `verified`: that is the delivered-lesson state, and the sweep would
+      // then pay the tutor the whole fee for a trip nobody says happened.
+      expect(await statusOf(sWithdrawn)).toBe('no_access');
+
+      // And the tutor's wait is not restarted by the round trip. Age ONLY the
+      // original arrival: `updated_at` was touched by the withdrawal a moment
+      // ago, and the restore wrote a second `parent_not_available` that is
+      // equally fresh — so this settles only if the window is anchored on the
+      // EARLIEST arrival, which is the whole point.
+      await ds.query(
+        `UPDATE session_events SET created_at = now() - interval '96 hours' WHERE id = $1`,
+        [withdrawnArrivalId],
+      );
+      const before = await balances();
+      await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
+      expect(await statusOf(sWithdrawn)).toBe('settled');
+      const after = await balances();
+      expect(after.wallet - before.wallet).toBe(NO_ACCESS_SHARE);
+    });
+
+    it('refuses to contest a claim once it has settled', async () => {
+      await http
+        .post(`/sessions/${sAlreadySettled}/dispute`)
+        .set(auth(parentToken))
+        .send({ reason: 'too late' })
+        .expect(400);
+    });
+
+    it('counts one contested wasted trip once on the ops dashboard', async () => {
+      // Putting a contested session back records a SECOND `parent_not_available`,
+      // so counting events would report one wasted trip as two.
+      expect(
+        await ds
+          .getRepository(SessionEvent)
+          .countBy({ sessionId: sClaimUpheld, eventType: 'parent_not_available' }),
+      ).toBe(2);
+
+      const win = `event_type = 'parent_not_available' AND created_at >= now() - interval '24 hours'`;
+      const [{ n: sessions }] = await ds.query(
+        `SELECT COUNT(DISTINCT session_id)::int AS n FROM session_events WHERE ${win}`,
+      );
+      const [{ n: events }] = await ds.query(
+        `SELECT COUNT(*)::int AS n FROM session_events WHERE ${win}`,
+      );
+      // The two genuinely differ here, so this can only pass on the session count.
+      expect(events).toBeGreaterThan(sessions);
+
+      const ops = await http.get('/admin/dashboards/live-ops').set(auth(adminToken)).expect(200);
+      expect(ops.body.recentNoAccess).toBe(sessions);
     });
   });
 
