@@ -176,7 +176,7 @@ export class PayoutService {
       await this.notifications.record({
         userId: payout.teacherId,
         template: 'payout_paid',
-        payload: { payoutId: payout.id, amountMinor: payout.amountMinor },
+        payload: { payoutId: payout.id, amountMinor: payout.amountMinor, currency: payout.currency },
       });
       return;
     }
@@ -199,7 +199,7 @@ export class PayoutService {
       await this.notifications.record({
         userId: payout.teacherId,
         template: 'payout_failed',
-        payload: { payoutId: payout.id, amountMinor: payout.amountMinor },
+        payload: { payoutId: payout.id, amountMinor: payout.amountMinor, currency: payout.currency },
       });
     }
   }

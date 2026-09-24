@@ -70,7 +70,11 @@ export class NotificationsService {
 
   async listForUser(userId: string): Promise<NotificationDto[]> {
     const rows = await this.repo.find({ where: { userId }, order: { createdAt: 'DESC' } });
-    return rows.map(toNotificationDto);
+    // One `now` for the whole page, and passed explicitly: a bare
+    // `.map(toNotificationDto)` hands the ARRAY INDEX to the second parameter,
+    // which would date every row from 1970.
+    const now = new Date();
+    return rows.map((r) => toNotificationDto(r, now));
   }
 
   async markRead(userId: string, id: string): Promise<void> {
@@ -144,7 +148,7 @@ export class NotificationsService {
         const { providerRef } = await this.push.send(device.pushToken, {
           title: content.title,
           body: content.body,
-          data: { template: n.template },
+          data: pushData(n),
         });
         await this.mark(n, 'push', 'sent', providerRef ?? null);
         return 'pushed';
@@ -162,7 +166,10 @@ export class NotificationsService {
         if (!(await this.smsRate.tryConsume('notification'))) {
           return 'deferred';
         }
-        const { providerRef } = await this.sms.send(user.phoneE164, `${content.title}: ${content.body}`);
+        // `content.sms` is written FOR sms — one sentence. It used to be the push
+        // title and body glued with a colon, which is a banner read aloud as a
+        // text message.
+        const { providerRef } = await this.sms.send(user.phoneE164, content.sms);
         await this.mark(n, 'sms', 'sent', providerRef ?? null);
         return 'smsFallback';
       }
@@ -187,4 +194,32 @@ export class NotificationsService {
     n.sentAt = status === 'sent' || status === 'delivered' ? new Date() : null;
     await this.repo.save(n);
   }
+}
+
+/**
+ * The FCM `data` block for a notification.
+ *
+ * The payload used to be dropped here — push carried only `{ template }` — so a
+ * push tap could not deep-link. The in-app inbox routes by reading `sessionId` /
+ * `contractId` off the STORED row, and a tapped push should be able to do
+ * exactly the same without a round trip.
+ *
+ * FCM data values must be strings, so everything is stringified; each value is
+ * capped because the whole message must stay under FCM's 4KB limit and one
+ * field here is a free-text error (`ops_settlement_stuck.reason`).
+ */
+const PUSH_DATA_VALUE_LIMIT = 256;
+
+export function pushData(n: Notification): Record<string, string> {
+  const out: Record<string, string> = { template: n.template, notificationId: n.id };
+  const payload = (n.payload ?? {}) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(payload)) {
+    if (value === null || value === undefined) continue;
+    // `from` and anything google/gcm-prefixed are reserved by FCM and would be
+    // rejected for the whole message, not just dropped.
+    if (key === 'from' || /^(google|gcm)/i.test(key)) continue;
+    const str = typeof value === 'object' ? JSON.stringify(value) : String(value);
+    out[key] = str.length > PUSH_DATA_VALUE_LIMIT ? str.slice(0, PUSH_DATA_VALUE_LIMIT) : str;
+  }
+  return out;
 }

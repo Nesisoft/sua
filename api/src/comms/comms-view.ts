@@ -6,6 +6,7 @@ import type {
   ProgressSummaryDto,
 } from '@sua/shared';
 import { Conversation, Message, Notification, ProgressSummary } from '../database/entities';
+import { renderNotification } from './notification-content';
 
 export function toMessageDto(m: Message): MessageDto {
   return {
@@ -22,7 +23,10 @@ export function toConversationDto(c: Conversation): ConversationDto {
   return { id: c.id, contractId: c.contractId, createdAt: c.createdAt.toISOString() };
 }
 
-export function toNotificationDto(n: Notification): NotificationDto {
+export function toNotificationDto(n: Notification, now: Date = new Date()): NotificationDto {
+  // Rendered here rather than stored: `now` is the request time, so "today at
+  // 4:00pm" is true when the inbox is read, not when the row was queued.
+  const content = renderNotification(n.template, n.payload, now);
   return {
     id: n.id,
     channel: n.channel,
@@ -31,6 +35,8 @@ export function toNotificationDto(n: Notification): NotificationDto {
     status: n.status,
     createdAt: n.createdAt.toISOString(),
     sentAt: n.sentAt ? n.sentAt.toISOString() : null,
+    title: content.title,
+    body: content.body,
   };
 }
 
