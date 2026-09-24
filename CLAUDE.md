@@ -4345,3 +4345,54 @@ sua/
     month's shortfall: `computeMonthAmount` bills the current month's sessions only, so the gap can be seen by
     ops but not self-served by the parent. Rolling an old shortfall into the next month's bill changes what a
     family is charged and when, so it is not something to slip in under "visibility".
+
+- **A family can book more than one child with the same tutor (DONE).** Phase 7, and the last of the smaller
+  approved items. The sibling discount has been computed server-side since Phase 2 —
+  `contract_wards.discount_bps` by ward index, 10% then 15% — and **no client could reach it**: the wizard
+  sent exactly one line. A finished feature going to waste. **Client-only plus one client-type fix; no API,
+  DTO or schema change.**
+  - **⚠️ And it had never been exercised end-to-end.** `grep discount api/test/*.e2e-spec.ts` returned
+    nothing — the discount was built, documented and untested. The first thing this adds is the e2e that
+    books TWO children and asserts the discount lands, which is what makes the feature real rather than
+    merely present.
+  - **At booking time, not `ward_add` mid-contract** (decision 2026-09): booking-time is money-safe, since
+    nothing has to be recomputed. Mid-contract `ward_add` stays rejected.
+  - **It belongs in the wizard, not Find, and the model is why.** Discovery matches on ONE child's level, and
+    `createBooking` resolves each line's level from its ward and 400s if `teacher_levels` has no rate for it.
+    So whether a sibling is bookable is only knowable once a tutor is chosen — the wizard filters the offer to
+    children whose level this tutor prices, rather than letting a parent build a plan the server refuses after
+    they have reached the payment step.
+  - **Shape:** the existing per-child fields are "the line being edited"; `siblings: DraftLine[]` holds the
+    ones already settled, and their ORDER is the discount order. Adding a sibling banks the current child and
+    reuses the same Subject/Schedule steps for the next, so there is one flow, not a second one. Review is the
+    hub: a card per child (with a Remove on the settled ones), the per-child first-month escrow, the sibling
+    badge, and a discount line on the total. The per-child timetable carries over from the previous child —
+    families usually want siblings on the same days — and a **clash check** catches it if two are left on the
+    same slot, because the tutor cannot teach two at once and `assertSchedulable` would reject the whole
+    booking after the wizard was filled in. Identity in that check is the **ward id, not the name**: two
+    children in one family can share a name, and comparing names would silently skip exactly that clash.
+  - `CatalogFeeRule` gained `ward2DiscountBps`/`ward3plusDiscountBps` — the endpoint returns the fee-rule
+    entity whole, so they were already on the wire and only the hand-written client type omitted them. The
+    booking fee and the discount now read one `activeRule` memo, so they cannot disagree about which schedule
+    applies.
+  - **⚠️ The browser pass found a real pre-existing bug, and it is why the walkthrough kept failing.** The
+    availability effect prunes the default Mon/Wed/Fri against the tutor's windows — but it ran before those
+    windows had loaded, when `slotWithinWindows` rejects every day, and since it only ever REMOVES, the
+    selection never came back. Every parent landed on Schedule with no days selected and a dead **Next**.
+    Fixed by not pruning until the windows are there. **A "filter as data arrives" effect must not run on the
+    empty state**, or it destroys the defaults it was meant to police.
+  - **Two smaller truths fixed while there:** the Child step still said *"Each booking is for one child"*, and
+    the header named one child after siblings were added (now "2 children · in person").
+  - **Verified in a real browser** against a live API, since none of the wizard is testable otherwise: header
+    "2 CHILDREN · IN PERSON"; Esi (Mon/Wed/Fri, GH₵2160) with a Remove and Kojo (Tue, GH₵720) badged **"10%
+    sibling discount"**; the add-card then offering only Adwoa, both booked children excluded; totals *First
+    month — 2 children* **GH₵2880**, *Sibling discount* **− GH₵72** (10% of 720, exact). **Zero page errors.**
+  - **Verified:** `per-session-booking.e2e` **5 → 7** — two children priced with the discount by arrival
+    order, both on the contract with a session line each; and two children in the SAME slot refused, with the
+    same child alone on that slot accepted, which is what proves the rejection was about the two of them and
+    not the day. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 158, shared 69, admin 43,
+    mobile-core 71) · **full e2e 30 suites / 269 tests**.
+  - **⚠️ A trap this suite taught me twice:** `assertSchedulable` counts a **`pending`** contract as a live
+    commitment, so an earlier test in the same file had already booked that tutor Mon + Wed — my clash test
+    initially passed for the wrong reason (it collided with THAT contract, not with itself). Both new cases
+    now use days the suite has not touched.

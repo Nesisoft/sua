@@ -212,6 +212,113 @@ describe('per-session / per-level booking', () => {
     expect(fund.body.amountMinor).toBeGreaterThan(0);
   });
 
+  it('books two children with one tutor and applies the sibling discount', async () => {
+    // The sibling discount has been computed server-side since Phase 2 and no
+    // client could ever reach it — the wizard sent a single line. This is the
+    // first booking of TWO children, which is what makes it real.
+    const parent = await login('+233271000810', {
+      role: 'parent',
+      fullName: 'Parent',
+      acceptTerms: true,
+      acceptPrivacy: true,
+    });
+    const token = parent.accessToken as string;
+    const kid = async (fullName: string) =>
+      (
+        await http
+          .post('/parents/me/wards')
+          .set(auth(token))
+          .send({ fullName, age: 15, levelId: 3, acceptChildDataConsent: true })
+          .expect(201)
+      ).body.id as string;
+    const [first, second] = [await kid('Abena'), await kid('Kwabena')];
+
+    // Different days: the tutor cannot teach two children at once, and
+    // `assertSchedulable` rejects the whole booking for an overlap. Tue/Thu
+    // because an earlier test in this suite already books this tutor Mon + Wed,
+    // and a `pending` contract counts as a live commitment.
+    const line = (wardId: string, weekday: number) => ({
+      wardId,
+      subjectIds: [shsSubjects[0]],
+      mode: 'in_person' as const,
+      hoursPerSession: 2,
+      sessionsPerWeek: 1,
+      schedule: [{ weekday, startTime: '16:00', durationMinutes: 120 }],
+    });
+
+    const booking = await http
+      .post('/bookings')
+      .set(auth(token))
+      .send({ teacherId, durationMonths: 3, lines: [line(first, 2), line(second, 4)] })
+      .expect(201);
+
+    expect(booking.body.lines).toHaveLength(2);
+    expect([...booking.body.wardNames].sort()).toEqual(['Abena', 'Kwabena']);
+
+    // The discount is by the ORDER the children arrive in: first full price,
+    // second at the fee rule's ward-2 rate.
+    const detail = await http.get(`/bookings/${booking.body.id}`).set(auth(token)).expect(200);
+    const wardsByIndex = [...detail.body.wardDiscounts].sort(
+      (a: { wardIndex: number }, b: { wardIndex: number }) => a.wardIndex - b.wardIndex,
+    );
+    expect(wardsByIndex.map((w: { wardId: string }) => w.wardId)).toEqual([first, second]);
+    expect(wardsByIndex[0].discountBps).toBe(0);
+    expect(wardsByIndex[1].discountBps).toBeGreaterThan(0);
+    expect(detail.body.projectedDiscountMinor).toBeGreaterThan(0);
+
+    // Both children are on the contract, each with their own session line.
+    const contract = await ds.getRepository(Contract).findOneByOrFail({ bookingId: booking.body.id });
+    const csRows = await ds.getRepository(ContractSubject).find({ where: { contractId: contract.id } });
+    expect(csRows).toHaveLength(2);
+    expect(new Set(csRows.map((r) => r.wardId))).toEqual(new Set([first, second]));
+  });
+
+  it('refuses two children booked into the same slot', async () => {
+    // The tutor can only teach one at a time. The wizard pre-checks this so it is
+    // fixable where it was made, but the server is the boundary.
+    //
+    // Friday, deliberately: on a day this suite has already booked, the 400 would
+    // come from the clash with THAT contract and this test would pass without
+    // ever exercising the two children against each other.
+    const parent = await login('+233271000811', {
+      role: 'parent',
+      fullName: 'Parent',
+      acceptTerms: true,
+      acceptPrivacy: true,
+    });
+    const token = parent.accessToken as string;
+    const kid = async (fullName: string) =>
+      (
+        await http
+          .post('/parents/me/wards')
+          .set(auth(token))
+          .send({ fullName, age: 15, levelId: 3, acceptChildDataConsent: true })
+          .expect(201)
+      ).body.id as string;
+    const [a, b] = [await kid('Esi'), await kid('Yaw')];
+    const sameSlot = (wardId: string) => ({
+      wardId,
+      subjectIds: [shsSubjects[0]],
+      mode: 'in_person' as const,
+      hoursPerSession: 2,
+      sessionsPerWeek: 1,
+      schedule: [{ weekday: 5, startTime: '16:00', durationMinutes: 120 }],
+    });
+    await http
+      .post('/bookings')
+      .set(auth(token))
+      .send({ teacherId, durationMonths: 3, lines: [sameSlot(a), sameSlot(b)] })
+      .expect(400);
+
+    // ...and the same child alone on that slot is fine, which is what proves the
+    // rejection above was about the two of them and not the day.
+    await http
+      .post('/bookings')
+      .set(auth(token))
+      .send({ teacherId, durationMonths: 3, lines: [sameSlot(a)] })
+      .expect(201);
+  });
+
   it('rejects a subject that is not for the child’s level', async () => {
     const { token, wardId } = await parentWithWard('+233271000802', 3);
     await http
