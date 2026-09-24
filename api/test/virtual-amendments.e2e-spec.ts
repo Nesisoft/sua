@@ -462,6 +462,110 @@ describe('virtual sessions & amendments (Phase 7)', () => {
         .send({ externalLink: 'zoom room 4' })
         .expect(400);
     });
+
+    it('lets the tutor set the room WITHOUT joining, before any lesson opens', async () => {
+      // THE BUG (migration 0015): the link existed only on a `session_opened`
+      // payload, so a tutor acting on the 24h-ahead "add your meeting link"
+      // reminder had nowhere to put one — and every contract's FIRST virtual
+      // lesson showed the family "your tutor has not shared one yet", which is
+      // the one thing they need in order to attend.
+      const contracts = ds.getRepository(Contract);
+      await contracts.update(
+        { id: contractId },
+        { meetingLink: null, meetingLinkSetAt: null },
+      );
+      const fresh = await makeFutureSession('virtual');
+
+      const before = await http.get(`/sessions/${fresh.id}`).set(auth(parentToken)).expect(200);
+      expect(before.body.externalLink).toBeUndefined();
+
+      const room = 'https://meet.google.com/set-in-advance';
+      const set = await http
+        .put(`/contracts/${contractId}/meeting-link`)
+        .set(auth(teacherToken))
+        .send({ externalLink: room })
+        .expect(200);
+      expect(set.body.meetingLink).toBe(room);
+      expect(set.body.setAt).toBeTruthy();
+
+      // The family can see where to go, with nobody having joined anything.
+      const after = await http.get(`/sessions/${fresh.id}`).set(auth(parentToken)).expect(200);
+      expect(after.body.externalLink).toBe(room);
+    });
+
+    it('refuses a parent — the room is the tutor’s to provide', async () => {
+      await http
+        .put(`/contracts/${contractId}/meeting-link`)
+        .set(auth(parentToken))
+        .send({ externalLink: 'https://zoom.us/j/11111111111' })
+        .expect(403);
+
+      // …and cannot smuggle one in through the join route, which admits both
+      // parties. A join-time link becomes the standing room, so without this a
+      // family could redirect every later lesson to a room they control.
+      const session = await makeFutureSession('virtual');
+      await http
+        .post(`/sessions/${session.id}/join`)
+        .set(auth(parentToken))
+        .send({ externalLink: 'https://zoom.us/j/22222222222' })
+        .expect(403);
+    });
+
+    it('a lesson that already opened keeps the room it actually used', async () => {
+      const session = await makeFutureSession('virtual');
+      const used = 'https://zoom.us/j/33333333333';
+      await http.post(`/sessions/${session.id}/join`).set(auth(teacherToken)).send({ externalLink: used }).expect(200);
+      await http.post(`/sessions/${session.id}/join`).set(auth(parentToken)).send({}).expect(200);
+
+      // A link supplied at join time also becomes the standing room — the
+      // pre-0015 behaviour (the last link used is what later lessons inherit),
+      // now durable instead of re-derived from session_events on every read.
+      const contract = await ds.getRepository(Contract).findOneByOrFail({ id: contractId });
+      expect(contract.meetingLink).toBe(used);
+
+      // The tutor now moves the standing room. The lesson that already happened
+      // keeps its own record — changing where FUTURE lessons are must not
+      // rewrite where a past one was.
+      const moved = 'https://meet.google.com/moved-room';
+      await http
+        .put(`/contracts/${contractId}/meeting-link`)
+        .set(auth(teacherToken))
+        .send({ externalLink: moved })
+        .expect(200);
+
+      const opened = await http.get(`/sessions/${session.id}`).set(auth(parentToken)).expect(200);
+      expect(opened.body.externalLink).toBe(used);
+
+      const upcoming = await makeFutureSession('virtual');
+      const next = await http.get(`/sessions/${upcoming.id}`).set(auth(parentToken)).expect(200);
+      expect(next.body.externalLink).toBe(moved);
+    });
+
+    it('refuses an EMPTY body rather than silently clearing the room', async () => {
+      // `@IsOptional()` skips validation on undefined, so an empty body used to
+      // pass and then `dto.externalLink ?? null` wiped the family's room — a
+      // request that looks like a no-op quietly destroying the one thing they
+      // need in order to attend. Clearing has to be said out loud.
+      await http.put(`/contracts/${contractId}/meeting-link`).set(auth(teacherToken)).send({}).expect(400);
+
+      const upcoming = await makeFutureSession('virtual');
+      const still = await http.get(`/sessions/${upcoming.id}`).set(auth(parentToken)).expect(200);
+      expect(still.body.externalLink).toBe('https://meet.google.com/moved-room');
+    });
+
+    it('clears the room when asked explicitly', async () => {
+      const cleared = await http
+        .put(`/contracts/${contractId}/meeting-link`)
+        .set(auth(teacherToken))
+        .send({ externalLink: null })
+        .expect(200);
+      expect(cleared.body.meetingLink).toBeNull();
+      expect(cleared.body.setAt).toBeNull();
+
+      const upcoming = await makeFutureSession('virtual');
+      const res = await http.get(`/sessions/${upcoming.id}`).set(auth(parentToken)).expect(200);
+      expect(res.body.externalLink).toBeUndefined();
+    });
   });
 
   describe('ward device strategy', () => {

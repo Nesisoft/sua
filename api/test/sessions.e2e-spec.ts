@@ -399,14 +399,18 @@ describe('session lifecycle (Phase 3)', () => {
 
   it('opens a virtual session by dual-tap and closes it', async () => {
     const session = await insertSession({ contractSubjectId: csVirtual, mode: 'virtual' });
-    const first = await http.post(`/sessions/${session.id}/join`).set(auth(teacherToken)).send({}).expect(200);
-    expect(first.body.bothJoined).toBe(false);
-    const second = await http
+    // The TUTOR supplies the room — it is theirs to provide, and since 0015 a
+    // join-time link also becomes the contract's standing room. The parent joins
+    // with nothing, which is what the parent app has always actually sent.
+    const first = await http
       .post(`/sessions/${session.id}/join`)
-      .set(auth(parentToken))
+      .set(auth(teacherToken))
       .send({ externalLink: 'https://meet.example/abc' })
       .expect(200);
+    expect(first.body.bothJoined).toBe(false);
+    const second = await http.post(`/sessions/${session.id}/join`).set(auth(parentToken)).send({}).expect(200);
     expect(second.body.bothJoined).toBe(true);
+    expect(second.body.externalLink).toBe('https://meet.example/abc');
     expect(second.body.status).toBe('open');
 
     const closed = await http.post(`/sessions/${session.id}/virtual-close`).set(auth(teacherToken)).expect(200);

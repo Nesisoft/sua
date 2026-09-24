@@ -198,6 +198,21 @@ export class DataRightsService {
         );
         anonymized.push('contract_locations');
       }
+      // A tutor's standing meeting room is very often their PERSONAL room
+      // (a named Zoom/Meet URL), so it is their data on someone else's contract
+      // — the mirror image of the lesson location above, one column over.
+      // Scoped by teacherId for the same reason that one is scoped by parentId.
+      const rooms = await m.count(Contract, {
+        where: { teacherId: userId, meetingLink: Not(IsNull()) },
+      });
+      if (rooms > 0) {
+        await m.update(
+          Contract,
+          { teacherId: userId },
+          { meetingLink: null, meetingLinkSetAt: null },
+        );
+        anonymized.push('contract_meeting_links');
+      }
       // KYC document rows (objects deleted after commit)
       if (documents.length > 0) {
         await m.delete(TeacherDocument, { teacherId: userId });

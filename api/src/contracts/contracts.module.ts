@@ -18,6 +18,8 @@ import { AdminContractsController } from './admin-contracts.controller';
 import { AmendmentsController } from './amendments.controller';
 import { AmendmentsService } from './amendments.service';
 import { ContractLifecycleService } from './contract-lifecycle.service';
+import { MeetingLinkController } from './meeting-link.controller';
+import { MeetingLinkService } from './meeting-link.service';
 import { AdminMeetingPointController, MeetingPointController } from './meeting-point.controller';
 import { MeetingPointService } from './meeting-point.service';
 
@@ -44,12 +46,13 @@ import { MeetingPointService } from './meeting-point.service';
     CommsModule,
   ],
   controllers: [
+    MeetingLinkController,
     AmendmentsController,
     AdminContractsController,
     MeetingPointController,
     AdminMeetingPointController,
   ],
-  providers: [AmendmentsService, ContractLifecycleService, MeetingPointService],
+  providers: [AmendmentsService, ContractLifecycleService, MeetingLinkService, MeetingPointService],
   exports: [ContractLifecycleService, MeetingPointService],
 })
 export class ContractsModule {}

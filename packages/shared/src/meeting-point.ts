@@ -141,3 +141,19 @@ export interface MeetingPointAuditDto {
   /** Newest first. */
   reads: MeetingPointAccessDto[];
 }
+
+/**
+ * The standing video room for a contract's virtual lessons (migration 0015).
+ *
+ * The in-person sibling of this file's meeting point: a lesson happens either at
+ * a place or in a room, and both are per-contract. Unlike the location, the link
+ * is set by the TUTOR (they hold the Zoom/Meet account) and discloses nothing
+ * about either party, so it is not gated or audited on read.
+ */
+export interface MeetingLinkDto {
+  contractId: string;
+  /** null = the tutor has not set one yet. */
+  meetingLink: string | null;
+  /** ISO timestamp of the last change, or null. */
+  setAt: string | null;
+}

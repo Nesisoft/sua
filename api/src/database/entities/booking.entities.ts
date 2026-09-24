@@ -131,6 +131,20 @@ export class Contract {
   escrowAutoreleaseHours!: number | null;
 
   /**
+   * The standing video room for this contract's virtual lessons (migration
+   * 0015). Set by the assigned tutor; readable by both parties.
+   *
+   * A session that has already opened keeps whatever link its `session_opened`
+   * payload recorded — that is what THAT lesson used, and a later change to the
+   * standing room must not rewrite history.
+   */
+  @Column({ name: 'meeting_link', type: 'text', nullable: true })
+  meetingLink!: string | null;
+
+  @Column({ name: 'meeting_link_set_at', type: 'timestamptz', nullable: true })
+  meetingLinkSetAt!: Date | null;
+
+  /**
    * Where an in-person lesson happens (migration 0013). Revealed ONLY to the
    * assigned tutor on a confirmed, live contract, and never in discovery —
    * search still matches on the coarse geohash. Read `ContractsService` before

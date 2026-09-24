@@ -185,27 +185,22 @@ export class SessionSchedulingService {
   }
 
   /**
-   * contractId → the room that contract has been using, for the contracts in
-   * `rows`. Mirrors SessionLifecycleService's resolution (the most recent
-   * `session_opened` payload), which is what a virtual session inherits.
+   * contractId → its standing room, for the contracts in `rows` (migration
+   * 0015). Mirrors SessionLifecycleService's fallback.
+   *
+   * This is the whole reason the nudge can now be trusted: it used to read the
+   * most recent `session_opened` payload, which does not exist until a lesson
+   * has already opened — so the reminder fired on every contract's FIRST
+   * virtual lesson even when the tutor had nowhere to put a link, and kept
+   * firing because acting on it was impossible.
    */
   private async contractLinks(rows: Session[]): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     const contractIds = [...new Set(rows.filter((r) => r.mode === 'virtual').map((r) => r.contractId))];
     if (contractIds.length === 0) return out;
 
-    const found = await this.sessionEvents
-      .createQueryBuilder('e')
-      .innerJoin(Session, 's', 's.id = e.session_id')
-      .where('s.contract_id IN (:...contractIds)', { contractIds })
-      .andWhere("e.event_type = 'session_opened'")
-      .andWhere("e.payload ->> 'externalLink' IS NOT NULL")
-      .orderBy('e.created_at', 'DESC')
-      .select(['s.contract_id AS "contractId"', "e.payload ->> 'externalLink' AS link"])
-      .getRawMany<{ contractId: string; link: string }>();
-
-    for (const row of found) {
-      if (!out.has(row.contractId)) out.set(row.contractId, row.link); // newest wins
+    for (const c of await this.contracts.find({ where: { id: In(contractIds) } })) {
+      if (c.meetingLink) out.set(c.id, c.meetingLink);
     }
     return out;
   }

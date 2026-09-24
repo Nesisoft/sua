@@ -426,6 +426,28 @@ describe('Act 843 — retention, erasure and consent currency', () => {
       // The arrangement itself survives — erasure anonymises, it does not delete.
       expect(contract.status).toBe('completed');
     });
+
+    it('and the tutor’s standing meeting room goes when THEY are erased', async () => {
+      // A tutor's room is very often their personal Zoom/Meet URL, so it is
+      // their data sitting on someone else's contract — the mirror image of the
+      // lesson location above, one column over. Erasure fixed the location and
+      // would have walked straight past this.
+      const contracts = ds.getRepository(Contract);
+      await contracts.update(
+        { id: contractId },
+        { meetingLink: 'https://us05web.zoom.us/j/personal-room', meetingLinkSetAt: new Date() },
+      );
+
+      const res = await http
+        .post(`/admin/compliance/users/${teacherId}/erase`)
+        .set(auth(adminToken))
+        .expect(200);
+      expect(res.body.anonymized).toContain('contract_meeting_links');
+
+      const after = await contracts.findOneByOrFail({ id: contractId });
+      expect(after.meetingLink).toBeNull();
+      expect(after.meetingLinkSetAt).toBeNull();
+    });
   });
 });
 
