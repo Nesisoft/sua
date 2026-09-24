@@ -676,6 +676,53 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
     await http.post(`/admin/sessions/${scheduledId}/cancel`).set(auth(parentToken)).send({}).expect(403);
   });
 
+  it('lists a month that was funded SHORT, which the pause rule calls funded', async () => {
+    // The invisible case, and the fixture has to be exact to prove it: THIS
+    // month is fully paid, so the old queue condition (`dueMinor > 0 && !funded`)
+    // excludes the contract outright. What is wrong is an EARLIER month funded
+    // short of the lesson delivered in it.
+    //
+    // `unfundedDelivered` asks whether a hold covers the lesson's day AT ALL, so
+    // a hold holding GH₵50 against a GH₵200 lesson reads as funded: it never
+    // counts toward the exposure cap, the family is never chased, and nothing
+    // surfaces it until `allocateForSession` refuses it ("short of its value")
+    // and the row quarantines.
+    const now = new Date();
+    const ymd = (y: number, m: number, d: number) =>
+      new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10);
+    const [y, m] = [now.getUTCFullYear(), now.getUTCMonth()];
+
+    const { contractId } = await seedPeriodContract(
+      [
+        // This month: funded in full.
+        { periodStart: ymd(y, m, 1), periodEnd: ymd(y, m + 1, 1), amountMinor: 10000, releasedMinor: 0 },
+        // Last month: GH₵50 behind a GH₵200 lesson that was delivered in it.
+        { periodStart: ymd(y, m - 1, 1), periodEnd: ymd(y, m, 1), amountMinor: 5000, releasedMinor: 0 },
+      ],
+      [
+        { startDay: ymd(y, m, 15), status: 'scheduled', amountMinor: 10000 },
+        { startDay: ymd(y, m - 1, 15), status: 'logged', amountMinor: 20000 },
+      ],
+    );
+    // The chase list scans live contracts; the seeder leaves them `pending`.
+    await ds.getRepository(Contract).update({ id: contractId }, { status: 'active' });
+
+    const queue = await http.get('/admin/escrow/unfunded').set(auth(adminToken)).expect(200);
+    const row = queue.body.find((r: { contractId: string }) => r.contractId === contractId);
+    // Listed ONLY because of the shortfall — this month owes nothing.
+    expect(row).toBeTruthy();
+    // This month owes nothing — due and funded match — so the only reason this
+    // row is here at all is the shortfall.
+    expect(row.dueMinor).toBe(10000);
+    expect(row.fundedMinor).toBe(10000);
+    expect(row.shortfallMinor).toBe(15000); // GH₵200 owed − GH₵50 held
+
+    // And the pause rule is deliberately UNCHANGED: a part-funded month does not
+    // stop a family's lessons, which is the whole point of listing it instead.
+    expect(row.paused).toBe(false);
+    expect(row.unfundedSessions).toBe(0);
+  });
+
   it('gives a lesson delivered but never written up a way out, both ways', async () => {
     // A `closed` session has exactly ONE exit in the state machine and only the
     // tutor can take it: submitting the log. A removed tutor therefore leaves it

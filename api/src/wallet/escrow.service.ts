@@ -255,6 +255,30 @@ export class EscrowService {
   }
 
   /**
+   * How much MORE escrow this contract needs before every outstanding lesson
+   * can be paid for.
+   *
+   * `unfundedDelivered` asks whether a hold covers a lesson's day at all, so a
+   * lesson whose hold holds LESS than its value reads as funded: the family is
+   * never chased and the shortfall is invisible until `allocateForSession`
+   * refuses it ("short of its value") and the row eventually quarantines. This
+   * is the number that was missing — demand the holds cannot meet, whether the
+   * gap is the whole lesson or part of one.
+   *
+   * Asked through the same `reserveByHold` the refunds reserve against, so the
+   * shortfall and the money held back can never disagree about the same holds.
+   */
+  async shortfallMinor(contractId: string, manager?: EntityManager): Promise<number> {
+    const draws = await this.pendingDraws(contractId, manager);
+    if (draws.length === 0) return 0;
+    const holds = orderHolds(await this.repo(manager).find({ where: { contractId } }));
+    const reserved = reserveByHold(holds, draws);
+    const demanded = sumMinor(draws.map((d) => d.minor));
+    const covered = [...reserved.values()].reduce((n, v) => n + v, 0);
+    return Math.max(0, demanded - covered);
+  }
+
+  /**
    * Stretch surplus from finished periods over delivered work the family never
    * funded, so settlement can actually reach it.
    *
