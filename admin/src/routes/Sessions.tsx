@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, XCircle } from 'lucide-react';
-import { SESSION_STATUSES, type SessionStatus } from '@sua/shared';
+import { CheckCircle2, RefreshCw, Undo2, XCircle } from 'lucide-react';
+import { RESOLVABLE_STUCK_STATUSES, SESSION_STATUSES, type SessionStatus, type StuckSessionOutcome } from '@sua/shared';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { dateTime, humanize, money, statusVariant } from '@/lib/format';
@@ -26,6 +26,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 type Filter = 'all' | SessionStatus;
 // Only a not-yet-started session may be cancelled (backend rejects the rest).
 const CANCELLABLE = new Set<string>(['scheduled', 'reminded']);
+// A lesson delivered but never written up. `closed` has one exit in the state
+// machine and only the tutor can take it, so a removed tutor leaves it frozen
+// with no route out at all — and its escrow reserved against it forever.
+const STUCK = new Set<string>(RESOLVABLE_STUCK_STATUSES);
 
 export function Sessions() {
   const api = useApi();
@@ -33,6 +37,8 @@ export function Sessions() {
   const [filter, setFilter] = useState<Filter>('scheduled');
   const [target, setTarget] = useState<{ id: string } | null>(null);
   const [reason, setReason] = useState('');
+  const [stuck, setStuck] = useState<{ id: string; outcome: StuckSessionOutcome } | null>(null);
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
   const q = useQuery({
@@ -42,6 +48,7 @@ export function Sessions() {
 
   const rows = q.data ?? [];
   const cancellable = rows.filter((s) => CANCELLABLE.has(s.status)).length;
+  const frozen = rows.filter((s) => STUCK.has(s.status)).length;
 
   async function cancel() {
     if (!target) return;
@@ -59,11 +66,31 @@ export function Sessions() {
     }
   }
 
+  async function resolve() {
+    if (!stuck) return;
+    setBusy(true);
+    try {
+      await api.resolveStuckSession(stuck.id, { outcome: stuck.outcome, note: note.trim() });
+      toast.success(
+        stuck.outcome === 'settle'
+          ? 'Confirmed as taught — it will settle after the dispute window'
+          : 'Lesson cancelled and its escrow freed',
+      );
+      await qc.invalidateQueries({ queryKey: ['admin', 'sessions'] });
+      setStuck(null);
+      setNote('');
+    } catch (err) {
+      toast.error(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <PageHeader
         title="Sessions"
-        description="Scheduled tutoring sessions. Cancel a not-yet-started session (scheduled or reminded) — delivered or settled sessions can’t be cancelled here."
+        description="Scheduled tutoring sessions. Cancel one that has not started, or decide a lesson that was delivered but never written up — those are frozen until someone rules on them, and their escrow with them."
         actions={
           <div className="flex items-center gap-2">
             <select
@@ -85,9 +112,10 @@ export function Sessions() {
         }
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+      <div className="mb-6 grid gap-4 sm:grid-cols-4">
         <Stat label="In this view" value={rows.length || '—'} />
         <Stat label="Cancellable" value={q.data ? cancellable : '—'} hint="scheduled or reminded" />
+        <Stat label="Needs a decision" value={q.data ? frozen : '—'} hint="delivered, never written up" />
         <Stat label="Filter" value={<span className="capitalize">{humanize(filter)}</span>} />
       </div>
 
@@ -141,6 +169,16 @@ export function Sessions() {
                           <XCircle className="size-4" /> Cancel
                         </Button>
                       )}
+                      {STUCK.has(s.status) && (
+                        <span className="inline-flex gap-1">
+                          <Button variant="ghost" size="sm" onClick={() => setStuck({ id: s.id, outcome: 'settle' })}>
+                            <CheckCircle2 className="size-4" /> It was taught
+                          </Button>
+                          <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setStuck({ id: s.id, outcome: 'refund' })}>
+                            <Undo2 className="size-4" /> It didn’t happen
+                          </Button>
+                        </span>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -149,6 +187,45 @@ export function Sessions() {
           </CardContent>
         </Card>
       )}
+
+      <Dialog open={!!stuck} onOpenChange={(o) => !o && setStuck(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {stuck?.outcome === 'settle' ? 'Confirm this lesson was taught' : 'Confirm this lesson did not happen'}
+            </DialogTitle>
+            <DialogDescription>
+              {stuck?.outcome === 'settle'
+                ? 'The check-in proves both sides were present; only the tutor’s write-up is missing. This stands in for it — the lesson moves to verified and settles normally after the dispute window, so the family keeps their chance to contest it.'
+                : 'Cancels the lesson and frees the escrow held against it, which goes back to the family through the usual credit or refund. The tutor is not paid for it.'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="note">What did you check? (required)</Label>
+            <Input
+              id="note"
+              placeholder="e.g. Tutor removed; parent confirmed by phone that the lesson went ahead"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              This moves a family’s money. The note is the only record of why, and it is kept in the audit log.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setStuck(null)} disabled={busy}>
+              Leave it
+            </Button>
+            <Button
+              variant={stuck?.outcome === 'settle' ? 'default' : 'destructive'}
+              onClick={resolve}
+              disabled={busy || note.trim().length < 10}
+            >
+              {stuck?.outcome === 'settle' ? 'It was taught' : 'It didn’t happen'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!target} onOpenChange={(o) => !o && setTarget(null)}>
         <DialogContent>

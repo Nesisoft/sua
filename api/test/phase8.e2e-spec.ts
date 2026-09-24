@@ -241,6 +241,43 @@ describe('hardening, compliance & observability (Phase 8)', () => {
       expect(alerts.length).toBeGreaterThanOrEqual(1);
     });
 
+    it('also alerts on a lesson stuck at CLOSED — the state it cannot leave on its own', async () => {
+      // `closed` has one exit in the state machine and only the tutor can take
+      // it, so it is the worse of the two stuck states — and the monitor used to
+      // watch only `open`, which made it the invisible one. Asserted by the
+      // specific session id, not a count, so it fails if `closed` is not scanned.
+      const contract = await ds.getRepository(Contract).findOneOrFail({ where: { teacherId: teacherAId } });
+      const cs = await ds
+        .getRepository(ContractSubject)
+        .findOneOrFail({ where: { contractId: contract.id } });
+      const past = new Date(Date.now() - 3 * 86_400_000);
+      const closed = await ds.getRepository(Session).save(
+        ds.getRepository(Session).create({
+          contractId: contract.id,
+          contractSubjectId: cs.id,
+          teacherId: teacherAId,
+          wardId: cs.wardId,
+          mode: 'in_person',
+          status: 'closed',
+          scheduledStart: past,
+          scheduledEnd: new Date(past.getTime() + 3_600_000),
+          amountMinor: 10000,
+          currency: 'GHS',
+        }),
+      );
+
+      await http.post('/admin/scheduler/monitor').set(auth(adminToken)).expect(200);
+      const alerts = await ds
+        .getRepository(Notification)
+        .find({ where: { template: 'ops_stuck_session' } });
+      expect(
+        alerts.some((a) => (a.payload as { sessionId?: string }).sessionId === closed.id),
+      ).toBe(true);
+
+      const metrics = await http.get('/admin/metrics').set(auth(adminToken)).expect(200);
+      expect(metrics.body.stuckSessions).toBeGreaterThanOrEqual(2);
+    });
+
     it('exposes an ops metrics snapshot', async () => {
       const res = await http.get('/admin/metrics').set(auth(adminToken)).expect(200);
       expect(typeof res.body.completionRate).toBe('number');

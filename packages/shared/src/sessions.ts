@@ -166,3 +166,23 @@ export interface PairWardDeviceResponse {
   wardId: string;
   deviceSecret: string;
 }
+
+/**
+ * How an admin resolves a lesson that was delivered but never written up.
+ *
+ * `settle` supplies the missing write-up — the session goes to `verified` and
+ * the ordinary sweep pays it out after the contract's own auto-release window,
+ * so the family keeps the window to dispute it they would have had anyway.
+ * `refund` cancels the lesson, freeing the escrow reserved against it.
+ */
+export const STUCK_SESSION_OUTCOMES = ['settle', 'refund'] as const;
+export type StuckSessionOutcome = (typeof STUCK_SESSION_OUTCOMES)[number];
+
+/**
+ * The only statuses this resolution applies to.
+ *
+ * `closed` has exactly one exit in the state machine and only the tutor can take
+ * it, so a removed tutor's session is frozen with no transition available at
+ * all. `open` is the same story one step earlier.
+ */
+export const RESOLVABLE_STUCK_STATUSES = ['open', 'closed'] as const;

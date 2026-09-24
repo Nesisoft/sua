@@ -276,6 +276,19 @@ describe('SuaAdminApi', () => {
     });
   });
 
+  it('resolves a lesson delivered but never written up, either way', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { id: 's1', status: 'verified' } }, calls), 'tok');
+    await api.resolveStuckSession('s1', { outcome: 'settle', note: 'Parent confirmed by phone.' });
+    expect(calls[0]).toMatchObject({
+      url: 'http://api/admin/sessions/s1/resolve',
+      method: 'POST',
+      body: { outcome: 'settle', note: 'Parent confirmed by phone.' },
+    });
+    await api.resolveStuckSession('s2', { outcome: 'refund', note: 'Never went ahead.' });
+    expect(calls[1]).toMatchObject({ body: { outcome: 'refund', note: 'Never went ahead.' } });
+  });
+
   it('lists sessions with the status filter', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');

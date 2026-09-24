@@ -118,6 +118,7 @@ export const NOTIFICATION_TEMPLATES = [
   'verification_more_info',
   'lesson_location_needed',
   'contact_shared',
+  'session_resolved_no_log',
 ] as const;
 export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
 
@@ -145,6 +146,10 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'contract_ended_safeguarding',
   'sessions_resumed',
   'ops_stuck_session',
+  // Sua has stepped in on a lesson with no write-up. The family has a limited
+  // window to say it did not happen, and after that the money is the tutor's —
+  // so this has to reach them even with no push token.
+  'session_resolved_no_log',
   // Money has stopped moving for a specific session and reconciliation still
   // reads clean, so nothing else will ever surface it.
   'ops_settlement_stuck',

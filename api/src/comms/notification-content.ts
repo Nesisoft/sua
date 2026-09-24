@@ -116,6 +116,10 @@ const TEMPLATES: Record<string, RenderedNotification> = {
   amendment_responded: { title: 'Contract change update', body: 'Your proposed contract change was reviewed.' },
   contract_cancelled: { title: 'Contract cancelled', body: 'A tutoring contract has been cancelled.' },
   session_cancelled: { title: 'Session cancelled', body: 'A scheduled session has been cancelled.' },
+  session_resolved_no_log: {
+    title: 'A lesson has been reviewed by Sua',
+    body: 'A lesson with no write-up has been confirmed as taught. If it did not go ahead, tell us now.',
+  },
   ward_joined_session: { title: 'Student joined', body: 'Your ward joined the virtual session.' },
   // Without this the tutor has nowhere to go, so it is critical (SMS fallback).
   lesson_location_needed: {
