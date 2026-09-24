@@ -117,6 +117,13 @@ services:
         sync: false
       - key: POLICY_VERSION_PRIVACY
         sync: false
+      # Purpose-specific consents, versioned separately from the two published
+      # documents so revising those does not supersede a consent with no
+      # renewal flow. The schema defaults both to 2026-01-01.
+      - key: POLICY_VERSION_CHILD_DATA
+        sync: false
+      - key: POLICY_VERSION_KYC_PROCESSING
+        sync: false
 
       # Object storage (S3-compatible, e.g. Cloudflare R2) — REQUIRED for KYC.
       - key: STORAGE_ENDPOINT

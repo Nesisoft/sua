@@ -65,6 +65,15 @@ malformed required var throws a readable aggregated error and the process exits.
 `BLIND_INDEX_KEY`, `STORAGE_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY`,
 `POLICY_VERSION_TERMS`, `POLICY_VERSION_PRIVACY`.
 
+**Policy versions.** `POLICY_VERSION_TERMS` / `_PRIVACY` are the versions of the
+two published documents, and bumping either forces every user to re-consent
+before the app continues. The purpose-specific consents are versioned
+**separately** — `POLICY_VERSION_CHILD_DATA`, `POLICY_VERSION_KYC_PROCESSING`
+and `POLICY_VERSION_CHILD_SAFETY`, all defaulting to `2026-01-01` — precisely so
+that revising the Privacy Policy for an unrelated reason does not mark them
+superseded. None of them has a re-consent flow, so bumping one needs a capture
+flow shipped alongside it.
+
 **Generate secrets** with `openssl rand -base64 48`. ⚠️ **`FIELD_ENCRYPTION_KEY`
 and `BLIND_INDEX_KEY` must be stable and backed up** — rotating or losing them
 makes encrypted Ghana Card / KYC data unreadable.

@@ -66,7 +66,17 @@ export class ReconsentService {
         .sort()
         .pop();
 
-      if (mine !== current) {
+      // Strictly OLDER than what is published — never merely different, and
+      // `!mine` handles "never accepted" explicitly because `undefined < x` is
+      // false in JS, not true. This MUST match `consentCoverage`'s test or the
+      // gate and the admin report disagree about the same rows.
+      //
+      // An exact-equality test here was worse than a wrong report: `mine` is the
+      // lexical MAX of accepted versions and `reaccept` stamps the CURRENT one,
+      // so if an env var is ever rolled back or mistyped lower, accepting writes
+      // an older row, the max does not move, the user is still outdated — and
+      // this gate REPLACES THE ENTIRE APP. It could never be cleared.
+      if (!mine || mine < current) {
         outdated.push({
           type,
           title: this.policies.get(type).title,

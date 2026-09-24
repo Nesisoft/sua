@@ -262,6 +262,82 @@ describe('Act 843 — retention, erasure and consent currency', () => {
       // re-consent gate only covers Terms and Privacy.
       expect(gap.missing).toEqual(['child_data']);
     });
+
+    /**
+     * A purpose-specific consent is measured against ITS OWN document version.
+     *
+     * `kyc_processing` used to borrow POLICY_VERSION_PRIVACY, so the 2026-09-10
+     * revision — which rewrote the lesson-location disclosure and said nothing
+     * about Ghana Cards — marked every existing tutor's KYC consent superseded,
+     * with no flow anywhere to renew it. A report that is permanently red for a
+     * reason nobody can act on is how a real gap gets lost in the noise.
+     */
+    async function seedTutorWithConsents(
+      phone: string,
+      versions: { terms: string; privacy: string; kyc: string },
+    ): Promise<string> {
+      const tutor = await ds.getRepository(User).save(
+        ds.getRepository(User).create({
+          role: 'teacher',
+          phoneE164: phone,
+          fullName: 'Consent Tutor',
+          status: 'active',
+          phoneVerifiedAt: new Date(),
+        }),
+      );
+      const rows: Array<[string, string]> = [
+        ['terms', versions.terms],
+        ['privacy', versions.privacy],
+        ['kyc_processing', versions.kyc],
+      ];
+      for (const [consentType, policyVersion] of rows) {
+        await ds.getRepository(Consent).save(
+          ds.getRepository(Consent).create({
+            userId: tutor.id,
+            consentType,
+            policyVersion,
+            granted: true,
+          }),
+        );
+      }
+      return tutor.id;
+    }
+
+    const coverage = async () =>
+      (await http.get('/admin/compliance/consent-coverage').set(auth(adminToken)).expect(200)).body;
+
+    it('judges KYC consent against its own version, not the Privacy Policy revision', async () => {
+      const body = await coverage();
+      // The report states what it judges by — and KYC is no longer the privacy version.
+      expect(body.currentVersions.kyc_processing).toBe('2026-01-01');
+      expect(body.currentVersions.privacy).not.toBe(body.currentVersions.kyc_processing);
+
+      const tutorId = await seedTutorWithConsents('+233297000001', {
+        terms: body.currentVersions.terms,
+        privacy: body.currentVersions.privacy,
+        kyc: '2026-01-01', // the KYC version in force — untouched by the privacy bump
+      });
+
+      const after = await coverage();
+      // Fully covered, so they must not appear in the gap list at all.
+      expect(after.gaps.find((g: { userId: string }) => g.userId === tutorId)).toBeUndefined();
+    });
+
+    it('does not report a consent given against a NEWER version as outdated', async () => {
+      const body = await coverage();
+      // Real shape: a tutor onboarded after 2026-09-10 has a kyc row stamped with
+      // the privacy version of the day, which is NEWER than the KYC version now in
+      // force. Being ahead of the published text is not a gap — but an
+      // exact-equality test called it one.
+      const tutorId = await seedTutorWithConsents('+233297000002', {
+        terms: body.currentVersions.terms,
+        privacy: body.currentVersions.privacy,
+        kyc: '2026-09-10',
+      });
+
+      const after = await coverage();
+      expect(after.gaps.find((g: { userId: string }) => g.userId === tutorId)).toBeUndefined();
+    });
   });
 
   describe('the 90-day check-in GPS scrub', () => {

@@ -398,7 +398,7 @@ export class TeachersService {
       await this.consents.record({
         userId,
         consentType: 'kyc_processing',
-        policyVersion: this.config.env.POLICY_VERSION_PRIVACY,
+        policyVersion: this.config.env.POLICY_VERSION_KYC_PROCESSING,
         sourceIp,
       });
     }
@@ -840,10 +840,29 @@ export class TeachersService {
     });
   }
 
+  /**
+   * Scoped to the CURRENT version, exactly like `currentSafetyDeclaration` above.
+   *
+   * It used to match on type alone, which quietly made POLICY_VERSION_KYC_PROCESSING
+   * a lever nobody could pull: `setGhanaCard` only records consent when this is
+   * false, so after a bump the stale row suppressed the write and NO code path
+   * anywhere could produce a current-version row — the coverage report would go
+   * red permanently, which is the exact failure the per-type version exists to
+   * avoid.
+   *
+   * Version-scoped, the renewal path already exists and needs no new screen:
+   * `firstIncompleteStep` routes a tutor to the Ghana Card step whenever this is
+   * false, and re-saving their own card re-captures consent (the blind-index
+   * clash check only rejects ANOTHER teacher's card).
+   */
   private async hasKycConsent(userId: string): Promise<boolean> {
     const consents = await this.consents.findForUser(userId);
     return consents.some(
-      (c) => c.consentType === 'kyc_processing' && c.granted && !c.withdrawnAt,
+      (c) =>
+        c.consentType === 'kyc_processing' &&
+        c.granted &&
+        !c.withdrawnAt &&
+        c.policyVersion === this.config.env.POLICY_VERSION_KYC_PROCESSING,
     );
   }
 }

@@ -4068,3 +4068,85 @@ sua/
     already sitting in its auto-release window — a money *rate*, arguably worse than a window. It is
     admin-editable and the default moved once already (`0012`, 40%→30%). Snapshotting it is a one-column
     follow-up; it was out of the approved scope for this change, so it is flagged rather than assumed.
+
+- **Consent is judged and captured against the right version, in both directions (DONE).** Phase 2 of the
+  agreed plan. It began as one fix — the Compliance screen reporting every tutor permanently non-compliant —
+  and an exhaustive multi-agent map of the consent subsystem (six lenses over every write, read, version and
+  client surface) established that **the obvious fix was half of one**, and turned up an app-bricking bug in
+  the same line of reasoning. **No migration.**
+  - **`kyc_processing` now has its OWN version** (`POLICY_VERSION_KYC_PROCESSING`, default `2026-01-01`)
+    rather than borrowing `POLICY_VERSION_PRIVACY`. The 2026-09-10 revision changed the lesson-location
+    disclosure and said nothing about Ghana Cards, yet it marked **every existing tutor's KYC consent
+    superseded** with no flow anywhere to renew it. Act 843 consent is specific to a PURPOSE — "you may
+    process my national ID to verify who I am" does not lapse because an unrelated section of the notice was
+    rewritten. **Decision (user, 2026-09): re-accepting the Privacy Policy does NOT renew KYC consent; fix
+    the measurement instead.**
+  - **⚠️ And the lever would have been fake.** `hasKycConsent` matched on **type alone**, ignoring
+    `policy_version`, while `setGhanaCard` only records consent when that returns false. So after a bump the
+    stale row suppressed the write and **no code path anywhere could produce a current-version row** — the
+    report would go permanently red for a reason nobody could act on, which is the exact failure the per-type
+    version exists to avoid. All four surviving mapper agents found this independently. It is now
+    version-scoped, mirroring `currentSafetyDeclaration` six lines above (opposite semantics in adjacent
+    methods). **The renewal path then needs no new screen:** `firstIncompleteStep` already routes a tutor to
+    the Ghana Card step when this is false, and re-saving their own card re-captures (the blind-index clash
+    check only rejects ANOTHER teacher's card).
+  - **⚠️ The second defect was the same one-line comparison, in the more dangerous of the two places.**
+    `consentCoverage` used exact equality (`acceptedVersion !== current`) — so a consent given against a
+    **newer** version read as outdated, which is what every tutor onboarded after 2026-09-10 would have hit
+    the moment KYC got its own (older) version. I fixed that one. `ReconsentService.status` had the identical
+    test and I had not: there `mine` is the lexical **max** of accepted versions while `reaccept` stamps the
+    **current** one, so a rolled-back or mistyped-lower env var meant accept → write an older row → max does
+    not move → still outdated → **and that gate replaces the entire app**. Unclearable, for every user at
+    once, from a `z.string().min(1)` set by hand in a dashboard. Both now read `!mine || mine < current` —
+    **`!mine` is load-bearing**, because `undefined < x` is `false` in JS, so swapping the operator alone
+    would have marked every never-consented user compliant.
+  - **Every other consent capture site records the caller IP; `reaccept` did not.** The controller called
+    `reconsent.reaccept(userId, dto)` while the service declared a `sourceIp` parameter nothing supplied — so
+    the acceptance of the **revised** documents, the one most likely to be contested, was the only consent in
+    the product with no IP evidence. One `@Ip()`.
+  - **Two smaller truths:** `SuaApi.reacceptConsents` was typed `PolicyType[]`, which includes `child_safety`
+    — a value the server 400s; it is `ReconsentPolicyType[]` now, so the compiler stops the next caller. And
+    both apps' `/legal/:type` used a two-branch ternary, so **the Child Safety document rendered under the
+    heading "Terms of Service"** — a page lying about which document you are reading, on a consent surface.
+    New shared **`POLICY_TITLES: Record<PolicyType, string>`** (exhaustive, so a new type cannot ship without
+    a title) + `policy-titles.spec` pinning each against the document's own front matter.
+  - **Verified:** `act843.e2e` +2 (a tutor on the KYC version in force is NOT in the gap list; a consent
+    stamped NEWER than current is not outdated) · `teachers.e2e` +1 (bump the version → `kycConsentGranted`
+    false → re-save the card → true, with **both** rows preserved) · `meeting-point.e2e` +3 (the acceptance
+    records an IP; a consent ahead of the published version is up to date; someone who never consented is
+    still reported). **Probed adversarially — each reverted fix fails exactly its own test and nothing else**
+    (gate comparison → 1; KYC guard → 1; `@Ip` → 1). Browser-checked against a live API: the Compliance
+    screen reads "Measured against Terms 2026-09-10 · Privacy 2026-09-10 · **Kyc Processing 2026-01-01** ·
+    Child Data 2026-01-01" with the previously-permanent gap gone, and `/legal/child_safety` now renders its
+    own title. Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **143**, shared 69, admin 42,
+    mobile-core 71) · **full e2e 30 suites / 256 tests**.
+  - **⚠️ FLAGGED, NOT FIXED — found by the same map, each its own job or decision:**
+    - **`kyc_processing` and `child_data` name a version with NO published document.** `POLICY_TYPES` is
+      terms/privacy/child_safety, so `GET /policies/child_data` 404s. A parent ticking child-data consent and
+      a tutor saving a Ghana Card are both consenting to a version string with nothing behind it — the same
+      informed-consent gap the Terms/Privacy publication was written to close. Needs the documents written.
+    - **`child_data` has no renewal path at all** (captured only at `createWard`), and coverage aggregates
+      per (user, type) taking the max — so a parent who added ward A before a bump and ward B after reads as
+      fully covered while ward A has no current consent behind it.
+    - **`updateWard` can change a child's name, age, level and school with no fresh consent** and no audit
+      against the original grant.
+    - **Withdrawing `terms` or `privacy` is a lockout, not a withdrawal** — `status` treats a withdrawn row
+      as never accepted, so the gate closes over the whole app and the only exit is to accept again. There is
+      no "I withdraw and want my account closed" path. (Related to decision §2.7, still open.)
+    - **`marketing` is a fifth `CONSENT_TYPE` nothing ever writes**, yet `POST /me/consents/:type/withdraw`
+      accepts it and returns `{withdrawn: 0}`.
+    - **No consent write shares a transaction with the action it authorises** — `createWard` saves the ward
+      then the consent; `setGhanaCard` saves the encrypted card then the consent. A failure between leaves a
+      minor's data or a national ID stored with no consent row, the precise state the check exists to prevent.
+    - **A missing policy file silently disables the gate**: `status()` calls `policies.get(type).title` only
+      inside the outdated branch, so an unreadable `privacy-policy.md` 404s for exactly the users who are
+      outstanding, and `ReconsentGate` fails open — the population that must re-consent sails through and the
+      failure is invisible from outside.
+    - **No versioned retrieval anywhere** — `get(type)` always serves the current file, so a row stamped
+      `privacy @ 2026-01-01` cannot be read back. The re-consent screen shows an `acceptedVersion` it is
+      structurally incapable of rendering.
+  - **⚠️ Method note:** the mapping workflow lost 3 of its 7 agents to a usage limit, including the
+    synthesis step, so it returned `null`. **The raw per-agent findings in `journal.jsonl` were the real
+    output** — the same trap as "Tests: 0 total" and the #130 `confirmed: []` review: a failed run's empty
+    summary is not a clean result. Every claim above was re-verified against the source before acting, and
+    two of them changed what shipped.
