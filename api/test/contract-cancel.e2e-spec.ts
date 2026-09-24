@@ -3,11 +3,13 @@ import { createHmac } from 'crypto';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import {
+  AuditLog,
   Booking,
   Contract,
   ContractSubject,
   EscrowHold,
   LedgerAccount,
+  Notification,
   Session,
   Subject,
   TeacherProfile,
@@ -221,7 +223,7 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
    */
   async function seedPeriodContract(
     holdSpecs: { periodStart: string; periodEnd: string; amountMinor: number; releasedMinor: number }[],
-    sessionSpecs: { startDay: string; status: 'logged' | 'scheduled' | 'verified'; amountMinor: number }[],
+    sessionSpecs: { startDay: string; status: 'logged' | 'scheduled' | 'verified' | 'closed'; amountMinor: number }[],
   ) {
     const booking = await ds.getRepository(Booking).save(
       ds.getRepository(Booking).create({
@@ -672,5 +674,91 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
 
     // a parent cannot hit the admin session route
     await http.post(`/admin/sessions/${scheduledId}/cancel`).set(auth(parentToken)).send({}).expect(403);
+  });
+
+  it('gives a lesson delivered but never written up a way out, both ways', async () => {
+    // A `closed` session has exactly ONE exit in the state machine and only the
+    // tutor can take it: submitting the log. A removed tutor therefore leaves it
+    // frozen with no transition available at all — escrow reserved against it,
+    // the tutor never paid, the family never refunded. Note the first assertion:
+    // before this, `cancel` was rejected too, so there was genuinely no route.
+    const { contractId, holds, sessions } = await seedPeriodContract(
+      [{ periodStart: day(-40), periodEnd: day(20), amountMinor: 20000, releasedMinor: 0 }],
+      [
+        { startDay: day(-6), status: 'closed', amountMinor: 10000 },
+        { startDay: day(-5), status: 'closed', amountMinor: 10000 },
+      ],
+    );
+    const [toSettle, toRefund] = sessions;
+
+    // The pre-existing exits do not apply to it.
+    await http.post(`/admin/sessions/${toSettle.id}/cancel`).set(auth(adminToken)).send({}).expect(400);
+
+    // The note is not a formality — this moves a family's money.
+    await http
+      .post(`/admin/sessions/${toSettle.id}/resolve`)
+      .set(auth(adminToken))
+      .send({ outcome: 'settle', note: 'short' })
+      .expect(400);
+    await http
+      .post(`/admin/sessions/${toSettle.id}/resolve`)
+      .set(auth(adminToken))
+      .send({ note: 'Tutor removed; both parties scanned out, parent confirmed by phone.' })
+      .expect(400); // no outcome
+
+    // settle → supplies the missing write-up only. It lands on `verified`, NOT
+    // `settled`: the ordinary sweep pays it after the contract's auto-release
+    // window, which is what leaves the family the window to dispute it.
+    const settled = await http
+      .post(`/admin/sessions/${toSettle.id}/resolve`)
+      .set(auth(adminToken))
+      .send({ outcome: 'settle', note: 'Tutor removed; both parties scanned out, parent confirmed by phone.' })
+      .expect(200);
+    expect(settled.body.status).toBe('verified');
+    const verified = await ds.getRepository(Session).findOneByOrFail({ id: toSettle.id });
+    expect(verified.verifiedAt).toBeTruthy();
+
+    // Both parties are told, because the window to contest it is finite.
+    const told = await ds.getRepository(Notification).find({
+      where: { template: 'session_resolved_no_log' },
+    });
+    expect(told.map((n) => n.userId).sort()).toEqual([parentId, teacherId].sort());
+
+    // refund → cancels the lesson, freeing the escrow reserved against it. No
+    // ledger movement here: the money becomes surplus and goes back through the
+    // paths that already exist.
+    const refunded = await http
+      .post(`/admin/sessions/${toRefund.id}/resolve`)
+      .set(auth(adminToken))
+      .send({ outcome: 'refund', note: 'Parent says this lesson never went ahead; tutor unreachable.' })
+      .expect(200);
+    expect(refunded.body.status).toBe('cancelled');
+
+    // The decision is recoverable afterwards, with its reasoning.
+    const audited = await ds
+      .getRepository(AuditLog)
+      .find({ where: { action: 'session.resolved_stuck' } });
+    expect(audited).toHaveLength(2);
+    expect(JSON.stringify(audited[0].changes)).toContain('note');
+
+    // A lesson that is not stuck is refused, and a parent cannot do any of this.
+    const future = await seedPeriodContract(
+      [{ periodStart: day(-40), periodEnd: day(20), amountMinor: 10000, releasedMinor: 0 }],
+      [{ startDay: day(3), status: 'scheduled', amountMinor: 10000 }],
+    );
+    await http
+      .post(`/admin/sessions/${future.sessions[0].id}/resolve`)
+      .set(auth(adminToken))
+      .send({ outcome: 'settle', note: 'This lesson has not happened yet.' })
+      .expect(400);
+    await http
+      .post(`/admin/sessions/${toRefund.id}/resolve`)
+      .set(auth(parentToken))
+      .send({ outcome: 'refund', note: 'Let me have my money back please.' })
+      .expect(403);
+
+    expect(holds).toHaveLength(1);
+    expect(await reconciles()).toBe(true);
+    expect(contractId).toBeTruthy();
   });
 });

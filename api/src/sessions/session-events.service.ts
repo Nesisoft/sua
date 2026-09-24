@@ -15,8 +15,13 @@ const ALLOWED: Record<SessionStatus, SessionStatus[]> = {
   scheduled: ['reminded', 'teacher_arrived', 'open', 'no_access', 'teacher_no_show', 'cancelled', 'expired'],
   reminded: ['teacher_arrived', 'open', 'no_access', 'teacher_no_show', 'cancelled', 'expired'],
   teacher_arrived: ['open', 'no_access', 'teacher_no_show', 'cancelled'],
-  open: ['closed', 'cancelled'],
-  closed: ['logged'],
+  // `verified` from open/closed is an ADMIN override only — a lesson that was
+  // delivered but never written up. `closed` otherwise has a single exit that
+  // only the tutor can take, so a removed tutor's session is stuck with no way
+  // out at all and its escrow is frozen forever. Guarded in
+  // `SessionLifecycleService.adminResolveStuck`, which is the only caller.
+  open: ['closed', 'cancelled', 'verified'],
+  closed: ['logged', 'cancelled', 'verified'],
   logged: ['verified', 'disputed'],
   verified: ['settled', 'disputed'],
   settled: [],

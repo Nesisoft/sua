@@ -4270,3 +4270,44 @@ sua/
     refund. **Read the first failure before believing the rest**, and never take a "received" value into an
     expectation without deriving why it is right — in that suite 12000 → 2000 was the new policy working, not
     a regression.
+
+- **A lesson delivered but never written up now has a way out (DONE).** Phase 5 of the approved plan, and the
+  money question flagged in #131 ("a session stuck in `open`/`closed` when its tutor is permanently removed
+  reserves escrow forever"). **No migration.**
+  - **The state machine was the trap, and it is worse than "stuck".** `closed: ['logged']` — a `closed`
+    session has **exactly ONE exit and only the tutor can take it**, by submitting the log. So a tutor removed
+    for safeguarding (which is when this happens) leaves the lesson frozen with **no transition available at
+    all**: not settle, not cancel, nothing. Its escrow stays reserved against it, so the tutor is never paid
+    AND the family never gets it back. The e2e's first assertion is that `POST /admin/sessions/:id/cancel`
+    was rejected too — there was genuinely no route. New admin-override edges `closed → verified|cancelled`
+    and `open → verified`, marked as such in the table and reachable only through the guarded service method.
+  - **⚠️ Second finding, and the sharper one: the monitor watched only `open`.**
+    `detectStuckSessions`/`countStuck` filtered `status: 'open'`, so the state that is *structurally*
+    inescapable was the one **nothing ever looked at** — no alert, no metric, invisible. Both now scan
+    `RESOLVABLE_STUCK_STATUSES`, kept in lock-step with what ops can actually act on: alerting on a session
+    ops cannot resolve, or staying silent about one they could, are both failures.
+  - **`settle` supplies the missing WRITE-UP, not the whole settlement.** The session goes to `verified` and
+    the ordinary sweep pays it after the contract's own auto-release window — so the family keeps exactly the
+    window to dispute it they would have had if the tutor had filed the log. Settling outright would have
+    moved their money with no recourse at all. `refund` cancels the lesson, freeing the reserved escrow; **no
+    ledger movement**, because the money becomes surplus and returns through the paths that already exist.
+  - **An admin action, deliberately, not an automatic rule.** The mutual check-in proves co-presence, so
+    delivery is evidenced and only the write-up is missing — but a removed tutor is removed for a reason, and
+    auto-paying them is precisely the case a human should see. Hence the **mandatory note** (≥10 chars), which
+    is the record of that judgement and lands in `audit_log` `session.resolved_stuck`.
+  - **Both parties are told.** New **critical** `session_resolved_no_log` (SMS fallback) on the settle path —
+    the window to contest is finite, so a family that never sees it loses it by default. The refund path
+    reuses `session_cancelled`.
+  - **Admin UI:** the Sessions screen gains a "Needs a decision" stat and, on `open`/`closed` rows, **"It was
+    taught"** / **"It didn't happen"**, each behind a dialog that spells out the consequence and disables the
+    action until the note is real.
+  - **Verified:** `contract-cancel.e2e` **9 → 11** (no route out before; both outcomes; note and outcome
+    required; a not-stuck lesson refused; parent 403; audit rows carry the note) · `phase8.e2e` **9 → 10**
+    (asserts the `closed` session's own id appears in the alert — a count would not have caught it) · admin
+    unit **42 → 43**. **Probed adversarially:** removing the state-machine exits fails exactly 1 test;
+    narrowing the monitor back to `open` fails exactly 1. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint`
+    (6) · unit (api 158, shared 69, admin 43, mobile-core 71) · **full e2e 30 suites / 266 tests**.
+  - **Two drift tests earned their keep in this change**, both catching me: `api-reference.spec` on the
+    undocumented route *and* the stale per-audience and header/footer counts, and mobile-core's inbox
+    template-coverage test on a new server template with no client entry — which would otherwise have
+    rendered to a family as the raw string `session_resolved_no_log`.

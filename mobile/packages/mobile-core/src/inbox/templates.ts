@@ -12,6 +12,7 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   session_no_access: { title: 'Session couldn’t start', icon: 'home-alert-outline' },
   session_log_submitted: { title: 'Session logged', icon: 'note-check-outline' },
   session_cancelled: { title: 'Session cancelled', icon: 'close-circle-outline' },
+  session_resolved_no_log: { title: 'A lesson was reviewed by Sua', icon: 'clipboard-check-outline' },
   ward_joined_session: { title: 'Child joined a session', icon: 'account-check-outline' },
   ward_opened_session: { title: 'Session opened', icon: 'play-circle-outline' },
   progress_summary_ready: { title: 'Monthly progress report ready', icon: 'file-chart-outline' },

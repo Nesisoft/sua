@@ -17,6 +17,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { AdminCancelSessionDto } from './dto/admin-cancel-session.dto';
+import { AdminResolveStuckSessionDto } from './dto/admin-resolve-stuck.dto';
 import { SessionLifecycleService } from './session-lifecycle.service';
 
 /** Admin-only session operations (Phase D): list + cancel a single scheduled session. */
@@ -42,5 +43,22 @@ export class AdminSessionsController {
     @Body() dto: AdminCancelSessionDto,
   ) {
     return this.lifecycle.adminCancel(user.userId, id, dto.reason);
+  }
+
+  /**
+   * Unfreeze a lesson that was delivered but never written up — the only way out
+   * of `closed`, whose single state-machine exit needs a tutor who may have been
+   * removed. `settle` supplies the missing write-up (the ordinary sweep then
+   * pays it, leaving the family their window to dispute); `refund` cancels it
+   * and frees the escrow.
+   */
+  @Post(':id/resolve')
+  @HttpCode(HttpStatus.OK)
+  resolve(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AdminResolveStuckSessionDto,
+  ) {
+    return this.lifecycle.adminResolveStuck(user.userId, id, dto.outcome, dto.note);
   }
 }

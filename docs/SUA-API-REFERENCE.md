@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **189 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **190 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 27 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 73 endpoints
+- [Admin & operations](#admin-operations) — 74 endpoints
 
 ---
 
@@ -2253,6 +2253,7 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `POST` | `/admin/contracts/:id/cancel` | Admin force-cancels a contract (bypasses counter-party approval). Body `{ initiatedBy: 'parent'\|'teacher', reason? }` drives the penalty rule; runs the same settlement as an approved contract_cancellation. Returns the recorded (applied) ContractAmendmentDto. |
 | `GET` | `/admin/sessions` | Lists sessions (newest-scheduled first, max 200) with optional `?status=` + `?contractId=` filters. Returns SessionDto[]. |
 | `POST` | `/admin/sessions/:id/cancel` | Admin cancels a single `scheduled`/`reminded` session (`→ cancelled`); a delivered/in-progress/settled session is rejected (400). No escrow move. Body `{ reason? }`. Returns the updated SessionDto. |
+| `POST` | `/admin/sessions/:id/resolve` | Resolves a lesson delivered but never written up (`open`/`closed` only). `settle` → `verified` (the sweep then pays it, so the family keeps its dispute window); `refund` → `cancelled`, freeing the escrow. Body `{ outcome, note }` — the note is mandatory (≥10). Returns the updated SessionDto. |
 | `GET` | `/admin/disputes` | Lists the dispute queue (optionally filtered by status), newest first. |
 | `GET` | `/admin/disputes/:id` | Returns a single dispute with its auto-snapshotted evidence. |
 | `POST` | `/admin/disputes/:id/resolve` | Rules on a dispute: applies the resolution to the ledger, closes the dispute, and notifies both parties. |
@@ -3205,6 +3206,22 @@ Cancels a single not-yet-started session (SessionLifecycleService.adminCancel).
 
 **Notes:** Returns 200 (@HttpCode). Only `scheduled`/`reminded` — anything delivered, in progress or settled is **400**. Moves no escrow; notifies with `session_cancelled`.
 
+#### `POST` /admin/sessions/:id/resolve
+
+Unfreezes a lesson that was delivered but never written up (SessionLifecycleService.adminResolveStuck).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ outcome: 'settle' | 'refund', note: string /* 10–1000, required */ }
+```
+
+**Response:** `SessionDto`
+
+**Notes:** Returns 200 (@HttpCode). Only `open`/`closed` — anything else is **400**. `closed` has a single exit in the session state machine and only the tutor can take it (submitting the log), so a removed tutor leaves the lesson frozen with no transition available at all and its escrow reserved against it indefinitely. `settle` supplies the missing **write-up only**: the session moves to `verified` and the ordinary settle sweep pays it out after the contract's own auto-release window, which leaves the family exactly the window to dispute it they would have had. `refund` moves it to `cancelled`, freeing the reserved escrow — no ledger movement here, the money becomes surplus and returns through the existing credit/refund paths. Both write an `audit_log` `session.resolved_stuck` row carrying the note, and notify both parties (`session_resolved_no_log` / `session_cancelled`).
+
 ### Catalog management
 
 > **Soft-delete only, never hard-delete.** Subjects / levels / currencies toggle `isActive`; pricing bands and fee rules are effective-dated and closed with `effectiveTo`. Existing `teacher_subjects`, `teacher_levels` and `contract_subjects` rows reference these, so removing one would break referential integrity on live contracts. Migration `0006` added `curriculum_levels.is_active` — the only table that lacked a deactivation flag.
@@ -3514,4 +3531,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**189 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**190 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

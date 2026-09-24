@@ -46,6 +46,7 @@ import type {
   SafeguardingCaseDetailDto,
   SafeguardingCaseDto,
   SafeguardingStatus,
+  StuckSessionOutcome,
   SessionStatus,
   TeacherBadgeDto,
   TeacherDocumentDto,
@@ -481,6 +482,20 @@ export class SuaAdminApi {
 
   cancelSession(sessionId: string, body: AdminCancelSessionRequest = {}): Promise<SessionDto> {
     return this.request('POST', `/admin/sessions/${sessionId}/cancel`, body);
+  }
+
+  /**
+   * Unfreeze a lesson delivered but never written up.
+   *
+   * `settle` supplies the missing write-up (the session goes to `verified` and
+   * the ordinary sweep pays it, leaving the family their window to dispute);
+   * `refund` cancels it and frees the escrow. The note is mandatory server-side.
+   */
+  resolveStuckSession(
+    sessionId: string,
+    body: { outcome: StuckSessionOutcome; note: string },
+  ): Promise<SessionDto> {
+    return this.request('POST', `/admin/sessions/${sessionId}/resolve`, body);
   }
 
   listSessions(filter: { status?: SessionStatus; contractId?: string } = {}): Promise<SessionDto[]> {

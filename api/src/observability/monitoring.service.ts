@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { LessThan, Repository } from 'typeorm';
+import { RESOLVABLE_STUCK_STATUSES, type SessionStatus } from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AppConfigService } from '../config/app-config.service';
 import { Payout, Session, User } from '../database/entities';
@@ -41,9 +42,18 @@ export class MonitoringService {
 
   /** Alert admins about sessions still open well past their scheduled end. */
   async detectStuckSessions(now: Date = new Date()): Promise<number> {
+    // Both stuck states, not just `open`. A `closed` session is the WORSE case —
+    // the state machine gives it one exit and only the tutor can take it, so a
+    // removed tutor's lesson is frozen with no transition available at all — and
+    // it was the one nothing ever looked at. Kept in step with the statuses
+    // `adminResolveStuck` can act on, or the alert points at a session ops
+    // cannot resolve, or stays silent about one they could.
     const cutoff = new Date(now.getTime() - this.config.env.STUCK_SESSION_HOURS * 3_600_000);
     const stuck = await this.sessions.find({
-      where: { status: 'open', scheduledEnd: LessThan(cutoff) },
+      where: (RESOLVABLE_STUCK_STATUSES as readonly SessionStatus[]).map((status) => ({
+        status,
+        scheduledEnd: LessThan(cutoff),
+      })),
     });
     if (stuck.length === 0) {
       return 0;
@@ -72,7 +82,12 @@ export class MonitoringService {
   /** Passive count of stuck sessions (for the metrics snapshot — no alert). */
   countStuck(now: Date = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - this.config.env.STUCK_SESSION_HOURS * 3_600_000);
-    return this.sessions.count({ where: { status: 'open', scheduledEnd: LessThan(cutoff) } });
+    return this.sessions.count({
+      where: (RESOLVABLE_STUCK_STATUSES as readonly SessionStatus[]).map((status) => ({
+        status,
+        scheduledEnd: LessThan(cutoff),
+      })),
+    });
   }
 
   /**

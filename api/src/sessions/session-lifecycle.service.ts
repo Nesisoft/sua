@@ -17,6 +17,7 @@ import type {
   StudentJoinCodeResponse,
   VirtualJoinResponse,
 } from '@sua/shared';
+import { RESOLVABLE_STUCK_STATUSES, type StuckSessionOutcome } from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
@@ -421,6 +422,88 @@ export class SessionLifecycleService {
       entityType: 'sessions',
       entityId: sessionId,
       changes: { reason: reason ?? null },
+    });
+    return this.buildDto(session);
+  }
+
+  /**
+   * Give a lesson that was delivered but never written up a way out.
+   *
+   * `closed` has exactly ONE exit in the state machine and only the tutor can
+   * take it — submitting the log. So a tutor who is removed (usually for
+   * safeguarding, which is when this happens) leaves the session frozen with no
+   * transition available at all, its escrow reserved against it forever: the
+   * tutor is never paid and the family never gets it back. `open` is the same
+   * story one step earlier.
+   *
+   * Deliberately an ADMIN action rather than an automatic rule. The check-in
+   * proves co-presence, so the delivery is evidenced and only the write-up is
+   * missing — but a removed tutor is removed for a reason, and auto-paying them
+   * is precisely the case a human should look at. Hence the mandatory note,
+   * which is the record of that judgement.
+   *
+   * `settle` supplies the missing WRITE-UP, not the whole settlement: the
+   * session goes to `verified` and the ordinary sweep pays it out after the
+   * contract's own auto-release window. That is the smaller intervention, and it
+   * leaves the family exactly the window to dispute they would have had if the
+   * tutor had filed the log themselves. `refund` cancels the session, which
+   * frees the escrow reserved against it — no ledger movement here, because the
+   * money becomes surplus and flows back through the paths that already exist.
+   */
+  async adminResolveStuck(
+    adminId: string,
+    sessionId: string,
+    outcome: StuckSessionOutcome,
+    note: string,
+  ): Promise<SessionDto> {
+    const session = await this.mustSession(sessionId);
+    if (!(RESOLVABLE_STUCK_STATUSES as readonly string[]).includes(session.status)) {
+      throw new BadRequestException(
+        `Only a lesson stuck at 'open' or 'closed' can be resolved this way — this one is '${session.status}'.`,
+      );
+    }
+    const payload = { resolvedByAdmin: true, outcome, note, from: session.status };
+    const contract = await this.contracts.findOne({ where: { id: session.contractId } });
+
+    if (outcome === 'settle') {
+      session.verifiedAt = session.verifiedAt ?? new Date();
+      await this.events.transition(session, 'verified', {
+        eventType: 'verified',
+        actorId: adminId,
+        payload,
+      });
+      if (contract) {
+        await this.notifications.recordMany(
+          [contract.parentId, contract.teacherId].map((userId) => ({
+            userId,
+            template: 'session_resolved_no_log' as const,
+            payload: { sessionId },
+          })),
+        );
+      }
+    } else {
+      await this.events.transition(session, 'cancelled', {
+        eventType: 'cancelled',
+        actorId: adminId,
+        payload,
+      });
+      if (contract) {
+        await this.notifications.recordMany(
+          [contract.parentId, contract.teacherId].map((userId) => ({
+            userId,
+            template: 'session_cancelled' as const,
+            payload: { sessionId, by: 'admin' },
+          })),
+        );
+      }
+    }
+
+    await this.audit.record({
+      actorId: adminId,
+      action: 'session.resolved_stuck',
+      entityType: 'sessions',
+      entityId: sessionId,
+      changes: { outcome, note, from: payload.from },
     });
     return this.buildDto(session);
   }
