@@ -25,12 +25,13 @@ export function UnfundedContracts() {
   const paused = rows.filter((r) => r.paused).length;
   const owed = rows.reduce((n, r) => n + (r.dueMinor - r.fundedMinor), 0);
   const atRisk = rows.reduce((n, r) => n + r.unfundedMinor, 0);
+  const short = rows.reduce((n, r) => n + r.shortfallMinor, 0);
 
   return (
     <>
       <PageHeader
         title="Unfunded months"
-        description="Live contracts whose current month has not been paid for. Lessons keep running until the tutor's unpaid delivered work hits the exposure cap — then they pause automatically until the parent funds."
+        description="Live contracts that owe money — this month unpaid, or an earlier month funded short. Lessons keep running until the tutor's unpaid delivered work hits the exposure cap, then pause until the parent funds. A short month does NOT pause anything: it is listed so you can chase it before settlement refuses the lesson."
         actions={
           <Button variant="outline" onClick={() => q.refetch()} disabled={q.isFetching}>
             Refresh
@@ -38,13 +39,18 @@ export function UnfundedContracts() {
         }
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+      <div className="mb-6 grid gap-4 sm:grid-cols-4">
         <Stat label="Unfunded contracts" value={rows.length || '—'} />
         <Stat label="Owed this month" value={rows.length ? money(owed) : '—'} hint="Due minus funded" />
         <Stat
           label="Tutor work at risk"
           value={rows.length ? money(atRisk) : '—'}
           hint={`${paused} contract${paused === 1 ? '' : 's'} paused`}
+        />
+        <Stat
+          label="Can’t be paid yet"
+          value={rows.length ? money(short) : '—'}
+          hint="Escrow short of the lessons it has to cover"
         />
       </div>
 
@@ -66,6 +72,7 @@ export function UnfundedContracts() {
                   <TableHead className="text-right">Due</TableHead>
                   <TableHead className="text-right">Funded</TableHead>
                   <TableHead className="text-right">Unpaid work</TableHead>
+                  <TableHead className="text-right">Short by</TableHead>
                   <TableHead>State</TableHead>
                 </TableRow>
               </TableHeader>
@@ -85,6 +92,18 @@ export function UnfundedContracts() {
                       {r.unfundedSessions > 0
                         ? `${money(r.unfundedMinor, r.currency)} · ${r.unfundedSessions}`
                         : '—'}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {/* Escrow that cannot cover the lessons it has to. Includes
+                          a part-funded month, which the pause rule treats as
+                          funded — so this is the only place it shows. */}
+                      {r.shortfallMinor > 0 ? (
+                        <span className="font-medium text-destructive">
+                          {money(r.shortfallMinor, r.currency)}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
                     </TableCell>
                     <TableCell>
                       {r.paused ? (

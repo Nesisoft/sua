@@ -4311,3 +4311,37 @@ sua/
     undocumented route *and* the stale per-audience and header/footer counts, and mobile-core's inbox
     template-coverage test on a new server template with no client entry — which would otherwise have
     rendered to a family as the raw string `session_resolved_no_log`.
+
+- **A month funded SHORT is now visible to ops (DONE).** Phase 6, and the third of the open money questions
+  from #131 ("`unfundedDelivered`/`pausedForNonPayment` still ask 'is there ANY escrow for this day' rather
+  than 'enough'"). **Visibility only — no migration, and the pause rule is deliberately untouched.**
+  - **The gap:** `unfundedDelivered` filters on `!pickCoveringHold(...)`, i.e. *is there any hold covering
+    this day with anything left*. So a hold holding GH₵50 against a GH₵200 lesson reads as **funded**: it
+    never counts toward the exposure cap, the family is never chased, and nothing surfaces it until
+    `allocateForSession` refuses it ("short of its value") and the row quarantines — by which point the
+    lesson is long past and the family was never asked for the difference.
+  - **Worse, the chase list could not have shown it anyway.** `listUnfunded` included a contract only when
+    `dueMinor > 0 && !funded` — a question about the CURRENT month. A contract whose current month is fully
+    paid but which carries a short hold from an earlier one was excluded outright.
+  - **`EscrowService.shortfallMinor`** = demand the holds cannot meet (`Σ pendingDraws − Σ reserveByHold`),
+    asked through the **same** function the refunds reserve against, so the shortfall and the money held back
+    can never disagree about the same holds. Reported on `UnfundedContractDto` and used as a second reason to
+    list a contract; the queue sorts paused → overdue → shortfall → this month's bill.
+  - **The pause rule is unchanged, on purpose (decision 2026-09).** Tightening it would pause a family who
+    has paid most of the month — worse than the tutor carrying a little extra exposure, which the cap already
+    bounds. So `unfundedSessions`/`unfundedMinor`/`paused` are exactly as before and `shortfallMinor` is a
+    superset that only ops sees. The admin screen gains a **"Can't be paid yet"** stat and a **Short by**
+    column, with copy saying plainly that a short month does not pause anything.
+  - **⚠️ My first e2e asserted the right number for the wrong reason, and the probe caught it.** The fixture's
+    current month was *also* unpaid, so the row was already listed by the old condition — the probe passed
+    with the widening disabled. The rewritten fixture funds this month **in full** and puts the shortfall in
+    the previous one, which is the only shape that can distinguish them. **A number matching is not evidence
+    the code under test produced it.** (Also removed a vacuous `expect(row.funded).not.toBe(false)` — `funded`
+    is not on that DTO, so it passed on `undefined`.)
+  - **Verified:** `contract-cancel.e2e` **11 → 12**; probed — excluding short months from the queue fails
+    exactly that one test. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 158, shared 69,
+    admin 43, mobile-core 71) · **full e2e 30 suites / 267 tests**.
+  - **⚠️ Flagged, NOT fixed — it needs a money-policy call.** The family is still never *asked* for a past
+    month's shortfall: `computeMonthAmount` bills the current month's sessions only, so the gap can be seen by
+    ops but not self-served by the parent. Rolling an old shortfall into the next month's bill changes what a
+    family is charged and when, so it is not something to slip in under "visibility".

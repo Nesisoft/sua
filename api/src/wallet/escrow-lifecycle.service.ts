@@ -346,8 +346,13 @@ export class EscrowLifecycleService {
     const out: UnfundedContractDto[] = [];
     for (const contract of live) {
       const status = await this.statusFor(contract.id, now);
-      if (status.dueMinor > 0 && !status.funded) {
+      const shortfallMinor = await this.escrow.shortfallMinor(contract.id);
+      // A contract whose CURRENT month is paid can still be carrying a short
+      // hold from an earlier one — the case that was invisible, since the old
+      // condition only ever looked at this month. Either reason lists it.
+      if ((status.dueMinor > 0 && !status.funded) || shortfallMinor > 0) {
         out.push({
+          shortfallMinor,
           contractId: contract.id,
           parentId: contract.parentId,
           teacherId: contract.teacherId,
@@ -362,11 +367,13 @@ export class EscrowLifecycleService {
         });
       }
     }
-    // Worst first: paused, then overdue, then by size of the hole.
+    // Worst first: paused, then overdue, then by the work that cannot be paid
+    // for, then by the size of this month's bill.
     return out.sort(
       (a, b) =>
         Number(b.paused) - Number(a.paused) ||
         Number(b.overdue) - Number(a.overdue) ||
+        b.shortfallMinor - a.shortfallMinor ||
         b.dueMinor - a.dueMinor,
     );
   }

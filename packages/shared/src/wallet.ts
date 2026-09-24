@@ -209,4 +209,14 @@ export interface UnfundedContractDto {
   paused: boolean;
   unfundedSessions: number;
   unfundedMinor: number;
+  /**
+   * How much MORE escrow is needed before every outstanding lesson can be paid.
+   *
+   * A superset of `unfundedMinor`: that counts only lessons NO hold covers,
+   * which is what drives the pause. This also counts a lesson whose hold holds
+   * less than its value — funded as far as the pause rule is concerned, but
+   * unpayable, and invisible until settlement refuses it. Reported so ops can
+   * chase it; it deliberately does NOT change when lessons pause.
+   */
+  shortfallMinor: number;
 }
