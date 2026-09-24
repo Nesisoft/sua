@@ -206,10 +206,12 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
           <Dialog.Content style={{ gap: 14 }}>
             <Muted>
               {frozen
-                ? 'This ends it straight away — nobody else has to agree. Any payment for lessons that have not ' +
-                  'happened comes back to you in full, with no cancellation fee. It cannot be undone.'
-                : 'The other party must approve before it takes effect. Future sessions stop and any unused escrow ' +
-                  'is refunded per Sua’s cancellation policy — a late cancellation may carry a one-session fee.'}
+                ? 'This ends it straight away — nobody else has to agree. Lessons that already went ahead are paid ' +
+                  'to your tutor, and everything left for lessons that have not happened comes back to you in ' +
+                  'full, with no cancellation fee. It cannot be undone.'
+                : 'The other party must approve before it takes effect. Future sessions stop. Lessons already ' +
+                  'taught are paid to your tutor first, and the rest of your escrow is refunded per Sua’s ' +
+                  'cancellation policy — a late cancellation may carry a one-session fee.'}
             </Muted>
             <Field label="Reason (optional)" value={cancelReason} onChangeText={setCancelReason} placeholder="Tell them why" />
           </Dialog.Content>

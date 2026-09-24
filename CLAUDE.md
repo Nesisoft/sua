@@ -4211,3 +4211,62 @@ sua/
   - **⚠️ Operational note, third occurrence:** `pkill -f "<pattern>"` killed this shell again (exit 144) when
     the pattern matched the shell's own command string. **Kill a dev server by port/PID, in its own call** —
     and treat exit 144 as "I killed myself", not as the command failing.
+
+- **Escrow surplus pays delivered work before it is refunded (DONE).** Phase 4 of the approved plan, and the
+  money question flagged twice and deliberately left open in #130 and #131. A contract ending with surplus in
+  an older hold AND a lesson delivered in a month the family never funded refunded that surplus **in full**
+  while the tutor went unpaid for a lesson they had actually taught. **Decision (user, 2026-09): pay the
+  tutor for delivered work first, refund the true remainder.** The family is not losing anything they are
+  owed — they owe for that lesson. **No migration.**
+  - **⚠️ This REVERSES a documented, tested decision, by approval rather than by accident.** `escrow-cover.ts`
+    carried an explicit comment ("a draw no covering hold can fund reserves nothing… holding money against it
+    would only strand the family's surplus") and **two tests encoded it** — one unit, one e2e. Both were
+    rewritten with the reasoning, not quietly made to pass. The old reasoning was not wrong, it was
+    incomplete: stranding was the right worry, and the answer is to move the money rather than merely hold it.
+  - **The mechanism has TWO halves, and a reserve alone is the trap.** `reserveByHold` stops the surplus being
+    refunded, but `allocateForSession` pays only out of a hold whose PERIOD covers the lesson's day — so
+    without moving the period the money is neither refunded nor paid, and the session quarantines. New
+    `EscrowService.coverDeliveredWork` does the move, under the hold lock, inside the cancellation
+    transaction. The e2e's decisive assertion is therefore not the refund figure but that the session
+    afterwards **settles**.
+  - **All-or-nothing per lesson, and that is load-bearing.** `allocateForSession` refuses to pay a session
+    that escrow is *short* of ("short of its value"), so reserving GH₵50 against a GH₵200 lesson would settle
+    nobody — the tutor still could not draw it and the family would no longer get it back. The stretch
+    therefore takes the surplus only when it covers the lesson in full; otherwise it stays the family's.
+  - **Forward-only.** Surplus from a period that has ENDED can flow onto a later lesson; a LATER period's
+    money is still backing lessons that have not happened and is never pulled backwards. Expressed against
+    the lesson's DAY (`canStretchTo`), not against "today", so it is a fact about the two periods and cannot
+    drift with the clock or with who is asking.
+  - **One question, asked once.** `planReserve` returns both the reserve and `stretchedThrough` — the day a
+    period has to reach — and `coverDeliveredWork` moves the period to exactly that. Deriving "which days need
+    covering" separately is how the money held back and the period moved would come to disagree, and a
+    disagreement there either strands the money or refunds work the tutor is owed for.
+  - **`carryForward` now moves ANY ended hold that still holds money**, not only ones with something spare.
+    Moving a period spends nothing — it only decides what settlement can reach — and the filter meant money
+    held back for a lesson taught in an unfunded month stayed **protected but unpayable until the contract
+    ended**. The return value still counts only the spare, or the family would be billed off money that is
+    the tutor's.
+  - **The sibling path was closed at the same time, deliberately.** The parent's self-serve "Refund my credit
+    instead" reads the same reserve, so fixing only the cancellation would have let a family take the money
+    out before the contract ever ended. Both now ask the one shared pure function — the rule this module has
+    been built on since #131.
+  - **Copy:** the cancellation dialog (both parties, both apps — the panel is shared) and the parent's credit
+    note now say that lessons already taught are paid first, rather than implying everything left comes back.
+  - **Verified:** `escrow-cover.spec` **6 → 12** · `contract-cancel.e2e` **7 → 9** (surplus carried forward and
+    the tutor paid, with the ledger reconciling; and the parent-facing credit) · `escrow-billing.e2e` credit
+    expectations re-derived from the suite's own state (two delivered unpaid GH₵100 lessons, so GH₵120 of
+    leftover covers one and only GH₵20 is the family's — the policy, arithmetically). **Probed adversarially:**
+    disabling the period move fails exactly the one e2e that proves the lesson settles; disabling the reserve
+    fails exactly 3 unit + 2 e2e, and nothing else. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) ·
+    unit (api **158**, shared 69, admin 42, mobile-core 71) · **full e2e 30 suites / 264 tests**.
+  - **⚠️ Deliberately NOT changed, and worth knowing:** when the surplus is SMALLER than the delivered lesson
+    it is still refunded to the family and the tutor is not paid for it. Holding it would strand it, since
+    settlement cannot part-fund a session. Getting that lesson paid is an ops decision about an under-funded
+    month — Phase 5's "settle without a log / refund the family" and Phase 6's under-funded chase list are the
+    two places it belongs, not a silent rule here.
+  - **Method note, third time this session:** a failing e2e printed **"Tests: 0 total"** again — the suite did
+    not compile, because the seed helper's `status` union did not include `'verified'`. And three *other*
+    tests in the billing suite failed purely as a **cascade** from the first one throwing before it could
+    refund. **Read the first failure before believing the rest**, and never take a "received" value into an
+    expectation without deriving why it is right — in that suite 12000 → 2000 was the new policy working, not
+    a regression.

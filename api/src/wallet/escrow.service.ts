@@ -4,9 +4,12 @@ import { And, EntityManager, In, LessThan, MoreThanOrEqual, Repository } from 't
 import { activeFeeRule, applyBps, sumMinor, type RefundReason, type SessionStatus } from '@sua/shared';
 import { Contract, EscrowHold, FeeRule, Payment, Session } from '../database/entities';
 import {
+  canStretchTo,
   holdCovers,
+  nextDay,
   orderHolds,
   pickCoveringHold,
+  planReserve,
   reserveByHold,
   spareMinor,
   type EscrowDraw,
@@ -252,6 +255,59 @@ export class EscrowService {
   }
 
   /**
+   * Stretch surplus from finished periods over delivered work the family never
+   * funded, so settlement can actually reach it.
+   *
+   * `reserveByHold` already refuses to treat that surplus as loose — but a
+   * reserve on its own leaves the money stranded, because `allocateForSession`
+   * pays only out of a hold whose PERIOD covers the lesson's day. Without moving
+   * the period the money is neither refunded to the family nor paid to the
+   * tutor: the session fails to settle and eventually quarantines.
+   *
+   * Extending the period is exactly what `carryForward` does every month at
+   * funding time. This is the same move at the end of a contract, where no
+   * further funding will ever happen to trigger it.
+   *
+   * Only ever lengthens a period, and only onto days work was actually
+   * delivered on. Returns the number of holds moved.
+   */
+  async coverDeliveredWork(contractId: string, manager?: EntityManager): Promise<number> {
+    const repo = this.repo(manager);
+    // Locked when we are inside a transaction (always, on the cancellation path):
+    // a concurrent settle sweep must not draw against a period this is moving.
+    const holds = orderHolds(
+      await repo.find({
+        where: { contractId },
+        ...(manager ? { lock: { mode: 'pessimistic_write' as const } } : {}),
+      }),
+    );
+    if (holds.length === 0) return 0;
+
+    // The plan is taken from the SAME function the refund reserves against, so
+    // the periods moved here are exactly the ones that money was held back for.
+    // Deriving "which days need covering" separately is how the two would come
+    // to disagree — and a disagreement here either strands the money or refunds
+    // work the tutor is owed for.
+    const { stretchedThrough } = planReserve(holds, await this.pendingDraws(contractId, manager));
+    if (!stretchedThrough) return 0;
+
+    // `period_end` is exclusive (`day < periodEnd`), so covering that day means
+    // reaching the one after it.
+    const through = nextDay(stretchedThrough);
+
+    let moved = 0;
+    for (const hold of holds) {
+      if (!canStretchTo(hold, stretchedThrough)) continue;
+      if (hold.amountMinor - hold.releasedMinor - hold.refundedMinor <= 0) continue;
+      if (hold.periodEnd && hold.periodEnd >= through) continue;
+      hold.periodEnd = through;
+      await repo.save(hold);
+      moved += 1;
+    }
+    return moved;
+  }
+
+  /**
    * Money the family has already paid that was never delivered against.
    *
    * A lesson that never happened — a tutor no-show, a cancellation, an expiry —
@@ -268,13 +324,32 @@ export class EscrowService {
     contractId: string,
     now: Date = new Date(),
   ): Promise<{ hold: EscrowHold; spareMinor: number }[]> {
+    return (await this.endedHolds(contractId, now)).filter((s) => s.spareMinor > 0);
+  }
+
+  /**
+   * Every hold whose period has finished but still holds money, with how much of
+   * it is genuinely loose.
+   *
+   * The two numbers are needed separately. `spareMinor` is what the family may
+   * have back or have billed off next month. `remainingMinor` includes money
+   * reserved for a lesson already taught — not the family's, but still money
+   * whose PERIOD may need to move before settlement can reach it.
+   */
+  private async endedHolds(
+    contractId: string,
+    now: Date = new Date(),
+  ): Promise<{ hold: EscrowHold; spareMinor: number; remainingMinor: number }[]> {
     const today = now.toISOString().slice(0, 10);
     const holds = orderHolds(await this.holds.find({ where: { contractId } }));
     const reserved = await this.reservedByHold(contractId, holds);
     return holds
       .filter((h) => !!h.periodEnd && h.periodEnd <= today)
-      .map((hold) => ({ hold, spareMinor: spareMinor(hold, reserved) }))
-      .filter((s) => s.spareMinor > 0);
+      .map((hold) => ({
+        hold,
+        spareMinor: spareMinor(hold, reserved),
+        remainingMinor: hold.amountMinor - hold.releasedMinor - hold.refundedMinor,
+      }));
   }
 
   /** Total of the above. */
@@ -296,12 +371,21 @@ export class EscrowService {
    * billing the family less than that would spend it twice.
    */
   async carryForward(contractId: string, toPeriodEnd: string, now: Date = new Date()): Promise<number> {
-    const surplus = await this.surplusHolds(contractId, now);
     let carried = 0;
-    for (const { hold, spareMinor: spare } of surplus) {
+    // Every ended hold with money left moves, not only the ones with something
+    // spare. Moving a period spends nothing — it only decides what settlement can
+    // reach — and money held back for a lesson already taught in a month the
+    // family never funded is exactly the money that needs to become reachable.
+    // Filtering on spare left it protected but unpayable until the contract ended.
+    for (const { hold, spareMinor: spare, remainingMinor } of await this.endedHolds(contractId, now)) {
+      if (remainingMinor <= 0) continue;
+      // Only what is loose comes off the family's next bill; the rest is the
+      // tutor's, and billing it off would spend it twice.
       carried += spare;
-      hold.periodEnd = toPeriodEnd;
-      await this.holds.save(hold);
+      if (!hold.periodEnd || hold.periodEnd < toPeriodEnd) {
+        hold.periodEnd = toPeriodEnd;
+        await this.holds.save(hold);
+      }
     }
     return carried;
   }
