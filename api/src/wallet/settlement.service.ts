@@ -39,6 +39,16 @@ export interface ContractCancellationResult {
   cancelledSessions: number;
 }
 
+/**
+ * The two time windows that decide when a delivered lesson becomes
+ * uncontestable and when its money reaches the tutor. Agreed per contract at
+ * match confirmation — never re-read from `fee_rules` for a live contract.
+ */
+interface SettlementWindows {
+  disputeWindowHours: number;
+  escrowAutoreleaseHours: number;
+}
+
 
 
 @Injectable()
@@ -135,13 +145,13 @@ export class SettlementService {
 
   /** logged → verified once the dispute window has elapsed (from the log time). */
   async verifyDueSessions(now: Date = new Date()): Promise<number> {
-    const fee = await this.currentFeeRule('GHS');
-    const windowMs = fee.disputeWindowHours * 3_600_000;
     const logged = await this.sessions.find({ where: { status: 'logged' } });
+    const windows = await this.windowsForSessions(logged);
     let verified = 0;
     for (const s of logged) {
       const log = await this.logs.findOne({ where: { sessionId: s.id } });
       const since = (log?.submittedAt ?? s.updatedAt).getTime();
+      const windowMs = windows.get(s.id)!.disputeWindowHours * 3_600_000;
       if (now.getTime() - since < windowMs) continue;
       const ok = await this.guardRow('verify', s, async () => {
         s.verifiedAt = now;
@@ -154,24 +164,81 @@ export class SettlementService {
 
   /** verified → settled (auto-release window), plus no_access compensation. */
   async settleDueSessions(now: Date = new Date()): Promise<number> {
-    const fee = await this.currentFeeRule('GHS');
-    const windowMs = fee.escrowAutoreleaseHours * 3_600_000;
     let settled = 0;
 
     const verified = await this.sessions.find({ where: { status: 'verified' } });
+    const noAccess = await this.sessions.find({ where: { status: 'no_access' } });
+    const windows = await this.windowsForSessions([...verified, ...noAccess]);
+
     for (const s of verified) {
+      const windowMs = windows.get(s.id)!.escrowAutoreleaseHours * 3_600_000;
       if (!s.verifiedAt || now.getTime() - s.verifiedAt.getTime() < windowMs) continue;
       const ok = await this.guardRow('settle', s, () => this.settleSession(s));
       if (ok) settled++;
     }
 
-    const noAccess = await this.sessions.find({ where: { status: 'no_access' } });
     for (const s of noAccess) {
+      const windowMs = windows.get(s.id)!.escrowAutoreleaseHours * 3_600_000;
       if (now.getTime() - s.updatedAt.getTime() < windowMs) continue;
       const ok = await this.guardRow('no_access', s, () => this.settleNoAccess(s));
       if (ok) settled++;
     }
     return settled;
+  }
+
+  /**
+   * The settlement windows that govern each of these sessions, keyed by session id.
+   *
+   * Read from the session's CONTRACT, not from `fee_rules` at sweep time. The
+   * sweeps run over every teacher on the platform, so resolving one live rule
+   * and applying it to all of them is what let a single fee-rule edit
+   * retroactively shorten the dispute window on every contract at once — see
+   * migration 0014.
+   *
+   * A contract confirmed before the snapshot existed (or not yet confirmed at
+   * all) has NULL, and falls back to the rule in force today: that is exactly
+   * the behaviour those rows have now, so the fix changes nothing for them
+   * except that no future edit can move them once they are backfilled.
+   *
+   * Two bounded lookups, no N+1: one batched contract read, and at most one fee
+   * rule per distinct currency actually needing a fallback.
+   */
+  private async windowsForSessions(
+    sessions: readonly Session[],
+  ): Promise<Map<string, SettlementWindows>> {
+    const out = new Map<string, SettlementWindows>();
+    if (sessions.length === 0) return out;
+
+    const contractIds = [...new Set(sessions.map((s) => s.contractId))];
+    const contracts = await this.contracts.find({ where: { id: In(contractIds) } });
+    const byContract = new Map(contracts.map((c) => [c.id, c]));
+    const fallbackByCurrency = new Map<string, FeeRule>();
+
+    for (const s of sessions) {
+      const contract = byContract.get(s.contractId);
+      if (
+        contract &&
+        contract.disputeWindowHours !== null &&
+        contract.escrowAutoreleaseHours !== null
+      ) {
+        out.set(s.id, {
+          disputeWindowHours: contract.disputeWindowHours,
+          escrowAutoreleaseHours: contract.escrowAutoreleaseHours,
+        });
+        continue;
+      }
+      const currency = contract?.currency ?? s.currency;
+      let rule = fallbackByCurrency.get(currency);
+      if (!rule) {
+        rule = await this.currentFeeRule(currency);
+        fallbackByCurrency.set(currency, rule);
+      }
+      out.set(s.id, {
+        disputeWindowHours: rule.disputeWindowHours,
+        escrowAutoreleaseHours: rule.escrowAutoreleaseHours,
+      });
+    }
+    return out;
   }
 
   /** Release a verified session's funds: escrow → wallet (net) + platform revenue (commission). */

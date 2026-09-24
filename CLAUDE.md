@@ -4025,3 +4025,46 @@ sua/
   - **⚠️ Operational note:** `pkill -f "expo start …"` in the same command as other work killed the shell's own
     process group mid-script (exit 144), so a heredoc append silently never ran. Kill a dev server in its own
     call, and re-check the file rather than assuming the rest of the command completed.
+
+- **Settlement windows are the terms agreed at confirmation, not today's fee rule (DONE).** The last Tier-1
+  engineering item, and the sharpest latent money bug left: `verifyDueSessions` and `settleDueSessions`
+  resolved `fee_rules` **once per sweep** and applied that one rule to **every already-`logged` session on
+  the platform**. So a single `PUT /admin/catalog/fee-rules/:id` did not merely change terms for future
+  bookings — it **retroactively** shortened the window every live family had been told they had to contest a
+  lesson. Setting both to 0 (which the DTOs deliberately accept, as the instant-settlement testing shortcut)
+  pays every outstanding tutor immediately and strips every outstanding dispute right, platform-wide, with no
+  migration and no deploy. Migration **`0014`**.
+  - **`contracts.commission_bps` has been snapshotted since `0001` for exactly this reason.** These two are
+    the same kind of term and were simply never treated as one. "The terms in force when you booked" is what
+    both parties expect, and it is now what the code does: `BookingMatchService.confirm` writes
+    `dispute_window_hours` + `escrow_autorelease_hours` beside `commission_bps`.
+  - **Nullable, NOT `DEFAULT 48/72`.** A default would claim a snapshot exists for every pre-existing row,
+    taken from the migration author's guess rather than the rule actually in force. NULL means "no snapshot —
+    fall back to the rule in force today", which is precisely the behaviour those rows already have. An
+    unconfirmed booking scaffold (`confirmed_by IS NULL`) genuinely has no snapshot: nobody has agreed terms.
+    Two CHECKs: both-or-neither (a half-set snapshot would silently mix an agreed dispute window with a live,
+    editable auto-release window) and non-negative (0 is valid; negative makes every session instantly overdue).
+  - **The migration backfills every CONFIRMED contract from the rule in force today.** An approximation — it
+    is today's rule, not necessarily the one in force on each confirmation day — but it is the value those
+    contracts are being settled under *right now*, so it changes nothing today while closing the exposure
+    from here on. Leaving them NULL would leave exactly the bug the migration exists to fix. The backfill
+    subquery mirrors `activeOn()` in `@sua/shared` (in force today, newest `effective_from` wins) — **keep
+    the two in step**.
+  - **`windowsForSessions(sessions)`** replaces the per-sweep rule lookup: one batched contract read plus at
+    most one fee rule per distinct currency that actually needs the fallback (no N+1). A side benefit —
+    settlement of fully-snapshotted contracts no longer depends on a live fee rule existing at all.
+  - **Verified:** new e2e `settlement-windows.e2e-spec` (4) — a fee-rule edit to 0/0 leaves a live contract's
+    logged session `logged`; a contract confirmed **after** the edit (through the real
+    `POST /admin/bookings/:id/confirm`) carries 0/0 and verifies immediately; a NULL-snapshot contract falls
+    back to today's rule; and under a live 0h rule only the contract that **agreed** 0h auto-releases, with
+    the ledger still reconciling to zero. **Probed adversarially:** making the sweep ignore the snapshot fails
+    exactly tests 1 and 4; making `confirm()` skip the snapshot fails exactly test 2; test 3 passes either
+    way by design (it pins the fallback, so nobody "fixes" this by requiring a snapshot and bricking every
+    legacy contract). Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 138, shared 69,
+    admin 42, mobile-core 71) · **full e2e 30 suites / 250 tests**. Migration applied to dev (5 confirmed
+    contracts backfilled to 48/72).
+  - **⚠️ Adjacent, deliberately NOT widened: `fee_rules.no_access_fee_bps` has the identical shape.**
+    `settleNoAccess` reads it at sweep time, so editing it changes the compensation on a `no_access` session
+    already sitting in its auto-release window — a money *rate*, arguably worse than a window. It is
+    admin-editable and the default moved once already (`0012`, 40%→30%). Snapshotting it is a one-column
+    follow-up; it was out of the approved scope for this change, so it is flagged rather than assumed.

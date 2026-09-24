@@ -116,6 +116,21 @@ export class Contract {
   cancelReason!: string | null;
 
   /**
+   * The settlement terms agreed when this contract was confirmed (migration
+   * 0014), snapshotted beside `commissionBps` for the same reason: editing
+   * `fee_rules` must not retroactively change what two parties already agreed.
+   *
+   * NULL = confirmed before the snapshot existed, or not yet confirmed at all.
+   * `SettlementService` then falls back to the rule in force today. Both are
+   * set together or neither is (DB CHECK).
+   */
+  @Column({ name: 'dispute_window_hours', type: 'int', nullable: true })
+  disputeWindowHours!: number | null;
+
+  @Column({ name: 'escrow_autorelease_hours', type: 'int', nullable: true })
+  escrowAutoreleaseHours!: number | null;
+
+  /**
    * Where an in-person lesson happens (migration 0013). Revealed ONLY to the
    * assigned tutor on a confirmed, live contract, and never in discovery —
    * search still matches on the coarse geohash. Read `ContractsService` before
