@@ -51,3 +51,14 @@ export interface ResolveDisputeRequest {
   refundMinor?: number;
   rulingNote?: string;
 }
+
+/**
+ * Session statuses a party may open a dispute on.
+ *
+ * `no_access` is here because "nobody was home" is the only money outcome on the
+ * platform decided entirely by one party's word. The window is the contract's
+ * auto-release window — while the session is still `no_access` and the settle
+ * sweep has not paid the compensation out. Afterwards the money is in the
+ * tutor's wallet and may already have been withdrawn.
+ */
+export const DISPUTABLE_STATUSES = ['logged', 'verified', 'no_access'] as const;

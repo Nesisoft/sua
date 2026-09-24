@@ -291,6 +291,10 @@ export default function ParentSession() {
         ) : null)}
 
       {['logged', 'verified'].includes(s) && <ReportProblemButton sessionId={id} />}
+      {/* A no-access claim pays the tutor a share of a lesson the family may say
+          they were waiting for, and it is decided entirely on the tutor's word.
+          The window is the contract's auto-release window. */}
+      {s === 'no_access' && <ReportProblemButton sessionId={id} variant="no_access" />}
 
       {s === 'disputed' && (
         <>
@@ -299,7 +303,17 @@ export default function ParentSession() {
         </>
       )}
 
-      {['no_access', 'teacher_no_show', 'cancelled', 'expired'].includes(s) && (
+      {s === 'no_access' && (
+        <AlertNote tone="warn" icon="information-outline">
+          Your tutor recorded that nobody was home. They are paid part of the lesson fee for the
+          trip. If that is wrong, contest it above — once it settles it cannot be changed.
+        </AlertNote>
+      )}
+
+      {/* `no_access` has its own note above: it is the one of these the family
+          can still act on, so the generic "no action needed" line would have
+          contradicted the contest button sitting right over it. */}
+      {['teacher_no_show', 'cancelled', 'expired'].includes(s) && (
         <AlertNote tone="warn" icon="information-outline">This session is {s.replace(/_/g, ' ')} — no action needed here.</AlertNote>
       )}
 

@@ -130,9 +130,17 @@ export class AdminKpiService {
         this.sessionEvents.count({
           where: { eventType: 'teacher_no_show', createdAt: MoreThanOrEqual(since) },
         }),
-        this.sessionEvents.count({
-          where: { eventType: 'parent_not_available', createdAt: MoreThanOrEqual(since) },
-        }),
+        // DISTINCT sessions, not events: a contested no-access claim records a
+        // second `parent_not_available` when the ruling or a withdrawal puts
+        // the session back, and one wasted trip must not read as two on the
+        // ops dashboard.
+        this.sessionEvents
+          .createQueryBuilder('e')
+          .select('COUNT(DISTINCT e.session_id)', 'n')
+          .where('e.event_type = :t', { t: 'parent_not_available' })
+          .andWhere('e.created_at >= :since', { since })
+          .getRawOne<{ n: string }>()
+          .then((r) => Number(r?.n ?? 0)),
         this.disputes.count({
           where: { status: In(['open', 'evidence_gathering', 'under_review']) },
         }),
