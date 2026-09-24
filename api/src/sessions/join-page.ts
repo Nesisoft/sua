@@ -128,7 +128,20 @@ export function renderJoinScript(): string {
         if (!r.ok) throw new Error(pickMessage(r.body));
         document.getElementById('start').className = 'hide';
         document.getElementById('done').className = '';
-        var link = r.body && r.body.externalLink;
+        // Defence in depth on a PUBLIC, unauthenticated page. This value is
+        // assigned to an anchor's href, where HTML escaping is irrelevant and a
+        // 'javascript:' URL would be stored XSS. The server validates the
+        // protocol on both write paths; this is the second lock, because a
+        // single @IsUrl() is a thin thing to stake a public page on.
+        //
+        // Deliberately NOT a regex: this script is emitted from a TS template
+        // literal, where a regex's own backslashes are eaten before the browser
+        // ever sees them (/^https?:\\/\\// arrives as /^https?:/// — a regex
+        // followed by a line comment, which parses fine and silently matches
+        // everything). indexOf has no escapes to lose.
+        var raw = r.body && r.body.externalLink;
+        var lower = typeof raw === 'string' ? raw.toLowerCase() : '';
+        var link = lower.indexOf('https://') === 0 || lower.indexOf('http://') === 0 ? raw : null;
         var msg = r.body && r.body.bothJoined
           ? "You're in. Your tutor has joined too."
           : "You're in. Waiting for your tutor to join.";

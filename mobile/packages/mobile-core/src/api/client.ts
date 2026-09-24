@@ -14,6 +14,8 @@ import type {
   RefundDto,
   SupportChannelsDto,
   PolicySummaryDto,
+  MeetingLinkDto,
+  VirtualJoinResponse,
   PolicyType,
   ReconsentPolicyType,
   ContractEscrowDto,
@@ -378,7 +380,13 @@ export class SuaApi {
   scanClose(sessionId: string, nonce: string): Promise<SessionDto> {
     return this.request('POST', `/sessions/${sessionId}/scan-close`, { nonce });
   }
-  virtualJoin(sessionId: string, externalLink?: string): Promise<{ status: string; bothJoined: boolean }> {
+  /**
+   * Typed as the shared `VirtualJoinResponse`, not a hand-written subset. The
+   * server resolves and returns `externalLink` on EVERY join — deliberately, so
+   * a joiner (including an account-free student redeeming a code) has somewhere
+   * to go — and an inline `{status, bothJoined}` silently threw it away.
+   */
+  virtualJoin(sessionId: string, externalLink?: string): Promise<VirtualJoinResponse> {
     return this.request('POST', `/sessions/${sessionId}/join`, { externalLink });
   }
   virtualClose(sessionId: string): Promise<SessionDto> {
@@ -636,6 +644,15 @@ export class SuaApi {
   }
 
   // --- re-consent after a material policy change ---
+  /**
+   * The contract's standing video room (migration 0015). Tutor-only, and
+   * settable OUTSIDE a join — the point of the change: the 24h-ahead reminder
+   * asks for a link and there was previously nowhere to put one.
+   */
+  setMeetingLink(contractId: string, externalLink: string | null): Promise<MeetingLinkDto> {
+    return this.request('PUT', `/contracts/${contractId}/meeting-link`, { externalLink });
+  }
+
   getConsentStatus(): Promise<ConsentStatusDto> {
     return this.request('GET', '/me/consents/status');
   }

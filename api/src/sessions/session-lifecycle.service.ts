@@ -258,6 +258,15 @@ export class SessionLifecycleService {
     if (!['scheduled', 'reminded', 'open'].includes(session.status)) {
       throw new BadRequestException(`Cannot join from status '${session.status}'`);
     }
+    // The room is the tutor's to provide — they hold the Zoom/Meet account. The
+    // join route admits both parties, so without this a PARENT could supply a
+    // link, and (since a join-time link becomes the contract's standing room)
+    // redirect every later lesson to a room they control. No shipped client ever
+    // sent one from the parent side; this closes the hole rather than trusting
+    // that to stay true.
+    if (opts.externalLink && role !== 'teacher') {
+      throw new ForbiddenException('Only the tutor can set the meeting link.');
+    }
     const windowSec = this.config.env.VIRTUAL_JOIN_WINDOW_MINUTES * 60;
     await this.redis.client.set(`vjoin:${session.id}:${role}`, '1', 'EX', windowSec);
     // Hold the link across the two taps. The payload is only written when the
@@ -271,13 +280,27 @@ export class SessionLifecycleService {
     const bothJoined = (await this.redis.client.exists(`vjoin:${session.id}:${other}`)) === 1;
 
     // Whatever this caller supplied, else the other side's link from this join
-    // window, else the room this contract has been using all along. Resolved on
-    // EVERY join, not only the one that opens the session: a student who joins
-    // first still needs to know where the lesson is.
+    // window, else the contract's standing room. Resolved on EVERY join, not
+    // only the one that opens the session: a student who joins first still needs
+    // to know where the lesson is.
     const externalLink =
       opts.externalLink ??
       (await this.redis.client.get(linkKey)) ??
-      (await this.lastContractLink(session.contractId));
+      (await this.contractMeetingLink(session.contractId));
+
+    // A link supplied at join time also becomes the contract's standing room.
+    // This preserves the pre-0015 behaviour exactly — the last link used was
+    // what later lessons inherited — while making it durable instead of having
+    // to be re-derived from `session_events` on every read.
+    if (opts.externalLink) {
+      await this.contracts.update(
+        { id: session.contractId },
+        {
+          meetingLink: opts.externalLink,
+          meetingLinkSetAt: new Date(),
+        },
+      );
+    }
 
     if (bothJoined && session.status !== 'open') {
       session.openedAt = new Date();
@@ -654,18 +677,10 @@ export class SessionLifecycleService {
    *
    * One query for every contract involved, so a session list stays O(1).
    */
-  /** The most recent meeting link used on a contract, if any. */
-  private async lastContractLink(contractId: string): Promise<string | undefined> {
-    const row = await this.sessionEvents
-      .createQueryBuilder('e')
-      .innerJoin(Session, 's', 's.id = e.session_id')
-      .where('s.contract_id = :contractId', { contractId })
-      .andWhere("e.event_type = 'session_opened'")
-      .andWhere("e.payload ->> 'externalLink' IS NOT NULL")
-      .orderBy('e.created_at', 'DESC')
-      .select("e.payload ->> 'externalLink'", 'link')
-      .getRawOne<{ link: string }>();
-    return row?.link ?? undefined;
+  /** The contract's standing room (migration 0015). */
+  private async contractMeetingLink(contractId: string): Promise<string | undefined> {
+    const contract = await this.contracts.findOne({ where: { id: contractId } });
+    return contract?.meetingLink ?? undefined;
   }
 
   private async meetingLinks(rows: Session[]): Promise<Map<string, string>> {
@@ -674,6 +689,10 @@ export class SessionLifecycleService {
     if (virtual.length === 0) return out;
 
     const contractIds = [...new Set(virtual.map((r) => r.contractId))];
+
+    // A session that has already opened keeps the link its `session_opened`
+    // payload recorded: that is what THAT lesson actually used, and a later
+    // change to the standing room must not rewrite history.
     const opened = await this.sessionEvents
       .createQueryBuilder('e')
       .innerJoin(Session, 's', 's.id = e.session_id')
@@ -682,19 +701,25 @@ export class SessionLifecycleService {
       .andWhere("e.payload ->> 'externalLink' IS NOT NULL")
       .orderBy('e.created_at', 'DESC')
       .select('e.session_id', 'sessionId')
-      .addSelect('s.contract_id', 'contractId')
       .addSelect("e.payload ->> 'externalLink'", 'link')
-      .getRawMany<{ sessionId: string; contractId: string; link: string }>();
+      .getRawMany<{ sessionId: string; link: string }>();
 
     const bySession = new Map<string, string>();
-    const latestByContract = new Map<string, string>();
     for (const row of opened) {
       if (!bySession.has(row.sessionId)) bySession.set(row.sessionId, row.link);
-      // Newest-first, so the first hit per contract is the latest.
-      if (!latestByContract.has(row.contractId)) latestByContract.set(row.contractId, row.link);
     }
+
+    // Everything else falls back to the contract's standing room — which, unlike
+    // the old scan of the newest payload per contract, exists BEFORE the first
+    // lesson has ever opened. That was the whole bug: every contract's first
+    // virtual lesson showed the family "your tutor has not shared one yet".
+    const standing = new Map<string, string>();
+    for (const c of await this.contracts.find({ where: { id: In(contractIds) } })) {
+      if (c.meetingLink) standing.set(c.id, c.meetingLink);
+    }
+
     for (const r of virtual) {
-      const link = bySession.get(r.id) ?? latestByContract.get(r.contractId);
+      const link = bySession.get(r.id) ?? standing.get(r.contractId);
       if (link) out.set(r.id, link);
     }
     return out;

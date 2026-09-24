@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **188 endpoints across 51 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **189 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -50,7 +50,7 @@ Standard NestJS error envelope:
 ## Contents
 
 - [Public — no authentication](#public-no-authentication) — 23 endpoints
-- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 39 endpoints
+- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 40 endpoints
 - [Teacher](#teacher) — 27 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
@@ -614,6 +614,30 @@ VirtualJoinResponse = { status: SessionStatus, bothJoined: boolean }
 **Notes:** SessionsController. HTTP 200. Requires mode 'virtual'; teacher must own the session / parent must own the contract; rejects suspended contracts. Sets Redis 'vjoin:<id>:<role>' with TTL = VIRTUAL_JOIN_WINDOW_MINUTES; when both sides present and not already open, sets openedAt and transitions -> open (session_opened).
 
 ### Contracts & amendments
+
+#### `PUT` /contracts/:id/meeting-link
+
+The tutor sets (or clears) the room, **outside a join** (MeetingLinkService.set, migration 0015).
+
+**Auth:** JWT + role `teacher` — must be the contract's tutor, else **404**
+
+**Request:**
+
+```ts
+{ externalLink: string | null }   // REQUIRED key: http(s) URL (max 512), or null to clear
+```
+
+**Response:**
+
+```ts
+MeetingLinkDto {
+  contractId: string,
+  meetingLink: string|null,   // null = no room set
+  setAt: string|null          // ISO timestamp of the last change
+}
+```
+
+**Notes:** Before 0015 the link existed only on a `session_opened` payload, so a tutor acting on the 24h-ahead `meeting_link_missing` reminder had nowhere to put one and every contract's FIRST virtual lesson showed the family "your tutor has not shared one yet". **Tutor-only** because the room is theirs to provide; `POST /sessions/:id/join` admits both parties but now **403s a parent who supplies a link**, since a join-time link also becomes the standing room. Settable while `confirmed_by IS NOT NULL` and status ∈ `pending|trial|active` — `suspended` excluded, like the meeting point. A session that has already opened keeps whatever link its `session_opened` payload recorded: that is what THAT lesson used. Writes a `contract.meeting_link_set` audit row carrying `{changed, cleared}` and **never the link itself**. `externalLink` is a **required key** (send `null` to clear): with it optional, an empty body passed validation and then silently wiped the family's room. There is deliberately **no GET** — both parties read the room through `SessionDto.externalLink`, where they actually need it.
 
 #### `GET` /contracts/:contractId/meeting-point
 
@@ -3490,4 +3514,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**188 endpoints across 51 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**189 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

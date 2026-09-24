@@ -3,14 +3,18 @@ import { Linking, Text, View } from 'react-native';
 import type { SessionDto } from '@sua/shared';
 import { AlertNote, Button, Card, Field, IconTile, Muted } from '../ui';
 import { colors, fonts } from '../theme';
+import { useApi } from '../provider';
+import { useToast } from '../ui/toast';
+import { qk } from '../query/keys';
+import { useQueryClient } from '@tanstack/react-query';
 
 /**
  * Where a virtual lesson actually happens.
  *
  * Virtual sessions were discoverable, priced, booked, billed and settled — and
- * delivered no call. The link rides on the session's open event and is inherited
- * from the contract's previous session, so a recurring arrangement keeps one
- * room and the family can see it before the tutor taps join.
+ * delivered no call. The room now lives on the CONTRACT (migration 0015), so a
+ * tutor can set it in advance and the family sees where to go before anyone taps
+ * join. A session that has already opened keeps the link it actually used.
  */
 
 function looksOpenable(url: string): boolean {
@@ -63,6 +67,10 @@ export function MeetingLinkField({
   onChange: (next: string) => void;
 }) {
   const [open, setOpen] = useState(!session.externalLink);
+  const [saving, setSaving] = useState(false);
+  const api = useApi();
+  const toast = useToast();
+  const qc = useQueryClient();
   if (session.mode !== 'virtual') return null;
 
   if (!open) {
@@ -83,6 +91,22 @@ export function MeetingLinkField({
   }
 
   const invalid = value.trim().length > 0 && !looksOpenable(value);
+  const canSave = value.trim().length > 0 && !invalid && value.trim() !== session.externalLink;
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.setMeetingLink(session.contractId, value.trim());
+      await qc.invalidateQueries({ queryKey: qk.sessions });
+      setOpen(false);
+      toast.success('Meeting link saved — the family can see it now');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not save the link');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <Card>
       <Field
@@ -99,10 +123,24 @@ export function MeetingLinkField({
         </AlertNote>
       ) : (
         <Muted>
-          Paste your Zoom, Meet or Teams link. The family sees it here, and it carries over to your
-          next lesson with them.
+          Paste your Zoom, Meet or Teams link. Saving it now means the family can see where to go
+          before the lesson starts, and it carries over to your next lesson with them.
         </Muted>
       )}
+      {/*
+        Saving is separate from joining, which is the entire point of this
+        change: the 24h-ahead reminder asks for a link, and until now the only
+        way to attach one was to tap Join — so a tutor preparing in advance had
+        nowhere to put it, and the family saw "your tutor has not shared one yet"
+        right up until the lesson opened.
+      */}
+      <Button
+        title={saving ? 'Saving…' : 'Save link'}
+        primary
+        icon="content-save-outline"
+        disabled={!canSave || saving}
+        onPress={() => void save()}
+      />
     </Card>
   );
 }

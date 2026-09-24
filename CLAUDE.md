@@ -4150,3 +4150,64 @@ sua/
     output** — the same trap as "Tests: 0 total" and the #130 `confirmed: []` review: a failed run's empty
     summary is not a clean result. Every claim above was re-verified against the source before acting, and
     two of them changed what shipped.
+
+- **The virtual meeting room is a stored contract fact, not a guess from the last lesson (DONE).** Phase 3 of
+  the approved plan, and it closes the gap CLAUDE.md flagged when the room was first introduced ("a
+  `contracts.meeting_link` column would make the room explicit and editable outside a join"). The room lived
+  only in `session_events.payload.externalLink`, written when a lesson OPENS, and was recovered by reading
+  the most recent `session_opened` on the contract. Three consequences, all real: a tutor **could not set the
+  room before the first lesson ever opened**, so a brand-new virtual arrangement had nowhere for the family
+  to go and the only fix was to open a lesson; `applyVirtualJoin` accepted `externalLink` from **either**
+  party, so a parent could set the room the tutor would be judged on; and the `meeting_link_missing` reminder
+  nudge read the same inferred value, so it was only ever as trustworthy as the inference. Migration **`0015`**.
+  - **`contracts.meeting_link` + `meeting_link_set_at`**, paired by CHECK (a stamp with no link, or a link
+    with no stamp, is a state nothing should be able to write). Backfilled per contract from the most recent
+    `session_opened` payload, so every existing arrangement keeps the room it is already using.
+  - **`meeting_link_set_by` was designed, then deliberately dropped.** The review pointed out it could only
+    ever hold NULL or the contract's own `teacher_id` — the write path is tutor-only and the backfill's source
+    event is a tutor's join — so the column would have been a permanently redundant copy of `teacher_id`
+    dressed up as an audit trail. The audit row carries the fact instead.
+  - **`PUT /contracts/:id/meeting-link`, tutor-only, and deliberately WRITE-ONLY** (no GET): the room is
+    already on `SessionDto.externalLink` for both parties, and a second read path is a second thing to keep in
+    step. A tutor who is not on the contract gets **404, not 403** — a non-owner must not learn the contract
+    exists. `SETTABLE = pending|trial|active`, so **`suspended` is excluded**: a tutor frozen under
+    safeguarding stops deciding where a child is sent, immediately and without waiting for an outcome (the
+    same rule the meeting-POINT gate already applies to a home address).
+  - **⚠️ `@IsDefined()` on the DTO is load-bearing, and `@IsOptional` would have been silently destructive.**
+    Clearing the room has to be expressible, so the field is `string | null` — but `@IsOptional()` skips
+    validation on `undefined` AND `null` alike, so an empty body `{}` would have sailed through and wiped a
+    family's meeting room with no error. `@IsDefined` + `@ValidateIf(v => v !== null)` makes "clear it" an
+    explicit `null` and an empty body a 400.
+  - **Erasure scrubs the tutor's standing room** (scoped by `teacherId`), reported as `contract_meeting_links`
+    — one column over from the lesson-location scrub added in the Act-843 batch, and it would have been left
+    behind by exactly the same oversight.
+  - **⚠️ A regex inside a TS template literal shipped a broken public page, and only `pnpm lint` caught it.**
+    The defence-in-depth guard on the child's join page was written `/^https?:\/\//i` **inside the template
+    literal that emits the page's JavaScript**, so the backslashes were eaten once before the browser saw
+    them: the child's browser received `/^https?:///i`, which it reads as a regex followed by a **line
+    comment**. That is syntactically valid JavaScript which silently accepts every link — including
+    `javascript:`, written straight to an anchor's `href` on a public, unauthenticated page. Fixed by dropping
+    the regex entirely for `indexOf` on a lowercased copy: a template literal has no escapes left to lose.
+    **Rule: never write a regex inside a string that emits code — and if you must, remember the browser sees
+    one fewer backslash than you typed.**
+  - **The join page's script had NO test at all**, which is how it shipped. New `join-page.spec.ts` (9) does
+    not read the source — it **runs** it, via `new Function('window','document','fetch', …)` against a
+    minimal DOM stub, asserting an https room opens, the scheme matches case-insensitively, and
+    `javascript:`/`data:`/`nothttps://`/a leading space/a non-string are all refused. Note the "is
+    syntactically valid JavaScript" case **passes with the bug present** — a parse check could never have
+    caught this, only executing it could.
+  - **Verified in a real browser against a live API** (typecheck and lint were green through the join-page
+    defect): the tutor's session screen shows the meeting-link field **before any lesson has opened**, Save
+    posts `PUT /contracts/:id/meeting-link {"externalLink":"https://meet.google.com/sua-test-room"}`, the row
+    flips to "Meeting link · … · Change link", the column is set, the audit row reads `{changed: true,
+    cleared: false}` and **never the link**, the PARENT's `GET /sessions/:id` carries that `externalLink`
+    while the lesson is still `scheduled` (the whole point — previously impossible), and the parent's own PUT
+    is **403**.
+  - **Probed adversarially:** the empty-body guard → fails exactly 1 test; the erasure scrub → exactly 1; the
+    tutor-only join guard → exactly 1; the column-over-inference precedence → exactly 1; the join-page regex →
+    exactly 4 of the 9, including the `javascript:` one.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **152**, shared 69, admin 42,
+    mobile-core 71) · **full e2e 30 suites / 262 tests**. Migration 0015 applied to dev.
+  - **⚠️ Operational note, third occurrence:** `pkill -f "<pattern>"` killed this shell again (exit 144) when
+    the pattern matched the shell's own command string. **Kill a dev server by port/PID, in its own call** —
+    and treat exit 144 as "I killed myself", not as the command failing.
