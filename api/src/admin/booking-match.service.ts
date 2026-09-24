@@ -78,6 +78,12 @@ export class BookingMatchService {
 
     const startDate = dto.startDate ?? today();
     contract.commissionBps = dto.commissionBps ?? feeRule.commissionBps;
+    // Snapshot the settlement terms for the same reason commission is
+    // snapshotted: a later `fee_rules` edit must not retroactively shorten the
+    // window this family was told they had to contest a lesson, nor pull
+    // forward the day this tutor gets paid. See migration 0014.
+    contract.disputeWindowHours = feeRule.disputeWindowHours;
+    contract.escrowAutoreleaseHours = feeRule.escrowAutoreleaseHours;
     contract.confirmedBy = adminId;
     contract.startDate = startDate;
     contract.trialEndsOn = addDays(startDate, feeRule.trialDays);
