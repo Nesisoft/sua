@@ -30,12 +30,69 @@ export interface RenderedNotification {
 }
 
 /**
- * A single GSM-7 SMS segment is 160 characters; past that the gateway bills
- * per 153. Not enforced (truncating a safeguarding message would be worse than
- * paying for two segments) — it is the budget each renderer is written to, and
- * a test holds the routine ones to it.
+ * A single GSM-7 SMS segment is 160 septets; past that the gateway bills per
+ * 153. But ONE character outside the GSM-7 alphabet switches the whole message
+ * to UCS-2, which is **70 characters** per segment — so a character count is
+ * not the budget, the encoding is.
+ *
+ * This bit us: the copy uses a curly apostrophe (U+2019) for "Kojo's lesson",
+ * which is not in GSM-7, so a 93-character reminder was billing as TWO
+ * segments while a 160-character limit reported it as comfortably inside.
+ * `toGsm7` below is the fix — see it for what is and is not recoverable.
  */
 export const SMS_SOFT_LIMIT = 160;
+
+/** GSM 03.38 basic alphabet. Anything outside it (plus GSM_EXT) forces UCS-2. */
+const GSM_BASIC =
+  '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?' +
+  '¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+/** Representable, but each costs two septets. */
+const GSM_EXT = '^{}\\[~]|€';
+
+/**
+ * Typographic punctuation the copy uses freely → its GSM-7 equivalent.
+ *
+ * Applied to the SMS string only. Push and in-app render Unicode perfectly
+ * well and the curly forms look better there; it is only the SMS bill that
+ * cares. Doing it here rather than asking every copy author to remember which
+ * apostrophe to type is the whole point.
+ *
+ * NOT recoverable: `GH₵` (U+20B5) has no GSM-7 equivalent, so any message
+ * naming an amount is UCS-2 and capped at 70 characters per segment. That is
+ * accepted — money messages are low-volume and worth two segments — but it is
+ * why `smsSegments` below, not a character count, is what the tests assert.
+ */
+const GSM_FOLD: Array<[RegExp, string]> = [
+  [/[\u2018\u2019\u201B]/g, "'"],
+  [/[\u201C\u201D]/g, '"'],
+  [/[\u2013\u2014]/g, '-'],
+  [/\u2026/g, '...'],
+  [/\u00A0/g, ' '],
+];
+
+export function toGsm7(text: string): string {
+  let out = text;
+  for (const [re, to] of GSM_FOLD) out = out.replace(re, to);
+  return out;
+}
+
+/** What the gateway will actually bill for this message. */
+export function smsSegments(text: string): { encoding: 'GSM-7' | 'UCS-2'; segments: number } {
+  let septets = 0;
+  let gsm = true;
+  for (const ch of text) {
+    if (GSM_BASIC.includes(ch)) septets += 1;
+    else if (GSM_EXT.includes(ch)) septets += 2;
+    else {
+      gsm = false;
+      break;
+    }
+  }
+  if (gsm) return { encoding: 'GSM-7', segments: septets <= 160 ? 1 : Math.ceil(septets / 153) };
+  // UCS-2 counts UTF-16 code units: 70 for a single part, 67 when concatenated.
+  const units = text.length;
+  return { encoding: 'UCS-2', segments: units <= 70 ? 1 : Math.ceil(units / 67) };
+}
 
 /** Ghana is UTC+0 year-round. Named explicitly so a UTC server cannot drift. */
 const TZ = 'Africa/Accra';
@@ -273,8 +330,8 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         ? `We have received your ${amt}. It is held safely and released to your tutor only after each lesson is delivered.`
         : 'We have received your payment. It is held safely and released to your tutor only after each lesson is delivered.',
       sms: amt
-        ? `Sua: we have received your ${amt}. It is held safely and paid to your tutor only after each lesson.`
-        : 'Sua: we have received your payment. It is held safely and paid to your tutor only after each lesson.',
+        ? `Sua: ${amt} received. Held safely until each lesson is delivered.`
+        : 'Sua: payment received. Held safely until each lesson is delivered.',
     };
   },
   escrow_funding_due: (p) => {
@@ -287,8 +344,8 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         ? `${amt} is due${forMonth}. Pay in the app to keep your child’s lessons running without interruption.`
         : `Your next month of lessons${forMonth} is due. Pay in the app to keep them running.`,
       sms: amt
-        ? `Sua: ${amt} is due${forMonth}. Pay in the app to keep your child’s lessons running.`
-        : `Sua: your next month of lessons${forMonth} is due. Pay in the app to keep them running.`,
+        ? `Sua: ${amt} due${forMonth}. Pay in the Sua app.`
+        : `Sua: next month's lessons${forMonth} are due. Pay in the Sua app.`,
     };
   },
   escrow_overdue: (p) => {
@@ -301,8 +358,8 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         ? `${amt}${forMonth} is overdue. Lessons are still running, but please pay soon so they are not paused.`
         : `This month${forMonth} has not been paid for. Lessons are still running, but please pay soon.`,
       sms: amt
-        ? `Sua: ${amt}${forMonth} is overdue. Lessons continue for now — please pay in the app soon.`
-        : `Sua: this month${forMonth} is unpaid. Lessons continue for now — please pay in the app soon.`,
+        ? `Sua: ${amt}${forMonth} is overdue. Pay in the Sua app.`
+        : `Sua: this month${forMonth} is unpaid. Pay in the Sua app.`,
     };
   },
   sessions_paused_unpaid: (p) => {
@@ -329,8 +386,8 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         ? `${net} has been added to your wallet for a lesson you delivered.`
         : 'A lesson has been confirmed and your share is now in your wallet.',
       sms: net
-        ? `Sua: ${net} has been added to your wallet for a lesson you delivered.`
-        : 'Sua: a lesson has been confirmed and your share is now in your wallet.',
+        ? `Sua: ${net} added to your wallet for a lesson you delivered.`
+        : 'Sua: a lesson is confirmed and your share is now in your wallet.',
     };
   },
   payout_paid: (p) => {
@@ -341,7 +398,7 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         ? `${amt} is on its way to your mobile money. It can take a few minutes to arrive.`
         : 'Your withdrawal is on its way to your mobile money.',
       sms: amt
-        ? `Sua: ${amt} is on its way to your mobile money. It can take a few minutes to arrive.`
+        ? `Sua: ${amt} is on its way to your mobile money.`
         : 'Sua: your withdrawal is on its way to your mobile money.',
     };
   },
@@ -353,8 +410,8 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         ? `Your ${amt} withdrawal could not be sent. Check your mobile money number — your balance is safe and you can try again.`
         : 'Your withdrawal could not be sent. Check your mobile money number — your balance is safe.',
       sms: amt
-        ? `Sua: your ${amt} withdrawal could not be sent. Check your mobile money number — your balance is safe.`
-        : 'Sua: your withdrawal could not be sent. Check your mobile money number — your balance is safe.',
+        ? `Sua: ${amt} withdrawal failed. Check your MoMo number in the app.`
+        : 'Sua: your withdrawal failed. Check your MoMo number in the app.',
     };
   },
   // Sua sends refunds by manual mobile money, so this must NOT promise a time.
@@ -366,7 +423,7 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         ? `Sua owes you ${amt} and our team is sending it to your mobile money. You do not need to do anything.`
         : 'Sua owes you a refund and our team is sending it to your mobile money.',
       sms: amt
-        ? `Sua: we owe you ${amt} and are sending it to your mobile money. You do not need to do anything.`
+        ? `Sua: we owe you ${amt} and are sending it to your mobile money.`
         : 'Sua: we owe you a refund and are sending it to your mobile money.',
     };
   },
@@ -578,9 +635,10 @@ export function renderNotification(
 ): RenderedNotification {
   const entry = TEMPLATES[template as NotificationTemplate];
   if (!entry) return FALLBACK;
-  if (typeof entry !== 'function') return entry;
+  if (typeof entry !== 'function') return { ...entry, sms: toGsm7(entry.sms) };
   try {
-    return entry(payload, now);
+    const out = entry(payload, now);
+    return { ...out, sms: toGsm7(out.sms) };
   } catch {
     // A renderer must never be able to stop a notification going out: a bad
     // payload is a copy problem, not a delivery problem.

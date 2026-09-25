@@ -1,5 +1,5 @@
 import { NOTIFICATION_TEMPLATES } from '@sua/shared';
-import { renderNotification, whenPhrase, SMS_SOFT_LIMIT } from './notification-content';
+import { renderNotification, whenPhrase, smsSegments, SMS_SOFT_LIMIT } from './notification-content';
 import { pushData } from './notifications.service';
 import type { Notification } from '../database/entities';
 
@@ -77,11 +77,43 @@ describe('notification content', () => {
     }
   });
 
-  // One GSM-7 segment. Not enforced in code (truncating a safeguarding message
-  // would be worse than paying for a second segment) but held here for the
-  // routine traffic, which is what the SMS bill is made of.
-  it.each([...NOTIFICATION_TEMPLATES])('keeps the SMS to one segment: %s', (template) => {
-    expect(renderNotification(template, RICH, NOW).sms.length).toBeLessThanOrEqual(SMS_SOFT_LIMIT);
+  // Measured as the gateway BILLS it, not as a character count. A 160-char
+  // limit passed every one of these while seven actually billed as two
+  // segments: one curly apostrophe switches the whole message to UCS-2 at 70
+  // chars/segment, and `GH₵` does the same and cannot be folded away. Every
+  // template is now one segment at any amount Sua will really send — the money
+  // ones only by being written short enough to fit UCS-2's 70.
+  it.each([...NOTIFICATION_TEMPLATES])('bills as one segment: %s', (template) => {
+    const sms = renderNotification(template, RICH, NOW).sms;
+    expect(sms.length).toBeLessThanOrEqual(SMS_SOFT_LIMIT);
+    expect({ template, ...smsSegments(sms) }).toMatchObject({ template, segments: 1 });
+  });
+
+  // A five-figure fee is the top of Sua's real range (a term of daily SHS
+  // lessons); the money copy has to stay inside one segment there too.
+  it.each([...NOTIFICATION_TEMPLATES])('stays one segment on a large amount: %s', (template) => {
+    const big = { ...RICH, amountMinor: 1_250_000, netMinor: 1_062_500 };
+    expect({ template, ...smsSegments(renderNotification(template, big, NOW).sms) }).toMatchObject({
+      template,
+      segments: 1,
+    });
+  });
+
+  it('folds typographic punctuation the SMS alphabet cannot carry', () => {
+    // The body keeps the curly forms — only the SMS bill cares.
+    const out = renderNotification('session_log_submitted', { wardName: 'Kojo' }, NOW);
+    expect(out.body).toContain('\u2019');
+    expect(out.sms).not.toContain('\u2019');
+    expect(out.sms).toContain("Kojo's");
+    expect(smsSegments(out.sms).encoding).toBe('GSM-7');
+  });
+
+  it('counts segments the way a gateway does', () => {
+    expect(smsSegments('a'.repeat(160))).toEqual({ encoding: 'GSM-7', segments: 1 });
+    expect(smsSegments('a'.repeat(161))).toEqual({ encoding: 'GSM-7', segments: 2 });
+    // One non-GSM character re-encodes the WHOLE message, which is the trap.
+    expect(smsSegments('a'.repeat(71) + '\u20B5')).toEqual({ encoding: 'UCS-2', segments: 2 });
+    expect(smsSegments('\u20B5' + 'a'.repeat(60))).toEqual({ encoding: 'UCS-2', segments: 1 });
   });
 
   it('never renders the push title and body glued together as the SMS', () => {

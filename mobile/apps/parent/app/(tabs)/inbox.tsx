@@ -31,6 +31,11 @@ export default function Inbox() {
             router.push('/wallet');
           else if ((n.template === 'amendment_proposed' || n.template === 'contract_cancelled') && contractId)
             router.push(`/amendments/${contractId}`);
+          // The pin is a CONTRACT fact, so the session screen is not where this
+          // gets fixed — send them to the picker. Only reachable now that the
+          // payload carries a contractId; before it fell through to the session.
+          else if (n.template === 'lesson_location_needed' && contractId)
+            router.push(`/lesson-location/${contractId}`);
           else if (sessionId) router.push(`/session/${sessionId}`);
           // amendment_responded carries no contractId — stays in the inbox.
         }}

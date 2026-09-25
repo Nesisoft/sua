@@ -312,7 +312,15 @@ export class SessionSchedulingService {
     opts: { teacherTemplate?: string; parentTemplate?: string } = {},
   ): Promise<void> {
     const party = ctx.get(session.id);
-    const base = { sessionId: session.id, scheduledStart: session.scheduledStart.toISOString() };
+    // contractId as well as sessionId: the two actionable nudges point at
+    // CONTRACT-keyed screens — the meeting room is contracts.meeting_link and
+    // the lesson pin is contracts.location_lat/lng — so with only a sessionId
+    // the notification tells someone to act and hands them no route there.
+    const base = {
+      sessionId: session.id,
+      contractId: session.contractId,
+      scheduledStart: session.scheduledStart.toISOString(),
+    };
     // `counterpartName` is per-recipient — the OTHER party — so one copy string
     // ("Kojo's lesson with X") reads correctly to both. Same term the inbox
     // already uses for the same idea.
