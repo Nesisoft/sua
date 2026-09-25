@@ -1,5 +1,5 @@
 import type { TeacherProfileDto } from '@sua/shared';
-import { discoveryBlockers, visibilityHint } from './visibility';
+import { blocksDiscovery, discoveryBlockers, visibilityHint } from './visibility';
 
 /**
  * These assertions encode the server's discovery gate. If enrichPublic changes,
@@ -10,6 +10,8 @@ function profile(over: Partial<TeacherProfileDto> = {}): TeacherProfileDto {
   return {
     verificationStatus: 'approved',
     acceptingBookings: true,
+    capability: 'both',
+    serviceGeohash5: 'ebzze',
     levels: [{ levelId: 3, levelCode: 'SHS', levelName: 'SHS', hourlyRateMinor: 9000, currency: 'GHS' }],
     availabilityWindows: [{ weekday: 1, startTime: '16:00', endTime: '19:00' }],
     ...over,
@@ -50,6 +52,32 @@ describe('discoveryBlockers', () => {
     expect(hint.detail).toMatch(/times you’re free/i);
   });
 
+  it('reports a missing service area — soft, but it costs them every nearby search', () => {
+    expect(discoveryBlockers(profile({ serviceGeohash5: null }))).toEqual(['no_service_area']);
+    const hint = visibilityHint(['no_service_area'])!;
+    expect(hint.deliberate).toBe(false);
+    // The server does NOT exclude them, so the copy must not claim it does.
+    expect(hint.detail).not.toMatch(/not appearing|won.t appear|invisible/i);
+    expect(hint.detail).toMatch(/distance/i);
+  });
+
+  it('exempts an online-only tutor — distance is meaningless to them', () => {
+    expect(discoveryBlockers(profile({ capability: 'virtual', serviceGeohash5: null }))).toEqual([]);
+    // ...but a tutor who teaches in person at all still needs one.
+    expect(discoveryBlockers(profile({ capability: 'in_person', serviceGeohash5: null }))).toEqual([
+      'no_service_area',
+    ]);
+    expect(discoveryBlockers(profile({ capability: 'both', serviceGeohash5: '  ' }))).toEqual([
+      'no_service_area',
+    ]);
+  });
+
+  it('puts the hard blockers before the soft one — invisible beats buried', () => {
+    const blockers = discoveryBlockers(profile({ availabilityWindows: [], serviceGeohash5: null }));
+    expect(blockers).toEqual(['no_availability', 'no_service_area']);
+    expect(visibilityHint(blockers)!.primary).toBe('no_availability');
+  });
+
   it('treats a self-pause as deliberate, not a fault', () => {
     expect(discoveryBlockers(profile({ acceptingBookings: false }))).toEqual(['paused']);
     const hint = visibilityHint(['paused'])!;
@@ -60,6 +88,16 @@ describe('discoveryBlockers', () => {
   it('orders a pause last, so a real setup gap is what the tutor is sent to fix', () => {
     expect(discoveryBlockers(profile({ availabilityWindows: [], acceptingBookings: false })))
       .toEqual(['no_availability', 'paused']);
+  });
+
+  it('separates "absent from search" from "present but unmeasurable"', () => {
+    // Every other blocker is a where-clause or a `continue` in enrichPublic.
+    for (const b of ['not_approved', 'no_levels', 'no_availability', 'paused'] as const) {
+      expect(blocksDiscovery(b)).toBe(true);
+    }
+    // This one is not: the tutor IS returned, just without a distance. A screen
+    // that conflates the two goes back to telling them "not in search yet".
+    expect(blocksDiscovery('no_service_area')).toBe(false);
   });
 
   it('says nothing while the profile is still loading', () => {

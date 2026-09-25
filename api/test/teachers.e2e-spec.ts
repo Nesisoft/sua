@@ -535,4 +535,60 @@ describe('teacher onboarding & verification (Phase 1)', () => {
       .expect(200);
     expect(approved.body.verificationStatus).toBe('approved');
   });
+
+  // Families search by distance from their own area. A tutor approved without
+  // one is not excluded from search, but they sort last with nothing beside
+  // their name and drop out entirely of a "tutors near me" search — and nothing
+  // anywhere tells them, so the gate has to be at submission.
+  it('will not let an in-person tutor submit without a service area', async () => {
+    const teacher = await registerUser('+233260000044', 'teacher');
+    await completeGates(teacher.token, 'GHA-123456744-0');
+
+    // Everything else is done — clearing ONLY the area must be enough to block it.
+    await http
+      .put('/teachers/me/profile')
+      .set(auth(teacher.token))
+      .send({ serviceGeohash5: '' })
+      .expect(200);
+
+    let status = await http.get('/teachers/me/status').set(auth(teacher.token)).expect(200);
+    expect(status.body.checklist.hasServiceArea).toBe(false);
+    expect(status.body.checklist.canSubmit).toBe(false);
+    await http.post('/teachers/me/submit').set(auth(teacher.token)).expect(400);
+
+    // An online-only tutor is exempt: distance means nothing to them, and gating
+    // on it would stop them ever submitting.
+    await http
+      .put('/teachers/me/profile')
+      .set(auth(teacher.token))
+      .send({ capability: 'virtual' })
+      .expect(200);
+    status = await http.get('/teachers/me/status').set(auth(teacher.token)).expect(200);
+    expect(status.body.checklist.hasServiceArea).toBe(true);
+    expect(status.body.checklist.canSubmit).toBe(true);
+
+    // Back to in-person, with a real area this time — submits.
+    await http
+      .put('/teachers/me/profile')
+      .set(auth(teacher.token))
+      .send({ capability: 'both', serviceGeohash5: 'GBJK2' })
+      .expect(200);
+    const profile = await http.get('/teachers/me').set(auth(teacher.token)).expect(200);
+    // Normalised on write, so two spellings of one cell can't look different.
+    expect(profile.body.serviceGeohash5).toBe('gbjk2');
+    const submitted = await http.post('/teachers/me/submit').set(auth(teacher.token)).expect(200);
+    expect(submitted.body.checklist.canSubmit).toBe(true);
+  });
+
+  // A junk area is silent, not loud: `geohashDistanceKm` returns null for a cell
+  // it can't decode, so a "tutors near me" search filters out EVERY tutor and
+  // shows an empty list with no error to explain it.
+  it('rejects an area code outside the geohash alphabet', async () => {
+    const teacher = await registerUser('+233260000045', 'teacher');
+    await http
+      .put('/teachers/me/profile')
+      .set(auth(teacher.token))
+      .send({ serviceGeohash5: 'ailou' })
+      .expect(400);
+  });
 });

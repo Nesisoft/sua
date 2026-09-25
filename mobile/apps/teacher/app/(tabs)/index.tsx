@@ -32,16 +32,9 @@ import {
   useWallet,
   visibilityHint,
 } from '@sua/mobile-core';
+import { FIX_ROUTE } from '../../src/visibility-routes';
 
 const STARTABLE = ['scheduled', 'reminded', 'teacher_arrived', 'open'];
-
-/** Where a tutor goes to clear each reason they're missing from parent search. */
-const FIX_ROUTE = {
-  not_approved: '/(onboarding)',
-  no_levels: '/levels',
-  no_availability: '/availability',
-  paused: '/(tabs)/profile',
-} as const;
 
 function isToday(iso: string) {
   const d = new Date(iso);

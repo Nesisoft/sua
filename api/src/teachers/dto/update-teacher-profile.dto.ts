@@ -10,6 +10,7 @@ import {
   Min,
 } from 'class-validator';
 import { TEACHING_CAPABILITIES, type TeachingCapability } from '@sua/shared';
+import { IsGeohashCell } from '../../common/decorators/is-geohash.decorator';
 
 /** Gate 1 — teacher self-registration profile. All fields optional (partial update). */
 export class UpdateTeacherProfileDto {
@@ -44,6 +45,7 @@ export class UpdateTeacherProfileDto {
   @IsOptional()
   @IsString()
   @MaxLength(12)
+  @IsGeohashCell()
   serviceGeohash5?: string;
 
   @IsOptional()

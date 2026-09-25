@@ -199,7 +199,8 @@ export default function ProfileDetails() {
             ) : null}
             {geohash.trim() === '' ? (
               <AlertNote tone="warn" icon="map-marker-alert-outline">
-                Without a service area you will not show up in a distance search.
+                Without an area you show up last with no distance beside your name, and you’re left
+                out completely when a family filters for tutors near them.
               </AlertNote>
             ) : null}
           </Card>

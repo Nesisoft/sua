@@ -12,6 +12,7 @@ const base: Checklist = {
   hasProfile: true,
   hasLevels: true,
   hasSubjects: true,
+  hasServiceArea: true,
   hasGhanaCard: true,
   kycConsentGranted: true,
   requiredDocuments: [
@@ -26,6 +27,7 @@ const base: Checklist = {
 describe('onboarding steps', () => {
   it('finds the first incomplete gate in order', () => {
     expect(firstIncompleteStep(base)).toBe('review');
+    expect(firstIncompleteStep({ ...base, hasServiceArea: false })).toBe('profile');
     expect(firstIncompleteStep({ ...base, hasLevels: false })).toBe('levels');
     expect(firstIncompleteStep({ ...base, kycConsentGranted: false })).toBe('ghana_card');
     expect(firstIncompleteStep({ ...base, referencesProvided: 1 })).toBe('references');

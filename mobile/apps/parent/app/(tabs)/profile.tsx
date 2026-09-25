@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertNote,
   Avatar,
   Badge,
   Button,
@@ -18,6 +19,7 @@ import {
   SectionTitle,
   colors,
   fonts,
+  getCurrentFix,
   qk,
   styles,
   useApi,
@@ -28,6 +30,7 @@ import {
   useParentProfile,
   useToast,
 } from '@sua/mobile-core';
+import { GEOHASH5_APPROX_KM, encodeGeohash } from '@sua/shared';
 import { messageOf } from '../../src/errors';
 
 export default function Profile() {
@@ -40,6 +43,7 @@ export default function Profile() {
 
   const [form, setForm] = useState({ fullName: '', addressLine: '', city: '', region: '' });
   const [hydrated, setHydrated] = useState(false);
+  const [locating, setLocating] = useState(false);
 
   useEffect(() => {
     if (profile.data && !hydrated) {
@@ -70,6 +74,39 @@ export default function Profile() {
     },
     onError: (err) => toast.error(messageOf(err)),
   });
+
+  // The area is saved on its own, NOT with the form: it is set by a single tap,
+  // and making it wait for "Save changes" is how a parent taps the button, sees
+  // the area appear, leaves the screen and loses it.
+  const saveArea = useMutation({
+    mutationFn: (addressGeohash5: string) => api.updateParentProfile({ addressGeohash5 }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: qk.parentProfile });
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
+  async function useMyArea() {
+    setLocating(true);
+    try {
+      const res = await getCurrentFix();
+      if (!res.ok) {
+        toast.error(
+          res.reason === 'denied'
+            ? 'Location permission is off \u2014 turn it on in your phone settings to use this.'
+            : 'Couldn\u2019t read your location. Try again somewhere with a clearer signal.',
+        );
+        return;
+      }
+      // Deliberately NOT the 200m accuracy floor the lesson-location picker
+      // enforces: that one sends a tutor to a door, this picks a ~5km cell, so
+      // a coarse fix is still the right cell and refusing it would help nobody.
+      await saveArea.mutateAsync(encodeGeohash(res.fix.latitude, res.fix.longitude));
+      toast.success('Area saved \u2014 tutors now show how far away they are');
+    } finally {
+      setLocating(false);
+    }
+  }
 
 
   async function signOut() {
@@ -123,7 +160,8 @@ export default function Profile() {
           <Field label="City / town" value={form.city} onChangeText={(v) => setForm((f) => ({ ...f, city: v }))} placeholder="e.g. Accra" />
           <Field label="Region" value={form.region} onChangeText={(v) => setForm((f) => ({ ...f, region: v }))} placeholder="e.g. Greater Accra" />
           <Muted style={{ fontSize: 12 }}>
-            Only a coarse (~5 km) area is stored for matching — never your exact home location.
+            Your address is only ever used by Sua to reach you — tutors never see it. Matching uses
+            the approximate area below.
           </Muted>
           <View style={{ flexDirection: 'row', gap: 12 }}>
             <Button title="Cancel" tone="ghost" full={false} onPress={() => setEditing(false)} />
@@ -145,6 +183,37 @@ export default function Profile() {
           <DetailRow label="Region" value={p?.region} />
         </Card>
       )}
+
+      {/* Its own section, not a form field: it is set by one tap and saved on
+          its own, and it is the thing that makes distance appear in search. */}
+      <SectionTitle>Your area</SectionTitle>
+      <Card style={{ gap: 12 }}>
+        <Muted>
+          Tutors are shown with how far they are from here, nearest first. Sua stores a coarse
+          ~{GEOHASH5_APPROX_KM}km area only — never your exact home. Where a tutor comes for an
+          in-person lesson is a separate pin you set per arrangement.
+        </Muted>
+        {p?.addressGeohash5 ? (
+          <View style={styles.rowBetween}>
+            <Muted>Area set</Muted>
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: colors.ink }}>
+              ~{GEOHASH5_APPROX_KM}km around you
+            </Text>
+          </View>
+        ) : (
+          <AlertNote tone="warn" icon="map-marker-alert-outline">
+            Set your area to see how far each tutor is — without it search can’t sort by distance.
+          </AlertNote>
+        )}
+        <Button
+          title={locating ? 'Finding you…' : p?.addressGeohash5 ? 'Update my area' : 'Use my current location'}
+          tone="ghost"
+          icon="crosshairs-gps"
+          loading={locating || saveArea.isPending}
+          disabled={locating || saveArea.isPending}
+          onPress={() => void useMyArea()}
+        />
+      </Card>
 
       {/* account hub */}
       <SectionTitle>Account</SectionTitle>

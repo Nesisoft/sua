@@ -11,6 +11,7 @@ import {
   activePricingBand,
   formatMinor,
   MIN_TEACHER_REFERENCES,
+  serviceAreaSatisfied,
   REQUIRED_TEACHER_DOCUMENTS,
   SYSTEM_SENTINEL_USER_ID,
   TEACHER_REAPPLY_AFTER_DAYS,
@@ -154,7 +155,13 @@ export class TeachersService {
     if (dto.languages !== undefined) profile.languages = dto.languages;
     if (dto.bio !== undefined) profile.bio = dto.bio;
     if (dto.yearsExperience !== undefined) profile.yearsExperience = dto.yearsExperience;
-    if (dto.serviceGeohash5 !== undefined) profile.serviceGeohash5 = dto.serviceGeohash5;
+    // Normalised on write: the encoder emits lowercase, but a hand-typed one
+    // may not, and `decodeGeohash` lowercases anyway — storing the raw string
+    // would make two spellings of the same cell look different everywhere else.
+    // An empty string means "clear it", which is null, not ''.
+    if (dto.serviceGeohash5 !== undefined) {
+      profile.serviceGeohash5 = dto.serviceGeohash5.trim().toLowerCase() || null;
+    }
     if (dto.serviceRadiusKm !== undefined) profile.serviceRadiusKm = dto.serviceRadiusKm;
     if (dto.photoUrl !== undefined) profile.photoUrl = dto.photoUrl;
     await this.profiles.save(profile);
@@ -582,11 +589,17 @@ export class TeachersService {
     const hasGhanaCard = profile.ghanaCardBlindIndex !== null;
     const hasLevels = levels > 0;
     const hasSubjects = subjects > 0;
+    // Families search by distance from their own area. A tutor approved without
+    // one is discoverable but sorts last with no distance, and drops out of a
+    // "tutors near me" search entirely — invisible to them, since nothing
+    // anywhere reports it. Virtual-only tutors are exempt (see the helper).
+    const hasServiceArea = serviceAreaSatisfied(profile.capability, profile.serviceGeohash5);
     const allRequiredDocs = requiredDocuments.every((d) => d.uploaded);
     // Per-session model: ≥1 priced level is the pricing gate (subjects are
     // optional strengths).
     const canSubmit =
       hasLevels &&
+      hasServiceArea &&
       hasGhanaCard &&
       allRequiredDocs &&
       refs >= MIN_TEACHER_REFERENCES &&
@@ -612,6 +625,7 @@ export class TeachersService {
         hasProfile: true,
         hasLevels,
         hasSubjects,
+        hasServiceArea,
         hasGhanaCard,
         requiredDocuments,
         referencesProvided: refs,

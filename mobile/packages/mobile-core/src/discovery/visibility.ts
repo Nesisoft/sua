@@ -1,4 +1,4 @@
-import type { TeacherProfileDto } from '@sua/shared';
+import { serviceAreaSatisfied, type TeacherProfileDto } from '@sua/shared';
 
 /**
  * Why a tutor is not showing up in parent search.
@@ -12,10 +12,34 @@ import type { TeacherProfileDto } from '@sua/shared';
  * `user.status` is not represented: a suspended account is rejected at the JWT
  * layer, so a tutor can never be looking at their own app in that state.
  *
+ * `no_service_area` is the one SOFT blocker: the server does not exclude a
+ * tutor without an area, it just cannot compute a distance for them — so they
+ * sort last with nothing beside their name, and drop out entirely when a family
+ * filters for tutors nearby. The copy says exactly that; claiming they are
+ * absent from search would be untrue.
+ *
  * Keep this in lock-step with enrichPublic. If a gate is added there and not
  * here, tutors get told they are live when they are not.
  */
-export type DiscoveryBlocker = 'not_approved' | 'no_levels' | 'no_availability' | 'paused';
+export type DiscoveryBlocker =
+  | 'not_approved'
+  | 'no_levels'
+  | 'no_availability'
+  | 'no_service_area'
+  | 'paused';
+
+/**
+ * Does this blocker make the tutor ABSENT from search, or merely unmeasurable?
+ *
+ * Every blocker but `no_service_area` is a `where` clause or a `continue` in
+ * `enrichPublic` — the tutor is not in the results at all. A missing service
+ * area only costs them the distance beside their name and the nearby filter.
+ * Screens that report "are you findable?" must tell these apart, or they go back
+ * to saying "not in search yet" to a tutor who IS in search.
+ */
+export function blocksDiscovery(blocker: DiscoveryBlocker): boolean {
+  return blocker !== 'no_service_area';
+}
 
 /**
  * Every reason this tutor is invisible, in the order they should be fixed.
@@ -31,6 +55,11 @@ export function discoveryBlockers(profile: TeacherProfileDto | undefined): Disco
   }
   if ((profile.levels ?? []).length === 0) blockers.push('no_levels');
   if ((profile.availabilityWindows ?? []).length === 0) blockers.push('no_availability');
+  // Soft, and exempt for an online-only tutor — same rule the server's
+  // gate-2 `canSubmit` applies, from the same function.
+  if (!serviceAreaSatisfied(profile.capability, profile.serviceGeohash5)) {
+    blockers.push('no_service_area');
+  }
   if (!profile.acceptingBookings) blockers.push('paused');
   return blockers;
 }
@@ -85,6 +114,14 @@ export function visibilityHint(blockers: DiscoveryBlocker[]): VisibilityHint | n
         title: 'You’re not appearing in search yet',
         detail:
           'Families can only book times you’ve marked free. Add your weekly availability to show up in search.',
+        deliberate: false,
+      };
+    case 'no_service_area':
+      return {
+        primary,
+        title: 'Families nearby can’t find you',
+        detail:
+          'Parents search by distance from home. Without your area you show up last with no distance beside your name — and you’re left out completely when a family filters for tutors near them.',
         deliberate: false,
       };
     case 'paused':

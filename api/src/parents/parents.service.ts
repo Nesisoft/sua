@@ -80,7 +80,13 @@ export class ParentsService {
     if (dto.addressLine !== undefined) profile.addressLine = dto.addressLine;
     if (dto.city !== undefined) profile.city = dto.city;
     if (dto.region !== undefined) profile.region = dto.region;
-    if (dto.addressGeohash5 !== undefined) profile.addressGeohash5 = dto.addressGeohash5;
+    // Normalised on write: the encoder emits lowercase, but a hand-typed one
+    // may not, and `decodeGeohash` lowercases anyway — storing the raw string
+    // would make two spellings of the same cell look different everywhere else.
+    // An empty string means "clear it", which is null, not ''.
+    if (dto.addressGeohash5 !== undefined) {
+      profile.addressGeohash5 = dto.addressGeohash5.trim().toLowerCase() || null;
+    }
     await this.profiles.save(profile);
 
     if (dto.fullName !== undefined) {

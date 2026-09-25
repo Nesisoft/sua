@@ -36,6 +36,27 @@ export const MIN_TEACHER_REFERENCES = 2;
 /** A rejected teacher may re-apply only after this cooling-off period. */
 export const TEACHER_REAPPLY_AFTER_DAYS = 30;
 
+/**
+ * Does this tutor's coarse (~5km) service area requirement hold?
+ *
+ * Families search by distance from their own area, so a tutor without one shows
+ * up last with no distance beside their name, and drops out entirely the moment
+ * a family filters for tutors nearby. A **virtual-only** tutor is exempt:
+ * distance is meaningless to them, and gating on it would stop an online tutor
+ * ever submitting for verification.
+ *
+ * Single source of truth for BOTH the server's gate-2 `canSubmit` and the
+ * client's discovery-visibility card, so the two can never disagree about
+ * whether a given tutor needs one.
+ */
+export function serviceAreaSatisfied(
+  capability: TeachingCapability,
+  serviceGeohash5: string | null | undefined,
+): boolean {
+  if (capability === 'virtual') return true;
+  return (serviceGeohash5 ?? '').trim().length > 0;
+}
+
 // --- Shared sub-shapes ------------------------------------------------------
 
 export interface TeacherSubjectDto {
@@ -138,6 +159,15 @@ export interface TeacherVerificationStatusDto {
     /** ≥1 priced level — the gate for pricing under the per-session model. */
     hasLevels: boolean;
     hasSubjects: boolean;
+    /**
+     * A coarse (~5km) service area is set, OR the tutor teaches online only.
+     *
+     * Families search by distance from home, so a tutor with no area shows up
+     * last with no distance and drops out entirely when a family filters for
+     * tutors nearby. A virtual-only tutor is exempt: distance is meaningless to
+     * them and gating on it would block them from ever submitting.
+     */
+    hasServiceArea: boolean;
     hasGhanaCard: boolean;
     requiredDocuments: { docType: DocumentType; uploaded: boolean; status: DocumentStatus | null }[];
     referencesProvided: number;

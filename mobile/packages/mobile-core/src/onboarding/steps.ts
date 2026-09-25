@@ -24,6 +24,9 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 /** The first gated step the teacher still needs to complete (for resume / hints). */
 export function firstIncompleteStep(checklist: Checklist): OnboardingStep {
+  // The service area lives on the profile step, which comes first. A tutor who
+  // teaches online only is exempt, and the server reports that as satisfied.
+  if (!checklist.hasServiceArea) return 'profile';
   // Per-session model: a priced level is the pricing gate (subjects are strengths).
   if (!checklist.hasLevels) return 'levels';
   if (!checklist.hasGhanaCard || !checklist.kycConsentGranted) return 'ghana_card';
