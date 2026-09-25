@@ -4539,3 +4539,67 @@ sua/
     through. Both are additive and worth a follow-up. Deliberately NOT added: the contract's
     `locationLat/lng/Label`, which are the privacy-gated meeting point — `MeetingPointService` is the only
     sanctioned discloser and every tutor read is audited, so a payload copy would bypass both.
+
+- **Families can see how far a tutor is (DONE).** A parent testing the app asked how close each tutor was.
+  Everything to answer that was already built and dark: `PublicTeacherDto.distanceKm` is computed from
+  `?near=`, the results screen already renders it, and `find.tsx` already read
+  `parentProfile.addressGeohash5` — but **`grep -rn addressGeohash5 mobile/ admin/src` returned exactly one
+  hit, that read.** Nothing anywhere ever wrote it, so distance was dead for every search ever run.
+  **No migration.**
+  - **⚠️ The one-line fix would have silently culled tutors.** `find.tsx` defaulted `nearby = true` and sent
+    `radiusKm=5` — a no-op only because no parent had a geohash. `near` MEASURES, `radiusKm` EXCLUDES, and
+    a tutor with no `serviceGeohash5` gets `distanceKm: null` and is dropped by the radius. So the moment
+    parents got an area, **every already-registered tutor without one would have vanished from the default
+    view** — and 6 of the 7 approved tutors in dev had none. The default is now **"Any distance"**, which
+    sends `near` without `radiusKm`: distance shows on every card, nearest first, unmeasurable tutors last.
+    The 5km filter stays as an explicit choice, and the copy under it says plainly that it leaves some out.
+  - **The tutor half is what reaches the tutors who are already registered.** New soft blocker
+    `no_service_area` in the shared `discoveryBlockers`, so the Home and Profile cards that already explain
+    "why parents can't find you" now cover it. Its copy must NOT claim they are absent from search, because
+    they are not — new **`blocksDiscovery()`** separates "absent" (a `where` clause or `continue` in
+    `enrichPublic`) from "present but unmeasurable", and is the single source both screens read.
+  - **Exempt for a virtual-only tutor**, via one shared predicate **`serviceAreaSatisfied(capability,
+    geohash)`** in `@sua/shared` used by BOTH the server's gate-2 `canSubmit` and the client card — distance
+    is meaningless to an online tutor, and gating on it would stop them ever submitting. `canSubmit` now
+    requires it for everyone else, so no NEW tutor is approved into the same hole; `firstIncompleteStep`
+    resumes them at the profile step.
+  - **Typing a geohash is not something a person can do, which is most of why so few tutors had one.** The
+    onboarding step offered a bare `Field` labelled "Service area (geohash, ~5 km)" with placeholder
+    `w3gv6`. Both it and the parent's new "Your area" card use the existing lazy `devices/location`
+    interface + `encodeGeohash` — one tap. The 200m accuracy floor the lesson-location picker enforces is
+    deliberately **not** applied: that one sends a stranger to a door, this picks a ~5km cell, so a coarse
+    fix is still the right cell.
+  - **A junk area is silent, not loud.** Neither DTO validated the alphabet (`@IsString() @MaxLength(12)`
+    only), and `geohashDistanceKm` returns null for a cell it cannot decode — so one bad stored value makes
+    a "tutors near me" search return an **empty list with no error anywhere**. New `@IsGeohashCell()` (the
+    alphabet lives in `@sua/shared` beside the encoder) on both DTOs, and both services normalise on write
+    (trim + lowercase, `''` → null) so two spellings of one cell can't look different.
+  - **The parent's area is saved on its own**, not with the Save-changes form: it is set by one tap, and
+    making it wait is how a parent taps the button, sees the area appear, leaves the screen and loses it.
+  - **Fixed a false privacy line** on the parent Profile — *"Only a coarse (~5 km) area is stored for
+    matching — never your exact home location"* sat under the Address/City/Region fields, which **are**
+    stored in full. It now says the address is only ever used by Sua to reach them (true: `addressLine` is
+    returned by `GET /parents/me` alone and no tutor-facing DTO carries it).
+  - **The published policy needed NO version bump.** §2 already discloses the parent's "Approximate area (a
+    coarse geographic code, about 5km) — to match you with tutors nearby", so this brings the code up to
+    what users already consented to, not the reverse. The §3 summary bullet *"the only location we hold is
+    the lesson spot you pin yourself"* omitted it (already untrue for tutors, who have had
+    `serviceGeohash5` since Phase 1) and now names it. Correcting a summary to match its own table adds no
+    processing, so it costs no forced re-consent.
+  - **⚠️ The browser pass found two copy lies typecheck could not.** Widening the blocker union made the
+    teacher Profile's bookings row read **"Not in search yet"** to a tutor who IS in search — the exact
+    class of lie that row was written to stop telling — and `profile-details.tsx` still claimed "you will
+    not show up in a distance search". Both now match the soft-blocker reality.
+  - **Verified in real browsers against a live API**, both apps: the parent's "Your area" card flips from
+    the warning to "Area set" on one tap and persists `ebzzg` (a real Accra fix); Find then sends
+    `GET /teachers?levelId=3&near=ebzzg&sort=distance` and renders **"Akua Nearby · New · 4.9 km"** above
+    **"Yaw NoArea · New"** with no distance — *both listed*; choosing "Within 5 km" sends `radiusKm=5` and
+    returns 1; a parent with no area sees no distance control and a **"Set my area"** button; the tutor's
+    Home shows "Families nearby can't find you" and taps through to `/profile-details`; and the **same
+    tutor flipped to `virtual` shows no card at all**. Zero console errors throughout.
+  - **Probed adversarially:** disabling the `canSubmit` gate fails exactly 1 test; making a no-area tutor
+    hard-excluded from `near` fails exactly 1; disabling the alphabet validator fails exactly 2.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 369, shared 69, admin 43, mobile-core
+    **75**, scripts 16) · **full e2e 30 suites / 280 tests**.
+  - **Follow-up, deliberately NOT done here:** a parent whose GPS fails has no fallback — they cannot type
+    a geohash any more than a tutor can. That is what the Phase-3 map picker is for.

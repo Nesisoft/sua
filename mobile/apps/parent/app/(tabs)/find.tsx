@@ -34,7 +34,12 @@ export default function Find() {
   const [wardId, setWardId] = useState<string | null>(null);
   const [mode, setMode] = useState<ModeFilter>('any');
   const [subjectIds, setSubjectIds] = useState<string[]>([]);
-  const [nearby, setNearby] = useState(true);
+  // Default is deliberately "any distance", NOT a 5km radius. Distance is still
+  // computed and shown on every card, and the results come nearest-first — but a
+  // radius EXCLUDES every tutor the server can't measure (one with no service
+  // area), and defaulting to that would silently cull tutors a family would
+  // otherwise happily book. The narrow filter stays, as an explicit choice.
+  const [radius, setRadius] = useState<'any' | '5'>('any');
 
   const geohash = profile.data?.addressGeohash5 ?? undefined;
   const ward = wards.data?.find((w) => w.id === wardId) ?? null;
@@ -65,10 +70,12 @@ export default function Find() {
       levelId: String(ward.levelId),
     };
     if (mode !== 'any') params.capability = mode as TeachingCapability;
-    if (nearby && geohash) {
+    if (geohash) {
+      // `near` alone computes a distance per tutor and sorts nearest-first;
+      // tutors with no area sort last rather than disappearing.
       params.near = geohash;
-      params.radiusKm = '5';
       params.sort = 'distance';
+      if (radius !== 'any') params.radiusKm = radius;
     } else {
       params.sort = 'rating';
     }
@@ -149,21 +156,29 @@ export default function Find() {
         <View style={{ gap: 8 }}>
           <Label>Distance</Label>
           <Segmented
-            value={nearby ? 'near' : 'any'}
-            onChange={(v) => setNearby(v === 'near')}
+            value={radius}
+            onChange={setRadius}
             options={[
-              { value: 'near', label: 'Within 5 km' },
-              { value: 'any', label: 'Anywhere' },
+              { value: 'any', label: 'Any distance' },
+              { value: '5', label: 'Within 5 km' },
             ]}
           />
+          <Muted style={{ fontSize: 12.5 }}>
+            {radius === 'any'
+              ? 'Nearest tutors first. Any without an area set are shown last.'
+              : 'Only tutors within 5 km — some tutors have no area set and are left out.'}
+          </Muted>
         </View>
       )}
 
       <Button title="Show tutors" primary icon="magnify" disabled={!wardId || subjectIds.length === 0} onPress={showTutors} />
       {!geohash ? (
-        <Muted style={{ textAlign: 'center', fontSize: 12.5, color: colors.faint, fontFamily: fonts.body }}>
-          Set your area in your profile to sort tutors by distance.
-        </Muted>
+        <>
+          <Muted style={{ textAlign: 'center', fontSize: 12.5, color: colors.faint, fontFamily: fonts.body }}>
+            Set your area to see how far away each tutor is.
+          </Muted>
+          <Button title="Set my area" tone="ghost" icon="map-marker-outline" onPress={() => router.push('/(tabs)/profile')} />
+        </>
       ) : null}
     </Screen>
   );

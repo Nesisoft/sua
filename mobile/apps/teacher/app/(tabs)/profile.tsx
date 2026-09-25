@@ -18,6 +18,7 @@ import {
   SectionTitle,
   Toggle,
   colors,
+  blocksDiscovery,
   discoveryBlockers,
   fonts,
   qk,
@@ -34,6 +35,7 @@ import {
 } from '@sua/mobile-core';
 import type { BadgeType } from '@sua/shared';
 import { messageOf } from '../../src/errors';
+import { FIX_ROUTE } from '../../src/visibility-routes';
 
 const BADGE_LABEL: Record<BadgeType, string> = {
   verified: 'Verified',
@@ -74,7 +76,9 @@ export default function Profile() {
   // toggle below already states it, in the place you'd change it.
   const visibility = visibilityHint(discoveryBlockers(p).filter((b) => b !== 'not_approved'));
   const setupGap = visibility && !visibility.deliberate ? visibility : null;
-  const gapRoute = setupGap?.primary === 'no_levels' ? '/levels' : '/availability';
+  // Same map Home uses, so the two screens can't send a tutor to different
+  // places for the same gap.
+  const gapRoute = setupGap ? FIX_ROUTE[setupGap.primary] : '/(tabs)/profile';
 
 
   async function signOut() {
@@ -128,9 +132,11 @@ export default function Profile() {
                 ? 'Goes live once you’re verified'
                 : !p?.acceptingBookings
                   ? 'Paused — hidden from search'
-                  : setupGap
+                  : setupGap && blocksDiscovery(setupGap.primary)
                     ? 'Not in search yet — finish the setup above'
-                    : 'You appear in search and can be booked'
+                    : setupGap
+                      ? 'In search, but with no distance — add your area above'
+                      : 'You appear in search and can be booked'
             }
             right={
               approved ? (

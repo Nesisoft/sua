@@ -64,7 +64,7 @@ Where a child uses their own device to check in, that device is **paired by the 
 
 - We do not sell your personal data, ever, to anyone.
 - We do not use your data for advertising or profiling.
-- We do not track your location. The only location we hold is the lesson spot **you** pin yourself, and a one-off check-in signal (see above). Neither app follows you around, and nothing runs in the background.
+- We do not track your location. The only location we hold is the approximate area **you** set, the lesson spot **you** pin yourself, and a one-off check-in signal (see above). Neither app follows you around, and nothing runs in the background.
 - We do not show your location or phone number to anyone you have not been matched with. Browsing tutors see a coarse area and nothing more.
 - We do not show phone numbers or email addresses **in chat**. Messages are automatically redacted before they are stored, so the written record stays clean and reviewable. Numbers are shared once — deliberately and visibly — when a booking is confirmed (§3a).
 - We do not read your messages routinely. An administrator can open a conversation **only** to investigate a dispute or a safeguarding concern, and every such access is logged.

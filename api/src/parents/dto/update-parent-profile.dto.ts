@@ -1,4 +1,5 @@
 import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsGeohashCell } from '../../common/decorators/is-geohash.decorator';
 
 /** Parent profile (Phase 2). Coarse geohash only — no precise home coordinates. */
 export class UpdateParentProfileDto {
@@ -25,5 +26,6 @@ export class UpdateParentProfileDto {
   @IsOptional()
   @IsString()
   @MaxLength(12)
+  @IsGeohashCell()
   addressGeohash5?: string;
 }

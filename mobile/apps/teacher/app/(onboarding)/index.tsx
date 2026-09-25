@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { activePricingBand } from '@sua/shared';
+import { activePricingBand, encodeGeohash, isGeohash, serviceAreaSatisfied } from '@sua/shared';
 import type {
   TeacherDocumentDto,
   TeacherLevelDto,
@@ -34,6 +34,7 @@ import {
   TEACHING_CAPABILITIES,
   colors,
   fonts,
+  getCurrentFix,
   humanize,
   imagePickerUploader,
   isValidGhanaPhone,
@@ -89,6 +90,7 @@ export default function Onboarding() {
   const [bio, setBio] = useState('');
   const [years, setYears] = useState('');
   const [geohash, setGeohash] = useState('');
+  const [locating, setLocating] = useState(false);
   // Per-session model: pricing is per LEVEL; subjects are strengths (no rate).
   const [levelId, setLevelId] = useState<number | null>(null);
   const [levelRate, setLevelRate] = useState('');
@@ -154,6 +156,30 @@ export default function Onboarding() {
       })
       .catch((err) => toast.error(messageOf(err)));
   }, [api, toast]);
+
+  // Typing a geohash by hand is not something a tutor can reasonably do, which
+  // is most of why so few of them have a service area. The 200m accuracy floor
+  // the lesson-location picker enforces is deliberately NOT applied: that one
+  // sends a stranger to a door, this picks a ~5km cell, so a coarse fix is still
+  // the right cell and refusing it would help nobody.
+  const useMyArea = useCallback(async () => {
+    setLocating(true);
+    try {
+      const res = await getCurrentFix();
+      if (!res.ok) {
+        toast.error(
+          res.reason === 'denied'
+            ? 'Location permission is off \u2014 turn it on, or type your area code below.'
+            : 'Couldn\u2019t read your location. Type your area code below instead.',
+        );
+        return;
+      }
+      setGeohash(encodeGeohash(res.fix.latitude, res.fix.longitude));
+      toast.show('Service area set from your current location');
+    } finally {
+      setLocating(false);
+    }
+  }, [toast]);
 
   const run = useCallback(
     async (fn: () => Promise<unknown>, opts?: { next?: OnboardingStep; done?: string }) => {
@@ -306,12 +332,35 @@ export default function Onboarding() {
           </View>
           <Field label="Languages (comma separated)" value={languages} onChangeText={setLanguages} placeholder="English, Twi" />
           <Field label="Years of experience" value={years} onChangeText={setYears} keyboardType="number-pad" placeholder="8" />
-          <Field label="Service area (geohash, ~5 km)" value={geohash} onChangeText={setGeohash} placeholder="e.g. w3gv6" />
+          <View style={{ gap: 8 }}>
+            <Label>Where you teach</Label>
+            <Muted>
+              Families search by distance from home, so this is what puts you in front of the right
+              neighbourhood. Sua stores a coarse ~5km area only — never your address.
+            </Muted>
+            <Button
+              title={locating ? 'Finding you…' : 'Use my current location'}
+              tone="ghost"
+              icon="crosshairs-gps"
+              loading={locating}
+              onPress={() => void useMyArea()}
+            />
+            <Field label="Area code" value={geohash} onChangeText={setGeohash} autoCapitalize="none" placeholder="e.g. w3gv6" />
+            {geohash.trim() !== '' && !isGeohash(geohash) ? (
+              <Muted style={{ color: colors.danger }}>
+                That is not a valid area code — use the button above to set it from where you are.
+              </Muted>
+            ) : null}
+          </View>
+          {!serviceAreaSatisfied(capability, geohash) ? (
+            <AlertNote tone="warn" icon="map-marker-alert-outline">
+              Set your area before you submit — families searching near them won’t see you without it.
+            </AlertNote>
+          ) : null}
           <InfoCard icon="book-open-variant" title="Levels & rates come next">
             On the next step you’ll set your per-session rate for each class level you teach, and list a few
             subjects as your strengths — you can update them anytime from your dashboard.
           </InfoCard>
-          <AlertNote tone="warn" icon="map-marker">We store only a coarse service area (~5 km) — never your exact address.</AlertNote>
           <Button
             title="Continue to verification"
             primary
@@ -709,6 +758,7 @@ export default function Onboarding() {
             {/* The submit gate is a priced LEVEL, not a subject — subjects are
                 optional strengths under the per-session model. */}
             <ReviewItem ok={checklist.hasLevels} label="Class levels & rates set" />
+            <ReviewItem ok={checklist.hasServiceArea} label="Service area set" />
             <ReviewItem ok={checklist.hasGhanaCard} label="Ghana Card saved" />
             <ReviewItem ok={checklist.kycConsentGranted} label="KYC consent granted" />
             <ReviewItem ok={checklist.requiredDocuments.every((d) => d.uploaded)} label="Required documents uploaded" />

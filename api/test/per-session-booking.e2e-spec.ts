@@ -135,6 +135,97 @@ describe('per-session / per-level booking', () => {
     expect(one.body.subjects).toEqual([]);
   });
 
+  /**
+   * Distance in discovery, and the exact reason the parent app's default is
+   * "any distance" rather than a 5km radius.
+   *
+   * `near` alone MEASURES; `radiusKm` EXCLUDES. A tutor with no service area
+   * cannot be measured, so a radius drops them silently — which would have culled
+   * every already-registered tutor the moment parents started having an area.
+   * If someone later makes a no-area tutor hard-excluded from `near`, this fails.
+   */
+  it('measures distance without excluding a tutor who has no area; a radius does exclude', async () => {
+    const far = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        role: 'teacher',
+        phoneE164: '+233270000802',
+        fullName: 'Arealess Tutor',
+        status: 'active',
+        phoneVerifiedAt: new Date(),
+      }),
+    );
+    await ds.getRepository(TeacherProfile).save(
+      ds.getRepository(TeacherProfile).create({
+        userId: far.id,
+        capability: 'in_person',
+        serviceGeohash5: null,
+        serviceRadiusKm: 10,
+        languages: ['English'],
+        verificationStatus: 'approved',
+        approvedAt: new Date(),
+        ratingAvg: 5,
+        completedSessions: 0,
+      }),
+    );
+    await seedTeacherLevel(ds, far.id, 3, 9000);
+    await ds.getRepository(TeacherAvailability).save(
+      ds.getRepository(TeacherAvailability).create({
+        teacherId: far.id,
+        weekday: 1,
+        startTime: '08:00',
+        endTime: '20:00',
+      }),
+    );
+
+    type Row = { id: string; distanceKm: number | null };
+    // 'gbjk2' is the seeded tutor's own cell, so their distance is ~0.
+    const measured = await http
+      .get('/teachers')
+      .query({ levelId: 3, near: 'gbjk2', sort: 'distance' })
+      .expect(200);
+    const rows = measured.body as Row[];
+    const ids = rows.map((t) => t.id);
+    expect(ids).toContain(teacherId);
+    expect(ids).toContain(far.id); // still listed — measurement is not a filter
+    expect(rows.find((t) => t.id === teacherId)!.distanceKm).toBeLessThan(5);
+    expect(rows.find((t) => t.id === far.id)!.distanceKm ?? null).toBeNull();
+    // Unmeasurable sorts last, so the area-less tutor is a nudge, not a ghost.
+    expect(ids.indexOf(teacherId)).toBeLessThan(ids.indexOf(far.id));
+
+    const narrowed = await http
+      .get('/teachers')
+      .query({ levelId: 3, near: 'gbjk2', radiusKm: 5 })
+      .expect(200);
+    const narrowIds = (narrowed.body as Row[]).map((t) => t.id);
+    expect(narrowIds).toContain(teacherId);
+    expect(narrowIds).not.toContain(far.id);
+  });
+
+  it('stores the parent\u2019s own area, normalised, and refuses a junk one', async () => {
+    const parent = await parentWithWard('+233270000803', 3);
+    await http
+      .put('/parents/me/profile')
+      .set(auth(parent.token))
+      .send({ addressGeohash5: 'GBJK2' })
+      .expect(200);
+    const me = await http.get('/parents/me').set(auth(parent.token)).expect(200);
+    expect(me.body.addressGeohash5).toBe('gbjk2');
+
+    // 'a', 'i', 'l' and 'o' are not in the geohash alphabet. Unvalidated, this
+    // decodes to nothing, so a "tutors near me" search would quietly return an
+    // empty list with no error anywhere to explain it.
+    await http
+      .put('/parents/me/profile')
+      .set(auth(parent.token))
+      .send({ addressGeohash5: 'ailou' })
+      .expect(400);
+
+    // An empty string is how the parent clears it — allowed, and stored as null.
+    await http.put('/parents/me/profile').set(auth(parent.token)).send({ addressGeohash5: '' }).expect(200);
+    const cleared = await http.get('/parents/me').set(auth(parent.token)).expect(200);
+    expect(cleared.body.addressGeohash5).toBeNull();
+  });
+
   it('books ONE session covering 3 subjects, priced rate × hours (not per subject)', async () => {
     const { token, wardId } = await parentWithWard('+233271000801', 3);
     const schedule = [
