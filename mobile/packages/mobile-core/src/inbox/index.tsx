@@ -90,7 +90,15 @@ export function InboxView({
                 <View style={styles.row}>
                   <IconTile icon={meta.icon} tone={unread ? 'brandSoft' : 'sand'} />
                   <View style={{ flex: 1, gap: 1 }}>
-                    <Text style={[styles.h3, !unread && { color: colors.inkSoft }]}>{meta.title}</Text>
+                    {/* The server renders the title and body from the row's own
+                        payload, so the inbox says the same thing the push banner
+                        did — with the time, the amount and the names in it. An
+                        older server sends neither, so the per-template title is
+                        still the fallback and the body simply does not render. */}
+                    <Text style={[styles.h3, !unread && { color: colors.inkSoft }]}>
+                      {n.title ?? meta.title}
+                    </Text>
+                    {n.body ? <Muted>{n.body}</Muted> : null}
                     <Muted>
                       {new Date(n.createdAt).toLocaleString(undefined, {
                         day: 'numeric',

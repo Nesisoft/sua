@@ -249,7 +249,7 @@ export class EscrowLifecycleService {
               await this.notifications.record({
                 userId: contract.parentId,
                 template: 'escrow_overdue',
-                payload: { contractId: contract.id, period: status.period, amountMinor: status.dueMinor },
+                payload: { contractId: contract.id, period: status.period, amountMinor: status.dueMinor, currency: contract.currency },
               });
               overdue++;
             }
@@ -257,7 +257,7 @@ export class EscrowLifecycleService {
             await this.notifications.record({
               userId: contract.parentId,
               template: 'escrow_funding_due',
-              payload: { contractId: contract.id, period: status.period, amountMinor: status.dueMinor },
+              payload: { contractId: contract.id, period: status.period, amountMinor: status.dueMinor, currency: contract.currency },
             });
             reminded++;
           }

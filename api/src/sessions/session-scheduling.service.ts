@@ -11,6 +11,8 @@ import {
   EscrowHold,
   Session,
   SessionEvent,
+  User,
+  Ward,
 } from '../database/entities';
 import { pickCoveringHold } from '../wallet/escrow-cover';
 import { NotificationsService } from '../comms/notifications.service';
@@ -19,6 +21,22 @@ import { SessionEventsService } from './session-events.service';
 export interface SweepResult {
   late: number;
   noShow: number;
+}
+
+/** Who a session is between, plus the names its notification copy needs. */
+interface Party {
+  parentId: string | null;
+  /** FIRST name only — privacy-minimal, and this goes out over SMS in clear. */
+  wardName: string | null;
+  parentName: string | null;
+  teacherName: string | null;
+}
+type PartyContext = Map<string, Party>;
+
+interface NotifyRow {
+  userId: string;
+  template: string;
+  payload: Record<string, unknown>;
 }
 
 @Injectable()
@@ -34,6 +52,8 @@ export class SessionSchedulingService {
     private readonly calendarExceptions: Repository<CalendarException>,
     @InjectRepository(EscrowHold) private readonly holds: Repository<EscrowHold>,
     @InjectRepository(SessionEvent) private readonly sessionEvents: Repository<SessionEvent>,
+    @InjectRepository(Ward) private readonly wards: Repository<Ward>,
+    @InjectRepository(User) private readonly users: Repository<User>,
     private readonly events: SessionEventsService,
     private readonly notifications: NotificationsService,
     private readonly config: AppConfigService,
@@ -163,6 +183,7 @@ export class SessionSchedulingService {
     // One query for every contract in this batch, not one per session.
     const links = await this.contractLinks(due);
     const missingPin = await this.contractsMissingPin(due);
+    const parties = await this.partyContext(due);
     for (const s of due) {
       await this.events.transition(s, 'reminded', { eventType: 'reminder_sent' });
       // Sua does not create meeting rooms — the tutor supplies the URL. A virtual
@@ -176,7 +197,7 @@ export class SessionSchedulingService {
       // act, so they get the actionable prompt and the tutor gets the ordinary
       // reminder — the reverse of the missing-link case above.
       const needsPin = s.mode === 'in_person' && missingPin.has(s.contractId);
-      await this.notifyBoth(s, 'session_reminder', {
+      await this.notifyBoth(s, 'session_reminder', parties, {
         teacherTemplate: needsLink ? 'meeting_link_missing' : undefined,
         parentTemplate: needsPin ? 'lesson_location_needed' : undefined,
       });
@@ -227,9 +248,10 @@ export class SessionSchedulingService {
     const noShow = await this.sessions.find({
       where: { status: In(['scheduled', 'reminded']), scheduledStart: LessThanOrEqual(noShowBefore) },
     });
+    const noShowParties = await this.partyContext(noShow);
     for (const s of noShow) {
       await this.events.transition(s, 'teacher_no_show', { eventType: 'teacher_no_show' });
-      await this.notifyBoth(s, 'teacher_no_show');
+      await this.notifyBoth(s, 'teacher_no_show', noShowParties);
     }
 
     // A tutor who checked in but was never scanned in used to sit in
@@ -253,12 +275,13 @@ export class SessionSchedulingService {
       for (const r of rows) if (!arrivalAt.has(r.sessionId)) arrivalAt.set(r.sessionId, r.createdAt);
     }
     const arrivedStuck = arrived.filter((a) => (arrivalAt.get(a.id) ?? a.updatedAt) <= noShowBefore);
+    const stuckParties = await this.partyContext(arrivedStuck);
     for (const s of arrivedStuck) {
       await this.events.transition(s, 'no_access', {
         eventType: 'parent_not_available',
         payload: { auto: true, reason: 'No check-in scan after the tutor arrived' },
       });
-      await this.notifyBoth(s, 'session_no_access');
+      await this.notifyBoth(s, 'session_no_access', stuckParties);
     }
 
     const lateCandidates = await this.sessions.find({
@@ -268,10 +291,11 @@ export class SessionSchedulingService {
       },
     });
     let late = 0;
+    const lateParties = await this.partyContext(lateCandidates);
     for (const s of lateCandidates) {
       if (await this.events.hasEvent(s.id, 'teacher_late')) continue;
       await this.events.recordEvent(s.id, 'teacher_late', null);
-      await this.notifyBoth(s, 'teacher_late');
+      await this.notifyBoth(s, 'teacher_late', lateParties);
       late++;
     }
     return { late, noShow: noShow.length + arrivedStuck.length };
@@ -284,17 +308,83 @@ export class SessionSchedulingService {
   private async notifyBoth(
     session: Session,
     template: string,
+    ctx: PartyContext,
     opts: { teacherTemplate?: string; parentTemplate?: string } = {},
   ): Promise<void> {
-    const contract = await this.contracts.findOne({ where: { id: session.contractId } });
-    const payload = { sessionId: session.id, scheduledStart: session.scheduledStart.toISOString() };
-    const rows: { userId: string; template: string; payload: typeof payload }[] = [
-      { userId: session.teacherId, template: opts.teacherTemplate ?? template, payload },
+    const party = ctx.get(session.id);
+    // contractId as well as sessionId: the two actionable nudges point at
+    // CONTRACT-keyed screens — the meeting room is contracts.meeting_link and
+    // the lesson pin is contracts.location_lat/lng — so with only a sessionId
+    // the notification tells someone to act and hands them no route there.
+    const base = {
+      sessionId: session.id,
+      contractId: session.contractId,
+      scheduledStart: session.scheduledStart.toISOString(),
+    };
+    // `counterpartName` is per-recipient — the OTHER party — so one copy string
+    // ("Kojo's lesson with X") reads correctly to both. Same term the inbox
+    // already uses for the same idea.
+    const rows: NotifyRow[] = [
+      {
+        userId: session.teacherId,
+        template: opts.teacherTemplate ?? template,
+        payload: { ...base, wardName: party?.wardName, counterpartName: party?.parentName },
+      },
     ];
-    if (contract?.parentId) {
-      rows.push({ userId: contract.parentId, template: opts.parentTemplate ?? template, payload });
+    if (party?.parentId) {
+      rows.push({
+        userId: party.parentId,
+        template: opts.parentTemplate ?? template,
+        payload: { ...base, wardName: party?.wardName, counterpartName: party?.teacherName },
+      });
     }
     await this.notifications.recordMany(rows);
+  }
+
+  /**
+   * Who a batch of sessions is between, resolved in three queries for the whole
+   * batch rather than one per session.
+   *
+   * Every caller is a sweep over many rows, and notifyBoth used to load the
+   * contract inside the loop — so adding a ward name and two user names naively
+   * would have turned one N+1 into four. Same batching shape as contractLinks()
+   * above and SessionLifecycleService.enrich().
+   *
+   * The ward is deliberately FIRST NAME ONLY: it is the privacy-minimal rule
+   * every other surface follows, and this text goes out over SMS in clear.
+   */
+  private async partyContext(rows: Session[]): Promise<PartyContext> {
+    const out: PartyContext = new Map();
+    if (rows.length === 0) return out;
+
+    const contracts = await this.contracts.find({
+      where: { id: In([...new Set(rows.map((r) => r.contractId))]) },
+      select: ['id', 'parentId', 'teacherId'],
+    });
+    const byContract = new Map(contracts.map((c) => [c.id, c]));
+
+    const wardIds = [...new Set(rows.map((r) => r.wardId).filter((w): w is string => !!w))];
+    const wards = wardIds.length
+      ? await this.wards.find({ where: { id: In(wardIds) }, select: ['id', 'fullName'] })
+      : [];
+    const wardFirstName = new Map(wards.map((w) => [w.id, (w.fullName ?? '').trim().split(/\s+/)[0] || null]));
+
+    const userIds = [...new Set(contracts.flatMap((c) => [c.parentId, c.teacherId]).filter(Boolean))];
+    const users = userIds.length
+      ? await this.users.find({ where: { id: In(userIds) }, select: ['id', 'fullName'] })
+      : [];
+    const nameOf = new Map(users.map((u) => [u.id, u.fullName]));
+
+    for (const r of rows) {
+      const c = byContract.get(r.contractId);
+      out.set(r.id, {
+        parentId: c?.parentId ?? null,
+        wardName: (r.wardId ? wardFirstName.get(r.wardId) : null) ?? null,
+        parentName: (c?.parentId ? nameOf.get(c.parentId) : null) ?? null,
+        teacherName: (c?.teacherId ? nameOf.get(c.teacherId) : null) ?? null,
+      });
+    }
+    return out;
   }
 }
 

@@ -357,6 +357,7 @@ export class PaymentsService {
       payload: {
         paymentId: payment.id,
         amountMinor: payment.amountMinor,
+        currency: payment.currency,
         paymentType: payment.paymentType,
       },
     });

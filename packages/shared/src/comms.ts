@@ -55,6 +55,19 @@ export interface NotificationDto {
   status: NotificationStatus;
   createdAt: string;
   sentAt: string | null;
+  /**
+   * The same text the push banner carries, rendered server-side.
+   *
+   * The in-app inbox used to show a static per-template title and a timestamp
+   * and nothing else — so the surface people actually read notifications on was
+   * the LEAST informative of the three. Rendered at READ time, not stored, so a
+   * relative phrase ("tomorrow at 4:00pm") is never stale.
+   *
+   * Optional because an older server will not send it; the client falls back to
+   * its own per-template title.
+   */
+  title?: string;
+  body?: string;
 }
 
 /** Refresh the current device's FCM push token (rotates on the client). */

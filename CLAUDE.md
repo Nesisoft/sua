@@ -4463,3 +4463,79 @@ sua/
     product call; (3) `settleNoAccess` reads `fee_rules.no_access_fee_bps` **at sweep time** rather than from a
     contract snapshot, so editing the rate changes compensation on claims already made — the same defect
     migration `0014` fixed for the two settlement windows, flagged there and still open.
+
+- **Notifications carry the facts they already had (DONE).** Phase 1 of the seven-phase batch approved
+  2026-09. The user reported "the notification doesn't have details" and "for a reminder there's no time
+  added to it". Root cause: `api/src/comms/notification-content.ts` was a table of **static strings** and
+  `renderNotification(template, _payload)` ignored its payload — the parameter was there, underscore-prefixed
+  and unread. So a reminder said *"You have a Sua session coming up soon"* to everyone, forever, while
+  `scheduledStart` sat in the row unused. Every amount too: `amountMinor`, `netMinor` and `dueMinor` were all
+  being queued and all thrown away. **No migration.**
+  - **The table is now `Record<NotificationTemplate, Renderer>`**, so a template the server can send with no
+    entry **fails to compile** rather than silently rendering "You have a new notification" — the same
+    structural guard the admin scheduler catalogue uses. It immediately found **`meeting_link_missing`**,
+    added with the meeting-link work and never given copy, which had been rendering as the generic fallback
+    ever since.
+  - **Three surfaces, three shapes.** Push keeps title+body. **SMS gets its OWN sentence** — it used to be
+    `` `${title}: ${body}` ``, a push banner read aloud as a text message. And **the in-app inbox turned out
+    to be the WORST of the three, not the best**: it rendered a static per-template title and a timestamp and
+    *no body at all*, so "no details" was true on every surface. `NotificationDto` gains `title`/`body`,
+    rendered at **read** time (not stored) so "tomorrow at 4:00pm" cannot go stale sitting in the list, with
+    the client falling back to its own title against an older server.
+  - **⚠️ The SMS budget was measured wrong, and the drafting agents caught it.** `SMS_SOFT_LIMIT = 160` is the
+    GSM-7 septet limit — but **one character outside GSM-7 switches the whole message to UCS-2 at 70
+    characters per segment**. The copy uses a curly apostrophe (U+2019) for "Kojo's lesson", so a 93-character
+    reminder was billing as **two segments** while a 160-char test reported it comfortably inside. Measured:
+    **20 of 49 templates were not one segment; 7 actually billed as two.** Fixed with `toGsm7()` (folds
+    typographic punctuation, applied to the SMS string only — push and in-app render Unicode fine) plus
+    `smsSegments()`, and the test now asserts **segments as the gateway bills them**, not characters.
+    `GH₵` (U+20B5) has no GSM-7 equivalent and cannot be folded, so the money lines were shortened to fit
+    UCS-2's 70. Result: **49/49 at one segment** at realistic amounts (only a six-figure fee tips two over).
+  - **`notifyBoth` was an N+1 in four separate sweeps** — it loaded the contract inside each loop. Adding a
+    ward name and two user names naively would have made it four. It now batches party context in three
+    queries for the whole batch (same shape as `contractLinks` and `SessionLifecycleService.enrich`) and
+    threads `wardName` plus a **per-recipient `counterpartName`** — the OTHER party — so ONE copy string
+    reads correctly to both sides. The ward is **first name only**: this text goes out over SMS in clear.
+  - **`contractId` added to the session payloads.** The two actionable nudges point at CONTRACT-keyed
+    screens — the meeting room is `contracts.meeting_link`, the pin is `contracts.location_lat/lng` — so with
+    only a `sessionId` they told someone to act and handed them no route. The parent inbox now deep-links
+    `lesson_location_needed` to `/lesson-location/[contractId]` instead of the session screen.
+  - **Push carries the payload** (`pushData`), so a tapped notification can deep-link; it previously sent only
+    `{ template }`. Values are stringified (FCM rejects anything else), FCM's reserved keys (`from`,
+    `google*`, `gcm*`) are dropped because they would reject the whole message, and each value is capped at
+    256 chars so one free-text field cannot blow the 4KB limit.
+  - **Times render in `Africa/Accra` explicitly.** Ghana is UTC+0 so today it coincides with the server clock
+    by luck; naming the zone is the difference between correct and accidentally correct. "today"/"tomorrow"
+    are computed against the Accra **calendar day**, because a 9pm lesson is still today for the family
+    reading it. `en-GB` abbreviates September as **"Sept"** — checked against real output for all twelve
+    months, then normalised to three letters, which also saves an SMS character.
+  - **Safeguarding copy is deliberately unchanged in substance.** An allegation is not a finding, and a push
+    body is read off a lock screen — sometimes in the very household the concern is about.
+  - **⚠️ The compiler caught a bug I introduced:** adding `now` to `toNotificationDto` made
+    `rows.map(toNotificationDto)` pass the **array index** as the date, so every inbox row would have been
+    dated from 1970.
+  - **⚠️ And a test I wrote was wrong in a way worth remembering.** A "dangling preposition" check
+    (`/(with|for|of|on|at)\s*[.!?]/`, no word boundary) flagged "soon.", "verification." and "paid for." —
+    every match a false positive. But probing *why* it fired surfaced a **real** defect it was not looking
+    for: `lesson()` returns "Your lesson", so mid-sentence it read *"has written up **Your** lesson."* Fixed
+    with a separate `lessonMid()` form, and the bogus check replaced by one that catches that class
+    (`/[a-z,] Your\b/`). **The artifact the original check was meant to catch is structurally impossible** —
+    `withWhom()` returns `' with X'` or `''`, so the preposition and the name are inseparable.
+  - **Verified:** `notification-content.spec` (162, iterating all 49 templates × empty payload × full payload
+    × large amount) + `virtual-amendments.e2e` +1 (a reminder sweep queues the time, both names and a
+    contractId, and `GET /me/notifications` renders a real clock time rather than "soon"). **Probed
+    adversarially — five probes, each failing exactly its own tests:** dropping the GSM-7 fold (13), push
+    carrying only the template (5), the capitalised mid-sentence form (2), ignoring the payload (2), and
+    removing `contractId` (1). Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **369**,
+    shared 69, admin 43, mobile-core 71) · **full e2e 30 suites / 276 tests**.
+  - **⚠️ Method note, third occurrence of this trap:** the drafting workflow's 24 verify agents ALL died on a
+    session usage limit, so its `blockers` array computed to **0** — not because the copy was clean but
+    because nothing was left alive to raise one. The 8 surviving **draft** agents carried the real findings
+    (the GSM-7 encoding defect and the missing `contractId`), in `payloadGaps`, not in `problems`. **Read the
+    failures list and the per-agent results before believing a review is clean.**
+  - **Still open from the drafters' `payloadGaps`, NOT done:** adding `mode` and the lesson length to the
+    reminder payload (both free at the call site) so a reminder can say *"be at home"* vs *"be at a screen"*
+    and *"for an hour"*; and putting the meeting-room URL on a virtual reminder so the push taps straight
+    through. Both are additive and worth a follow-up. Deliberately NOT added: the contract's
+    `locationLat/lng/Label`, which are the privacy-gated meeting point — `MeetingPointService` is the only
+    sanctioned discloser and every tutor read is audited, so a payload copy would bypass both.

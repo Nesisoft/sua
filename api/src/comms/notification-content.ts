@@ -1,153 +1,647 @@
 /**
  * Renders a queued notification (template + payload) into the human-readable
- * title/body used for push and SMS. In-app clients can render their own copy
- * from the template + payload; this is the fallback text for external channels.
+ * text used for push and SMS.
+ *
+ * The payload is the point. Every row already carries the facts a person needs
+ * — `scheduledStart` on a reminder, `amountMinor` on a payment, `wardName` and
+ * `counterpartName` on a lesson — and this used to be a table of static strings
+ * that threw all of it away, so a reminder read "You have a Sua session coming
+ * up soon" with no time, no child and no tutor, to everyone, forever.
+ *
+ * Three surfaces, three shapes:
+ *  - `title`/`body` — the push banner. Two short lines.
+ *  - `sms`          — ONE sentence, written for SMS. Deliberately not the push
+ *                     title and body glued with a colon, which is what an SMS
+ *                     used to be. Kept under SMS_SOFT_LIMIT so a reminder is a
+ *                     single billed segment.
+ *  - the stored payload itself — what the in-app inbox renders from.
+ *
+ * Every renderer MUST degrade when a field is absent: rows queued before a field
+ * existed are still in the table, and a sweep can always fail to resolve a name.
+ * A renderer that assumes its payload is complete produces "undefined's lesson".
  */
+import { formatMinor, type NotificationTemplate } from '@sua/shared';
+
 export interface RenderedNotification {
   title: string;
   body: string;
+  /** One sentence for SMS — see the note above. */
+  sms: string;
 }
 
-const TEMPLATES: Record<string, RenderedNotification> = {
-  session_reminder: { title: 'Session reminder', body: 'You have a Sua session coming up soon.' },
-  teacher_late: { title: 'Teacher running late', body: 'Your teacher has not checked in yet.' },
-  teacher_no_show: { title: 'Teacher no-show', body: 'Your teacher did not check in. You can cancel for free.' },
-  session_no_access: { title: 'Session could not start', body: 'The teacher arrived but could not access the session.' },
-  session_log_submitted: { title: 'Session log ready', body: 'Your teacher submitted the session log.' },
-  ward_opened_session: { title: 'Session opened', body: 'Your ward opened a session.' },
-  review_received: { title: 'New review', body: 'You received a new review.' },
-  dispute_opened: { title: 'Dispute opened', body: 'A dispute was opened on one of your sessions.' },
-  dispute_withdrawn: { title: 'Dispute withdrawn', body: 'A dispute was withdrawn.' },
-  dispute_resolved: { title: 'Dispute resolved', body: 'A dispute on your session has been resolved.' },
-  account_suspended: { title: 'Account suspended', body: 'Your Sua account has been suspended pending review.' },
-  // Deliberately neutral: an allegation is not a finding, and a family must not
-  // be told anything that would identify a concern or prejudge a review.
-  sessions_paused_safeguarding: {
-    title: 'Sessions paused',
-    body: 'Your upcoming Sua sessions are paused while we complete a review. You will not be charged for paused sessions and your funds stay protected. We will be in touch.',
+/**
+ * A single GSM-7 SMS segment is 160 septets; past that the gateway bills per
+ * 153. But ONE character outside the GSM-7 alphabet switches the whole message
+ * to UCS-2, which is **70 characters** per segment — so a character count is
+ * not the budget, the encoding is.
+ *
+ * This bit us: the copy uses a curly apostrophe (U+2019) for "Kojo's lesson",
+ * which is not in GSM-7, so a 93-character reminder was billing as TWO
+ * segments while a 160-character limit reported it as comfortably inside.
+ * `toGsm7` below is the fix — see it for what is and is not recoverable.
+ */
+export const SMS_SOFT_LIMIT = 160;
+
+/** GSM 03.38 basic alphabet. Anything outside it (plus GSM_EXT) forces UCS-2. */
+const GSM_BASIC =
+  '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?' +
+  '¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+/** Representable, but each costs two septets. */
+const GSM_EXT = '^{}\\[~]|€';
+
+/**
+ * Typographic punctuation the copy uses freely → its GSM-7 equivalent.
+ *
+ * Applied to the SMS string only. Push and in-app render Unicode perfectly
+ * well and the curly forms look better there; it is only the SMS bill that
+ * cares. Doing it here rather than asking every copy author to remember which
+ * apostrophe to type is the whole point.
+ *
+ * NOT recoverable: `GH₵` (U+20B5) has no GSM-7 equivalent, so any message
+ * naming an amount is UCS-2 and capped at 70 characters per segment. That is
+ * accepted — money messages are low-volume and worth two segments — but it is
+ * why `smsSegments` below, not a character count, is what the tests assert.
+ */
+const GSM_FOLD: Array<[RegExp, string]> = [
+  [/[\u2018\u2019\u201B]/g, "'"],
+  [/[\u201C\u201D]/g, '"'],
+  [/[\u2013\u2014]/g, '-'],
+  [/\u2026/g, '...'],
+  [/\u00A0/g, ' '],
+];
+
+export function toGsm7(text: string): string {
+  let out = text;
+  for (const [re, to] of GSM_FOLD) out = out.replace(re, to);
+  return out;
+}
+
+/** What the gateway will actually bill for this message. */
+export function smsSegments(text: string): { encoding: 'GSM-7' | 'UCS-2'; segments: number } {
+  let septets = 0;
+  let gsm = true;
+  for (const ch of text) {
+    if (GSM_BASIC.includes(ch)) septets += 1;
+    else if (GSM_EXT.includes(ch)) septets += 2;
+    else {
+      gsm = false;
+      break;
+    }
+  }
+  if (gsm) return { encoding: 'GSM-7', segments: septets <= 160 ? 1 : Math.ceil(septets / 153) };
+  // UCS-2 counts UTF-16 code units: 70 for a single part, 67 when concatenated.
+  const units = text.length;
+  return { encoding: 'UCS-2', segments: units <= 70 ? 1 : Math.ceil(units / 67) };
+}
+
+/** Ghana is UTC+0 year-round. Named explicitly so a UTC server cannot drift. */
+const TZ = 'Africa/Accra';
+
+export type NotificationPayload = Record<string, unknown>;
+
+// --- payload readers -------------------------------------------------------
+// Deliberately total: anything missing or of the wrong type reads as absent,
+// because a payload is data written by an older release, not a contract.
+
+function str(p: NotificationPayload, key: string): string | null {
+  const v = p[key];
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
+
+function num(p: NotificationPayload, key: string): number | null {
+  const v = p[key];
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+/** Money in the payload's own currency, defaulting to GHS. */
+function money(p: NotificationPayload, key = 'amountMinor'): string | null {
+  const minor = num(p, key);
+  if (minor === null) return null;
+  try {
+    return formatMinor(minor, str(p, 'currency') ?? 'GHS');
+  } catch {
+    return null; // a non-integer or unknown currency is not worth failing a send over
+  }
+}
+
+function parts(d: Date, opts: Intl.DateTimeFormatOptions): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of new Intl.DateTimeFormat('en-GB', { timeZone: TZ, ...opts }).formatToParts(d)) {
+    out[part.type] = part.value;
+  }
+  return out;
+}
+
+/** '4:00pm' in Accra. */
+function clock(d: Date): string {
+  const p = parts(d, { hour: 'numeric', minute: '2-digit', hour12: true });
+  return `${p.hour}:${p.minute}${(p.dayPeriod ?? '').toLowerCase().replace(/\s/g, '')}`;
+}
+
+/** The Accra calendar day, as YYYY-MM-DD, so "today" means today in Ghana. */
+function accraDay(d: Date): string {
+  const p = parts(d, { year: 'numeric', month: '2-digit', day: '2-digit' });
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/**
+ * 'today at 4:00pm' / 'tomorrow at 4:00pm' / 'on Fri 25 Sep at 4:00pm'.
+ *
+ * Relative to the Accra day, not to UTC: a 9pm lesson is still "today" for the
+ * family reading it, which is the whole reason a reminder has a time in it.
+ */
+export function whenPhrase(iso: string | null, now: Date = new Date()): string | null {
+  if (!iso) return null;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  const today = accraDay(now);
+  const day = accraDay(at);
+  if (day === today) return `today at ${clock(at)}`;
+  const tomorrow = accraDay(new Date(now.getTime() + 86_400_000));
+  if (day === tomorrow) return `tomorrow at ${clock(at)}`;
+  const p = parts(at, { weekday: 'short', day: 'numeric', month: 'short' });
+  // en-GB abbreviates September as 'Sept'; three letters everywhere reads
+  // evenly and saves a character in an SMS.
+  return `on ${p.weekday} ${p.day} ${p.month.replace(/\.$/, '').slice(0, 3)} at ${clock(at)}`;
+}
+
+/**
+ * "Kojo's lesson" when we know the child, else "Your lesson".
+ *
+ * Two forms because the generic fallback carries a pronoun: used mid-sentence,
+ * `lesson()` reads "has written up Your lesson." Use `lessonMid()` anywhere the
+ * phrase is not the first words of a sentence.
+ */
+function lesson(p: NotificationPayload): string {
+  const ward = str(p, 'wardName');
+  return ward ? `${ward}’s lesson` : 'Your lesson';
+}
+
+function lessonMid(p: NotificationPayload): string {
+  const ward = str(p, 'wardName');
+  return ward ? `${ward}’s lesson` : 'your lesson';
+}
+
+/** " with Kofi Mensah", or nothing. The counterpart is per-recipient. */
+function withWhom(p: NotificationPayload): string {
+  const name = str(p, 'counterpartName');
+  return name ? ` with ${name}` : '';
+}
+
+/** 'September' from a 'YYYY-MM' billing period. */
+function monthName(p: NotificationPayload): string | null {
+  const period = str(p, 'period');
+  if (!period || !/^\d{4}-\d{2}$/.test(period)) return null;
+  const [y, m] = period.split('-').map(Number);
+  return parts(new Date(Date.UTC(y, m - 1, 1)), { month: 'long' }).month ?? null;
+}
+
+// --- the table -------------------------------------------------------------
+
+/**
+ * A template renders either to fixed text or, where the payload carries facts
+ * worth saying, to a function of it.
+ *
+ * Typed as a Record over NotificationTemplate on purpose: a template the server
+ * can send with no entry here FAILS TO COMPILE, rather than silently falling
+ * back to "You have a new notification". Same structural guard the admin
+ * scheduler catalogue uses.
+ */
+type Renderer = RenderedNotification | ((p: NotificationPayload, now: Date) => RenderedNotification);
+
+const TEMPLATES: Record<NotificationTemplate, Renderer> = {
+  // --- sessions ------------------------------------------------------------
+  // The time was ALWAYS in the payload (notifyBoth has passed scheduledStart
+  // since Phase 3) and this table threw it away. That is the reported bug.
+  session_reminder: (p, now) => {
+    const when = whenPhrase(str(p, 'scheduledStart'), now);
+    const who = withWhom(p);
+    return {
+      title: 'Lesson reminder',
+      body: when ? `${lesson(p)}${who} is ${when}.` : `${lesson(p)}${who} is coming up soon.`,
+      sms: when
+        ? `Sua: ${lesson(p)}${who} is ${when}.`
+        : `Sua: ${lesson(p)}${who} is coming up soon.`,
+    };
   },
-  contract_ended_safeguarding: {
-    title: 'Tutoring ended',
-    body: 'Your Sua tutoring arrangement has ended. Any money held for lessons not delivered is being refunded. Open Sua and tap Help to reach us if you have questions.',
+  // To the TUTOR in place of the reminder: Sua does not create meeting rooms, so
+  // a virtual lesson with no link simply cannot happen. (This template had no
+  // entry at all until now — it rendered as "You have a new notification".)
+  meeting_link_missing: (p, now) => {
+    const when = whenPhrase(str(p, 'scheduledStart'), now);
+    return {
+      title: 'Add your meeting link',
+      body: when
+        ? `Your online lesson ${when} has no meeting link yet. Add one so the family can join.`
+        : 'Your next online lesson has no meeting link yet. Add one so the family can join.',
+      sms: when
+        ? `Sua: your online lesson ${when} still has no meeting link. Add it in the app so the family can join.`
+        : 'Sua: your next online lesson still has no meeting link. Add it in the app so the family can join.',
+    };
   },
-  ops_welfare_report: {
-    title: 'Welfare concern reported',
-    body: 'A tutor has reported a child-welfare concern. Review it today in the Sua admin console.',
+  // The in-person mirror, to the PARENT: without a pin the tutor has nowhere to go.
+  lesson_location_needed: (p, now) => {
+    const when = whenPhrase(str(p, 'scheduledStart'), now);
+    return {
+      title: 'Add your lesson location',
+      body: when
+        ? `Your tutor needs to know where to come for ${lessonMid(p)} ${when}.`
+        : 'Your tutor needs to know where to come for your in-person lessons.',
+      sms: when
+        ? `Sua: your tutor needs the address for ${lessonMid(p)} ${when}. Add it in the app.`
+        : 'Sua: your tutor needs the address for your in-person lessons. Add it in the app.',
+    };
   },
-  // To the person who RAISED a welfare concern. Deliberately says nothing about
-  // the outcome or the child: a push body is read off a lock screen, sometimes in
-  // the very household the concern is about. It confirms a human looked, which is
-  // the whole reason this exists.
-  welfare_report_resolved: {
-    title: 'Sua safeguarding',
-    body: 'The report you sent us has been reviewed. Thank you for raising it.',
+  teacher_late: (p, now) => {
+    const when = whenPhrase(str(p, 'scheduledStart'), now);
+    return {
+      title: 'Tutor running late',
+      body: when
+        ? `Nobody has checked in for ${lessonMid(p)} ${when} yet.`
+        : `Nobody has checked in for ${lessonMid(p)} yet.`,
+      sms: when
+        ? `Sua: nobody has checked in for ${lessonMid(p)} ${when} yet.`
+        : `Sua: nobody has checked in for ${lessonMid(p)} yet.`,
+    };
   },
-  escrow_funding_due: {
-    title: 'Payment due for next month',
-    body: 'Your next month of Sua lessons is due. Fund it in the app to keep your child’s sessions running without interruption.',
+  teacher_no_show: (p, now) => {
+    const when = whenPhrase(str(p, 'scheduledStart'), now);
+    return {
+      title: 'Lesson did not start',
+      body: when
+        ? `${lesson(p)} ${when} was never checked in. You will not be charged for it.`
+        : `${lesson(p)} was never checked in. You will not be charged for it.`,
+      sms: when
+        ? `Sua: ${lesson(p)} ${when} was never checked in. You will not be charged for it.`
+        : `Sua: ${lesson(p)} was never checked in. You will not be charged for it.`,
+    };
   },
-  escrow_overdue: {
-    title: 'Payment overdue',
-    body: 'Your Sua lessons are continuing, but this month has not been paid for yet. Please fund it in the app soon so your child’s sessions are not paused.',
+  // Sent to BOTH parties, so deliberately neutral about whose fault it was —
+  // the ruling on that is the contested-no-access dispute flow, not this line.
+  session_no_access: (p, now) => {
+    const when = whenPhrase(str(p, 'scheduledStart'), now);
+    return {
+      title: 'Lesson could not go ahead',
+      body: when
+        ? `${lesson(p)} ${when} could not go ahead — the tutor arrived but could not start.`
+        : `${lesson(p)} could not go ahead — the tutor arrived but could not start.`,
+      sms: when
+        ? `Sua: ${lesson(p)} ${when} could not go ahead. Open Sua if that is not right.`
+        : `Sua: ${lesson(p)} could not go ahead. Open Sua if that is not right.`,
+    };
   },
-  sessions_paused_unpaid: {
-    title: 'Sessions paused — payment needed',
-    body: 'Your child’s Sua sessions are paused until this month is paid for. Fund the month in the app and they resume straight away.',
+  session_log_submitted: (p) => ({
+    title: 'Lesson write-up ready',
+    body: `Your tutor has written up ${lessonMid(p)}.`,
+    sms: `Sua: your tutor has written up ${lessonMid(p)}. Open Sua to read it.`,
+  }),
+  session_cancelled: (p, now) => {
+    const when = whenPhrase(str(p, 'scheduledStart'), now);
+    return {
+      title: 'Lesson cancelled',
+      body: when ? `${lesson(p)} ${when} has been cancelled.` : `${lesson(p)} has been cancelled.`,
+      sms: when
+        ? `Sua: ${lesson(p)} ${when} has been cancelled.`
+        : `Sua: ${lesson(p)} has been cancelled.`,
+    };
   },
-  payment_received: {
-    title: 'Payment received',
-    body: 'Thank you — Sua has received your payment. Your money is held safely and released to your tutor only after each lesson is delivered.',
+  session_resolved_no_log: (p) => ({
+    title: 'A lesson has been reviewed by Sua',
+    body: `${lesson(p)} had no write-up and has been confirmed as taught. If it did not go ahead, tell us now.`,
+    sms: `Sua: ${lesson(p)} had no write-up and has been confirmed as taught. Open Sua now if that is wrong.`,
+  }),
+  ward_opened_session: (p) => ({
+    title: 'Lesson opened',
+    body: `${lesson(p)} was opened from your child’s paired device.`,
+    sms: `Sua: ${lesson(p)} was opened from your child’s paired device.`,
+  }),
+  ward_joined_session: (p) => ({
+    title: 'Your child joined',
+    body: `${lesson(p)} was joined from your child’s own device.`,
+    sms: `Sua: ${lesson(p)} was joined from your child’s own device.`,
+  }),
+
+  // --- money in (parent) ---------------------------------------------------
+  payment_received: (p) => {
+    const amt = money(p);
+    return {
+      title: 'Payment received',
+      body: amt
+        ? `We have received your ${amt}. It is held safely and released to your tutor only after each lesson is delivered.`
+        : 'We have received your payment. It is held safely and released to your tutor only after each lesson is delivered.',
+      sms: amt
+        ? `Sua: ${amt} received. Held safely until each lesson is delivered.`
+        : 'Sua: payment received. Held safely until each lesson is delivered.',
+    };
   },
-  session_earned: {
-    title: 'Lesson paid',
-    body: 'A lesson has been confirmed and your share has been added to your Sua wallet.',
+  escrow_funding_due: (p) => {
+    const amt = money(p);
+    const month = monthName(p);
+    const forMonth = month ? ` for ${month}` : '';
+    return {
+      title: 'Payment due',
+      body: amt
+        ? `${amt} is due${forMonth}. Pay in the app to keep your child’s lessons running without interruption.`
+        : `Your next month of lessons${forMonth} is due. Pay in the app to keep them running.`,
+      sms: amt
+        ? `Sua: ${amt} due${forMonth}. Pay in the Sua app.`
+        : `Sua: next month's lessons${forMonth} are due. Pay in the Sua app.`,
+    };
   },
-  payout_paid: {
-    title: 'Withdrawal sent',
-    body: 'Your Sua withdrawal has been sent to your mobile money. It can take a few minutes to arrive.',
+  escrow_overdue: (p) => {
+    const amt = money(p);
+    const month = monthName(p);
+    const forMonth = month ? ` for ${month}` : '';
+    return {
+      title: 'Payment overdue',
+      body: amt
+        ? `${amt}${forMonth} is overdue. Lessons are still running, but please pay soon so they are not paused.`
+        : `This month${forMonth} has not been paid for. Lessons are still running, but please pay soon.`,
+      sms: amt
+        ? `Sua: ${amt}${forMonth} is overdue. Pay in the Sua app.`
+        : `Sua: this month${forMonth} is unpaid. Pay in the Sua app.`,
+    };
   },
-  payout_failed: {
-    title: 'Withdrawal failed',
-    body: 'Your Sua withdrawal could not be completed. Check the mobile money number on your profile — your balance is safe and you can try again.',
+  sessions_paused_unpaid: (p) => {
+    const month = monthName(p);
+    const forMonth = month ? ` for ${month}` : '';
+    return {
+      title: 'Lessons paused — payment needed',
+      body: `Your child’s lessons are paused until${forMonth ? forMonth.replace(' for', '') : ' this month'} is paid for. Pay in the app and they resume straight away.`,
+      sms: `Sua: lessons are paused until${forMonth ? forMonth.replace(' for', '') : ' this month'} is paid for. Pay in the app and they resume straight away.`,
+    };
   },
-  refund_owed: {
-    title: 'A refund is on its way',
-    body: 'Sua owes you a refund and our team is sending it to your mobile money. You do not need to do anything — open the app to see the amount.',
+  sessions_resumed: {
+    title: 'Lessons resumed',
+    body: 'Your Sua lessons have resumed and will continue as scheduled.',
+    sms: 'Sua: your lessons have resumed and will continue as scheduled.',
   },
-  refund_paid: {
-    title: 'Refund sent',
-    body: 'Your Sua refund has been sent to your mobile money. It can take a few minutes to arrive.',
+
+  // --- money out (tutor) ---------------------------------------------------
+  session_earned: (p) => {
+    const net = money(p, 'netMinor');
+    return {
+      title: 'Lesson paid',
+      body: net
+        ? `${net} has been added to your wallet for a lesson you delivered.`
+        : 'A lesson has been confirmed and your share is now in your wallet.',
+      sms: net
+        ? `Sua: ${net} added to your wallet for a lesson you delivered.`
+        : 'Sua: a lesson is confirmed and your share is now in your wallet.',
+    };
   },
+  payout_paid: (p) => {
+    const amt = money(p);
+    return {
+      title: 'Withdrawal sent',
+      body: amt
+        ? `${amt} is on its way to your mobile money. It can take a few minutes to arrive.`
+        : 'Your withdrawal is on its way to your mobile money.',
+      sms: amt
+        ? `Sua: ${amt} is on its way to your mobile money.`
+        : 'Sua: your withdrawal is on its way to your mobile money.',
+    };
+  },
+  payout_failed: (p) => {
+    const amt = money(p);
+    return {
+      title: 'Withdrawal failed',
+      body: amt
+        ? `Your ${amt} withdrawal could not be sent. Check your mobile money number — your balance is safe and you can try again.`
+        : 'Your withdrawal could not be sent. Check your mobile money number — your balance is safe.',
+      sms: amt
+        ? `Sua: ${amt} withdrawal failed. Check your MoMo number in the app.`
+        : 'Sua: your withdrawal failed. Check your MoMo number in the app.',
+    };
+  },
+  // Sua sends refunds by manual mobile money, so this must NOT promise a time.
+  refund_owed: (p) => {
+    const amt = money(p);
+    return {
+      title: 'A refund is on its way',
+      body: amt
+        ? `Sua owes you ${amt} and our team is sending it to your mobile money. You do not need to do anything.`
+        : 'Sua owes you a refund and our team is sending it to your mobile money.',
+      sms: amt
+        ? `Sua: we owe you ${amt} and are sending it to your mobile money.`
+        : 'Sua: we owe you a refund and are sending it to your mobile money.',
+    };
+  },
+  refund_paid: (p) => {
+    const amt = money(p);
+    return {
+      title: 'Refund sent',
+      body: amt
+        ? `Your ${amt} refund has been sent to your mobile money. It can take a few minutes to arrive.`
+        : 'Your refund has been sent to your mobile money.',
+      sms: amt
+        ? `Sua: your ${amt} refund has been sent to your mobile money.`
+        : 'Sua: your refund has been sent to your mobile money.',
+    };
+  },
+
+  // --- booking, contract, verification --------------------------------------
   booking_matched: {
     title: 'You have been matched',
     body: 'A Sua tutoring arrangement has been confirmed. Open the app to see the schedule and who you will be working with.',
+    sms: 'Sua: your tutoring arrangement is confirmed. Open Sua to see the schedule and who you are matched with.',
   },
   booking_rejected: {
     title: 'We could not match you',
-    body: 'Sua could not find a suitable tutor for your booking. Your booking fee has been credited to your account for your next booking.',
+    body: 'Sua could not find a suitable tutor for your booking. Your booking fee is credited to your account for your next booking.',
+    sms: 'Sua: we could not find a suitable tutor. Your booking fee is credited for your next booking.',
+  },
+  contract_cancelled: {
+    title: 'Arrangement ended',
+    body: 'A Sua tutoring arrangement has been cancelled. Any money held for lessons not delivered is being returned.',
+    sms: 'Sua: a tutoring arrangement has been cancelled. Money held for lessons not delivered is being returned.',
+  },
+  amendment_proposed: {
+    title: 'Change proposed',
+    body: 'The other party has proposed a change to your arrangement. It only takes effect once you agree.',
+    sms: 'Sua: a change to your arrangement has been proposed. Open Sua to accept or decline it.',
+  },
+  amendment_responded: {
+    title: 'Change reviewed',
+    body: 'Your proposed change has been reviewed. Open Sua to see the outcome.',
+    sms: 'Sua: your proposed change has been reviewed. Open Sua to see the outcome.',
+  },
+  // Transparency, not an alarm — the parent agreed to in-person lessons, so the
+  // disclosure is expected, but it is never made silently.
+  contact_shared: {
+    title: 'Your tutor can now find you',
+    body: 'Your lesson location and phone number are now visible to your assigned tutor, for as long as the arrangement runs.',
+    sms: 'Sua: your lesson location and phone number are now visible to your assigned tutor.',
   },
   verification_approved: {
     title: 'You are verified',
-    body: 'Your Sua tutor profile has been approved. Set your availability and rates so families can find and book you.',
+    body: 'Your Sua tutor profile has been approved. Set your levels, rates and weekly availability so families can find you.',
+    sms: 'Sua: you are verified. Set your levels, rates and availability in the app so families can find you.',
   },
   verification_reopened: {
     title: 'Your application is being reviewed again',
     body: 'An admin has reopened your verification. You do not need to re-apply — we will be in touch with the outcome.',
+    sms: 'Sua: your application is being reviewed again. You do not need to re-apply.',
   },
+  // The reason lives on the profile and the app renders it; inventing one here
+  // would be worse than routing them to where the real answer is.
   verification_rejected: {
     title: 'Verification not approved',
     body: 'Your Sua tutor application was not approved. Open the app to see why and when you can apply again.',
+    sms: 'Sua: your tutor application was not approved. Open Sua to see why and when you can apply again.',
   },
   verification_more_info: {
     title: 'More information needed',
-    body: 'Sua needs more information to finish verifying you. Open the app to see what is missing.',
+    body: 'Sua needs more information to finish verifying you. Open the app to see exactly what is missing.',
+    sms: 'Sua: we need more information to finish verifying you. Open Sua to see what is missing.',
   },
-  sessions_resumed: {
-    title: 'Sessions resumed',
-    body: 'Good news — your Sua sessions have resumed and will continue as scheduled.',
+
+  // --- trust ----------------------------------------------------------------
+  review_received: (p) => {
+    const rating = num(p, 'rating');
+    return {
+      title: 'New review',
+      body: rating ? `You received a new ${rating}-star review.` : 'You received a new review.',
+      sms: rating
+        ? `Sua: you received a new ${rating}-star review. Open Sua to read it.`
+        : 'Sua: you received a new review. Open Sua to read it.',
+    };
   },
-  account_reinstated: { title: 'Account reinstated', body: 'Your Sua account has been reinstated.' },
-  account_safeguarding_action: { title: 'Account update', body: 'There has been a safeguarding decision on your account.' },
-  safeguarding_complaint_threshold: { title: 'Safeguarding alert', body: 'A teacher reached the complaint threshold.' },
-  safeguarding_welfare_escalation: { title: 'Welfare escalation', body: 'A welfare/safety report needs senior review.' },
-  message_received: { title: 'New message', body: 'You have a new message on Sua.' },
-  progress_summary_ready: { title: 'Progress summary', body: 'This month’s progress summary is ready.' },
-  amendment_proposed: { title: 'Contract change proposed', body: 'The other party proposed a change to your contract.' },
-  amendment_responded: { title: 'Contract change update', body: 'Your proposed contract change was reviewed.' },
-  contract_cancelled: { title: 'Contract cancelled', body: 'A tutoring contract has been cancelled.' },
-  session_cancelled: { title: 'Session cancelled', body: 'A scheduled session has been cancelled.' },
-  session_resolved_no_log: {
-    title: 'A lesson has been reviewed by Sua',
-    body: 'A lesson with no write-up has been confirmed as taught. If it did not go ahead, tell us now.',
+  dispute_opened: {
+    title: 'Dispute opened',
+    body: 'A dispute has been opened on one of your lessons. Settlement is paused while our team reviews it.',
+    sms: 'Sua: a dispute has been opened on one of your lessons. Payment is paused while we review it.',
   },
-  ward_joined_session: { title: 'Student joined', body: 'Your ward joined the virtual session.' },
-  // Without this the tutor has nowhere to go, so it is critical (SMS fallback).
-  lesson_location_needed: {
-    title: 'Add your lesson location',
-    body: 'Your tutor needs to know where to come for your in-person lessons.',
+  dispute_withdrawn: {
+    title: 'Dispute withdrawn',
+    body: 'A dispute on one of your lessons has been withdrawn.',
+    sms: 'Sua: a dispute on one of your lessons has been withdrawn.',
   },
-  // Transparency, not an alarm: the parent agreed to in-person lessons, so the
-  // disclosure is expected — but it is never made silently.
-  contact_shared: {
-    title: 'Your tutor can now find you',
-    body: 'Your lesson location and phone number are now visible to your assigned tutor.',
+  // The four resolutions mean opposite things to the two parties and the payload
+  // does not say which is reading, so this stays outcome-neutral on purpose.
+  dispute_resolved: {
+    title: 'Dispute resolved',
+    body: 'The dispute on your lesson has been resolved. Open Sua to see the outcome.',
+    sms: 'Sua: the dispute on your lesson has been resolved. Open Sua to see the outcome.',
   },
-  ops_stuck_session: { title: 'Stuck session', body: 'A session has been open well past its end time.' },
-  ops_settlement_stuck: {
-    title: 'A session cannot be paid out',
-    body: 'Settlement has given up on a session after repeated failures. The tutor has not been paid and the escrow behind it is still held.',
+  message_received: {
+    title: 'New message',
+    body: 'You have a new message on Sua.',
+    sms: 'Sua: you have a new message. Open Sua to read it.',
   },
-  ops_refund_backlog: {
-    title: 'Refunds are waiting to be sent',
-    body: 'Money owed back to families has not gone out. Open the refunds queue — sending it is a manual mobile-money transfer, so nothing happens until someone does it.',
+  progress_summary_ready: {
+    title: 'Progress summary',
+    body: 'This month’s progress summary is ready to read.',
+    sms: 'Sua: this month’s progress summary is ready. Open Sua to read it.',
+  },
+
+  // --- safeguarding ---------------------------------------------------------
+  // DELIBERATELY NEUTRAL, all of them. An allegation is not a finding, a push
+  // body is read off a lock screen — sometimes in the very household the concern
+  // is about — and a family must never be told anything that identifies a
+  // concern or prejudges a review. Do not add detail here.
+  account_suspended: {
+    title: 'Account suspended',
+    body: 'Your Sua account has been suspended pending review.',
+    sms: 'Sua: your account has been suspended pending review. Open Sua and tap Help to reach us.',
+  },
+  account_reinstated: {
+    title: 'Account reinstated',
+    body: 'Your Sua account has been reinstated.',
+    sms: 'Sua: your account has been reinstated.',
+  },
+  account_safeguarding_action: {
+    title: 'Account update',
+    body: 'There has been a decision on your Sua account. Open the app and tap Help to reach us.',
+    sms: 'Sua: there has been a decision on your account. Open Sua and tap Help to reach us.',
+  },
+  sessions_paused_safeguarding: {
+    title: 'Lessons paused',
+    body: 'Your upcoming Sua lessons are paused while we complete a review. You will not be charged for paused lessons and your money stays protected.',
+    sms: 'Sua: your upcoming lessons are paused while we complete a review. You will not be charged and your money is safe.',
+  },
+  contract_ended_safeguarding: {
+    title: 'Tutoring ended',
+    body: 'Your Sua tutoring arrangement has ended. Any money held for lessons not delivered is being refunded.',
+    sms: 'Sua: your tutoring arrangement has ended. Money held for lessons not delivered is being refunded.',
+  },
+  // To the person who RAISED a concern. Says nothing about the outcome or the
+  // child: it confirms a human looked, which is the whole reason it exists.
+  welfare_report_resolved: {
+    title: 'Sua safeguarding',
+    body: 'The report you sent us has been reviewed. Thank you for raising it.',
+    sms: 'Sua: the report you sent us has been reviewed. Thank you for raising it.',
+  },
+  safeguarding_complaint_threshold: {
+    title: 'Safeguarding alert',
+    body: 'A tutor has reached the complaint threshold and needs review.',
+    sms: 'Sua ops: a tutor has reached the complaint threshold. Review the safeguarding queue.',
+  },
+  safeguarding_welfare_escalation: {
+    title: 'Welfare escalation',
+    body: 'A welfare or safety report needs senior review today.',
+    sms: 'Sua ops: a welfare or safety report needs senior review today.',
+  },
+  ops_welfare_report: {
+    title: 'Welfare concern reported',
+    body: 'A concern about a child has been reported. Review it today in the Sua admin console.',
+    sms: 'Sua ops: a child-welfare concern has been reported. Review it today in the admin console.',
+  },
+
+  // --- operator alerts ------------------------------------------------------
+  // Admin-only, never reaches a family, so detail is GOOD here: someone woken by
+  // one of these should know what is broken without opening a laptop.
+  ops_stuck_session: {
+    title: 'Stuck session',
+    body: 'A lesson has been open well past its end time and cannot settle until someone resolves it.',
+    sms: 'Sua ops: a lesson is stuck open past its end time. Resolve it on the admin Sessions screen.',
+  },
+  ops_settlement_stuck: (p) => {
+    const reason = str(p, 'reason');
+    return {
+      title: 'A session cannot be paid out',
+      body: reason
+        ? `Settlement has given up on a session after repeated failures: ${reason}. The tutor is unpaid and the escrow behind it is still held.`
+        : 'Settlement has given up on a session after repeated failures. The tutor is unpaid and the escrow behind it is still held.',
+      sms: 'Sua ops: a session cannot be paid out after repeated failures. The tutor is unpaid — see /admin/metrics.',
+    };
+  },
+  ops_refund_backlog: (p) => {
+    const reason = str(p, 'reason');
+    return {
+      title: 'Refunds are waiting to be sent',
+      body: reason
+        ? `Money owed back to families has not gone out: ${reason}. Sending it is a manual mobile-money transfer, so nothing happens until someone does it.`
+        : 'Money owed back to families has not gone out. Sending it is a manual mobile-money transfer, so nothing happens until someone does it.',
+      sms: 'Sua ops: refunds owed to families have not been sent. Open the admin refunds queue.',
+    };
   },
 };
 
-const FALLBACK: RenderedNotification = { title: 'Sua', body: 'You have a new notification.' };
+/**
+ * An installed client can be newer than this server, or a row can survive a
+ * template being renamed. Readable beats blank.
+ */
+const FALLBACK: RenderedNotification = {
+  title: 'Sua',
+  body: 'You have a new notification. Open Sua to see it.',
+  sms: 'Sua: you have a new notification. Open the Sua app to see it.',
+};
 
 export function renderNotification(
   template: string,
-  _payload: Record<string, unknown> = {},
+  payload: NotificationPayload = {},
+  now: Date = new Date(),
 ): RenderedNotification {
-  return TEMPLATES[template] ?? FALLBACK;
+  const entry = TEMPLATES[template as NotificationTemplate];
+  if (!entry) return FALLBACK;
+  if (typeof entry !== 'function') return { ...entry, sms: toGsm7(entry.sms) };
+  try {
+    const out = entry(payload, now);
+    return { ...out, sms: toGsm7(out.sms) };
+  } catch {
+    // A renderer must never be able to stop a notification going out: a bad
+    // payload is a copy problem, not a delivery problem.
+    return FALLBACK;
+  }
 }

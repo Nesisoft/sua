@@ -396,6 +396,53 @@ describe('virtual sessions & amendments (Phase 7)', () => {
       );
     });
 
+    it('queues reminders carrying the time, the names and a route to act on', async () => {
+      // The reported bug: the renderer threw the payload away, so a reminder
+      // read "You have a Sua session coming up soon" with no time, no child and
+      // no tutor. The facts were always here — this pins that they arrive.
+      const notes = ds.getRepository(Notification);
+      const scheduling = app.get(SessionSchedulingService);
+      const soon = await makeFutureSession('in_person');
+      await ds.getRepository(Session).update(soon.id, {
+        scheduledStart: new Date(Date.now() + 30 * 60_000),
+        scheduledEnd: new Date(Date.now() + 90 * 60_000),
+      });
+      await scheduling.runDueReminders();
+
+      const forParent = (
+        await notes.find({ where: { userId: parentId }, order: { createdAt: 'DESC' } })
+      ).find((n) => (n.payload as { sessionId?: string })?.sessionId === soon.id);
+      expect(forParent).toBeDefined();
+      const parentPayload = forParent!.payload as Record<string, unknown>;
+      expect(typeof parentPayload.scheduledStart).toBe('string');
+      // contractId as well as sessionId: the actionable nudges point at
+      // CONTRACT-keyed screens, so without it the parent is told to add a
+      // lesson pin and handed no route to the picker.
+      expect(parentPayload.contractId).toBe(soon.contractId);
+      expect(parentPayload.wardName).toBeTruthy();
+
+      const forTeacher = (
+        await notes.find({ where: { userId: teacherId }, order: { createdAt: 'DESC' } })
+      ).find((n) => (n.payload as { sessionId?: string })?.sessionId === soon.id);
+      expect(forTeacher).toBeDefined();
+      const teacherPayload = forTeacher!.payload as Record<string, unknown>;
+      // counterpartName is per-recipient — the OTHER party — so ONE copy string
+      // reads correctly to both. The two must therefore differ.
+      expect(teacherPayload.counterpartName).toBeTruthy();
+      expect(parentPayload.counterpartName).toBeTruthy();
+      expect(teacherPayload.counterpartName).not.toBe(parentPayload.counterpartName);
+
+      // And the rendered text a phone actually receives carries them.
+      const dto = (await http.get('/me/notifications').set(auth(parentToken)).expect(200)).body as Array<{
+        template: string;
+        payload: { sessionId?: string };
+        body?: string;
+      }>;
+      const rendered = dto.find((n) => n.payload?.sessionId === soon.id);
+      expect(rendered?.body).toBeTruthy();
+      expect(rendered!.body).toMatch(/\d(am|pm)/); // a real clock time, not "soon"
+    });
+
     it('hands the student the meeting room when the tutor has shared one', async () => {
       // Without this the child is marked present and then left on a dead end.
       const s = await makeFutureSession('virtual');

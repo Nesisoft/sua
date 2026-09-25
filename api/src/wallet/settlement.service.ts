@@ -291,7 +291,7 @@ export class SettlementService {
     await this.notifications.record({
       userId: session.teacherId,
       template: 'session_earned',
-      payload: { sessionId: session.id, netMinor },
+      payload: { sessionId: session.id, netMinor, currency: session.currency },
     });
   }
 
