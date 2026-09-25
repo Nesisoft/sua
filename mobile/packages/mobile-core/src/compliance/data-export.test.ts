@@ -44,7 +44,9 @@ describe('exportFilename', () => {
 describe('serializeExport', () => {
   it('round-trips the payload verbatim — a DSAR must not lose anything', () => {
     const data = fixture({
-      lessonLocations: [{ contractId: 'c1', latitude: 5.6037, longitude: -0.187, label: 'Home' }],
+      lessonLocations: [
+        { contractId: 'c1', latitude: 5.6037, longitude: -0.187, label: 'Home', suggested: null },
+      ],
       consents: [
         {
           consentType: 'privacy',

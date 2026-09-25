@@ -7,6 +7,7 @@ import {
   Consent,
   Contract,
   ContractSubject,
+  Notification,
   Subject,
   TeacherProfile,
   User,
@@ -268,6 +269,181 @@ describe('meeting point: lesson location + contact disclosure', () => {
     await http.get(`/admin/contracts/${contractId}/meeting-point-access`).set(auth(teacherToken)).expect(403);
   });
 
+  // --- the tutor's correction ------------------------------------------------
+  //
+  // The report that drove this: a tutor followed the pin, reached the right
+  // building, and was led to the opposite side of the house. He was standing on
+  // the correct spot and had no way to say so. It carries money — an unfindable
+  // house becomes `no_access`, which pays him a share of a lesson nobody taught
+  // out of this family's escrow.
+
+  // ~18m north-east of the parent's pin: the realistic "wrong side of the
+  // house" correction, not a different address.
+  const SUG_LAT = 5.60386;
+  const SUG_LNG = -0.18692;
+
+  it('lets only the tutor suggest a correction', async () => {
+    // The parent has their own route (PUT .../location) and must not be able to
+    // route round it; a non-party must not even learn the contract exists.
+    await http
+      .post(`/contracts/${contractId}/location/suggestion`)
+      .set(auth(parentToken))
+      .send({ latitude: SUG_LAT, longitude: SUG_LNG })
+      .expect(404);
+    await http
+      .post(`/contracts/${contractId}/location/suggestion`)
+      .set(auth(strangerToken))
+      .send({ latitude: SUG_LAT, longitude: SUG_LNG })
+      .expect(404);
+  });
+
+  it('rejects an implausible suggested pin', async () => {
+    // Same guard as the parent's pin: 0,0 is ~380km off the coast and looks
+    // like a real place on a map of Ghana.
+    await http
+      .post(`/contracts/${contractId}/location/suggestion`)
+      .set(auth(teacherToken))
+      .send({ latitude: 0, longitude: 0 })
+      .expect(400);
+  });
+
+  it('records a suggestion WITHOUT touching the real location, and tells the parent', async () => {
+    // The whole design in one assertion: the tutor writes `suggested*` and the
+    // parent's `location*` is untouched. That split is what keeps the published
+    // Privacy Policy's "the exact spot YOU pin on the map" literally true.
+    await http
+      .post(`/contracts/${contractId}/location/suggestion`)
+      .set(auth(teacherToken))
+      .send({ latitude: SUG_LAT, longitude: SUG_LNG, label: 'Blue gate is on the Ring Road side' })
+      .expect(201);
+
+    const row = await ds.getRepository(Contract).findOneOrFail({ where: { id: contractId } });
+    expect(Number(row.locationLat)).toBeCloseTo(LAT, 5);
+    expect(Number(row.locationLng)).toBeCloseTo(LNG, 5);
+    expect(Number(row.suggestedLocationLat)).toBeCloseTo(SUG_LAT, 5);
+    expect(row.suggestedLocationBy).toBe(teacherId);
+
+    const notes = await ds.getRepository(Notification).find({ where: { userId: parentId } });
+    expect(notes.map((n) => n.template)).toContain('lesson_location_suggested');
+
+    // The audit row records that a correction was proposed and never the
+    // coordinates — the same rule the read audit follows.
+    const logs = await ds
+      .getRepository(AuditLog)
+      .find({ where: { entityId: contractId, action: 'contract.location_suggested' } });
+    expect(logs).toHaveLength(1);
+    expect(JSON.stringify(logs[0].changes)).not.toContain(String(SUG_LAT));
+  });
+
+  it('shows the parent how far the correction moves the pin', async () => {
+    // This is what the parent actually decides on: ~18m round the back of the
+    // house is obviously right; a 4km jump means the tutor went somewhere else.
+    const res = await http
+      .get(`/contracts/${contractId}/meeting-point`)
+      .set(auth(parentToken))
+      .expect(200);
+    expect(res.body.suggestion.byName).toBe('Kofi Tutor');
+    expect(res.body.suggestion.label).toBe('Blue gate is on the Ring Road side');
+    expect(res.body.suggestion.metresFromCurrent).toBeGreaterThan(5);
+    expect(res.body.suggestion.metresFromCurrent).toBeLessThan(60);
+  });
+
+  it('carries an outstanding suggestion into the parent’s data export', async () => {
+    // It is a precise coordinate for THIS family's home that Sua is holding, so
+    // it is theirs to see even though the tutor authored it.
+    const res = await http.get('/me/data-export').set(auth(parentToken)).expect(200);
+    const entry = res.body.lessonLocations.find(
+      (l: { contractId: string }) => l.contractId === contractId,
+    );
+    expect(entry.suggested).not.toBeNull();
+    expect(entry.suggested.latitude).toBeCloseTo(SUG_LAT, 5);
+  });
+
+  it('refuses a suggestion from a tutor safeguarding has suspended', async () => {
+    // The sharpest case, mirroring the read gate: a frozen tutor stops having a
+    // say in where a child is sent, immediately — not after an outcome.
+    const before = (await ds.getRepository(Contract).findOneOrFail({ where: { id: contractId } })).status;
+    await ds.getRepository(Contract).update({ id: contractId }, { status: 'suspended' });
+    await http
+      .post(`/contracts/${contractId}/location/suggestion`)
+      .set(auth(teacherToken))
+      .send({ latitude: SUG_LAT, longitude: SUG_LNG })
+      .expect(400);
+    await ds.getRepository(Contract).update({ id: contractId }, { status: before });
+  });
+
+  it('applies the correction only when the PARENT approves, and tells the tutor', async () => {
+    await http
+      .post(`/contracts/${contractId}/location/suggestion/approve`)
+      .set(auth(teacherToken))
+      .expect(404);
+
+    await http
+      .post(`/contracts/${contractId}/location/suggestion/approve`)
+      .set(auth(parentToken))
+      .expect(201);
+
+    const row = await ds.getRepository(Contract).findOneOrFail({ where: { id: contractId } });
+    expect(Number(row.locationLat)).toBeCloseTo(SUG_LAT, 5);
+    expect(row.locationLabel).toBe('Blue gate is on the Ring Road side');
+    // The PARENT is recorded as having set it, because they did — they approved
+    // it. The tutor's authorship lives in the audit row.
+    expect(row.locationSetBy).toBe(parentId);
+    // …and the suggestion is gone, so it cannot be approved twice.
+    expect(row.suggestedLocationLat).toBeNull();
+    expect(row.suggestedLocationBy).toBeNull();
+
+    const notes = await ds.getRepository(Notification).find({ where: { userId: teacherId } });
+    expect(notes.map((n) => n.template)).toContain('lesson_location_suggestion_approved');
+
+    await http
+      .post(`/contracts/${contractId}/location/suggestion/approve`)
+      .set(auth(parentToken))
+      .expect(400);
+  });
+
+  it('keeps the parent’s own note when the tutor suggested none', async () => {
+    // The directions were what was WRONG, so an empty suggestion note must not
+    // silently wipe the parent's "blue gate opposite the Shell station".
+    await ds
+      .getRepository(Contract)
+      .update({ id: contractId }, { locationLabel: 'Opposite the Shell station' });
+    await http
+      .post(`/contracts/${contractId}/location/suggestion`)
+      .set(auth(teacherToken))
+      .send({ latitude: LAT, longitude: LNG })
+      .expect(201);
+    await http
+      .post(`/contracts/${contractId}/location/suggestion/approve`)
+      .set(auth(parentToken))
+      .expect(201);
+    const row = await ds.getRepository(Contract).findOneOrFail({ where: { id: contractId } });
+    expect(row.locationLabel).toBe('Opposite the Shell station');
+  });
+
+  it('clears a rejected correction, moves nothing, and still tells the tutor', async () => {
+    await http
+      .post(`/contracts/${contractId}/location/suggestion`)
+      .set(auth(teacherToken))
+      .send({ latitude: SUG_LAT, longitude: SUG_LNG })
+      .expect(201);
+    const before = await ds.getRepository(Contract).findOneOrFail({ where: { id: contractId } });
+
+    await http
+      .post(`/contracts/${contractId}/location/suggestion/reject`)
+      .set(auth(parentToken))
+      .expect(201);
+
+    const after = await ds.getRepository(Contract).findOneOrFail({ where: { id: contractId } });
+    expect(Number(after.locationLat)).toBeCloseTo(Number(before.locationLat), 5);
+    expect(after.suggestedLocationLat).toBeNull();
+
+    // A correction that silently vanishes leaves the tutor unable to tell
+    // "pending" from "refused" — and they have to find the door again next week.
+    const notes = await ds.getRepository(Notification).find({ where: { userId: teacherId } });
+    expect(notes.map((n) => n.template)).toContain('lesson_location_suggestion_rejected');
+  });
+
   it('revokes access when the contract is cancelled', async () => {
     await ds.getRepository(Contract).update({ id: contractId }, { status: 'cancelled' });
     const res = await http.get(`/contracts/${contractId}/meeting-point`).set(auth(teacherToken)).expect(200);
@@ -302,6 +478,42 @@ describe('meeting point: lesson location + contact disclosure', () => {
     expect(res.body.hasLocation).toBe(true);
     expect(res.body.reads.length).toBeGreaterThan(0);
   });
+
+  it('erases a pending correction from BOTH sides', async () => {
+    // contracts.location_* is scoped by parentId and meeting_link by teacherId;
+    // a tutor-authored coordinate about a family's home belongs to both. The
+    // attribution CHECK makes a half-scrub impossible anyway: coordinates with
+    // no author violate it, so nulling only `by` would fail the update outright.
+    //
+    // Seeded directly rather than through the route, because this runs after the
+    // contract has been killed off by the revocation tests above — erasure must
+    // work on a dead contract too, which is exactly when it is usually asked for.
+    await ds.getRepository(Contract).update(
+      { id: contractId },
+      {
+        suggestedLocationLat: 5.60386,
+        suggestedLocationLng: -0.18692,
+        suggestedLocationBy: teacherId,
+        suggestedLocationAt: new Date(),
+      },
+    );
+
+    await http
+      .post(`/admin/compliance/users/${teacherId}/erase`)
+      .set(auth(adminToken))
+      .expect(200)
+      .expect((res) => {
+        expect(res.body.anonymized).toContain('contract_location_suggestions');
+      });
+
+    const row = await ds.getRepository(Contract).findOneOrFail({ where: { id: contractId } });
+    expect(row.suggestedLocationLat).toBeNull();
+    expect(row.suggestedLocationBy).toBeNull();
+    // The family's own pin is untouched — erasing the tutor must not delete
+    // where their lessons happen.
+    expect(row.locationLat).not.toBeNull();
+  });
+
 });
 
 /**

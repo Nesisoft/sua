@@ -229,6 +229,14 @@ export class SessionSchedulingService {
   /**
    * Contracts in `rows` whose in-person lessons still have no pin. One query for
    * the batch, mirroring contractLinks — never one per session.
+   *
+   * Deliberately keyed on the SESSION's mode, not the contract's lines: this
+   * nudge is about one upcoming lesson, and a virtual lesson on a contract that
+   * also has an in-person line needs no pin. `MeetingPointService` asks the
+   * other question (`needsLocation` — has this contract ANY in-person line) for
+   * the card, and the two are not interchangeable. An earlier near-duplicate of
+   * this helper lived there with no callers; it was removed rather than merged,
+   * because merging them would answer one of the two questions wrongly.
    */
   private async contractsMissingPin(rows: Session[]): Promise<Set<string>> {
     const contractIds = [...new Set(rows.filter((r) => r.mode === 'in_person').map((r) => r.contractId))];

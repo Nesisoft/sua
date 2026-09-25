@@ -179,6 +179,44 @@ export class Contract {
   @Column({ name: 'location_set_by', type: 'uuid', nullable: true })
   locationSetBy!: string | null;
 
+  /**
+   * A correction PROPOSED by the assigned tutor — never authoritative.
+   *
+   * The tutor writes only these; `MeetingPointService.approveSuggestion` is the
+   * one thing that copies them into `location*` above. That split is what keeps
+   * the published Privacy Policy's "the exact spot YOU pin on the map" true
+   * without a version bump. Cleared on approve and on reject; a newer
+   * suggestion overwrites an older one (one outstanding per contract).
+   */
+  @Column({
+    name: 'suggested_location_lat',
+    type: 'numeric',
+    precision: 9,
+    scale: 6,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  suggestedLocationLat!: number | null;
+
+  @Column({
+    name: 'suggested_location_lng',
+    type: 'numeric',
+    precision: 9,
+    scale: 6,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  suggestedLocationLng!: number | null;
+
+  @Column({ name: 'suggested_location_label', type: 'text', nullable: true })
+  suggestedLocationLabel!: string | null;
+
+  @Column({ name: 'suggested_location_by', type: 'uuid', nullable: true })
+  suggestedLocationBy!: string | null;
+
+  @Column({ name: 'suggested_location_at', type: 'timestamptz', nullable: true })
+  suggestedLocationAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 

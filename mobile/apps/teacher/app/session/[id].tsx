@@ -221,7 +221,12 @@ export default function SessionDetail() {
         house marks no_access, which bills the family 30% for a lesson that
         never happened).
       */}
-      <MeetingPointCard contractId={session.contractId} isParent={false} showLocation={!virtual} />
+      <MeetingPointCard
+        contractId={session.contractId}
+        isParent={false}
+        showLocation={!virtual}
+        onSuggestLocation={() => router.push(`/lesson-location/${session.contractId}`)}
+      />
 
       {/* start */}
       {['scheduled', 'reminded', 'teacher_arrived'].includes(s) && (

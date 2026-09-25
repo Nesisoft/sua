@@ -1,10 +1,14 @@
 import { useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
-import type { MeetingContactDto, MeetingPointDto } from '@sua/shared';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { LessonLocationSuggestionDto, MeetingContactDto, MeetingPointDto } from '@sua/shared';
 import { geoUri, mapsUrl, telUri } from '@sua/shared';
+import { useApi } from '../provider';
+import { qk } from '../query/keys';
 import { useMeetingPoint } from '../query/hooks';
 import { AlertNote, Button, Card, Divider, IconTile, Muted, SkeletonCard } from '../ui';
 import { colors, fonts } from '../theme';
+import { useToast } from '../ui/toast';
 
 /**
  * Where an in-person lesson happens, and how the two parties reach each other.
@@ -69,6 +73,64 @@ export function ContactRow({ contact }: { contact: MeetingContactDto }) {
 }
 
 /**
+ * A tutor's outstanding correction, as the parent decides on it.
+ *
+ * The distance is the thing that makes this decidable: ~20m round the back of
+ * the house is obviously a good correction, while a 4km jump means the tutor
+ * went somewhere else entirely and the family should look before accepting.
+ * Without it a parent is being asked to approve two numbers they cannot read.
+ */
+function SuggestionBlock({
+  suggestion,
+  onApprove,
+  onReject,
+  busy,
+}: {
+  suggestion: LessonLocationSuggestionDto;
+  onApprove: () => void;
+  onReject: () => void;
+  busy: boolean;
+}) {
+  const who = suggestion.byName ?? 'Your tutor';
+  const far = suggestion.metresFromCurrent;
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+        <IconTile icon="map-marker-question-outline" tone="accent" />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ fontFamily: fonts.displaySemi, color: colors.ink, fontSize: 15 }}>
+            {who} suggests a better spot
+          </Text>
+          <Muted>
+            {far === null
+              ? 'They have been there and pinned where they think it should be.'
+              : far < 1000
+                ? `About ${far}m from your pin.`
+                : `About ${(far / 1000).toFixed(1)}km from your pin — worth a look before you accept.`}
+          </Muted>
+        </View>
+      </View>
+
+      {suggestion.label ? (
+        <AlertNote tone="info" icon="message-text-outline">
+          “{suggestion.label}”
+        </AlertNote>
+      ) : null}
+
+      <Button
+        title="See their spot"
+        icon="map-search-outline"
+        onPress={() => {
+          void openInMaps(suggestion.latitude, suggestion.longitude, suggestion.label);
+        }}
+      />
+      <Button title="Use their spot" primary icon="check" disabled={busy} onPress={onApprove} />
+      <Button title="Keep mine" icon="close" disabled={busy} onPress={onReject} />
+    </View>
+  );
+}
+
+/**
  * The whole card: where to go, and who to ring when you cannot find it.
  *
  * `onSetLocation` is passed only by the parent's screens — a tutor must never
@@ -79,11 +141,23 @@ function MeetingPointView({
   point,
   isParent,
   onSetLocation,
+  onSuggestLocation,
+  onApproveSuggestion,
+  onRejectSuggestion,
+  respondBusy = false,
   showLocation = true,
 }: {
   point: MeetingPointDto;
   isParent: boolean;
   onSetLocation?: () => void;
+  /**
+   * Tutor only — opens the correction picker. Passed by the tutor's screens;
+   * the API refuses it for anyone else independently.
+   */
+  onSuggestLocation?: () => void;
+  onApproveSuggestion?: () => void;
+  onRejectSuggestion?: () => void;
+  respondBusy?: boolean;
   /**
    * A virtual session screen passes false: the contract may still have an
    * in-person line (so the server reports `needsLocation`), but nobody is
@@ -161,6 +235,40 @@ function MeetingPointView({
               so you have it next time.
             </AlertNote>
           ) : null}
+
+          {/*
+            The tutor's correction. Offered only once a pin EXISTS — there is
+            nothing to correct otherwise, and the note above already tells them
+            what to do in that case. This is the whole point of the feature: a
+            tutor who has been to the door is the best-informed person about
+            where it is, and until now had no way to say so.
+          */}
+          {!isParent && loc && point.suggestion === null && onSuggestLocation ? (
+            <Button
+              title="This spot is wrong"
+              icon="map-marker-alert-outline"
+              onPress={onSuggestLocation}
+            />
+          ) : null}
+
+          {!isParent && point.suggestion ? (
+            <AlertNote tone="info" icon="clock-outline">
+              Your correction has been sent. The family will confirm it — until
+              they do, directions still point at their original spot.
+            </AlertNote>
+          ) : null}
+
+          {isParent && point.suggestion && onApproveSuggestion && onRejectSuggestion ? (
+            <>
+              <Divider />
+              <SuggestionBlock
+                suggestion={point.suggestion}
+                onApprove={onApproveSuggestion}
+                onReject={onRejectSuggestion}
+                busy={respondBusy}
+              />
+            </>
+          ) : null}
         </>
       ) : null}
 
@@ -181,14 +289,37 @@ export function MeetingPointCard({
   contractId,
   isParent,
   onSetLocation,
+  onSuggestLocation,
   showLocation = true,
 }: {
   contractId: string | undefined;
   isParent: boolean;
   onSetLocation?: () => void;
+  onSuggestLocation?: () => void;
   showLocation?: boolean;
 }) {
   const q = useMeetingPoint(contractId);
+  const api = useApi();
+  const qc = useQueryClient();
+  const toast = useToast();
+
+  /*
+   * Approving/rejecting lives HERE rather than on each screen, for the same
+   * reason the fetch does: every screen that shows the card should get the
+   * whole interaction, and a screen that forgot to wire it would silently show
+   * a correction the parent could not answer.
+   */
+  const respond = useMutation({
+    mutationFn: (accept: boolean) =>
+      accept
+        ? api.approveLessonLocationSuggestion(contractId as string)
+        : api.rejectLessonLocationSuggestion(contractId as string),
+    onSuccess: async (_d, accept) => {
+      toast.success(accept ? 'Lesson location updated' : 'Kept your original spot');
+      await qc.invalidateQueries({ queryKey: qk.meetingPoint(contractId as string) });
+    },
+    onError: () => toast.error('Could not save that. Check your connection and try again.'),
+  });
 
   if (q.isPending) return <SkeletonCard lines={2} />;
   if (q.isError || !q.data) {
@@ -206,6 +337,10 @@ export function MeetingPointCard({
       point={q.data}
       isParent={isParent}
       onSetLocation={onSetLocation}
+      onSuggestLocation={onSuggestLocation}
+      onApproveSuggestion={() => respond.mutate(true)}
+      onRejectSuggestion={() => respond.mutate(false)}
+      respondBusy={respond.isPending}
       showLocation={showLocation}
     />
   );
