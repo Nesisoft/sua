@@ -1,10 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { LessThan, Repository } from 'typeorm';
-import { RESOLVABLE_STUCK_STATUSES, type SessionStatus } from '@sua/shared';
+import { IsNull, LessThan, Repository } from 'typeorm';
+import {
+  RESOLVABLE_STUCK_STATUSES,
+  safeguardingBreach,
+  welfareReportBreach,
+  type SafeguardingSlaBreach,
+  type SafeguardingSlaTargets,
+  type SessionStatus,
+} from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AppConfigService } from '../config/app-config.service';
-import { Payout, Session, User } from '../database/entities';
+import { Payout, SafeguardingCase, Session, User, WelfareReport } from '../database/entities';
 import { RedisService } from '../redis/redis.service';
 import { RefundsService } from '../wallet/refunds.service';
 import {
@@ -34,6 +41,8 @@ export class MonitoringService {
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
     @InjectRepository(Payout) private readonly payouts: Repository<Payout>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(SafeguardingCase) private readonly cases: Repository<SafeguardingCase>,
+    @InjectRepository(WelfareReport) private readonly welfareReports: Repository<WelfareReport>,
     private readonly notifications: NotificationsService,
     private readonly redis: RedisService,
     private readonly config: AppConfigService,
@@ -232,18 +241,133 @@ export class MonitoringService {
   }
 
   /** Run all monitors (scheduler `monitor` job). */
+  /** The approved internal targets, read from env so ops can retune without a deploy. */
+  private slaTargets(): SafeguardingSlaTargets {
+    const e = this.config.env;
+    return {
+      safetyAckHours: e.SAFEGUARDING_ACK_HOURS_SAFETY,
+      safetyReviewHours: e.SAFEGUARDING_REVIEW_HOURS_SAFETY,
+      safetyDecisionWorkingDays: e.SAFEGUARDING_DECISION_WORKING_DAYS_SAFETY,
+      conductAckHours: e.SAFEGUARDING_ACK_HOURS_CONDUCT,
+      conductDecisionWorkingDays: e.SAFEGUARDING_DECISION_WORKING_DAYS_CONDUCT,
+      welfareReportReviewHours: e.WELFARE_REPORT_REVIEW_HOURS,
+    };
+  }
+
+  /**
+   * Open safeguarding work that has passed its internal target.
+   *
+   * This is the only monitor whose subject is a child rather than money, and it
+   * is the one where silence is most expensive: a welfare report nobody has
+   * opened looks exactly like one nobody received. Everything else here can be
+   * reconstructed from the ledger after the fact; this cannot.
+   *
+   * Both queues, one alert shape. The alert names the queue, the stage and the
+   * age — never the category, the tutor or the child: an admin SMS is read on a
+   * lock screen, and the narrative is encrypted at rest precisely so it does not
+   * leak into places like this.
+   */
+  async detectSafeguardingOverdue(now: Date = new Date()): Promise<number> {
+    const targets = this.slaTargets();
+    const breaches = await this.safeguardingBreaches(targets, now);
+    if (breaches.length === 0) return 0;
+
+    const admins = await this.users.find({ where: [{ role: 'admin' }, { role: 'super_admin' }] });
+    let alerted = 0;
+    for (const { kind, breach } of breaches) {
+      // De-duped on the STAGE as well as the id: a case that slips from
+      // `acknowledge` to `decide` is new information and should alert again,
+      // while one sitting at the same stage should stay quiet for the day.
+      const fresh = await this.redis.client.set(
+        `alert:sla:${kind}:${breach.id}:${breach.stage}`,
+        '1',
+        'EX',
+        ALERT_DEDUP_TTL_SECONDS,
+        'NX',
+      );
+      if (fresh === null) continue;
+      this.logger.warn(
+        `alert.safeguarding_overdue kind=${kind} id=${breach.id} stage=${breach.stage} ageHours=${breach.ageHours} targetHours=${breach.targetHours}`,
+      );
+      await this.notifications.recordMany(
+        admins.map((a) => ({
+          userId: a.id,
+          template: 'ops_safeguarding_overdue' as const,
+          payload: {
+            kind,
+            stage: breach.stage,
+            ageHours: breach.ageHours,
+            targetHours: breach.targetHours,
+          },
+        })),
+      );
+      alerted += 1;
+    }
+    return alerted;
+  }
+
+  /** Passive count for the metrics snapshot — same rules, no alert, no de-dupe. */
+  async countSafeguardingOverdue(now: Date = new Date()): Promise<number> {
+    return (await this.safeguardingBreaches(this.slaTargets(), now)).length;
+  }
+
+  /**
+   * Both queues' open work, run through the shared pure SLA rules.
+   *
+   * Only UNRESOLVED rows are loaded: a resolved item can never breach, and the
+   * resolved set grows without bound while the open set is what an operator can
+   * actually act on.
+   */
+  private async safeguardingBreaches(
+    targets: SafeguardingSlaTargets,
+    now: Date,
+  ): Promise<{ kind: 'case' | 'welfare_report'; breach: SafeguardingSlaBreach }[]> {
+    const [cases, reports] = await Promise.all([
+      this.cases.find({ where: { resolvedAt: IsNull() } }),
+      this.welfareReports.find({ where: { resolvedAt: IsNull() } }),
+    ]);
+
+    const out: { kind: 'case' | 'welfare_report'; breach: SafeguardingSlaBreach }[] = [];
+    for (const c of cases) {
+      const breach = safeguardingBreach(
+        {
+          id: c.id,
+          createdAt: c.createdAt,
+          assignedTo: c.assignedTo,
+          resolvedAt: c.resolvedAt,
+          severity: c.severity === 'senior_escalation' ? 'senior_escalation' : 'standard',
+        },
+        targets,
+        now,
+      );
+      if (breach) out.push({ kind: 'case', breach });
+    }
+    for (const r of reports) {
+      const breach = welfareReportBreach(
+        { id: r.id, createdAt: r.createdAt, resolvedAt: r.resolvedAt },
+        targets,
+        now,
+      );
+      if (breach) out.push({ kind: 'welfare_report', breach });
+    }
+    return out;
+  }
+
   async runAll(now: Date = new Date()): Promise<{
     stuckSessions: number;
     failedPayouts: number;
     quarantinedSettlements: number;
     refundBacklog: number;
+    safeguardingOverdue: number;
   }> {
-    const [stuckSessions, failedPayouts, quarantinedSettlements, refundBacklog] = await Promise.all([
-      this.detectStuckSessions(now),
-      this.detectFailedPayouts(),
-      this.detectQuarantinedSettlements(),
-      this.detectRefundBacklog(now),
-    ]);
-    return { stuckSessions, failedPayouts, quarantinedSettlements, refundBacklog };
+    const [stuckSessions, failedPayouts, quarantinedSettlements, refundBacklog, safeguardingOverdue] =
+      await Promise.all([
+        this.detectStuckSessions(now),
+        this.detectFailedPayouts(),
+        this.detectQuarantinedSettlements(),
+        this.detectRefundBacklog(now),
+        this.detectSafeguardingOverdue(now),
+      ]);
+    return { stuckSessions, failedPayouts, quarantinedSettlements, refundBacklog, safeguardingOverdue };
   }
 }

@@ -73,6 +73,16 @@ export interface OpsMetricsDto {
   refundsStuck: number;
   refundsStale: number;
   refundDriftMinor: number;
+  /**
+   * Open safeguarding work past its internal target (an unclaimed case, or one
+   * with no outcome recorded). The only counter here whose subject is a child
+   * rather than money, and the only one that cannot be reconstructed after the
+   * fact — so it leads the alert tiles in the console.
+   *
+   * These are INTERNAL targets: nothing in `docs/legal` states a response time,
+   * and neither app shows one.
+   */
+  safeguardingOverdue: number;
   liveOps: LiveOpsDto;
 }
 

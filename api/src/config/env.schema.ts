@@ -168,6 +168,24 @@ export const envSchema = z.object({
    */
   REFUND_ALERT_AFTER_HOURS: z.coerce.number().int().positive().default(72),
 
+  // --- safeguarding SLA (internal ops targets; approved 2026-09) -------------
+  //
+  // NOT a promise to families. Nothing here is published in docs/legal or shown
+  // to a parent or tutor: a stated response time is a contractual commitment and
+  // that is a decision for the lawyer review. Breaching one raises an ops alert
+  // and does nothing else.
+  //
+  // `senior_escalation` (a welfare or safety allegation) runs on the tight
+  // clocks; `standard` (conduct) on the slower ones. Zero is allowed so a
+  // target can be disabled without redeploying — a monitor nobody can quieten
+  // is one operators learn to ignore.
+  SAFEGUARDING_ACK_HOURS_SAFETY: z.coerce.number().int().nonnegative().default(4),
+  SAFEGUARDING_REVIEW_HOURS_SAFETY: z.coerce.number().int().nonnegative().default(24),
+  SAFEGUARDING_DECISION_WORKING_DAYS_SAFETY: z.coerce.number().int().nonnegative().default(3),
+  SAFEGUARDING_ACK_HOURS_CONDUCT: z.coerce.number().int().nonnegative().default(24),
+  SAFEGUARDING_DECISION_WORKING_DAYS_CONDUCT: z.coerce.number().int().nonnegative().default(5),
+  WELFARE_REPORT_REVIEW_HOURS: z.coerce.number().int().nonnegative().default(24),
+
   // Error tracking (optional)
   SENTRY_DSN: z.string().optional().default(''),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),

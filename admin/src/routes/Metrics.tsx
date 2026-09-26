@@ -60,6 +60,18 @@ export function Metrics() {
 
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Alerts</h2>
           <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {/* Leads the tiles deliberately: the only alert here whose subject
+                is a child rather than money, and the only one that cannot be
+                reconstructed from the ledger after the fact. */}
+            <Stat
+              label="Safeguarding overdue"
+              value={m.safeguardingOverdue}
+              hint={
+                m.safeguardingOverdue
+                  ? 'Past an internal target — open the queue now'
+                  : 'All open work inside target'
+              }
+            />
             <Stat label="Failed payouts" value={m.failedPayouts} hint="Manual fallback queue" />
             <Stat label="Stuck sessions" value={m.stuckSessions} hint="Open beyond the threshold" />
             {/* The one alert reconciliation cannot raise: nothing was posted, so

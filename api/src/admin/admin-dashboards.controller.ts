@@ -35,6 +35,7 @@ export class AdminDashboardsController {
       stuckSessions,
       quarantinedSettlements,
       refunds,
+      safeguardingOverdue,
     ] = await Promise.all([
       this.kpi.completionRate(),
       this.kpi.disputeResolutionTime(),
@@ -44,6 +45,7 @@ export class AdminDashboardsController {
       this.monitoring.countStuck(),
       this.monitoring.countQuarantined(),
       this.refunds.summary(),
+      this.monitoring.countSafeguardingOverdue(),
     ]);
     return {
       generatedAt: new Date().toISOString(),
@@ -59,6 +61,7 @@ export class AdminDashboardsController {
       refundsStuck: refunds.stuckCount,
       refundsStale: refunds.staleCount,
       refundDriftMinor: refunds.driftMinor,
+      safeguardingOverdue,
       liveOps,
     };
   }

@@ -7,16 +7,18 @@ import {
   ContractSubject,
   EscrowHold,
   LedgerAccount,
+  Notification,
   SafeguardingCase,
   Session,
+  SessionEvent,
   Subject,
   TeacherAvailability,
   TeacherProfile,
   User,
   Ward,
-  Notification,
-  SessionEvent,
+  WelfareReport,
 } from '../src/database/entities';
+import { MonitoringService } from '../src/observability/monitoring.service';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
@@ -1032,6 +1034,92 @@ describe('trust & operations (Phase 5)', () => {
       expect(mine.body.length).toBeLessThan(all.body.length);
 
       await http.get('/admin/complaints').set(auth(parentToken)).expect(403);
+    });
+
+    // --- the safeguarding SLA ------------------------------------------------
+    //
+    // INTERNAL ops targets (approved 2026-09), deliberately not published to
+    // families: a stated response time is a contractual commitment and that is
+    // for the lawyer review. A breach raises an ops alert and nothing else —
+    // it must never suspend a tutor or message a parent on its own.
+
+    it('alerts admins about a safeguarding case nobody has picked up', async () => {
+      const monitoring = app.get(MonitoringService);
+      const repo = ds.getRepository(SafeguardingCase);
+      const c = await repo.save(
+        repo.create({
+          teacherId: teacherBId,
+          trigger: 'welfare_report',
+          severity: 'senior_escalation',
+          status: 'open',
+          // 6h old, unclaimed: past the 4h acknowledge target for a
+          // welfare/safety case, inside the 24h review one.
+          createdAt: new Date(Date.now() - 6 * 3_600_000),
+        }),
+      );
+
+      const before = await ds
+        .getRepository(Notification)
+        .count({ where: { template: 'ops_safeguarding_overdue' } });
+      const alerted = await monitoring.detectSafeguardingOverdue();
+      expect(alerted).toBeGreaterThan(0);
+      const after = await ds
+        .getRepository(Notification)
+        .count({ where: { template: 'ops_safeguarding_overdue' } });
+      expect(after).toBeGreaterThan(before);
+
+      // The alert must carry the stage and the age and NOTHING identifying —
+      // it is read off a lock screen, and the narrative is encrypted at rest
+      // precisely so it never reaches a place like this.
+      const alert = await ds.getRepository(Notification).findOneOrFail({
+        where: { template: 'ops_safeguarding_overdue' },
+        order: { createdAt: 'DESC' },
+      });
+      const payload = JSON.stringify(alert.payload ?? {});
+      expect(payload).toContain('acknowledge');
+      expect(payload).not.toContain(teacherBId);
+      expect(payload).not.toContain(c.id);
+
+      // De-duped for the day: a second sweep at the same stage stays quiet, or
+      // an hourly job would page the same person every hour.
+      expect(await monitoring.detectSafeguardingOverdue()).toBe(0);
+
+      await repo.delete({ id: c.id });
+    });
+
+    it('stays silent on safeguarding work that is still inside its target', async () => {
+      const monitoring = app.get(MonitoringService);
+      const repo = ds.getRepository(SafeguardingCase);
+      const fresh = await repo.save(
+        repo.create({
+          teacherId: teacherBId,
+          trigger: '3_complaints_30d',
+          severity: 'standard',
+          status: 'open',
+          // 6h old and unclaimed, but CONDUCT runs the 24h clock — alerting
+          // here would train operators to ignore the one that matters.
+          createdAt: new Date(Date.now() - 6 * 3_600_000),
+        }),
+      );
+      expect(await monitoring.detectSafeguardingOverdue()).toBe(0);
+      expect(await monitoring.countSafeguardingOverdue()).toBe(0);
+      await repo.delete({ id: fresh.id });
+    });
+
+    it('counts an overdue welfare report on /admin/metrics', async () => {
+      const repo = ds.getRepository(WelfareReport);
+      const r = await repo.save(
+        repo.create({
+          reporterId: teacherBId,
+          category: 'welfare',
+          detail: 'encrypted-placeholder',
+          status: 'open',
+          createdAt: new Date(Date.now() - 30 * 3_600_000), // past the 24h review target
+        }),
+      );
+      const res = await http.get('/admin/metrics').set(auth(adminToken)).expect(200);
+      expect(res.body.safeguardingOverdue).toBeGreaterThan(0);
+      await repo.delete({ id: r.id });
     });
 
     it('enforces auth on trust routes', async () => {

@@ -113,6 +113,7 @@ export const NOTIFICATION_TEMPLATES = [
   'ops_settlement_stuck',
   'ops_refund_backlog',
   'ops_welfare_report',
+  'ops_safeguarding_overdue',
   'welfare_report_resolved',
   'escrow_funding_due',
   'escrow_overdue',
@@ -181,6 +182,10 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'ops_refund_backlog',
   // A child-welfare concern must reach an on-call admin even with no push token.
   'ops_welfare_report',
+  // The child-safety backstop. If push is unavailable this is precisely the
+  // alert that must still land — an overdue welfare report is the one failure
+  // that cannot be reconstructed after the fact.
+  'ops_safeguarding_overdue',
   // Money and continuity: a family must know a payment is due before lessons
   // stop, and both sides must know the moment they do.
   'escrow_funding_due',
