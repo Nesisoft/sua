@@ -4603,3 +4603,57 @@ sua/
     **75**, scripts 16) · **full e2e 30 suites / 280 tests**.
   - **Follow-up, deliberately NOT done here:** a parent whose GPS fails has no fallback — they cannot type
     a geohash any more than a tutor can. That is what the Phase-3 map picker is for.
+
+- **Safeguarding work now has a clock, and missing it wakes somebody (DONE).** Filing a child-safety concern
+  opened a case and then **nothing measured how long it sat**. A welfare report nobody had opened was
+  indistinguishable from one nobody received: no target, no ageing, no alert, and the only way to notice was
+  an operator happening to scroll the queue. Every other ops failure in the product can be reconstructed from
+  the ledger afterwards; this one cannot. **No migration** — both tables already carry the lifecycle.
+  - **The targets (user-approved 2026-09), all env-configurable:** welfare/safety — acknowledge **4h**, chase
+    at **24h**, decide within **3 working days**; conduct — acknowledge **24h**, decide within **5 working
+    days**; a tutor's welfare report — reviewed within **24h**. Defaults in `env.schema.ts` match exactly, and
+    **0 is permitted** so a target can be silenced without a redeploy: a monitor nobody can quieten is one
+    operators learn to ignore.
+  - **⚠️ These are INTERNAL and must stay that way.** Nothing is written into `docs/legal/*` and neither app
+    shows a response time — a published SLA is a contractual commitment, and that is for the lawyer review
+    (the user's own instruction). A breach raises an ops alert and does **nothing else**: it never suspends a
+    tutor, never messages a family, never touches a case's state.
+  - **No new columns, and that was the finding.** `safeguarding_cases` already moves `open → investigating`
+    (on assign) `→ resolved`, so **acknowledge** = still unassigned and **decide** = no `resolved_at`, both
+    fully derivable. The middle "reviewed at 24h" clock reads the *same* state as the decision clock and
+    simply gets loud sooner — a severity ladder, not a separate state. That is deliberate: a real third state
+    would need a column **and** a "mark reviewed" button an operator has to remember to press, which is
+    exactly the process step that gets skipped and then fires false alerts forever.
+  - **`welfare_reports` gets ONE clock**, not two. Its DDL documents a `reviewing` status but **nothing sets
+    it**, and the admin surface resolves a report in a single step — so an acknowledge clock would be one
+    nothing could ever satisfy, alerting forever. Modelling a stage the product cannot reach is worse than
+    leaving it unmeasured.
+  - **One breach per item, latest stage wins** (`decide` > `review` > `acknowledge`). A case that is both
+    unacknowledged and undecided is one failure, not two — counting it twice would make the queue look worse
+    than it is and bury the items with a single real problem.
+  - **Working days skip weekends only.** Ghana's public holidays move year to year and a stale hardcoded
+    table would silently under- or over-report; being slightly strict over a holiday is the safe direction
+    for a child-safety queue. `addWorkingDays` walks whole days rather than multiplying — "3 working days
+    from Thursday" is Tuesday, and the arithmetic shortcut gets that wrong for anything starting late in the
+    week, which is precisely when a queue stalls.
+  - **The alert names the queue, the stage and the age — and nothing else.** No category, no tutor, no child,
+    no case id. `ops_safeguarding_overdue` is **critical** (so it falls back to SMS, which is the whole point
+    of a child-safety backstop) and an admin SMS is read off a lock screen; the narrative is encrypted at rest
+    precisely so it never reaches a place like this. **De-duped on `id:stage`, not `id`** — a case slipping
+    from `acknowledge` to `decide` is new information and should alert again, while one sitting at the same
+    stage stays quiet for the day.
+  - **The rules are pure and live in `@sua/shared`** (`safeguarding-sla.ts`), so they are unit-tested without
+    a database and the monitor only supplies rows. `MonitoringService` registers the two entities **read-only**
+    — it observes; anything that changes a case belongs in `TrustModule`, which owns the transitions and the
+    audit rows. `countSafeguardingOverdue` feeds `GET /admin/metrics`, and the console's **Safeguarding
+    overdue** tile deliberately leads the alert row.
+  - **Verified:** `safeguarding-sla.test.ts` (15 — the weekend walk, each clock, the conduct/safety split, one
+    breach per item, every clock stopping at `resolvedAt`) · `trust.e2e` **36 → 39** (an unclaimed case alerts
+    and the payload carries the stage but neither the tutor id nor the case id; a second sweep at the same
+    stage is silent; a conduct case at 6h stays quiet where a safety case would fire; an overdue welfare
+    report reaches `/admin/metrics`). **Probed adversarially — each fails its own test:** giving conduct the
+    tight ack clock → the silence test; removing the de-dupe → the alert test; leaking the case id into the
+    payload → the privacy assertion. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **373**,
+    shared **84**, admin **43**, mobile-core 75, scripts 16) · **full e2e 30 suites / 283 tests**.
+  - **⚠️ Note on counts:** main's api unit baseline is **369**; the 381 figure in the entry above was measured
+    on the Phase-3 branch, which is pushed and **not yet merged**.

@@ -150,6 +150,18 @@ services:
       # a manual mobile-money transfer, so nothing moves until someone acts.
       - key: REFUND_ALERT_AFTER_HOURS
         value: "72"
+      - key: SAFEGUARDING_ACK_HOURS_SAFETY
+        value: 4
+      - key: SAFEGUARDING_REVIEW_HOURS_SAFETY
+        value: 24
+      - key: SAFEGUARDING_DECISION_WORKING_DAYS_SAFETY
+        value: 3
+      - key: SAFEGUARDING_ACK_HOURS_CONDUCT
+        value: 24
+      - key: SAFEGUARDING_DECISION_WORKING_DAYS_CONDUCT
+        value: 5
+      - key: WELFARE_REPORT_REVIEW_HOURS
+        value: 24
 
       # Payments — Paystack live secret key (Transfers enabled for payouts).
       - key: PAYSTACK_SECRET_KEY

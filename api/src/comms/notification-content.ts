@@ -588,6 +588,28 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
     sms: 'Sua ops: a child-welfare concern has been reported. Review it today in the admin console.',
   },
 
+  // Overdue safeguarding work. Admin-only, so the STAGE and AGE are useful —
+  // but never the category, the tutor or the child: this is read off a lock
+  // screen, and the narrative is encrypted at rest precisely so it does not
+  // leak into an SMS.
+  ops_safeguarding_overdue: (p) => {
+    const queue = str(p, 'kind') === 'welfare_report' ? 'A welfare report' : 'A safeguarding case';
+    const age = num(p, 'ageHours');
+    const waited = age === null ? 'is past its target' : `has been open ${age}h`;
+    const stage = str(p, 'stage');
+    const need =
+      stage === 'acknowledge'
+        ? 'and nobody has picked it up'
+        : stage === 'decide'
+          ? 'with no outcome recorded'
+          : 'and is still unresolved';
+    return {
+      title: 'Safeguarding work is overdue',
+      body: `${queue} ${waited} ${need}. Open the admin console now.`,
+      sms: `Sua ops: ${queue.toLowerCase()} ${waited} ${need}. Open the admin console.`,
+    };
+  },
+
   // --- operator alerts ------------------------------------------------------
   // Admin-only, never reaches a family, so detail is GOOD here: someone woken by
   // one of these should know what is broken without opening a laptop.

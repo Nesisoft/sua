@@ -51,6 +51,7 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   safeguarding_complaint_threshold: { title: 'Safeguarding alert', icon: 'shield-alert-outline' },
   safeguarding_welfare_escalation: { title: 'Welfare escalation', icon: 'shield-alert-outline' },
   ops_welfare_report: { title: 'Welfare concern reported', icon: 'shield-alert-outline' },
+  ops_safeguarding_overdue: { title: 'Safeguarding work is overdue', icon: 'clock-alert-outline' },
   welfare_report_resolved: { title: 'Your report has been reviewed', icon: 'shield-check-outline' },
   ops_stuck_session: { title: 'Stuck session', icon: 'alert-circle-outline' },
   ops_settlement_stuck: { title: 'Settlement stuck', icon: 'alert-circle-outline' },
