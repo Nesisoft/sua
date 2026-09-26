@@ -22,7 +22,12 @@ import { MonitoringService } from '../src/observability/monitoring.service';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
-import { PAYOUT_PROVIDER, type TransferParams } from '../src/wallet/payout-provider';
+import {
+  PAYOUT_PROVIDER,
+  type GatewayBalance,
+  type PayoutProvider,
+  type TransferParams,
+} from '../src/wallet/payout-provider';
 import { LedgerService } from '../src/wallet/ledger.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { seedTeacherLevel } from './utils/seed';
@@ -40,8 +45,11 @@ class FakePaystack {
   }
 }
 
-class FakePayout {
+class FakePayout implements PayoutProvider {
   readonly name = 'paystack';
+  async balance(currency: string): Promise<GatewayBalance | null> {
+    return { currency, amountMinor: 100_000_000 }; // plenty — this suite is not about treasury
+  }
   async transfer(p: TransferParams) {
     return { status: 'success' as const, providerRef: `tr_${p.reference}`, raw: {} };
   }

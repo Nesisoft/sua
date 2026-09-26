@@ -56,6 +56,8 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   ops_stuck_session: { title: 'Stuck session', icon: 'alert-circle-outline' },
   ops_settlement_stuck: { title: 'Settlement stuck', icon: 'alert-circle-outline' },
   ops_refund_backlog: { title: 'Refunds need attention', icon: 'cash-refund' },
+  ops_treasury_short: { title: 'Gateway balance is short', icon: 'cash-refund' },
+  ops_payouts_failed: { title: 'Withdrawals need a human', icon: 'cash-refund' },
   // Lessons.
   lesson_location_needed: { title: 'Add your lesson location', icon: 'map-marker-alert-outline' },
   lesson_location_suggested: { title: 'Your tutor suggested a better spot', icon: 'map-marker-question-outline' },

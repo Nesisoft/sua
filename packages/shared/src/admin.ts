@@ -83,6 +83,17 @@ export interface OpsMetricsDto {
    * and neither app shows one.
    */
   safeguardingOverdue: number;
+  /**
+   * What the payment gateway holds, and what tutors could withdraw today.
+   *
+   * Payouts are gateway transfers drawn from this balance, so it is the hard
+   * ceiling on everything Sua can pay out. `treasuryBalanceMinor` is `null` when
+   * it could not be read — which is NOT zero and must not be shown as empty.
+   */
+  treasuryBalanceMinor: number | null;
+  treasuryWithdrawableMinor: number;
+  /** Withdrawals parked because the balance was short. Nothing was sent. */
+  payoutsHeldForFunding: number;
   liveOps: LiveOpsDto;
 }
 

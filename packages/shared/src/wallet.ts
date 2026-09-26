@@ -220,3 +220,37 @@ export interface UnfundedContractDto {
    */
   shortfallMinor: number;
 }
+
+/**
+ * Sua's cash position at the payment gateway.
+ *
+ * Teacher payouts are gateway transfers drawn from this balance, so it is the
+ * hard ceiling on what the platform can pay out. Every figure is integer minor
+ * units (pesewas).
+ */
+export interface TreasuryPositionDto {
+  currency: string;
+  /**
+   * What the gateway says it holds. `null` when it could not be established —
+   * which is NOT zero, and must never be read as "no money". `readError` says why.
+   */
+  balanceMinor: number | null;
+  readAt: string;
+  readError: string | null;
+  /**
+   * What the books say should be there: `−momo_clearing`. Because every ledger
+   * transaction balances, this equals everything Sua is holding — escrow, tutors'
+   * wallets, refunds owed and Sua's own revenue.
+   */
+  expectedMinor: number;
+  /** balance − expected. `null` when the balance could not be read. */
+  driftMinor: number | null;
+  /** Escrow + tutor wallets + refunds owed. Excludes Sua's own revenue. */
+  owedToOthersMinor: number;
+  /** What every tutor could withdraw today, if they all asked at once. */
+  withdrawableNowMinor: number;
+  escrowHeldMinor: number;
+  refundsOwedMinor: number;
+  /** Sua's own earnings sitting in the same balance — headroom, not an obligation. */
+  platformRevenueMinor: number;
+}

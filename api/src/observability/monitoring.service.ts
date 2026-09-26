@@ -13,6 +13,8 @@ import { NotificationsService } from '../comms/notifications.service';
 import { AppConfigService } from '../config/app-config.service';
 import { Payout, SafeguardingCase, Session, User, WelfareReport } from '../database/entities';
 import { RedisService } from '../redis/redis.service';
+import { TreasuryService } from '../wallet/treasury.service';
+import { PayoutService } from '../wallet/payout.service';
 import { RefundsService } from '../wallet/refunds.service';
 import {
   SETTLE_FAILURE_KEY_GLOB,
@@ -47,6 +49,8 @@ export class MonitoringService {
     private readonly redis: RedisService,
     private readonly config: AppConfigService,
     private readonly refunds: RefundsService,
+    private readonly treasury: TreasuryService,
+    private readonly payouts2: PayoutService,
   ) {}
 
   /** Alert admins about sessions still open well past their scheduled end. */
@@ -231,13 +235,84 @@ export class MonitoringService {
     return 1;
   }
 
-  /** Count payouts sitting in the manual fallback queue; log an alert if any. */
+  /**
+   * Payouts sitting in the manual fallback queue — money a tutor asked for and
+   * has not received.
+   *
+   * This was the ONLY monitor in this file that paged nobody: it counted the rows
+   * and wrote one `logger.warn`, while every sibling recorded an admin
+   * notification. So the one queue that represents a person waiting for their own
+   * money was the one nothing told an operator about.
+   */
   async detectFailedPayouts(): Promise<number> {
     const failed = await this.payouts.count({ where: { status: 'failed' } });
-    if (failed > 0) {
-      this.logger.warn(`alert.failed_payouts count=${failed}`);
-    }
+    if (failed === 0) return 0;
+    this.logger.warn(`alert.failed_payouts count=${failed}`);
+    await this.pageAdmins(`payouts:failed:${failed}`, 'ops_payouts_failed', { failedCount: failed });
     return failed;
+  }
+
+  /**
+   * Can Sua actually pay the people it owes?
+   *
+   * Teacher payouts are gateway transfers drawn from the gateway balance, so
+   * that balance is the hard ceiling on every withdrawal. Nothing watched it: a
+   * dry balance produced refused transfers, a failure SMS to each tutor, and a
+   * green reconciliation report, because the books balance whether or not the
+   * money exists.
+   *
+   * Two distinct conditions, because they need different responses:
+   *  - HELD PAYOUTS: someone asked for their money and it is parked. Act now.
+   *  - THIN COVER: the balance is below what every tutor could withdraw today
+   *    (plus `TREASURY_FLOOR_MINOR`). Nobody is stuck yet; top up before they are.
+   *
+   * A balance that could not be READ is deliberately NOT an alert here — the
+   * treasury card reports `readError`, and paging the on-call because one HTTP
+   * call failed is how an alarm gets muted.
+   */
+  async detectTreasuryShortfall(): Promise<number> {
+    const [position, held] = await Promise.all([
+      this.treasury.position(),
+      this.payouts2.listHeldForFunding(),
+    ]);
+    if (position.balanceMinor === null) return 0; // cannot say ≠ empty
+    const cover = position.withdrawableNowMinor + this.config.env.TREASURY_FLOOR_MINOR;
+    const reasons: string[] = [];
+    if (held.length > 0) {
+      const heldMinor = held.reduce((t, p) => t + p.amountMinor, 0);
+      reasons.push(`${held.length} withdrawal(s) held, ${heldMinor} waiting`);
+    }
+    if (position.balanceMinor < cover) {
+      reasons.push(`balance ${position.balanceMinor} below the ${cover} tutors could withdraw today`);
+    }
+    if (reasons.length === 0) return 0;
+    const reason = reasons.join('; ');
+    this.logger.error(`alert.treasury_short ${reason}`);
+    return this.pageAdmins(`treasury:${reason}`, 'ops_treasury_short', {
+      reason,
+      balanceMinor: position.balanceMinor,
+      withdrawableNowMinor: position.withdrawableNowMinor,
+      heldCount: held.length,
+    });
+  }
+
+  /**
+   * Notify every admin once per `ALERT_DEDUP_TTL_SECONDS`, keyed on the REASON.
+   *
+   * Keying on the reason rather than a flag is what lets a situation that grows
+   * or changes shape raise a fresh alert while an unchanged one stays quiet —
+   * the pattern `detectRefundBacklog` established.
+   */
+  private async pageAdmins(
+    key: string,
+    template: 'ops_treasury_short' | 'ops_payouts_failed',
+    payload: Record<string, unknown>,
+  ): Promise<number> {
+    const fresh = await this.redis.client.set(`alert:${key}`, '1', 'EX', ALERT_DEDUP_TTL_SECONDS, 'NX');
+    if (fresh === null) return 0;
+    const admins = await this.users.find({ where: [{ role: 'admin' }, { role: 'super_admin' }] });
+    await this.notifications.recordMany(admins.map((a) => ({ userId: a.id, template, payload })));
+    return 1;
   }
 
   /** Run all monitors (scheduler `monitor` job). */
@@ -359,15 +434,30 @@ export class MonitoringService {
     quarantinedSettlements: number;
     refundBacklog: number;
     safeguardingOverdue: number;
+    treasuryShort: number;
   }> {
-    const [stuckSessions, failedPayouts, quarantinedSettlements, refundBacklog, safeguardingOverdue] =
-      await Promise.all([
+    const [
+      stuckSessions,
+      failedPayouts,
+      quarantinedSettlements,
+      refundBacklog,
+      safeguardingOverdue,
+      treasuryShort,
+    ] = await Promise.all([
         this.detectStuckSessions(now),
         this.detectFailedPayouts(),
         this.detectQuarantinedSettlements(),
         this.detectRefundBacklog(now),
         this.detectSafeguardingOverdue(now),
+        this.detectTreasuryShortfall(),
       ]);
-    return { stuckSessions, failedPayouts, quarantinedSettlements, refundBacklog, safeguardingOverdue };
+    return {
+      stuckSessions,
+      failedPayouts,
+      quarantinedSettlements,
+      refundBacklog,
+      safeguardingOverdue,
+      treasuryShort,
+    };
   }
 }

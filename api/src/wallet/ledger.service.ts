@@ -104,6 +104,23 @@ export class LedgerService {
     );
   }
 
+  /**
+   * Every account of one type, summed.
+   *
+   * `balanceOf` answers for ONE account, which is right for a single tutor's
+   * wallet but cannot answer "what do we owe all tutors" — and that platform-wide
+   * figure is what a treasury check needs. Nothing computed it before.
+   */
+  async totalByType(type: LedgerAccountType, currency = 'GHS'): Promise<number> {
+    const row = await this.accounts
+      .createQueryBuilder('a')
+      .select('COALESCE(SUM(a.balance_minor), 0)', 'sum')
+      .where('a.account_type = :type', { type })
+      .andWhere('a.currency = :currency', { currency })
+      .getRawOne<{ sum: string }>();
+    return Number(row?.sum ?? 0);
+  }
+
   async balanceOf(type: LedgerAccountType, ownerId: string | null, currency = 'GHS'): Promise<number> {
     const acct = await this.accounts.findOne({
       where: { accountType: type, ownerId: ownerId ?? IsNull(), currency },

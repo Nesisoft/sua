@@ -191,6 +191,15 @@ describe('SuaAdminApi', () => {
     expect(calls[0].body).toBeUndefined();
   });
 
+  it('reads the gateway balance and the withdrawals held against it', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');
+    await api.treasury();
+    await api.listHeldPayouts();
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/treasury', method: 'GET' });
+    expect(calls[1]).toMatchObject({ url: 'http://api/admin/payouts/held', method: 'GET' });
+  });
+
   it('refunds remaining escrow for a contract', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { refundedMinor: 5000 } }, calls), 'tok');

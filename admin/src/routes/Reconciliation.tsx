@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { TreasuryPositionDto } from '@sua/shared';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, RefreshCw, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useApi } from '@/lib/auth';
@@ -25,6 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 export function Reconciliation() {
   const api = useApi();
   const q = useQuery({ queryKey: ['admin', 'reconciliation'], queryFn: () => api.getReconciliation() });
+  const treasuryQ = useQuery({ queryKey: ['admin', 'treasury'], queryFn: () => api.treasury() });
 
   const report = q.data;
   // Drifting accounts first, so any imbalance is impossible to miss.
@@ -57,13 +59,15 @@ export function Reconciliation() {
     <>
       <PageHeader
         title="Reconciliation"
-        description="Every ledger account's denormalised balance vs. the sum of its entries. Drift must be zero — the double-entry books always balance."
+        description="What the gateway is really holding, and every ledger account's denormalised balance vs. the sum of its entries. Drift must be zero — the double-entry books always balance."
         actions={
           <Button variant="outline" size="sm" disabled={q.isFetching} onClick={() => q.refetch()}>
             <RefreshCw className={cn('size-4', q.isFetching && 'animate-spin')} /> Re-check
           </Button>
         }
       />
+
+      <TreasuryCard q={treasuryQ} />
 
       {report && (
         <div className={cn('mb-6 flex items-center gap-3 rounded-lg border p-4', report.ok ? 'border-success/30 bg-success/10' : 'border-destructive/30 bg-destructive/10')}>
@@ -179,5 +183,87 @@ export function Reconciliation() {
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+
+/**
+ * Sua's cash at the payment gateway.
+ *
+ * Reconciliation below only ever compares the books to themselves, so it reads
+ * `ok` whether or not the money exists. This is the half that was missing:
+ * payouts are gateway transfers drawn from this balance, so it is the ceiling on
+ * everything the platform can pay out.
+ */
+function TreasuryCard({ q }: { q: { data?: TreasuryPositionDto; isLoading: boolean; isError: boolean } }) {
+  const t = q.data;
+  // Branch on the LOAD STATE, never on absent data: "we could not read it" and
+  // "there is no money" need opposite responses, and showing the second when the
+  // first is true is how an operator is told the platform is broke by a timeout.
+  if (q.isLoading) return <Card className="mb-6"><CardContent className="py-6"><Loading label="Reading the gateway balance…" /></CardContent></Card>;
+  if (q.isError || !t) {
+    return (
+      <Card className="mb-6">
+        <CardContent className="py-6">
+          <ErrorState>Couldn’t load the treasury position.</ErrorState>
+        </CardContent>
+      </Card>
+    );
+  }
+  const unread = t.balanceMinor === null;
+  const short = !unread && t.balanceMinor! < t.withdrawableNowMinor;
+  return (
+    <Card className={cn('mb-6', short && 'border-destructive')}>
+      <CardHeader className="flex-row items-center gap-2 space-y-0">
+        {short ? <TriangleAlert className="h-4 w-4 text-destructive" /> : null}
+        <CardTitle className={cn('text-base', short && 'text-destructive')}>
+          Money at the gateway
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {unread ? (
+          <div className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+            <p className="font-medium">The gateway balance could not be read.</p>
+            <p className="mt-1 text-muted-foreground">
+              This is <strong>not</strong> the same as a zero balance — withdrawals are still being sent
+              normally. {t.readError ? <>The gateway said: <code>{t.readError}</code></> : 'No credential is configured for this environment.'}
+            </p>
+          </div>
+        ) : null}
+        <div className="grid gap-4 sm:grid-cols-4">
+          <Stat
+            label="Gateway holds"
+            value={unread ? '—' : money(t.balanceMinor!)}
+            hint={unread ? 'Could not read' : `Read ${dateTime(t.readAt)}`}
+          />
+          <Stat
+            label="Tutors could withdraw"
+            value={money(t.withdrawableNowMinor)}
+            // Never claim "Covered" from a balance we could not read — that is a
+            // statement about money, made from absent data.
+            hint={unread ? 'Cover unknown' : short ? 'More than the balance covers' : 'Covered'}
+          />
+          <Stat label="Books say" value={money(t.expectedMinor)} hint="Everything Sua is holding" />
+          <Stat
+            label="Unexplained"
+            value={t.driftMinor === null ? '—' : money(t.driftMinor)}
+            hint={t.driftMinor === null ? 'Needs a balance' : 'Balance − books'}
+          />
+        </div>
+        {short ? (
+          <p className="text-sm text-destructive">
+            The balance is below what tutors could withdraw today. Withdrawals are <strong>held, not
+            failed</strong> — nobody is told their payout failed and no attempts are spent — but they will
+            not go out until the balance is topped up.
+          </p>
+        ) : null}
+        <p className="text-xs text-muted-foreground">
+          Of the books’ {money(t.expectedMinor)}: {money(t.escrowHeldMinor)} escrow held for families,{' '}
+          {money(t.withdrawableNowMinor)} in tutors’ wallets, {money(t.refundsOwedMinor)} owed back as
+          refunds, {money(t.platformRevenueMinor)} Sua’s own. An unexplained difference usually means the
+          balance was swept to a bank account, or a charge the webhook never recorded.
+        </p>
+      </CardContent>
+    </Card>
   );
 }

@@ -164,6 +164,13 @@ services:
       # a manual mobile-money transfer, so nothing moves until someone acts.
       - key: REFUND_ALERT_AFTER_HOURS
         value: "72"
+      # The Paystack balance is the ceiling on every tutor payout. KEEP PAYSTACK ON
+      # MANUAL SETTLEMENT — auto-settlement sweeps the balance to your bank and
+      # every transfer then fails for want of funds.
+      - key: TREASURY_BALANCE_CACHE_SECONDS
+        value: 60
+      - key: TREASURY_FLOOR_MINOR
+        value: 0
       - key: SAFEGUARDING_ACK_HOURS_SAFETY
         value: 4
       - key: SAFEGUARDING_REVIEW_HOURS_SAFETY

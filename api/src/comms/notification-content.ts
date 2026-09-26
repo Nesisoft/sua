@@ -658,6 +658,26 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
       sms: 'Sua ops: refunds owed to families have not been sent. Open the admin refunds queue.',
     };
   },
+  ops_treasury_short: (p) => {
+    const reason = str(p, 'reason');
+    return {
+      title: 'Sua cannot pay tutors right now',
+      body: reason
+        ? `The payment gateway balance is short: ${reason}. Tutors' withdrawals are held — not failed — until it is topped up.`
+        : "The payment gateway balance is short of what tutors could withdraw. Their withdrawals are held until it is topped up.",
+      sms: 'Sua ops: the gateway balance is short and tutor withdrawals are held. Top up and check /admin/treasury.',
+    };
+  },
+  ops_payouts_failed: (p) => {
+    const n = num(p, 'failedCount');
+    return {
+      title: 'Withdrawals need a human',
+      body: n
+        ? `${n} tutor withdrawal(s) could not be sent and are waiting in the manual queue. Each one is a tutor who asked for their money and has not received it.`
+        : 'Tutor withdrawals could not be sent and are waiting in the manual queue.',
+      sms: 'Sua ops: tutor withdrawals failed and need a manual retry. Open the admin payouts queue.',
+    };
+  },
 };
 
 /**

@@ -103,6 +103,12 @@ export const envSchema = z.object({
 
   // Payouts (Phase 4): attempts before a payout drops to the manual fallback queue.
   PAYOUT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(4),
+  // How long a gateway-balance read may be reused. Deliberately short: a stale
+  // "we are short" keeps holding withdrawals after a top-up.
+  TREASURY_BALANCE_CACHE_SECONDS: z.coerce.number().int().nonnegative().default(60),
+  // Alert when the gateway balance falls below what every tutor could withdraw
+  // today, plus this cushion. 0 = alert only once it is genuinely short.
+  TREASURY_FLOOR_MINOR: z.coerce.number().int().nonnegative().default(0),
 
   // Safeguarding (Phase 5): auto-pause when a teacher hits N conduct complaints in a window.
   SAFEGUARDING_COMPLAINT_THRESHOLD: z.coerce.number().int().positive().default(3),

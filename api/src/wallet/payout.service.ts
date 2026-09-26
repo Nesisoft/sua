@@ -7,6 +7,7 @@ import { Payout, PayoutPreference } from '../database/entities';
 import { NotificationsService } from '../comms/notifications.service';
 import { LedgerService } from './ledger.service';
 import { PAYOUT_PROVIDER, type PayoutProvider } from './payout-provider';
+import { TreasuryService } from './treasury.service';
 import { RequestPayoutDto } from './dto/request-payout.dto';
 import { UpdatePayoutPreferenceDto } from './dto/update-payout-preference.dto';
 
@@ -22,6 +23,7 @@ export class PayoutService {
     private readonly config: AppConfigService,
     @Inject(PAYOUT_PROVIDER) private readonly provider: PayoutProvider,
     private readonly notifications: NotificationsService,
+    private readonly treasury: TreasuryService,
   ) {}
 
   // --- preferences ---
@@ -128,6 +130,13 @@ export class PayoutService {
    * hides it.
    */
   async process(payout: Payout): Promise<void> {
+    // Ask the treasury BEFORE touching the row. A platform-funding problem is not
+    // this payout's attempt to spend, so it must not consume one.
+    const shortfall = await this.fundingShortfall(payout);
+    if (shortfall !== null) {
+      await this.holdForFunding(payout, shortfall);
+      return;
+    }
     payout.status = 'processing';
     payout.attemptCount += 1;
     payout.provider = this.provider.name;
@@ -188,7 +197,13 @@ export class PayoutService {
   }
 
   private async fail(payout: Payout, message: string): Promise<void> {
-    payout.lastError = message;
+    // Keep whatever the gateway actually said. This used to overwrite it, so the
+    // one line explaining WHY a payout died was destroyed at the moment it
+    // reached the manual queue — the moment a human finally looks at it.
+    payout.lastError =
+      payout.lastError && payout.lastError !== message
+        ? `${message} (last gateway error: ${payout.lastError})`
+        : message;
     payout.status =
       payout.attemptCount >= this.config.env.PAYOUT_MAX_ATTEMPTS ? 'failed' : 'processing';
     await this.payouts.save(payout);
@@ -216,7 +231,10 @@ export class PayoutService {
     let resolved = 0;
     for (const p of inFlight) {
       try {
-        const result = await this.provider.verifyTransfer(this.referenceFor(p));
+        // attemptCount 0 means nothing was ever sent under any reference — the
+        // shape a funding hold leaves. Asking the gateway about a transfer that
+        // cannot exist is a wasted call on every sweep, for every held payout.
+        const result = p.attemptCount === 0 ? null : await this.provider.verifyTransfer(this.referenceFor(p));
         if (!result) {
           // The gateway never saw this reference, so no money is in motion and a
           // fresh attempt cannot duplicate one.
@@ -290,6 +308,66 @@ export class PayoutService {
       await this.payouts.save(payout);
       this.logger.warn(`payout ${payout.id} was reversed by the gateway`);
     }
+  }
+
+  /**
+   * How far short the gateway is for this payout, or `null` to go ahead.
+   *
+   * FAILS OPEN, and that is the design. `null` covers three cases: the balance
+   * is enough, the gateway cannot report one (unconfigured, or a currency it
+   * does not list), and the read itself failed. Only a confident figure that is
+   * genuinely below the amount holds a withdrawal — because the alternative is
+   * that one flaky HTTP call stops every tutor on the platform being paid, which
+   * is a far worse failure than sending a transfer the gateway then refuses.
+   * (Same reasoning as the re-consent gate: a network call must not become "the
+   * app is broken".)
+   */
+  private async fundingShortfall(payout: Payout): Promise<number | null> {
+    const read = await this.treasury.gatewayBalance(payout.currency);
+    if (read.amountMinor === null) return null; // cannot say → send anyway
+    return read.amountMinor < payout.amountMinor ? payout.amountMinor - read.amountMinor : null;
+  }
+
+  /**
+   * Park a payout until Sua has the money, without spending anything it owns.
+   *
+   * WHAT THIS REPLACES. An empty gateway balance used to run like this: the
+   * transfer was refused, `process()` treated the refusal as ambiguous and left
+   * the payout `processing`, the hourly sweep re-sent it, and all
+   * `PAYOUT_MAX_ATTEMPTS` burned inside about four hours on a condition that had
+   * nothing to do with the payout. The tutor was then sent `payout_failed`,
+   * whose copy tells them to check their MoMo number. Worse, `availableBalance`
+   * reserves only `requested`/`processing`, so a `failed` payout released the
+   * tutor's balance again and `autoWithdrawDue` minted a fresh one on the next
+   * tick — an unbounded loop, one critical SMS per cycle, forever, against the
+   * same gateway budget interactive OTP logins share.
+   *
+   * So: stay `processing` (which reserves the balance, so no duplicate is ever
+   * minted and the existing sweep keeps the payout moving), leave `attemptCount`
+   * alone, say nothing to the tutor — they did nothing wrong and there is nothing
+   * they can do — and tell the operators, who can.
+   */
+  private async holdForFunding(payout: Payout, shortfallMinor: number): Promise<void> {
+    const alreadyHeld = payout.status === 'processing' && payout.attemptCount === 0;
+    payout.status = 'processing';
+    payout.provider = this.provider.name;
+    payout.lastError = `Waiting for platform funding — the ${this.provider.name} balance is short by ${shortfallMinor}`;
+    await this.payouts.save(payout);
+    // Drop the cached figure so a top-up is picked up on the next sweep rather
+    // than after the cache expires.
+    this.treasury.forget();
+    // Once per hold, not once per sweep: the monitor is the alerting surface and
+    // a line repeated every hour for the same parked payout is just noise.
+    if (!alreadyHeld) {
+      this.logger.warn(
+        `payout ${payout.id} held for platform funding: short by ${shortfallMinor} ${payout.currency}`,
+      );
+    }
+  }
+
+  /** Payouts parked by `holdForFunding` — nothing was sent, nothing was spent. */
+  async listHeldForFunding(): Promise<Payout[]> {
+    return this.payouts.find({ where: { status: 'processing', attemptCount: 0 } });
   }
 
   /** Auto-withdraw for teachers over their threshold. */
@@ -402,6 +480,11 @@ export class PayoutService {
   /** @deprecated Use listNeedingAttention — kept for the existing admin route. */
   listFailed(): Promise<PayoutDto[]> {
     return this.listNeedingAttention();
+  }
+
+  /** Public shape, for the admin queues. */
+  toPublicDto(p: Payout): PayoutDto {
+    return this.toDto(p);
   }
 
   private toDto(p: Payout): PayoutDto {

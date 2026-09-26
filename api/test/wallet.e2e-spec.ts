@@ -21,9 +21,16 @@ import {
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
-import { PAYOUT_PROVIDER, type TransferParams } from '../src/wallet/payout-provider';
+import {
+  PAYOUT_PROVIDER,
+  type GatewayBalance,
+  type PayoutProvider,
+  type TransferParams,
+} from '../src/wallet/payout-provider';
 import { RedisService } from '../src/redis/redis.service';
 import { LedgerService } from '../src/wallet/ledger.service';
+import { PayoutService } from '../src/wallet/payout.service';
+import { TreasuryService } from '../src/wallet/treasury.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp } from './utils/test-app';
 
@@ -47,7 +54,10 @@ class FakePaystack {
  * leaving the bank several times under different references while the ledger,
  * posted once, still reconciles to zero.
  */
-class FakePayout {
+// `implements` is load-bearing: `ProviderOverride.useValue` is typed `unknown`
+// (test/utils/test-app.ts), so a fake that merely looks like the interface
+// compiles clean and blows up at runtime the moment the interface grows.
+class FakePayout implements PayoutProvider {
   readonly name = 'paystack';
   /** every reference the gateway was asked to send, in order */
   readonly sent: string[] = [];
@@ -64,6 +74,15 @@ class FakePayout {
   /** Simulate the gateway finishing an in-flight transfer. */
   resolve(reference: string, status: 'success' | 'failed'): void {
     this.outcomes.set(reference, status);
+  }
+
+  /** The gateway's own float. `null` = "cannot say", which must never block a payout. */
+  balanceMinor: number | null = null;
+  balanceError: string | null = null;
+
+  async balance(currency: string): Promise<GatewayBalance | null> {
+    if (this.balanceError) throw new Error(this.balanceError);
+    return this.balanceMinor === null ? null : { currency, amountMinor: this.balanceMinor };
   }
 
   async transfer(p: TransferParams) {
@@ -735,4 +754,173 @@ describe('money engine (Phase 4)', () => {
   async function countNotifications(userId: string, template: string): Promise<number> {
     return ds.getRepository(Notification).count({ where: { userId, template: template as never } });
   }
+
+  /**
+   * Payouts are gateway transfers drawn from the gateway's own balance, so that
+   * balance is the hard ceiling on every withdrawal — and nothing in the product
+   * read it.
+   *
+   * The old behaviour, measured before the fix: an empty balance burned all four
+   * attempts in ~4 hours, sent the tutor `payout_failed` (copy that tells them to
+   * check their MoMo number), overwrote the gateway's own reason with "Transfer
+   * never reached the gateway", and then — because a `failed` payout no longer
+   * reserves the balance — `autoWithdrawDue` minted a fresh one on the next tick.
+   * An unbounded loop with a critical SMS per cycle, against the same gateway
+   * budget interactive OTP logins share.
+   *
+   * NOTE these cases could not have been written against the old fake: it records
+   * an outcome for EVERY reference it is asked to send, so `verifyTransfer` always
+   * found something and the "gateway holds no record" branch — the one an empty
+   * balance takes — was unreachable by construction.
+   */
+  describe('the gateway balance is the ceiling on payouts', () => {
+    let brokeTeacher: string;
+    let brokeToken: string;
+
+    beforeAll(async () => {
+      const u = await ds.getRepository(User).save(
+        ds.getRepository(User).create({
+          role: 'teacher',
+          phoneE164: '+233291000077',
+          fullName: 'Broke Tutor',
+          status: 'active',
+          phoneVerifiedAt: new Date(),
+        }),
+      );
+      brokeTeacher = u.id;
+      await ds.getRepository(TeacherProfile).save(
+        ds.getRepository(TeacherProfile).create({
+          userId: brokeTeacher,
+          capability: 'virtual',
+          verificationStatus: 'approved',
+          ratingAvg: 0,
+          completedSessions: 0,
+          serviceRadiusKm: 10,
+          languages: ['English'],
+        }),
+      );
+      brokeToken = (await app.get(TokenService).issuePair({ id: brokeTeacher, role: 'teacher' }))
+        .accessToken;
+      await app.get(LedgerService).post(
+        `test:fund:broke:${brokeTeacher}`,
+        [
+          { account: { type: 'escrow_holding' }, amountMinor: -40000 },
+          { account: { type: 'teacher_wallet', ownerId: brokeTeacher }, amountMinor: 40000 },
+        ],
+        { description: 'test', currency: 'GHS' },
+      );
+    });
+
+    afterAll(() => {
+      payoutProvider.balanceMinor = null; // back to "cannot say" for any later suite
+      payoutProvider.balanceError = null;
+      app.get(TreasuryService).forget();
+    });
+
+    it('holds a withdrawal instead of burning it when the gateway is empty', async () => {
+      payoutProvider.balanceMinor = 0;
+      app.get(TreasuryService).forget();
+      const sentBefore = payoutProvider.sent.length;
+
+      const res = await http
+        .post('/wallet/me/payouts')
+        .set(auth(brokeToken))
+        .send({ amountMinor: 30000, momoNumber: '0244000999' })
+        .expect(200);
+
+      // Nothing was sent, and no attempt was spent: this is not the payout's fault.
+      expect(payoutProvider.sent.length).toBe(sentBefore);
+      const row = await ds.getRepository(Payout).findOneByOrFail({ id: res.body.id });
+      expect(row.attemptCount).toBe(0);
+      expect(row.status).toBe('processing'); // reserved, so no duplicate can be minted
+      expect(row.lastError).toMatch(/Waiting for platform funding/);
+
+      // And the tutor is NOT told their withdrawal failed — they did nothing wrong
+      // and there is nothing they can do about it.
+      const told = await ds
+        .getRepository(Notification)
+        .count({ where: { userId: brokeTeacher, template: 'payout_failed' } });
+      expect(told).toBe(0);
+    });
+
+    it('does not burn attempts or mint duplicates however long the balance stays empty', async () => {
+      const payouts = app.get(PayoutService);
+      for (let i = 0; i < 6; i++) {
+        await payouts.autoWithdrawDue();
+        await payouts.reconcileInFlight();
+      }
+      const rows = await ds.getRepository(Payout).find({ where: { teacherId: brokeTeacher } });
+      // One row, still unspent. Before the fix this was a fresh payout every ~4
+      // hours, each burning 4 attempts and SMS-ing the tutor.
+      expect(rows).toHaveLength(1);
+      expect(rows[0].attemptCount).toBe(0);
+      expect(
+        await ds
+          .getRepository(Notification)
+          .count({ where: { userId: brokeTeacher, template: 'payout_failed' } }),
+      ).toBe(0);
+    });
+
+    it('tells the operators, since they are the only ones who can fix it', async () => {
+      const res = await http.post('/admin/scheduler/monitor').set(auth(adminToken)).expect(200);
+      expect(res.body.treasuryShort).toBe(1);
+      const alert = await ds
+        .getRepository(Notification)
+        .findOne({ where: { userId: adminId, template: 'ops_treasury_short' } });
+      expect(alert).toBeTruthy();
+      expect(String(alert?.payload?.reason)).toMatch(/held/);
+      // Deduped: an unchanged shortfall must not page the on-call every sweep.
+      const again = await http.post('/admin/scheduler/monitor').set(auth(adminToken)).expect(200);
+      expect(again.body.treasuryShort).toBe(0);
+    });
+
+    it('shows ops the balance, the books and what tutors could withdraw', async () => {
+      const res = await http.get('/admin/treasury').set(auth(adminToken)).expect(200);
+      expect(res.body.balanceMinor).toBe(0);
+      expect(res.body.readError).toBeNull();
+      expect(res.body.withdrawableNowMinor).toBeGreaterThan(0);
+      // The identity that makes this comparable at all: the books' claim about the
+      // gateway is exactly everything Sua is holding.
+      expect(res.body.expectedMinor).toBe(
+        res.body.escrowHeldMinor +
+          res.body.withdrawableNowMinor +
+          res.body.refundsOwedMinor +
+          res.body.platformRevenueMinor,
+      );
+      const held = await http.get('/admin/payouts/held').set(auth(adminToken)).expect(200);
+      expect(held.body).toHaveLength(1);
+    });
+
+    it('resumes on its own once the money arrives', async () => {
+      payoutProvider.balanceMinor = 10_000_000;
+      app.get(TreasuryService).forget();
+      await app.get(PayoutService).reconcileInFlight();
+      const row = await ds.getRepository(Payout).findOneByOrFail({ teacherId: brokeTeacher });
+      expect(row.attemptCount).toBe(1); // now it really was sent
+      expect(row.status).toBe('paid');
+    });
+
+    it('FAILS OPEN: a balance it cannot read never stops a withdrawal', async () => {
+      // The whole point. One flaky HTTP call must not be the reason every tutor
+      // on the platform goes unpaid — so an unreadable balance sends anyway.
+      payoutProvider.balanceError = 'paystack unreachable';
+      app.get(TreasuryService).forget();
+      const sentBefore = payoutProvider.sent.length;
+      const res = await http
+        .post('/wallet/me/payouts')
+        .set(auth(brokeToken))
+        .send({ amountMinor: 5000, momoNumber: '0244000998' })
+        .expect(200);
+      expect(payoutProvider.sent.length).toBe(sentBefore + 1); // sent regardless
+      const row = await ds.getRepository(Payout).findOneByOrFail({ id: res.body.id });
+      expect(row.attemptCount).toBe(1);
+
+      // And ops is told WHY the figure is missing, rather than being shown zero.
+      const view = await http.get('/admin/treasury').set(auth(adminToken)).expect(200);
+      expect(view.body.balanceMinor).toBeNull();
+      expect(view.body.readError).toBe('paystack unreachable');
+      expect(view.body.driftMinor).toBeNull();
+    });
+  });
+
 });

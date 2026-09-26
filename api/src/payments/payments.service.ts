@@ -333,6 +333,47 @@ export class PaymentsService {
   }
 
   /**
+   * Book the gateway's own cut as a real expense.
+   *
+   * WHY. Paystack deducts its fee from the balance transfers are paid out of,
+   * and the ledger posted the GROSS charge, so the books permanently overstated
+   * the cash on hand by every fee ever charged — a gap that grows with volume and
+   * would have made any comparison against the real balance meaningless. (The
+   * refunds queue hit exactly this: a permanently non-zero drift destroys the
+   * signal it exists to give.) Decision 2026-09: record it.
+   *
+   * `platform_revenue −fee / momo_clearing +fee` — the cost lands on Sua's own
+   * earnings, and no new ledger account type is needed (the enum is fixed in
+   * migration 0001).
+   *
+   * ⚠️ THE FIELD NAME IS NOT VERIFIED FROM THIS ENVIRONMENT — api.paystack.co and
+   * its docs are both refused by the egress proxy. So this REFUSES rather than
+   * guesses: the value must be a finite non-negative integer strictly smaller
+   * than the charge, and anything else posts nothing and logs once. A fee read
+   * from the wrong field would silently move real money on every single charge,
+   * so "record nothing" is the only safe failure. The admin treasury card names
+   * the total booked so far, which is how the first live charge confirms it.
+   */
+  private async postGatewayFee(payment: Payment): Promise<void> {
+    const fee = gatewayFeeMinor(payment.rawResponse, payment.amountMinor);
+    if (fee === null) {
+      this.logger.warn(
+        `no usable gateway fee on payment ${payment.id} — the balance will read high by the real fee`,
+      );
+      return;
+    }
+    if (fee === 0) return;
+    await this.ledger.post(
+      `gateway:fee:${payment.id}`,
+      [
+        { account: { type: 'platform_revenue' }, amountMinor: -fee },
+        { account: { type: 'momo_clearing' }, amountMinor: fee },
+      ],
+      { description: `${this.provider.name} fee`, currency: payment.currency },
+    );
+  }
+
+  /**
    * Apply a confirmed-success charge to the ledger + booking/escrow. Shared by the
    * webhook and the manual reconcile path. Idempotent via the ledger reference and
    * the caller's `status === 'success'` guard.
@@ -361,6 +402,12 @@ export class PaymentsService {
         paymentType: payment.paymentType,
       },
     });
+
+    // The gateway keeps a cut of every charge, and until now the ledger never
+    // knew. Booked here so the books can be compared to the real balance at all
+    // — see TreasuryService. Posted AFTER the payment row is saved so the fee is
+    // read from what we actually stored.
+    await this.postGatewayFee(payment);
 
     if (payment.paymentType === 'booking_fee' && payment.bookingId) {
       // Booking fee is platform revenue (refunded into refund_clearing on a no-match).
@@ -505,4 +552,27 @@ export class PaymentsService {
       updatedAt: p.updatedAt.toISOString(),
     };
   }
+}
+
+
+/**
+ * The gateway fee on a settled charge, in minor units — or `null` when none can
+ * be trusted.
+ *
+ * Pure and exported so every shape a live gateway might return can be pinned by
+ * a unit test, including the ones this environment cannot reach to confirm.
+ * `fees` is the documented Paystack field; the guards are what make reading it
+ * safe without being able to verify it.
+ */
+export function gatewayFeeMinor(raw: unknown, chargeMinor: number): number | null {
+  const charge = (raw as { charge?: unknown } | null)?.charge;
+  if (!charge || typeof charge !== 'object') return null;
+  const fee = (charge as { fees?: unknown }).fees;
+  if (fee === null || fee === undefined) return null;
+  if (typeof fee !== 'number' || !Number.isSafeInteger(fee) || fee < 0) return null;
+  // A fee at or above the charge is not a fee — it is a different field, or a
+  // major/minor unit mix-up. Posting it would take real money off Sua's revenue
+  // on every charge.
+  if (fee >= chargeMinor) return null;
+  return fee;
 }

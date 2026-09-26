@@ -4,6 +4,8 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { MonitoringService } from '../observability/monitoring.service';
+import { TreasuryService } from '../wallet/treasury.service';
+import { PayoutService } from '../wallet/payout.service';
 import { RefundsService } from '../wallet/refunds.service';
 import { AdminKpiService } from './admin-kpi.service';
 
@@ -16,6 +18,8 @@ export class AdminDashboardsController {
     private readonly kpi: AdminKpiService,
     private readonly monitoring: MonitoringService,
     private readonly refunds: RefundsService,
+    private readonly treasury: TreasuryService,
+    private readonly payouts: PayoutService,
   ) {}
 
   @Get('dashboards/live-ops')
@@ -36,6 +40,8 @@ export class AdminDashboardsController {
       quarantinedSettlements,
       refunds,
       safeguardingOverdue,
+      treasury,
+      held,
     ] = await Promise.all([
       this.kpi.completionRate(),
       this.kpi.disputeResolutionTime(),
@@ -46,6 +52,8 @@ export class AdminDashboardsController {
       this.monitoring.countQuarantined(),
       this.refunds.summary(),
       this.monitoring.countSafeguardingOverdue(),
+      this.treasury.position(),
+      this.payouts.listHeldForFunding(),
     ]);
     return {
       generatedAt: new Date().toISOString(),
@@ -62,6 +70,9 @@ export class AdminDashboardsController {
       refundsStale: refunds.staleCount,
       refundDriftMinor: refunds.driftMinor,
       safeguardingOverdue,
+      treasuryBalanceMinor: treasury.balanceMinor,
+      treasuryWithdrawableMinor: treasury.withdrawableNowMinor,
+      payoutsHeldForFunding: held.length,
       liveOps,
     };
   }
