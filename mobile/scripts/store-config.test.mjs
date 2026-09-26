@@ -91,6 +91,25 @@ for (const app of APPS) {
         `${app} asks for background location`,
       );
       assert.notEqual(pluginOptions(expo, 'expo-location').isAndroidBackgroundLocationEnabled, true);
+
+      // An app that USES location must not also block it. `blockedPermissions`
+      // emits `tools:node="remove"` into the merged AndroidManifest, so the
+      // permission is stripped and every `getCurrentFix()` call is denied on
+      // Android — silently, and invisibly to a web-bundle check, because
+      // manifest rules do not apply there.
+      //
+      // This is not hypothetical. The Teacher app blocked both location
+      // permissions (correct when it had no location feature) and kept blocking
+      // them after the service-area picker gave it one, so "Use my current
+      // location" was dead on Android for two releases while typecheck, lint
+      // and a browser pass all stayed green.
+      const blocked = expo.android?.blockedPermissions ?? [];
+      for (const perm of ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION']) {
+        assert.ok(
+          !blocked.includes(perm),
+          `${app} uses expo-location but blocks ${perm} — location is dead on Android`,
+        );
+      }
     }
   });
 }

@@ -108,7 +108,7 @@ export default function SuggestLessonLocation() {
         onSave={(v) => send.mutate(v)}
         onCancel={() => router.back()}
         title="Where should they have sent you?"
-        intro="Stand at the right spot and tap the button, or drag the map until the pin is on it."
+        intro="Put the pin exactly where they should have come. Standing at the right spot and tapping the button below is the most accurate way."
         labelPrompt="What should the family know? (optional)"
         labelPlaceholder="The blue gate is on the Ring Road side, not the lane behind"
         saveTitle="Send to the family"

@@ -180,7 +180,18 @@ export function LessonLocationPicker({
     coordinates: existing
       ? { latitude: existing.latitude, longitude: existing.longitude }
       : FALLBACK_CENTRE,
-    zoom: 17,
+    /*
+     * Zoom is the whole accuracy story, so it is chosen per case rather than
+     * left at a default. At Accra's latitude zoom 16 is ~2.4m per pixel, so a
+     * 240dp map showed ~570m of ground — at which a house is a few pixels wide
+     * and no amount of care picks the right gate. That is the mechanical cause
+     * of the "right building, wrong side of the house" report.
+     *
+     * Refining an EXISTING pin opens at 18 (~0.6m/px): the street is already
+     * on screen and the job is metres. Starting from the Accra fallback opens
+     * at 17 — 18 would show one junction and leave the user lost.
+     */
+    zoom: existing ? 18 : 17,
   }));
 
   // expo-maps has no web build and needs a Maps SDK key on Android, so it is
