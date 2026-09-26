@@ -117,10 +117,11 @@ describe('settlement windows are snapshotted per contract (0014)', () => {
     await app.close();
   });
 
-  /** A confirmed contract carrying the given snapshot (null = pre-0014 shape). */
+  /** A confirmed contract carrying the given snapshot (null = pre-0014/0017 shape). */
   async function makeContract(windows: {
     disputeWindowHours: number | null;
     escrowAutoreleaseHours: number | null;
+    noAccessFeeBps?: number | null;
   }): Promise<{ contractId: string; contractSubjectId: string }> {
     const booking = await ds.getRepository(Booking).save(
       ds.getRepository(Booking).create({
@@ -330,5 +331,117 @@ describe('settlement windows are snapshotted per contract (0014)', () => {
 
     const recon = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
     expect(recon.body.ok).toBe(true);
+  });
+
+  /**
+   * The third term 0014 left behind (migration 0017).
+   *
+   * `no_access_fee_bps` is what a tutor is paid for a trip to a lesson that
+   * could not happen, and it was read from `fee_rules` at SWEEP time by both
+   * the payout (`settleNoAccess`) and the reserve (`EscrowService.pendingDraws`).
+   * So editing it re-priced every claim already sitting in its window — a money
+   * RATE rather than a deadline, and one whose default has already moved once
+   * in this repo's history (0012, 40% -> 30%).
+   */
+  describe('the no-access rate is the contract\'s, not the live rule\'s (0017)', () => {
+    const setNoAccessRate = (bps: number) =>
+      http
+        .put(`/admin/catalog/fee-rules/${feeRuleId}`)
+        .set(auth(adminToken))
+        .send({ noAccessFeeBps: bps })
+        .expect(200);
+
+    /** A wasted trip whose auto-release window has already elapsed. */
+    async function wastedTrip(c: { contractId: string; contractSubjectId: string }): Promise<string> {
+      const id = await makeSession(c, { status: 'no_access' });
+      // The sweep anchors on the FIRST `parent_not_available` event, so the
+      // claim has to carry one, aged past the window.
+      await ds.query(
+        `INSERT INTO session_events (session_id, event_type, actor_id, payload, created_at)
+         VALUES ($1, 'parent_not_available', $2, '{}'::jsonb, now() - interval '200 hours')`,
+        [id, teacherId],
+      );
+      return id;
+    }
+
+    it('a fee-rule edit does not re-price a claim already made', async () => {
+      // Agreed at 30% of a GH₵100 lesson.
+      const live = await makeContract({
+        disputeWindowHours: 48,
+        escrowAutoreleaseHours: 72,
+        noAccessFeeBps: 3000,
+      });
+      await fundEscrow(live.contractId, 10000);
+      const claim = await wastedTrip(live);
+
+      // An admin now raises the platform rate to 90%.
+      await setNoAccessRate(9000);
+
+      const walletBefore = await balanceOf('teacher_wallet', teacherId);
+      await settlement.settleDueSessions();
+
+      expect(await statusOf(claim)).toBe('settled');
+      // 3000, the rate this family agreed — not 9000, today's rule.
+      expect(await balanceOf('teacher_wallet', teacherId)).toBe(walletBefore + 3000);
+
+      const recon = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+      expect(recon.body.ok).toBe(true);
+    });
+
+    it('a contract with no snapshot falls back to the rule in force today', async () => {
+      // Confirmed before 0017 existed. It must keep behaving as it does now
+      // rather than being stuck unsettleable, so this passes either way by
+      // design — nobody should "fix" this by requiring a snapshot.
+      const legacy = await makeContract({
+        disputeWindowHours: 48,
+        escrowAutoreleaseHours: 72,
+        noAccessFeeBps: null,
+      });
+      await fundEscrow(legacy.contractId, 10000);
+      const claim = await wastedTrip(legacy);
+
+      await setNoAccessRate(2000);
+      const walletBefore = await balanceOf('teacher_wallet', teacherId);
+      await settlement.settleDueSessions();
+
+      expect(await statusOf(claim)).toBe('settled');
+      expect(await balanceOf('teacher_wallet', teacherId)).toBe(walletBefore + 2000);
+    });
+
+    it('a contract confirmed after the edit carries the new rate', async () => {
+      await setNoAccessRate(4500);
+      const booking = await ds.getRepository(Booking).save(
+        ds.getRepository(Booking).create({
+          parentId,
+          teacherId,
+          status: 'matching',
+          currency: 'GHS',
+          durationMonths: 3,
+          estimatedTotalMinor: 0,
+          bookingFeeMinor: 8000,
+        }),
+      );
+      const scaffold = await ds.getRepository(Contract).save(
+        ds.getRepository(Contract).create({
+          bookingId: booking.id,
+          parentId,
+          teacherId,
+          status: 'pending',
+          currency: 'GHS',
+          commissionBps: 1500,
+          confirmedBy: null,
+        }),
+      );
+      expect(scaffold.noAccessFeeBps).toBeNull(); // nothing agreed yet
+
+      await http
+        .post(`/admin/bookings/${booking.id}/confirm`)
+        .set(auth(adminToken))
+        .send({})
+        .expect(200);
+
+      const confirmed = await ds.getRepository(Contract).findOneByOrFail({ id: scaffold.id });
+      expect(confirmed.noAccessFeeBps).toBe(4500);
+    });
   });
 });

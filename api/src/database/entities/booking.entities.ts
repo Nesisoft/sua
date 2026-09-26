@@ -131,6 +131,19 @@ export class Contract {
   escrowAutoreleaseHours!: number | null;
 
   /**
+   * The no-access compensation rate agreed when this contract was confirmed
+   * (migration 0017) — what the tutor is paid for a trip to a lesson that could
+   * not happen. Snapshotted for the same reason as the windows above: this one
+   * is a money RATE, so a later `fee_rules` edit would otherwise re-price a
+   * claim that has already been made.
+   *
+   * NULL = confirmed before the snapshot existed, or not yet confirmed at all;
+   * the readers then fall back to the rule in force today.
+   */
+  @Column({ name: 'no_access_fee_bps', type: 'int', nullable: true })
+  noAccessFeeBps!: number | null;
+
+  /**
    * The standing video room for this contract's virtual lessons (migration
    * 0015). Set by the assigned tutor; readable by both parties.
    *

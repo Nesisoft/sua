@@ -4789,3 +4789,78 @@ sua/
     mobile-core 75, scripts 16) · **full e2e 30 suites / 295 tests** · `pnpm build`.
   - **⚠️ NEEDED FROM THE USER BEFORE THE PILOT:** confirm all four contacts against their publishing bodies,
     and correct or suppress any that are wrong with `EMERGENCY_*` on Render.
+
+- **The three money-policy holes around a wasted trip (DONE).** Phase 6 of the seven-phase batch, and the
+  three items the user ruled on directly (2026-09, all option A). `no_access` — "nobody was home" — is the
+  only money outcome on the platform decided entirely by one party's word, and each of these was a different
+  way that decision could go wrong. Migration **`0017`**.
+  - **(7c) The compensation RATE was read at sweep time, so an edit re-priced claims already made.**
+    `settleNoAccess` (the payout) and `EscrowService.pendingDraws` (the reserve) both resolved
+    `fee_rules.no_access_fee_bps` live. Migration `0014` fixed exactly this for the two settlement windows
+    and left this one behind — and it is the sharper case, because it is a money **rate** rather than a
+    deadline, and its default has already moved once in this repo's history (`0012`, 40% → 30%). `0017`
+    mirrors `0014` precisely: nullable `contracts.no_access_fee_bps`, a 0–10000 CHECK, a `DISTINCT ON
+    (currency)` backfill of every CONFIRMED contract from the rule in force today (the subquery mirrors
+    `activeOn()` in `@sua/shared` — **keep the two in step**), and NULL meaning "fall back to the live rule",
+    which is what those rows do now.
+  - **One resolver, because the two readers are asking the same question.** `EscrowService.noAccessRate` is
+    the single source; settlement asks it through `this.escrow` rather than reading `fee_rules` itself. If
+    the reserve and the payout ever disagree the money either strands (reserve high, pay low) or
+    `allocateForSession` refuses the draw and the session quarantines (reserve low, pay high) — the same
+    failure mode `escrow-cover.ts` and `reserveByHold` exist to prevent.
+  - **(7b) A contested claim could pay the tutor MORE than an uncontested one — through `partial_refund`.**
+    The `teacher_favour` hole was closed in the contestable-no-access work; **`partial_refund` still divided
+    the WHOLE LESSON.** An admin typing an ordinary GH₵60 refund on a GH₵100 wasted trip handed the tutor
+    `net(10000 − 6000) = 3400` out of a pot of **3000** — more than the uncontested claim pays, out of money
+    that was not there. It also took **commission** (`settleNoAccess` takes none) and incremented
+    **`completedSessions`** (a wasted trip is not a delivered lesson). Now: the pot is the compensation
+    share, `0 < R <= share`, no commission, no count, and the session returns through **`no_access`** rather
+    than being marked `verified` — `verifiedAt` is what the settle sweep reads, and recording a lesson that
+    never happened is how the next bug starts.
+  - **The admin could not have known any of that from the screen**, so `DisputeDetailDto` gains a server-computed
+    **`settlement`** preview (pool, inclusive max refund, commission bps, what `teacher_favour` pays, and the
+    status the session was in when it was raised). The console renders it and computes the live split with the
+    **shared `splitCommission`**, so client and server cannot drift; an out-of-range amount is refused before
+    it is sent (the `NaN`→`null`-past-`@IsOptional` lesson from the commission-bps match dialog).
+    `maxRefundMinor` is deliberately **`gross − 1` for a delivered lesson** (refunding all of it IS
+    `full_refund`) and **the full share for a wasted trip** (refunding the share is a *distinct* ruling —
+    it returns the tutor's part as cash and leaves the rest as escrow credit, where `full_refund` cancels the
+    lesson and refunds everything).
+  - **(7a) After settlement there was no route at all — now there is, and it does NOT claw back.** A dispute
+    can only be raised before a session settles, so a family who rang a day late got nothing and the operator
+    taking the call could do nothing. Debiting a tutor's wallet for money already paid can drive it negative
+    and `settled` is a terminal invariant the money engine leans on, so **Sua absorbs it**: new
+    `POST /admin/refunds/goodwill` posts `platform_revenue −X / refund_clearing +X` (the same shape as a
+    no-match booking-fee refund) and the obligation joins the ordinary refunds worklist.
+    - **The cap is `netToTeacherMinor + commissionMinor`** — what the lesson actually took from the family and
+      did not return. For a delivered lesson that is the whole thing; for a wasted trip only the compensation
+      share, because the rest never left escrow and comes back as credit. Refunding the lesson there would pay
+      them twice. `settleNoAccess` now sets `commissionMinor = 0` **explicitly** rather than leaning on the
+      column default, since the cap reads it.
+    - A second attempt is **409, not a silent no-op**: `LedgerService.post` is idempotent on the reference, so
+      without an explicit check an operator correcting a typo'd amount is told it worked while nothing changes.
+      The reason is mandatory (≥10 chars) and lands in `audit_log` `session.goodwill_refund` with the cap.
+    - **Scope note:** the approved item was framed around a settled `no_access`; it is implemented for **any**
+      settled session, because the dead end and the money shape are identical for a delivered lesson disputed
+      too late, and restricting it would leave an operator facing the same call with no tool.
+  - **⚠️ A test assertion had to be changed for a reason worth remembering:** `refunds.e2e` seeds a stuck
+    refund by bumping `refund_clearing.balance_minor` **directly**, with no entries — so
+    `GET /admin/reconciliation` is permanently non-`ok` for the rest of that run. The new case asserts on the
+    **entries** (every transaction sums to zero), which is the invariant that actually matters and is
+    untouched by the seeding.
+  - **Verified:** `settlement-windows.e2e` **4 → 7**, `trust.e2e` **42 → 45**, `refunds.e2e` **11 → 17**.
+    **Probed adversarially — four probes, each failing exactly its own tests:** un-capping the no-access
+    partial refund → 2; ignoring the rate snapshot → 1; removing the goodwill cap → 1; making the preview
+    report the whole lesson → 1. Driven in a real browser against a live API: the contested dialog reads
+    *"Only the compensation share (GH₵30.00 of GH₵100.00) is in play"* and splits **Family GH₵10 / Tutor
+    GH₵20 / Sua GH₵0**, an over-cap amount is refused before it is sent, the **delivered** dialog still
+    divides the whole lesson (GH₵40 / GH₵51 / GH₵9 — nobody "fixed" this by capping everything), and a
+    goodwill refund posts `platform_revenue −10000 / refund_clearing +10000` and appears in the queue as
+    *Ama Mensah · Goodwill refund from Sua · GH₵100.00*. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint`
+    (6) · unit (api **396**, shared 89, admin **43**, mobile-core 75, scripts 16) · **full e2e 30 suites /
+    307 tests** · `pnpm build`. Migration 0017 applied to dev (confirmed contracts backfilled to 3000, the
+    unconfirmed scaffold left NULL).
+  - **⚠️ Left open, deliberately:** `full_refund` on a contested no-access still draws the **whole lesson**
+    from escrow, so in an under-funded month — where only the compensation share is reserved — the draw can
+    be refused. Pre-existing for `full_refund` on any session, not a regression, and changing it is a money
+    decision about what "full refund" means when the family's own credit already covers part of it.

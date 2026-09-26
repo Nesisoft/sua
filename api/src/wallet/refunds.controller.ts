@@ -14,8 +14,10 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { GoodwillRefundDto } from './dto/goodwill-refund.dto';
 import { MarkRefundFailedDto, MarkRefundPaidDto } from './dto/mark-refund-paid.dto';
 import { RefundsService } from './refunds.service';
+import { SettlementService } from './settlement.service';
 
 /**
  * The ops worklist for money Sua owes back to parents.
@@ -27,7 +29,10 @@ import { RefundsService } from './refunds.service';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('admin', 'super_admin')
 export class AdminRefundsController {
-  constructor(private readonly refunds: RefundsService) {}
+  constructor(
+    private readonly refunds: RefundsService,
+    private readonly settlement: SettlementService,
+  ) {}
 
   /** Still owed, oldest first — the family that has waited longest is at the top. */
   @Get()
@@ -65,6 +70,22 @@ export class AdminRefundsController {
     @Body() dto: MarkRefundPaidDto,
   ) {
     return this.refunds.markPaid(user.userId, id, dto);
+  }
+
+  /**
+   * Pay a family back for a lesson that has already settled.
+   *
+   * A dispute closes when the session settles, so a family who comes to us a
+   * day late had no route at all — sharpest on a "nobody was home" claim, which
+   * runs entirely on the tutor's word. The tutor is NOT clawed back (their
+   * wallet could already be empty, and `settled` is terminal); Sua pays out of
+   * its own revenue, and the obligation joins this same queue.
+   *
+   */
+  @Post('goodwill')
+  @HttpCode(HttpStatus.CREATED)
+  goodwill(@CurrentUser() user: AuthUser, @Body() dto: GoodwillRefundDto) {
+    return this.settlement.goodwillRefund(user.userId, dto.sessionId, dto.amountMinor, dto.reason);
   }
 
   /** Could not send it (dead number, rejected transfer). Moves no money. */

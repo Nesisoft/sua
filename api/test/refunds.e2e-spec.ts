@@ -9,6 +9,7 @@ import {
   LedgerAccount,
   Notification,
   Payment,
+  Session,
   Subject,
   TeacherProfile,
   User,
@@ -40,6 +41,9 @@ describe('refunds owed to parents', () => {
   let adminToken: string;
   let contractId: string;
   let parentId: string;
+  let teacherId: string;
+  let contractSubjectId: string;
+  let wardId: string;
 
   const balanceOf = async (type: string): Promise<number> => {
     const acct = await ds
@@ -121,7 +125,10 @@ describe('refunds owed to parents', () => {
       }),
     );
     contractId = contract.id;
-    await ds.getRepository(ContractSubject).save(
+    teacherId = teacher.id;
+    wardId = ward.id;
+    contractSubjectId = (
+      await ds.getRepository(ContractSubject).save(
       ds.getRepository(ContractSubject).create({
         contractId,
         wardId: ward.id,
@@ -131,7 +138,8 @@ describe('refunds owed to parents', () => {
         hoursPerSession: 1,
         sessionsPerWeek: 2,
       }),
-    );
+    )
+    ).id;
     // A funded month with nothing released — the shape an escrow refund acts on.
     await ds.getRepository(EscrowHold).save(
       ds.getRepository(EscrowHold).create({
@@ -347,6 +355,171 @@ describe('refunds owed to parents', () => {
     const summary = await http.get('/admin/refunds/summary').set(auth(adminToken)).expect(200);
     expect(summary.body.stuckCount).toBe(0);
     expect(summary.body.driftMinor).toBe(0);
+  });
+
+  /**
+   * A family who comes to us after the window closed.
+   *
+   * A dispute can only be raised before a session settles — after that the
+   * money is in the tutor's wallet and may already have been withdrawn — so
+   * there was NO route at all, and an operator taking that call could do
+   * nothing. Sua pays instead; the tutor is not clawed back.
+   */
+  describe('goodwill refund after the window closed', () => {
+    let settledLesson: string;
+    let wastedTrip: string;
+    let stillRunning: string;
+
+    const makeSession = async (fields: Partial<Session>): Promise<string> =>
+      (
+        await ds.getRepository(Session).save(
+          ds.getRepository(Session).create({
+            contractId,
+            contractSubjectId,
+            teacherId,
+            wardId,
+            mode: 'in_person',
+            scheduledStart: new Date(Date.now() - 3 * 3_600_000),
+            scheduledEnd: new Date(Date.now() - 2 * 3_600_000),
+            amountMinor: 10_000,
+            currency: 'GHS',
+            ...fields,
+          }),
+        )
+      ).id;
+
+    beforeAll(async () => {
+      // A delivered lesson: the family paid 10000, the tutor got 8500 and Sua
+      // kept 1500. All of it came out of the family's pocket.
+      settledLesson = await makeSession({
+        status: 'settled',
+        netToTeacherMinor: 8500,
+        commissionMinor: 1500,
+        settledAt: new Date(),
+      });
+      // A wasted trip: only the 3000 compensation share ever left escrow.
+      wastedTrip = await makeSession({
+        status: 'settled',
+        netToTeacherMinor: 3000,
+        commissionMinor: 0,
+        settledAt: new Date(),
+      });
+      stillRunning = await makeSession({ status: 'logged' });
+    });
+
+    it('pays the family out of Sua’s revenue, leaving the tutor’s wallet alone', async () => {
+      const revenueBefore = await balanceOf('platform_revenue');
+      const walletBefore = (
+        await ds
+          .getRepository(LedgerAccount)
+          .findOne({ where: { accountType: 'teacher_wallet' as never, ownerId: teacherId } })
+      )?.balanceMinor;
+      const clearingBefore = await balanceOf('refund_clearing');
+
+      const res = await http
+        .post('/admin/refunds/goodwill')
+        .set(auth(adminToken))
+        .send({
+          sessionId: settledLesson,
+          amountMinor: 10_000,
+          reason: 'Family called a week later; tutor never arrived and we believe them',
+        })
+        .expect(201);
+
+      expect(res.body.reason).toBe('goodwill');
+      expect(res.body.amountMinor).toBe(10_000);
+      expect(res.body.status).toBe('pending');
+      // Named and sendable — it joins the same queue as every other refund.
+      expect(res.body.parentName).toBe('Ama Parent');
+      expect(res.body.parentPhoneE164).toBe('+233293000002');
+
+      // Sua absorbs it; the tutor keeps what they were paid.
+      expect(await balanceOf('platform_revenue')).toBe(revenueBefore - 10_000);
+      expect(await balanceOf('refund_clearing')).toBe(clearingBefore + 10_000);
+      const walletAfter = (
+        await ds
+          .getRepository(LedgerAccount)
+          .findOne({ where: { accountType: 'teacher_wallet' as never, ownerId: teacherId } })
+      )?.balanceMinor;
+      expect(walletAfter).toBe(walletBefore);
+
+      // Asserted on the ENTRIES, not `/admin/reconciliation`: an earlier test in
+      // this suite bumps `refund_clearing.balance_minor` directly to seed a
+      // stuck refund, which leaves the denormalised balances permanently out of
+      // step with the entries for the rest of the run. Double-entry itself is
+      // the invariant that matters here, and it is untouched by that.
+      const [{ n: unbalanced }] = await ds.query(
+        `SELECT COUNT(*)::int AS n FROM (
+           SELECT transaction_id FROM ledger_entries
+           GROUP BY transaction_id HAVING SUM(amount_minor) <> 0
+         ) t`,
+      );
+      expect(unbalanced).toBe(0);
+    });
+
+    it('tells the family, and puts it in front of ops', async () => {
+      const notes = await ds
+        .getRepository(Notification)
+        .find({ where: { userId: parentId, template: 'refund_owed' } });
+      expect(notes.length).toBeGreaterThan(1); // the escrow one plus this
+      const queue = await http.get('/admin/refunds').set(auth(adminToken)).expect(200);
+      expect(queue.body.some((r: { reason: string }) => r.reason === 'goodwill')).toBe(true);
+      const summary = await http.get('/admin/refunds/summary').set(auth(adminToken)).expect(200);
+      expect(summary.body.driftMinor).toBe(0);
+    });
+
+    it('refuses a second one for the same lesson rather than silently ignoring it', async () => {
+      // The ledger is idempotent on the reference, so without an explicit check
+      // an operator correcting a typo'd amount would be told it worked while
+      // nothing changed.
+      await http
+        .post('/admin/refunds/goodwill')
+        .set(auth(adminToken))
+        .send({ sessionId: settledLesson, amountMinor: 5_000, reason: 'Correcting the amount' })
+        .expect(409);
+    });
+
+    it('caps a wasted trip at what it actually took from the family', async () => {
+      const revenueBefore = await balanceOf('platform_revenue');
+      // 10000 is the lesson's value — but only 3000 ever left escrow for it.
+      // Refunding the lesson would pay the family twice, because the other 7000
+      // is still their escrow credit.
+      await http
+        .post('/admin/refunds/goodwill')
+        .set(auth(adminToken))
+        .send({ sessionId: wastedTrip, amountMinor: 10_000, reason: 'They say nobody ever came' })
+        .expect(400);
+      expect(await balanceOf('platform_revenue')).toBe(revenueBefore);
+
+      const ok = await http
+        .post('/admin/refunds/goodwill')
+        .set(auth(adminToken))
+        .send({ sessionId: wastedTrip, amountMinor: 3_000, reason: 'They say nobody ever came' })
+        .expect(201);
+      expect(ok.body.amountMinor).toBe(3_000);
+      expect(await balanceOf('platform_revenue')).toBe(revenueBefore - 3_000);
+    });
+
+    it('refuses a lesson that has not settled — rule on the dispute instead', async () => {
+      await http
+        .post('/admin/refunds/goodwill')
+        .set(auth(adminToken))
+        .send({ sessionId: stillRunning, amountMinor: 1_000, reason: 'Trying the wrong door' })
+        .expect(400);
+    });
+
+    it('requires a reason, and keeps it out of non-admin hands', async () => {
+      await http
+        .post('/admin/refunds/goodwill')
+        .set(auth(adminToken))
+        .send({ sessionId: settledLesson, amountMinor: 1_000, reason: 'nope' })
+        .expect(400);
+      await http
+        .post('/admin/refunds/goodwill')
+        .set(auth(parentToken))
+        .send({ sessionId: settledLesson, amountMinor: 1_000, reason: 'A perfectly good reason' })
+        .expect(403);
+    });
   });
 
   it('keeps the queue away from non-admins', async () => {

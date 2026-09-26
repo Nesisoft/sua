@@ -474,6 +474,18 @@ export class SuaAdminApi {
   markRefundFailed(id: string, reason: string): Promise<RefundDto> {
     return this.request('POST', `/admin/refunds/${id}/mark-failed`, { reason });
   }
+  /**
+   * Pay a family back for a lesson that has already settled, out of Sua's own
+   * revenue. The tutor is not clawed back — their wallet may already be empty,
+   * and a settled session is terminal.
+   */
+  goodwillRefund(body: {
+    sessionId: string;
+    amountMinor: number;
+    reason: string;
+  }): Promise<RefundDto> {
+    return this.request('POST', '/admin/refunds/goodwill', body);
+  }
 
   // --- cancellation (Phase D) ---
   cancelContract(contractId: string, body: AdminCancelContractRequest): Promise<ContractAmendmentDto> {

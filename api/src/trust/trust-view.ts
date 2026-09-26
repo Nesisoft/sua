@@ -3,6 +3,7 @@ import type {
   DisputeDetailDto,
   DisputeDto,
   DisputeEvidenceDto,
+  DisputeSettlementPreviewDto,
   ReviewDto,
   SafeguardingCaseDto,
   SafeguardingSeverity,
@@ -57,8 +58,12 @@ export function toEvidenceDto(e: DisputeEvidence): DisputeEvidenceDto {
   };
 }
 
-export function toDisputeDetailDto(d: Dispute, evidence: DisputeEvidence[]): DisputeDetailDto {
-  return { ...toDisputeDto(d), evidence: evidence.map(toEvidenceDto) };
+export function toDisputeDetailDto(
+  d: Dispute,
+  evidence: DisputeEvidence[],
+  settlement: DisputeSettlementPreviewDto | null = null,
+): DisputeDetailDto {
+  return { ...toDisputeDto(d), evidence: evidence.map(toEvidenceDto), settlement };
 }
 
 export function toComplaintDto(c: ConductComplaint): ConductComplaintDto {
