@@ -1,6 +1,7 @@
 import { Linking, Text, View } from 'react-native';
 import { mailtoUrl, supportSubject, telUrl, whatsappUrl, type SupportChannelsDto } from '@sua/shared';
 import { ReportWelfareConcernButton } from '../trust';
+import { EmergencyContacts } from './emergency';
 import { useSupport } from '../query/hooks';
 import { loadState } from '../query/load-state';
 import { useAuth } from '../provider';
@@ -113,10 +114,9 @@ export function HelpView({ routes = {} }: { routes?: HelpRoutes }) {
 
   return (
     <View style={{ gap: 16 }}>
-      <AlertNote tone="warn" icon="shield-alert">
-        If a child is in immediate danger, contact the police first. Do not wait for
-        us to reply.
-      </AlertNote>
+      {/* Above Sua's own details on purpose: we answer in working hours, the
+          police answer now. */}
+      <EmergencyContacts />
 
       <SectionTitle>Contact Sua</SectionTitle>
       <ContactChannels

@@ -1,4 +1,10 @@
-import { mailtoUrl, telUrl, whatsappUrl, type SupportChannelsDto } from '@sua/shared';
+import {
+  mailtoUrl,
+  telUrl,
+  whatsappUrl,
+  type EmergencyContactDto,
+  type SupportChannelsDto,
+} from '@sua/shared';
 import { escapeHtml } from '../policies/policy-page';
 
 /**
@@ -21,11 +27,11 @@ export function renderHelpPage(channels: SupportChannelsDto): string {
 <style>
   :root {
     --ground:#F6F4EE; --surface:#fff; --ink:#131E19; --muted:#5E6E66;
-    --rule:#E0DDD3; --brand:#0F6B4F;
+    --rule:#E0DDD3; --brand:#0F6B4F; --alert:#A32B1C; --alert-bg:#FCF1EE;
   }
   @media (prefers-color-scheme: dark) {
     :root { --ground:#101713; --surface:#18211D; --ink:#E7ECE8; --muted:#98A79F;
-            --rule:#26312B; --brand:#57B491; }
+            --rule:#26312B; --brand:#57B491; --alert:#F0897A; --alert-bg:#241614; }
   }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--ground); color:var(--ink); line-height:1.65;
@@ -46,6 +52,16 @@ export function renderHelpPage(channels: SupportChannelsDto): string {
   .channel b { display:block; color:var(--brand); font-size:1.02rem; }
   .channel span { color:var(--muted); font-size:.92rem; }
   .hours { color:var(--muted); font-size:.92rem; margin:.2rem 0 1.6rem; }
+  .emergency { background:var(--alert-bg); border:1px solid var(--alert);
+               border-radius:12px; padding:1rem 1.1rem; margin:0 0 2rem; }
+  .emergency b { color:var(--alert); }
+  .emergency ul { margin:.8rem 0 0; padding-left:0; list-style:none; }
+  .emergency li { margin:.55rem 0; }
+  .emergency a { color:var(--alert); font-weight:700; font-size:1.05rem;
+                 text-decoration:none; }
+  .emergency a:hover { text-decoration:underline; }
+  .emergency .who { display:block; color:var(--ink); font-weight:600; font-size:.95rem; }
+  .emergency .why { display:block; color:var(--muted); font-size:.88rem; }
   .note { background:var(--surface); border:1px solid var(--rule); border-left:3px solid var(--brand);
           border-radius:8px; padding:.9rem 1.1rem; margin:1.2rem 0; color:var(--muted); }
   ul { padding-left:1.2rem; }
@@ -57,6 +73,8 @@ export function renderHelpPage(channels: SupportChannelsDto): string {
 <nav><a href="/legal/terms">Terms of Service</a><a href="/legal/privacy">Privacy Policy</a></nav>
 <h1>Get help with Sua</h1>
 <p class="lede">Sua is a verified home-tutoring service in Ghana, run by Nesisoft.</p>
+${renderEmergency(channels.emergency)}
+<h2>Contact Sua</h2>
 ${renderChannels(channels)}
 <h2>Things you can do in the app</h2>
 <ul>
@@ -68,10 +86,6 @@ ${renderChannels(channels)}
       &ldquo;I've paid — re-check&rdquo;.</li>
   <li><b>See or delete your data</b> — Profile &rarr; Privacy (Act 843).</li>
 </ul>
-<div class="note">
-  <b>If a child is in immediate danger, contact the police first</b>, then tell Sua.
-  Do not wait for us to reply.
-</div>
 <h2>Your data</h2>
 <p>Nesisoft is the data controller for personal data processed through Sua. You can
 export or delete your data yourself in the app, withdraw a consent, or raise a
@@ -80,6 +94,28 @@ complain to Ghana's Data Protection Commission.</p>
 <footer>Sua is operated by Nesisoft. See the
 <a href="/legal/terms">Terms of Service</a> and <a href="/legal/privacy">Privacy Policy</a>.</footer>
 </main></body></html>`;
+}
+
+/**
+ * Placed above Sua's own details on purpose. Sua answers in working hours; the
+ * police answer now, and someone reading this page because a child is at risk
+ * must not have to scroll past a WhatsApp link to find that out.
+ */
+function renderEmergency(contacts: EmergencyContactDto[]): string {
+  const lead =
+    '<b>If a child is in immediate danger, contact the police first</b>, then tell Sua. ' +
+    'Do not wait for us to reply.';
+  if (contacts.length === 0) return `<div class="emergency">${lead}</div>`;
+  const rows = contacts
+    .map(
+      (c) => `<li>
+      <span class="who">${escapeHtml(c.name)}</span>
+      ${c.numbers.map((n) => `<a href="${escapeHtml(telUrl(n))}">${escapeHtml(n)}</a>`).join(' &middot; ')}
+      <span class="why">${escapeHtml(c.detail)}</span>
+    </li>`,
+    )
+    .join('');
+  return `<div class="emergency">${lead}<ul>${rows}</ul></div>`;
 }
 
 function renderChannels(c: SupportChannelsDto): string {

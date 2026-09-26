@@ -157,6 +157,24 @@ export const envSchema = z.object({
   // Free text, e.g. 'Mon-Fri, 8am-6pm GMT'. Sets the expectation for a reply.
   SUPPORT_HOURS: z.string().default(''),
 
+  // Who to call BEFORE Sua when a child is at risk. Comma-separated; a contact
+  // with no usable number is simply not published, so setting one of these
+  // EMPTY removes that contact immediately — the correction valve if a number
+  // turns out to be wrong.
+  //
+  // Unlike SUPPORT_* these carry defaults, because they are public national
+  // services rather than a Sua line: they answer whether or not we have hired
+  // anyone. Every surface that said "contact the police first" gave no number
+  // at all until these existed.
+  //
+  // ⚠️ THE DEFAULTS ARE UNVERIFIED. They were supplied for the pilot and have
+  // NOT been confirmed against the publishing bodies. Confirm each one before
+  // launch; a wrong number on a child-safety path is worse than none.
+  EMERGENCY_POLICE_NUMBERS: z.string().default('112'),
+  EMERGENCY_DOVVSU_NUMBERS: z.string().default('055 100 0900'),
+  EMERGENCY_CHILD_HELPLINE_NUMBERS: z.string().default('0800 800 800,0800 900 900'),
+  EMERGENCY_DOMESTIC_VIOLENCE_NUMBERS: z.string().default('0800 111 222'),
+
   // Phase 8 — retention (Act 843) + observability thresholds.
   RETENTION_SESSION_GEO_DAYS: z.coerce.number().int().positive().default(90),
   STUCK_SESSION_HOURS: z.coerce.number().int().positive().default(6),

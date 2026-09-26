@@ -395,10 +395,14 @@ The published ways to reach Sua, read by both apps' in-app help screen (SupportS
 **Response:**
 
 ```ts
-SupportChannelsDto { phoneE164: string|null, whatsappE164: string|null, email: string|null, hours: string|null, available: boolean }
+SupportChannelsDto {
+  phoneE164: string|null, whatsappE164: string|null, email: string|null, hours: string|null,
+  available: boolean,
+  emergency: { id: 'police'|'dovvsu'|'child_helpline'|'domestic_violence', name: string, numbers: string[], detail: string }[]
+}
 ```
 
-**Notes:** Rate-limited 30/min. **Unauthenticated by design** — every other inbound route (dispute, conduct complaint, welfare report) sits behind the JWT guard, so anyone who cannot sign in was categorically outside all of them. Every field is optional and comes from `SUPPORT_PHONE_E164` / `SUPPORT_WHATSAPP_E164` / `SUPPORT_EMAIL` / `SUPPORT_HOURS`, all **empty by default**: a hardcoded default would publish a number nobody answers. `available` is false when nothing is configured, and the service refuses a value that cannot produce a working link (e.g. a local-format number behind `wa.me/`) and warns at boot.
+**Notes:** Rate-limited 30/min. **Unauthenticated by design** — every other inbound route (dispute, conduct complaint, welfare report) sits behind the JWT guard, so anyone who cannot sign in was categorically outside all of them. Sua's own channels come from `SUPPORT_PHONE_E164` / `SUPPORT_WHATSAPP_E164` / `SUPPORT_EMAIL` / `SUPPORT_HOURS`, all **empty by default**: a hardcoded default would publish a number nobody answers. `available` is false when nothing is configured, and the service refuses a value that cannot produce a working link (e.g. a local-format number behind `wa.me/`) and warns at boot. `emergency` follows the OPPOSITE rule and **ships with defaults** — these are public national services that answer whether or not Sua has a line, and every "contact the police first" notice needs a number to give. Set `EMERGENCY_POLICE_NUMBERS` / `EMERGENCY_DOVVSU_NUMBERS` / `EMERGENCY_CHILD_HELPLINE_NUMBERS` / `EMERGENCY_DOMESTIC_VIOLENCE_NUMBERS` (comma-separated) only to correct or suppress one; an empty value removes that contact. Emergency numbers are **not** validated as E.164 — `112` is a short code and `0800 800 800` is a domestic toll-free line.
 
 #### `GET` /help
 

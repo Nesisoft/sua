@@ -1,6 +1,12 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import type { SupportChannelsDto } from '@sua/shared';
+import {
+  EMERGENCY_CONTACT_IDS,
+  isDialable,
+  type EmergencyContactDto,
+  type SupportChannelsDto,
+} from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
+import { EMERGENCY_CONTACT_COPY } from './emergency-contacts';
 
 /**
  * The published ways to reach Sua.
@@ -30,6 +36,14 @@ export class SupportService implements OnModuleInit {
           '/help still serves, but no direct contact is published — app-store listings require one.',
       );
     }
+    if (this.emergency().length === 0) {
+      // Louder than the one above: this is the child-safety path. Every surface
+      // that tells someone to call the police first now has nothing to give them.
+      this.logger.error(
+        'No emergency contact published (EMERGENCY_* are all empty or unusable). ' +
+          'Every "contact the police first" notice will show no number.',
+      );
+    }
   }
 
   /**
@@ -49,6 +63,32 @@ export class SupportService implements OnModuleInit {
     return null;
   }
 
+  /**
+   * Who to call before Sua when a child is at risk.
+   *
+   * A contact with no usable number is dropped rather than rendered empty —
+   * which is also the correction valve: setting its env var empty removes it
+   * from every surface on the next request, with no deploy. The list is
+   * returned in `EMERGENCY_CONTACT_IDS` order, which is urgency order.
+   */
+  emergency(): EmergencyContactDto[] {
+    const contacts: EmergencyContactDto[] = [];
+    for (const id of EMERGENCY_CONTACT_IDS) {
+      const copy = EMERGENCY_CONTACT_COPY[id];
+      const numbers = String(this.config.env[copy.envVar] ?? '')
+        .split(',')
+        .map((n) => n.trim())
+        .filter((n) => n.length > 0)
+        .filter((n) => {
+          if (isDialable(n)) return true;
+          this.logger.warn(`${copy.envVar} contains a number that cannot be dialled ("${n}") — not published.`);
+          return false;
+        });
+      if (numbers.length > 0) contacts.push({ id, name: copy.name, numbers, detail: copy.detail });
+    }
+    return contacts;
+  }
+
   channels(): SupportChannelsDto {
     // Trimmed on read: a trailing newline from a dashboard paste would produce a
     // tel: link that silently fails to dial (the same class of ops slip the SMS
@@ -66,6 +106,7 @@ export class SupportService implements OnModuleInit {
       email,
       hours: clean(this.config.env.SUPPORT_HOURS),
       available: !!(phoneE164 || whatsappE164 || email),
+      emergency: this.emergency(),
     };
   }
 }
