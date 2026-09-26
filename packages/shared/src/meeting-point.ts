@@ -37,6 +37,56 @@ export interface SetLessonLocationRequest {
 }
 
 /**
+ * A correction the assigned TUTOR proposes after actually going there.
+ *
+ * The failure this exists for: a tutor follows the pin, reaches the right
+ * building, and is led to the wrong side of the house. He is standing on the
+ * correct spot and the product has no way for him to say so — and an unfindable
+ * house becomes `no_access`, which pays him a fraction of the lesson out of the
+ * family's escrow for a lesson nobody taught.
+ *
+ * It is a SUGGESTION, never a write. Only the parent approving copies it into
+ * the real location. That split is load-bearing: the published Privacy Policy
+ * says in three places that the parent chooses the spot, and keeping the tutor's
+ * hand off `location*` is what keeps that text true without a version bump —
+ * and so without a second forced re-consent days after the 2026-09-10 one.
+ */
+export interface SuggestLessonLocationRequest {
+  latitude: number;
+  longitude: number;
+  /**
+   * What the tutor wants the family to know about the last few metres. Usually
+   * the part that actually solves it — the coordinates were already roughly
+   * right, the approach was not.
+   */
+  label?: string;
+}
+
+/**
+ * An outstanding tutor correction, as the parent is shown it.
+ *
+ * One per contract: what matters is "is there a correction waiting?", not a
+ * history of where a family's home is not. A newer suggestion replaces an older
+ * one; approving or rejecting clears it.
+ */
+export interface LessonLocationSuggestionDto {
+  latitude: number;
+  longitude: number;
+  label: string | null;
+  /** Who proposed it — always the contract's tutor. */
+  byName: string | null;
+  at: string;
+  /**
+   * How far the suggestion sits from the pin the parent set, in metres, or null
+   * when there is no pin yet to compare against. The parent decides with this:
+   * a 15m nudge round the back of the house is an obviously good correction, a
+   * 4km jump means the tutor went to the wrong place entirely and the family
+   * should look before accepting.
+   */
+  metresFromCurrent: number | null;
+}
+
+/**
  * The counterpart's callable number. Present only once the contract is
  * confirmed and live; `null` at every other moment, which is what the clients
  * key their "call" affordance off.
@@ -55,6 +105,13 @@ export interface MeetingPointDto {
   needsLocation: boolean;
   /** Null until the parent sets it, or once access has ended. */
   location: LessonLocationDto | null;
+  /**
+   * An outstanding correction from the tutor, or null.
+   *
+   * Both parties see it: the parent to act on, the tutor so they know their
+   * correction is pending rather than lost. Null once approved or rejected.
+   */
+  suggestion: LessonLocationSuggestionDto | null;
   /** Null until the contract is confirmed, or once it has ended. */
   contact: MeetingContactDto | null;
   /**

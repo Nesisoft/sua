@@ -252,6 +252,26 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         : 'Sua: your tutor needs the address for your in-person lessons. Add it in the app.',
     };
   },
+  // The tutor went, found the right building, and says the pin is wrong. To the
+  // PARENT, who is the only one who can change it.
+  lesson_location_suggested: () => ({
+    title: 'Your tutor suggested a better spot',
+    body: 'They have been there and think the pin is slightly off. Check their suggestion and accept it if it looks right.',
+    sms: 'Sua: your tutor suggests a correction to your lesson location. Open the app to accept or decline it.',
+  }),
+  // Closing the loop, to the TUTOR. A correction that silently vanishes leaves
+  // them unable to tell "pending" from "refused" — and they are the one who has
+  // to find the door again next week.
+  lesson_location_suggestion_approved: () => ({
+    title: 'Your correction was accepted',
+    body: 'The family accepted your suggested spot. Directions now point there.',
+    sms: 'Sua: the family accepted your corrected lesson location.',
+  }),
+  lesson_location_suggestion_rejected: () => ({
+    title: 'Your correction was not used',
+    body: 'The family kept their original spot. Give them a call if you still cannot find it.',
+    sms: 'Sua: the family kept their original lesson location.',
+  }),
   teacher_late: (p, now) => {
     const when = whenPhrase(str(p, 'scheduledStart'), now);
     return {

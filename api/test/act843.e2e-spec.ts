@@ -399,6 +399,10 @@ describe('Act 843 — retention, erasure and consent currency', () => {
           latitude: 5.6037,
           longitude: -0.187,
           label: 'Blue gate, second house',
+          // No tutor correction outstanding on this contract. Asserted rather
+          // than omitted: the export is the family's whole location record, and
+          // a silently-absent field is how one goes missing.
+          suggested: null,
         },
       ]);
     });

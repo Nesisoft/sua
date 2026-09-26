@@ -4603,3 +4603,78 @@ sua/
     **75**, scripts 16) · **full e2e 30 suites / 280 tests**.
   - **Follow-up, deliberately NOT done here:** a parent whose GPS fails has no fallback — they cannot type
     a geohash any more than a tutor can. That is what the Phase-3 map picker is for.
+
+- **The tutor can correct the lesson pin, and the picker is a centre pin (DONE).** A tutor followed the pin,
+  reached the right building and was led to the **opposite side of the house**. He was standing on the correct
+  spot and the product had no way for him to say so: `PUT /contracts/:id/location` is the only writer of
+  `location_*` and it is parent-only (a tutor gets **404**, so a non-party cannot learn the contract exists).
+  His outs were ringing the parent or a chat message, where `maskPii` passes an address through but **redacts
+  a phone number**. It carries money — an unfindable house becomes `no_access`, which releases
+  `no_access_fee_bps` of the lesson from the family's escrow for a lesson nobody taught. Migration **`0016`**.
+  - **The tutor NEVER writes `location_*`.** They write `suggested_location_*` and the parent approving is what
+    copies it across. That split is load-bearing, not a nicety: `docs/legal/privacy-policy.md` says in three
+    places that the parent chooses the spot, so keeping the tutor's hand off the real columns is what lets the
+    published text stay true **without a version bump** — and so without a second forced re-consent days after
+    the 2026-09-10 one. One outstanding suggestion per contract (a newer one overwrites); approve or reject
+    clears it. `POST /contracts/:id/location/suggestion{,/approve,/reject}`.
+  - **Stored on `contracts`, NOT in `contract_amendments`** (which has a free-TEXT `amendment_type` and would
+    have needed no migration) — **user decision, on evidence**: `contract_amendments` is touched by **neither
+    the DSAR export nor `eraseUser`**, so coordinates in its `change_payload` would outlive a right-to-erasure
+    request from *either* party. `data-rights.service` has already had to close exactly that gap twice
+    (`location_*` scoped by `parentId`, `meetingLink` by `teacherId`). Amendments also add an
+    "approved but not applied" state that has no meaning here: approving IS setting the pin.
+  - **Erasure scrubs a pending suggestion from BOTH sides** — the family's because it is a coordinate for their
+    home, the tutor's because it records something they did and must not stay actionable after they leave. The
+    new `contracts_suggested_location_attributed` CHECK makes a half-scrub impossible anyway: coordinates with
+    no author violate it, so nulling only `suggested_location_by` fails the update outright. The DSAR export
+    carries an outstanding suggestion in the **parent's** `lessonLocations` (it is their home).
+  - **Gated on `isDisclosed`, not merely `isLive`** — so a safeguarding-suspended tutor cannot propose any more
+    than they can read. Audit rows (`contract.location_suggested` / `_approved` / `_rejected`) carry
+    `{hasLabel, hadLocation}` and **never the coordinates**, the same rule the read audit follows.
+  - **The picker is now Uber/Bolt centre-pin** (`mobile-core/src/meeting/location-picker.tsx`), parameterised
+    by copy so **both** roles use one component and cannot drift on the thing that matters — the coordinate.
+    Built on `expo-maps`' **`onCameraMove`**, verified in the Kotlin/Swift sources to emit the camera CENTRE
+    (`position.target` / `context.region.center`), so no new dependency. **Three traps, all real:**
+    (1) `cameraPosition` is **initial-only** — Android does `remember(cameraPosition) { CameraPositionState(…) }`,
+    so feeding the live centre back recreates the camera every frame and the map fights the finger;
+    programmatic moves go through the **`setCameraPosition` ref**. (2) The callback **fires once on mount**;
+    treating that as a choice would let someone save the Accra fallback without touching the map, so the mount
+    echo is consumed. (3) iOS hardcodes `.onMapCameraChange(frequency: .onEnd)` so it only fires at settle —
+    the picker must read correctly at settle, and a live-updating readout is Android-only.
+    **Zoom is the accuracy story:** 16 is ~2.4m/px at Accra (a 240dp map ≈ 570m of ground, a house a few pixels
+    wide — the mechanical cause of the report), so it opens at **18 when refining an existing pin**, 17 from the
+    fallback. The pin is an overlay with `pointerEvents: none` and **no marker is passed**, so what the user
+    aims with and what we read are the same point by construction.
+  - **⚠️ Fixed a LIVE bug this exposed, which also broke Phase 2:** `mobile/apps/teacher/app.json` set
+    `blockedPermissions` for **both** Android location permissions — correct when commit `e890474` added it and
+    the tutor app had no location feature, and never removed when the service-area picker gave it one.
+    `blockedPermissions` emits `tools:node="remove"` into the merged manifest, so **"Use my current location"
+    was dead on Android** for the tutor in `(onboarding)` and `profile-details`. It survived typecheck, lint
+    **and a browser pass**, because manifest rules do not apply to a web bundle. Removed, the now-false
+    permission string ("Your exact position is never stored or shown") rewritten, and **`store-config.test.mjs`
+    gained a guard** that fails when an app using `expo-location` also blocks it.
+  - **Also removed `MeetingPointService.contractsMissingLocation`** — zero callers, and a near-duplicate of the
+    reminder sweep's `contractsMissingPin` asking a **different** question (`contract_subjects.mode` vs
+    `session.mode`). The survivor is documented with why the two are not interchangeable.
+  - **Policy text corrected editorially, version deliberately NOT bumped** (§2 and §3 now say a tutor may
+    propose a correction the parent holds the decision on). The reasoning and the contrary view are recorded in
+    the document's own **NOT YET LEGALLY REVIEWED** checklist — it adds no new recipient and no new purpose, and
+    a second re-consent within weeks is itself an Act 843 problem, but that is a lawyer's call, not mine.
+  - **Verified:** `meeting-point.e2e` **17 → 29** (tutor-only 404 both ways, implausible 400, suggestion does
+    NOT touch `location_*`, distance to the parent, DSAR carries it, suspended tutor 400, parent-approve applies
+    + clears + second approve 400, an empty suggestion note does not wipe the parent's own, reject clears and
+    still notifies, erasure from both sides). **Probed adversarially — each reverted guard fails exactly its own
+    tests:** tutor writing `location_*` → 2, tutor-only guard → 2, tutor-side erasure → 1, `blockedPermissions`
+    guard → 1. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 381, shared 69, mobile-core 75,
+    scripts 16) · **full e2e 30 suites / 290 tests**. Driven live in a real browser against a running API: the
+    parent's card reads "Yaw NoArea suggests a better spot · About 26m from your pin" and **Use their spot**
+    POSTs `201` and moves the pin; the tutor's session screen shows **This spot is wrong**; the picker shows the
+    tutor copy and the already-sent state.
+  - **⚠️ The map itself could NOT be verified here — `expo-maps` has no web build** (only `apple/` and
+    `google/`), so the centre-pin gesture needs an on-device pass. It also has **no Expo Go support**, so that
+    means a dev build.
+  - **⚠️ Needed from the user:** a **Google Maps SDK for Android key for the teacher app**
+    (`android.config.googleMaps.apiKey`, as the parent app has). Without it the tutor's picker is **GPS-only on
+    Android** — which works, and is arguably the better path for a correction since they are standing at the
+    door, but there is no map to nudge. **iOS needs no key** (Apple Maps), and the key gate is correctly
+    Android-only.

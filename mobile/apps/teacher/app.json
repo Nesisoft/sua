@@ -34,7 +34,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Sua uses your location once, only to set the coarse ~5km area you teach in so nearby families can find you. Your exact position is never stored or shown."
+          "locationWhenInUsePermission": "Sua uses your location to set the coarse ~5km area you teach in, and — only if you choose to — to correct where a family’s lesson actually happens after you have been there. Sua never follows you in the background."
         }
       ]
     ],
@@ -51,10 +51,6 @@
     "android": {
       "googleServicesFile": "./google-services.json",
       "package": "com.nesisoftinc.suateacher",
-      "blockedPermissions": [
-        "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.ACCESS_FINE_LOCATION"
-      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#08654b"

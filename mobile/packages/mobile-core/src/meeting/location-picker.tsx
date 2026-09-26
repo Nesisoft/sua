@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import type { LessonLocationDto } from '@sua/shared';
@@ -14,8 +14,15 @@ import { colors, fonts } from '../theme';
  *
  *   * **Use my current location** — one tap, needs no API key, and is right
  *     whenever the parent is standing at home. This is the primary path.
- *   * **Drop it on a map** — because a parent setting this up on the bus would
- *     otherwise pin a bus. The map is the correction, not the shortcut.
+ *   * **Move the map under a fixed centre pin** — the Uber/Bolt gesture. A
+ *     tutor reported being taken to the right building but the wrong side of
+ *     the house, and a coordinate that is 20m out is exactly what a tap-to-drop
+ *     pin on a small phone map produces. Dragging the map under a stationary
+ *     crosshair is far more precise than trying to hit a 12px target.
+ *
+ * Why the centre pin rather than a tappable marker: the finger never covers the
+ * point being chosen, and the whole map surface becomes the control instead of
+ * one small target.
  *
  * The map half needs a Google Maps SDK key on ANDROID ONLY; the GPS half needs
  * nothing, and iOS needs nothing either (see MapView below). So the map is
@@ -59,9 +66,11 @@ function mapsKeyConfigured(): boolean {
  * `AppleMaps.View` is the iOS counterpart and takes the same
  * `cameraPosition` / `markers` / `onMapClick` props we use.
  */
-function platformMapView(maps: MapModule | null) {
+function platformMapView(maps: MapModule | null): CentrePinMap | null {
   if (!maps) return null;
-  return Platform.OS === 'ios' ? maps.AppleMaps.View : maps.GoogleMaps.View;
+  return (
+    Platform.OS === 'ios' ? maps.AppleMaps.View : maps.GoogleMaps.View
+  ) as unknown as CentrePinMap;
 }
 
 interface Draft {
@@ -75,16 +84,69 @@ interface Draft {
 /** Accra, so a first-time map opens over Ghana rather than the Atlantic. */
 const FALLBACK_CENTRE = { latitude: 5.6037, longitude: -0.187 };
 
+/** Height of the centre-pin glyph, in px. Also its vertical offset — see the overlay. */
+const PIN_HEIGHT = 22;
+
+/**
+ * The imperative slice of expo-maps we use.
+ *
+ * Typed structurally rather than imported: `GoogleMapsViewType` and
+ * `AppleMapsViewType` are distinct types with the same `setCameraPosition`, and
+ * the module itself is lazy-imported so its types are not available at the ref's
+ * declaration site.
+ */
+type MapHandle = {
+  setCameraPosition?: (config?: {
+    coordinates: { latitude: number; longitude: number };
+    zoom?: number;
+  }) => void;
+};
+
+/**
+ * The map view as THIS screen uses it.
+ *
+ * `AppleMaps.View` and `GoogleMaps.View` are separate types, so a variable that
+ * may hold either lands on their INTERSECTION — which nothing can satisfy, and
+ * in particular no ref can be assigned to. Both genuinely accept these props and
+ * both genuinely expose `setCameraPosition` (verified in expo-maps' own types
+ * and in the Kotlin/Swift sources), so the cast below narrows to the shared
+ * surface we actually call rather than papering over a difference.
+ */
+type CentrePinMap = React.ComponentType<{
+  ref?: React.Ref<MapHandle>;
+  style?: { flex?: number };
+  cameraPosition?: { coordinates: { latitude: number; longitude: number }; zoom?: number };
+  onCameraMove?: (e: { coordinates: { latitude?: number; longitude?: number } }) => void;
+}>;
+
 export function LessonLocationPicker({
   existing,
   saving,
   onSave,
   onCancel,
+  title = 'Where do lessons happen?',
+  intro = 'Your tutor sees this only after Sua confirms the arrangement, and only while it is running. It is never shown in search.',
+  labelPrompt = 'Directions for the last few metres (optional)',
+  labelPlaceholder = 'Blue gate, opposite the Shell station',
+  saveTitle = 'Save location',
+  savingTitle = 'Saving…',
 }: {
   existing: LessonLocationDto | null;
   saving?: boolean;
   onSave: (value: { latitude: number; longitude: number; label?: string }) => void;
   onCancel?: () => void;
+  /**
+   * Copy overrides so the TUTOR can reuse this to propose a correction. The
+   * gesture and the accuracy rules are identical — only the words and what
+   * happens on submit differ — so the two must not be separate components that
+   * drift apart on the thing that actually matters, the coordinate.
+   */
+  title?: string;
+  intro?: string;
+  labelPrompt?: string;
+  labelPlaceholder?: string;
+  saveTitle?: string;
+  savingTitle?: string;
 }) {
   const [draft, setDraft] = useState<Draft | null>(
     existing
@@ -101,6 +163,36 @@ export function LessonLocationPicker({
   const [problem, setProblem] = useState<string | null>(null);
   const [maps, setMaps] = useState<MapModule | null>(null);
   const [mapsChecked, setMapsChecked] = useState(false);
+  const mapRef = useRef<MapHandle | null>(null);
+  /*
+   * `onCameraMove` runs once on mount with the starting viewport. That is the
+   * library telling us where it opened, not the user choosing anywhere, and it
+   * must not create a draft. A ref, not state: it is read inside the callback
+   * and changing it must not re-render.
+   */
+  const mountEchoConsumed = useRef(false);
+  /*
+   * Fixed for the life of the component. Feeding the live centre back into
+   * `cameraPosition` recreates the Android camera state every frame; the ref
+   * moves the camera instead.
+   */
+  const [initialCamera] = useState(() => ({
+    coordinates: existing
+      ? { latitude: existing.latitude, longitude: existing.longitude }
+      : FALLBACK_CENTRE,
+    /*
+     * Zoom is the whole accuracy story, so it is chosen per case rather than
+     * left at a default. At Accra's latitude zoom 16 is ~2.4m per pixel, so a
+     * 240dp map showed ~570m of ground — at which a house is a few pixels wide
+     * and no amount of care picks the right gate. That is the mechanical cause
+     * of the "right building, wrong side of the house" report.
+     *
+     * Refining an EXISTING pin opens at 18 (~0.6m/px): the street is already
+     * on screen and the job is metres. Starting from the Accra fallback opens
+     * at 17 — 18 would show one junction and leave the user lost.
+     */
+    zoom: existing ? 18 : 17,
+  }));
 
   // expo-maps has no web build and needs a Maps SDK key on Android, so it is
   // resolved at runtime and simply absent when unavailable.
@@ -143,6 +235,16 @@ export function LessonLocationPicker({
 
   function applyFix(fix: Fix) {
     setDraft({ ...fix, source: 'gps' });
+    /*
+     * Carry the map to the fix. Without this the centre pin would still be
+     * sitting over Accra while the readout claimed the user's street — the pin
+     * and the saved coordinate must never disagree, since the pin is the whole
+     * interface.
+     */
+    mapRef.current?.setCameraPosition?.({
+      coordinates: { latitude: fix.latitude, longitude: fix.longitude },
+      zoom: 18,
+    });
     if (!isPreciseEnough(fix)) {
       setProblem(
         `That fix is only accurate to about ${Math.round(fix.accuracyMetres ?? 0)}m. Nudge the pin on the map so your tutor reaches the right gate.`,
@@ -151,16 +253,12 @@ export function LessonLocationPicker({
   }
 
   const Map = platformMapView(maps);
-  const centre = draft ?? FALLBACK_CENTRE;
   const canSave = draft !== null && isPlausibleCoordinate(draft.latitude, draft.longitude);
 
   return (
     <View style={{ gap: 14 }}>
-      <SectionTitle>Where do lessons happen?</SectionTitle>
-      <Muted>
-        Your tutor sees this only after Sua confirms the arrangement, and only
-        while it is running. It is never shown in search.
-      </Muted>
+      <SectionTitle>{title}</SectionTitle>
+      <Muted>{intro}</Muted>
 
       <Button
         title={locating ? 'Finding you…' : 'Use my current location'}
@@ -174,19 +272,68 @@ export function LessonLocationPicker({
 
       {Map ? (
         <View style={{ gap: 6 }}>
-          <Muted>{draft ? 'Tap the map to move the pin.' : 'Or tap the map to drop a pin.'}</Muted>
+          <Muted>Drag the map to put the pin exactly on the gate you want.</Muted>
           <View style={{ height: 240, borderRadius: 14, overflow: 'hidden', backgroundColor: colors.sand }}>
             <Map
+              ref={mapRef}
               style={{ flex: 1 }}
-              cameraPosition={{ coordinates: centre, zoom: 16 }}
-              markers={draft ? [{ coordinates: { latitude: draft.latitude, longitude: draft.longitude } }] : []}
-              onMapClick={(e) => {
+              /*
+               * INITIAL camera only, and it must never be re-fed from the live
+               * centre. expo-maps' Android view does
+               * `remember(cameraPosition) { CameraPositionState(...) }`, so a
+               * changing prop recreates the camera state on every frame and the
+               * map fights the user's finger. Programmatic moves go through the
+               * `setCameraPosition` ref instead (see applyFix).
+               */
+              cameraPosition={initialCamera}
+              /*
+               * No markers: the pin is the fixed overlay below, so what the user
+               * aims with and what we read are the same point by construction —
+               * no projection maths, nothing to drift.
+               */
+              onCameraMove={(e) => {
                 const { latitude, longitude } = e.coordinates;
                 if (latitude === undefined || longitude === undefined) return;
+                /*
+                 * The library fires this once on mount with the starting
+                 * viewport. Treating that as a choice would let someone open
+                 * the picker over the Accra fallback and hit Save without ever
+                 * touching the map — saving a stranger's directions to the
+                 * middle of the city. Only movement after mount is intent.
+                 */
+                if (!mountEchoConsumed.current) {
+                  mountEchoConsumed.current = true;
+                  return;
+                }
                 setProblem(null);
                 setDraft({ latitude, longitude, source: 'map', accuracyMetres: null });
               }}
             />
+            {/*
+              The pin, dead centre and immovable. `pointerEvents: none` is
+              load-bearing: it must never swallow the pan gesture it sits on.
+              Offset by half its height so the POINT is at the centre, not the
+              middle of the glyph — an 18px error is the very mistake this
+              screen exists to fix.
+            */}
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                top: 0,
+                bottom: 0,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <View style={{ alignItems: 'center', marginBottom: PIN_HEIGHT }}>
+                <Text style={{ fontSize: PIN_HEIGHT, lineHeight: PIN_HEIGHT, color: colors.brand }}>
+                  {'\u25BC'}
+                </Text>
+              </View>
+            </View>
           </View>
         </View>
       ) : mapsChecked ? (
@@ -210,14 +357,14 @@ export function LessonLocationPicker({
       ) : null}
 
       <Field
-        label="Directions for the last few metres (optional)"
+        label={labelPrompt}
         value={label}
         onChangeText={setLabel}
-        placeholder="Blue gate, opposite the Shell station"
+        placeholder={labelPlaceholder}
       />
 
       <Button
-        title={saving ? 'Saving…' : 'Save location'}
+        title={saving ? savingTitle : saveTitle}
         primary
         icon="content-save-outline"
         disabled={!canSave || saving}

@@ -45,6 +45,18 @@ export interface LessonLocationExportDto {
   latitude: number | null;
   longitude: number | null;
   label: string | null;
+  /**
+   * A correction the tutor proposed and the family has not yet answered.
+   *
+   * It is about the requester's own home, so it is their personal data and
+   * belongs in their export even though someone else authored it.
+   */
+  suggested: {
+    latitude: number;
+    longitude: number;
+    label: string | null;
+    at: string;
+  } | null;
 }
 
 export interface EraseUserResponse {
