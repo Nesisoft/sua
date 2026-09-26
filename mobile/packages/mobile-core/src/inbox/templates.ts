@@ -58,6 +58,9 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   ops_refund_backlog: { title: 'Refunds need attention', icon: 'cash-refund' },
   // Lessons.
   lesson_location_needed: { title: 'Add your lesson location', icon: 'map-marker-alert-outline' },
+  lesson_location_suggested: { title: 'Your tutor suggested a better spot', icon: 'map-marker-question-outline' },
+  lesson_location_suggestion_approved: { title: 'Your correction was accepted', icon: 'map-marker-check-outline' },
+  lesson_location_suggestion_rejected: { title: 'Your correction was not used', icon: 'map-marker-off-outline' },
   contact_shared: { title: 'Your tutor can now find you', icon: 'account-details-outline' },
 };
 

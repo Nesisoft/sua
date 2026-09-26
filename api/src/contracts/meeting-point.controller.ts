@@ -1,10 +1,10 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
-import { SetLessonLocationDto } from './dto/set-lesson-location.dto';
+import { SetLessonLocationDto, SuggestLessonLocationDto } from './dto/set-lesson-location.dto';
 import { MeetingPointService } from './meeting-point.service';
 
 /**
@@ -37,6 +37,38 @@ export class MeetingPointController {
     @Body() dto: SetLessonLocationDto,
   ) {
     return this.meetingPoint.setLocation(user.userId, contractId, dto);
+  }
+
+  /**
+   * Tutor only — a correction proposed after actually going there. Writes only
+   * `suggested*`; the parent approving is what makes it the real location.
+   * 404 for anyone else, matching setLocation's mirror image.
+   */
+  @Post('contracts/:contractId/location/suggestion')
+  suggestLocation(
+    @CurrentUser() user: AuthUser,
+    @Param('contractId', ParseUUIDPipe) contractId: string,
+    @Body() dto: SuggestLessonLocationDto,
+  ) {
+    return this.meetingPoint.suggestLocation(user.userId, contractId, dto);
+  }
+
+  /** Parent only: accept the tutor's correction, making it the real location. */
+  @Post('contracts/:contractId/location/suggestion/approve')
+  approveSuggestion(
+    @CurrentUser() user: AuthUser,
+    @Param('contractId', ParseUUIDPipe) contractId: string,
+  ) {
+    return this.meetingPoint.approveSuggestion(user.userId, contractId);
+  }
+
+  /** Parent only: decline it. Nothing moves, and the tutor is told. */
+  @Post('contracts/:contractId/location/suggestion/reject')
+  rejectSuggestion(
+    @CurrentUser() user: AuthUser,
+    @Param('contractId', ParseUUIDPipe) contractId: string,
+  ) {
+    return this.meetingPoint.rejectSuggestion(user.userId, contractId);
   }
 }
 

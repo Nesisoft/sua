@@ -2,12 +2,16 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import {
+  haversineKm,
   isPlausibleCoordinate,
+  type LessonLocationSuggestionDto,
   type MeetingContactDto,
   type MeetingPointAuditDto,
   type MeetingPointDto,
   type SetLessonLocationRequest,
+  type SuggestLessonLocationRequest,
 } from '@sua/shared';
+import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
 import { AuditLog, Contract, ContractSubject, User } from '../database/entities';
 
@@ -53,6 +57,7 @@ export class MeetingPointService {
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(AuditLog) private readonly auditLog: Repository<AuditLog>,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -106,6 +111,169 @@ export class MeetingPointService {
     return this.toDto(contract, userId);
   }
 
+  /**
+   * The TUTOR proposes a correction after actually going there.
+   *
+   * They write only `suggested*`; nothing here touches `location*`. That split
+   * is the whole design: the published Privacy Policy says in three places that
+   * the parent chooses the spot, so a tutor who could write it directly would
+   * make the published text false and force a second re-consent days after the
+   * 2026-09-10 one. It is also simply right — the family decides where a
+   * stranger is sent, even when the stranger is better informed.
+   *
+   * Gated by `isDisclosed`, not merely `isLive`: a tutor who cannot see the
+   * location must not be able to propose one either, which in particular means a
+   * safeguarding-suspended tutor is silent here the moment they are frozen.
+   */
+  async suggestLocation(
+    userId: string,
+    contractId: string,
+    dto: SuggestLessonLocationRequest,
+  ): Promise<MeetingPointDto> {
+    const contract = await this.contracts.findOne({ where: { id: contractId } });
+    if (!contract) throw new NotFoundException('Contract not found');
+    if (contract.teacherId !== userId) {
+      // 404 for everyone else, including the parent: same reasoning as
+      // setLocation's mirror image — a non-party must not learn this contract
+      // exists, and a parent has their own route (setLocation) anyway.
+      throw new NotFoundException('Contract not found');
+    }
+    if (!this.isDisclosed(contract)) {
+      throw new BadRequestException(
+        'You can only suggest a correction while this arrangement is live.',
+      );
+    }
+    if (!isPlausibleCoordinate(dto.latitude, dto.longitude)) {
+      throw new BadRequestException('That location does not look right. Please pick the spot again.');
+    }
+
+    const label = dto.label?.trim() || null;
+    contract.suggestedLocationLat = dto.latitude;
+    contract.suggestedLocationLng = dto.longitude;
+    contract.suggestedLocationLabel = label;
+    contract.suggestedLocationBy = userId;
+    contract.suggestedLocationAt = new Date();
+    await this.contracts.save(contract);
+
+    await this.audit.record({
+      actorId: userId,
+      action: 'contract.location_suggested',
+      entityType: 'contract',
+      entityId: contract.id,
+      // Never the coordinates: the same rule the read audit follows.
+      changes: { hasLabel: label !== null, hadLocation: contract.locationLat !== null },
+    });
+
+    // Critical: an unfindable house is what becomes `no_access`, which pays the
+    // tutor a share of a lesson nobody taught out of this family's escrow. A
+    // parent who never sees this keeps paying for that.
+    await this.notifications.record({
+      userId: contract.parentId,
+      template: 'lesson_location_suggested',
+      payload: { contractId: contract.id },
+    });
+
+    return this.toDto(contract, userId);
+  }
+
+  /**
+   * The parent accepts the tutor's correction. THIS is the only path by which a
+   * tutor-authored coordinate ever becomes the real location, and it is an act
+   * of the parent's — which is what keeps "you choose the spot" true.
+   */
+  async approveSuggestion(userId: string, contractId: string): Promise<MeetingPointDto> {
+    const contract = await this.loadForSuggestionResponse(userId, contractId);
+
+    const lat = contract.suggestedLocationLat;
+    const lng = contract.suggestedLocationLng;
+    /* istanbul ignore next -- loadForSuggestionResponse guarantees both */
+    if (lat === null || lng === null) throw new BadRequestException('There is no correction to approve.');
+
+    contract.locationLat = lat;
+    contract.locationLng = lng;
+    // The tutor's note replaces the parent's only when they actually wrote one:
+    // it is the directions that were WRONG, so an empty suggestion note must not
+    // silently wipe the parent's own "blue gate opposite the Shell station".
+    if (contract.suggestedLocationLabel !== null) {
+      contract.locationLabel = contract.suggestedLocationLabel;
+    }
+    contract.locationSetAt = new Date();
+    // The PARENT is recorded as having set it, because they did — they approved
+    // it. `suggested_location_by` is not carried across; the audit row below is
+    // where the tutor's authorship lives.
+    contract.locationSetBy = userId;
+    this.clearSuggestion(contract);
+    await this.contracts.save(contract);
+
+    await this.audit.record({
+      actorId: userId,
+      action: 'contract.location_suggestion_approved',
+      entityType: 'contract',
+      entityId: contract.id,
+      changes: { suggestedBy: contract.teacherId },
+    });
+
+    await this.notifications.record({
+      userId: contract.teacherId,
+      template: 'lesson_location_suggestion_approved',
+      payload: { contractId: contract.id },
+    });
+
+    return this.toDto(contract, userId);
+  }
+
+  /**
+   * The parent declines it. Nothing moves; the suggestion is cleared.
+   *
+   * The tutor IS told. A correction that silently vanishes leaves them unable to
+   * tell "pending" from "refused", and they are the one who has to find the door
+   * again next week — the same close-the-loop rule the welfare-report flow
+   * follows.
+   */
+  async rejectSuggestion(userId: string, contractId: string): Promise<MeetingPointDto> {
+    const contract = await this.loadForSuggestionResponse(userId, contractId);
+    this.clearSuggestion(contract);
+    await this.contracts.save(contract);
+
+    await this.audit.record({
+      actorId: userId,
+      action: 'contract.location_suggestion_rejected',
+      entityType: 'contract',
+      entityId: contract.id,
+      changes: { suggestedBy: contract.teacherId },
+    });
+
+    await this.notifications.record({
+      userId: contract.teacherId,
+      template: 'lesson_location_suggestion_rejected',
+      payload: { contractId: contract.id },
+    });
+
+    return this.toDto(contract, userId);
+  }
+
+  /** Shared guard for approve/reject: the parent, a live contract, a real suggestion. */
+  private async loadForSuggestionResponse(userId: string, contractId: string): Promise<Contract> {
+    const contract = await this.contracts.findOne({ where: { id: contractId } });
+    if (!contract) throw new NotFoundException('Contract not found');
+    if (contract.parentId !== userId) throw new NotFoundException('Contract not found');
+    if (!this.isLive(contract)) {
+      throw new BadRequestException('This arrangement has ended.');
+    }
+    if (contract.suggestedLocationLat === null || contract.suggestedLocationLng === null) {
+      throw new BadRequestException('There is no correction to respond to.');
+    }
+    return contract;
+  }
+
+  private clearSuggestion(contract: Contract): void {
+    contract.suggestedLocationLat = null;
+    contract.suggestedLocationLng = null;
+    contract.suggestedLocationLabel = null;
+    contract.suggestedLocationBy = null;
+    contract.suggestedLocationAt = null;
+  }
+
   /** Either party's view. Returns a shaped "not yet / no longer" DTO rather than throwing. */
   async get(userId: string, contractId: string): Promise<MeetingPointDto> {
     const contract = await this.contracts.findOne({ where: { id: contractId } });
@@ -114,25 +282,6 @@ export class MeetingPointService {
       throw new ForbiddenException('You are not a party to this contract.');
     }
     return this.toDto(contract, userId);
-  }
-
-  /**
-   * Contracts whose in-person lessons have no pin yet — what the nudge and the
-   * ops queue are built from. Batched: one query, never one per contract.
-   */
-  async contractsMissingLocation(contractIds: string[]): Promise<Set<string>> {
-    if (contractIds.length === 0) return new Set();
-    const rows = await this.contracts.find({
-      where: { id: In(contractIds) },
-      select: ['id', 'locationLat'],
-    });
-    const withoutPin = rows.filter((c) => c.locationLat === null).map((c) => c.id);
-    if (withoutPin.length === 0) return new Set();
-    const inPerson = await this.lines.find({
-      where: { contractId: In(withoutPin), mode: 'in_person' },
-      select: ['contractId'],
-    });
-    return new Set(inPerson.map((l) => l.contractId));
   }
 
   /**
@@ -192,7 +341,14 @@ export class MeetingPointService {
     const needsLocation = await this.hasInPersonLine(contract.id);
 
     if (!disclosed) {
-      return { contractId: contract.id, needsLocation, location: null, contact: null, disclosed: false };
+      return {
+        contractId: contract.id,
+        needsLocation,
+        location: null,
+        suggestion: null,
+        contact: null,
+        disclosed: false,
+      };
     }
 
     const viewerIsParent = contract.parentId === viewerId;
@@ -224,8 +380,47 @@ export class MeetingPointService {
               setAt: contract.locationSetAt?.toISOString() ?? null,
             }
           : null,
+      suggestion: this.suggestionDto(contract, viewerIsParent ? counterpart?.fullName ?? null : null),
       contact,
       disclosed: true,
+    };
+  }
+
+  /**
+   * The outstanding correction, shaped for whoever is looking.
+   *
+   * `counterpartName` is passed in rather than looked up: for a PARENT viewer
+   * the suggester is the counterpart `toDto` has already fetched, so resolving
+   * it again would be a second query for a name we are holding. A tutor viewing
+   * their own suggestion gets null and the client renders "your correction" —
+   * telling someone their own name would be noise.
+   */
+  private suggestionDto(contract: Contract, byName: string | null): LessonLocationSuggestionDto | null {
+    const lat = contract.suggestedLocationLat;
+    const lng = contract.suggestedLocationLng;
+    if (lat === null || lng === null || contract.suggestedLocationAt === null) return null;
+
+    // How far the correction moves the pin. This is what the parent actually
+    // decides on: a 15m nudge round the back of the house is obviously right,
+    // a 4km jump means the tutor went somewhere else entirely and the family
+    // should look properly before accepting it.
+    const metresFromCurrent =
+      contract.locationLat !== null && contract.locationLng !== null
+        ? Math.round(
+            haversineKm(
+              { lat: contract.locationLat, lng: contract.locationLng },
+              { lat, lng },
+            ) * 1000,
+          )
+        : null;
+
+    return {
+      latitude: lat,
+      longitude: lng,
+      label: contract.suggestedLocationLabel,
+      byName,
+      at: contract.suggestedLocationAt.toISOString(),
+      metresFromCurrent,
     };
   }
 

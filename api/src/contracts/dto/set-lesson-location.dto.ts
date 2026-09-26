@@ -21,3 +21,24 @@ export class SetLessonLocationDto {
   @MaxLength(280)
   label?: string;
 }
+
+/**
+ * The tutor's proposed correction.
+ *
+ * Same shape and the same `isPlausibleCoordinate` guard as the parent's pin —
+ * they are both a point on the map. What differs is entirely in the service:
+ * this one writes `suggested*` and never `location*`.
+ */
+export class SuggestLessonLocationDto {
+  @IsLatitude()
+  latitude!: number;
+
+  @IsLongitude()
+  longitude!: number;
+
+  /** "The blue gate is on the Ring Road side, not the lane behind." */
+  @IsOptional()
+  @IsString()
+  @MaxLength(280)
+  label?: string;
+}

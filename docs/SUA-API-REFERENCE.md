@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **190 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **193 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -50,7 +50,7 @@ Standard NestJS error envelope:
 ## Contents
 
 - [Public — no authentication](#public-no-authentication) — 23 endpoints
-- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 40 endpoints
+- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 43 endpoints
 - [Teacher](#teacher) — 27 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
@@ -680,6 +680,58 @@ MeetingPointDto  // the refreshed meeting point
 ```
 
 **Notes:** A tutor gets **404**, not 403 — a non-owner must not learn the contract exists, and a tutor must never write the place they are sent to. `@IsLatitude`/`@IsLongitude` bound the values but accept `0,0` and a swapped pair, both of which look like real places; the semantic check is `isPlausibleCoordinate` (shared, unit-tested, rejects 0,0 **by name** — it is ~380km off the coast and is what a device returns when it never got a fix), applied in the service so client and API use exactly the same rule. A DB CHECK (`contracts_location_complete`) also forbids a half-set pair. Per **contract**, not per parent — the venue is not always the home. The parent is told at confirmation (`contact_shared`), not on their own pin-drop.
+
+#### `POST` /contracts/:contractId/location/suggestion
+
+The tutor proposes a correction to the pin after actually going there (MeetingPointService.suggestLocation).
+
+**Auth:** JWT + roles `parent`, `teacher` — **tutor-only in the service**; anyone else gets **404**
+
+**Request:**
+
+```ts
+{ latitude: number, longitude: number, label?: string /* ≤280 chars */ }
+```
+
+**Response:**
+
+```ts
+MeetingPointDto  // the refreshed meeting point, now carrying `suggestion`
+```
+
+**Notes:** Exists because a tutor followed the pin, reached the right building and was led to the **opposite side of the house** — with no way to say so. It carries money: an unfindable house becomes `no_access`, which releases `no_access_fee_bps` of the lesson from the family's escrow for a lesson nobody taught. **Writes `suggested_location_*` and never `location_*`** (migration `0016`): only the parent approving applies it, which is what keeps the published Privacy Policy's "the exact spot **you** pin on the map" true with no version bump — and so no second forced re-consent days after the 2026-09-10 one. Gated on `isDisclosed`, not merely `isLive`, so a **safeguarding-suspended tutor cannot propose** any more than they can read. Same `isPlausibleCoordinate` guard as the parent's pin. One outstanding suggestion per contract — a newer one overwrites it. Writes a `contract.location_suggested` audit row carrying `{hasLabel, hadLocation}` and **never the coordinates**, and sends the parent the **critical** `lesson_location_suggested` notification.
+
+#### `POST` /contracts/:contractId/location/suggestion/approve
+
+The parent accepts the tutor's correction, making it the real location (MeetingPointService.approveSuggestion).
+
+**Auth:** JWT + roles `parent`, `teacher` — **parent-only in the service**; anyone else gets **404**
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+MeetingPointDto  // `location` now holds the corrected point; `suggestion` is null
+```
+
+**Notes:** The only path by which a tutor-authored coordinate ever becomes the real location, and it is an act of the parent's. The tutor's note replaces the parent's **only when they actually wrote one**, so an empty suggestion cannot silently wipe the family's own "blue gate opposite the Shell station". `location_set_by` records the **parent** — they approved it; the tutor's authorship lives in the `contract.location_suggestion_approved` audit row. The suggestion is cleared, so a second approve is **400**. Notifies the tutor (`lesson_location_suggestion_approved`, not critical — it needs no action).
+
+#### `POST` /contracts/:contractId/location/suggestion/reject
+
+The parent declines the correction; nothing moves (MeetingPointService.rejectSuggestion).
+
+**Auth:** JWT + roles `parent`, `teacher` — **parent-only in the service**; anyone else gets **404**
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+MeetingPointDto  // `location` unchanged; `suggestion` is null
+```
+
+**Notes:** The tutor **is** told (`lesson_location_suggestion_rejected`). A correction that silently vanishes leaves them unable to tell "pending" from "refused" — and they are the one who has to find the door again next week; the same close-the-loop rule the welfare-report flow follows. **400** when there is nothing outstanding.
 
 #### `GET` /contracts/:id/escrow
 
@@ -3531,4 +3583,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**190 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**193 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

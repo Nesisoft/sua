@@ -114,13 +114,31 @@ export class DataRightsService {
       // the family's, so a tutor's export must never carry them even though
       // they are a party to the same contract.
       lessonLocations: contracts
-        .filter((c) => c.parentId === userId && (c.locationLat !== null || c.locationLabel))
+        .filter(
+          (c) =>
+            c.parentId === userId &&
+            (c.locationLat !== null || c.locationLabel || c.suggestedLocationLat !== null),
+        )
         .map(
           (c): LessonLocationExportDto => ({
             contractId: c.id,
             latitude: c.locationLat,
             longitude: c.locationLng,
             label: c.locationLabel,
+            // An outstanding tutor correction is a coordinate for this family's
+            // home that Sua is holding, so it is theirs to see even though the
+            // tutor wrote it.
+            suggested:
+              c.suggestedLocationLat !== null &&
+              c.suggestedLocationLng !== null &&
+              c.suggestedLocationAt !== null
+                ? {
+                    latitude: c.suggestedLocationLat,
+                    longitude: c.suggestedLocationLng,
+                    label: c.suggestedLocationLabel,
+                    at: c.suggestedLocationAt.toISOString(),
+                  }
+                : null,
           }),
         ),
     };
@@ -188,13 +206,26 @@ export class DataRightsService {
         where: [
           { parentId: userId, locationLat: Not(IsNull()) },
           { parentId: userId, locationLabel: Not(IsNull()) },
+          // An outstanding tutor correction is a second precise coordinate for
+          // the same home. Leaving it behind would delete the pin and keep a
+          // copy of it one column over.
+          { parentId: userId, suggestedLocationLat: Not(IsNull()) },
         ],
       });
       if (located > 0) {
         await m.update(
           Contract,
           { parentId: userId },
-          { locationLat: null, locationLng: null, locationLabel: null },
+          {
+            locationLat: null,
+            locationLng: null,
+            locationLabel: null,
+            suggestedLocationLat: null,
+            suggestedLocationLng: null,
+            suggestedLocationLabel: null,
+            suggestedLocationBy: null,
+            suggestedLocationAt: null,
+          },
         );
         anonymized.push('contract_locations');
       }
@@ -212,6 +243,33 @@ export class DataRightsService {
           { meetingLink: null, meetingLinkSetAt: null },
         );
         anonymized.push('contract_meeting_links');
+      }
+      // A correction this tutor proposed, still awaiting the family's answer.
+      // It is their action on someone else's contract — the same mirror-image
+      // case as the meeting room above — and it must go for two reasons: it
+      // records something they did, and a pending suggestion from a deleted
+      // account must not stay actionable in a family's app.
+      //
+      // The WHOLE suggestion is cleared, not just the author. That is forced by
+      // `contracts_suggested_location_attributed`: coordinates without an author
+      // violate the CHECK, so nulling only `by` would fail the update. The
+      // constraint and the right answer happen to coincide.
+      const suggestions = await m.count(Contract, {
+        where: { teacherId: userId, suggestedLocationLat: Not(IsNull()) },
+      });
+      if (suggestions > 0) {
+        await m.update(
+          Contract,
+          { teacherId: userId },
+          {
+            suggestedLocationLat: null,
+            suggestedLocationLng: null,
+            suggestedLocationLabel: null,
+            suggestedLocationBy: null,
+            suggestedLocationAt: null,
+          },
+        );
+        anonymized.push('contract_location_suggestions');
       }
       // KYC document rows (objects deleted after commit)
       if (documents.length > 0) {

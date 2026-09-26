@@ -32,7 +32,7 @@ Nesisoft is the data controller for personal data processed through Sua. You can
 | Data | Why we need it |
 | --- | --- |
 | **Approximate area** (a coarse geographic code, about 5km) | To match you with tutors nearby. This is all that is used in search, and all any tutor can see before you are matched. |
-| **Lesson location** (the exact spot you pin on the map) | Only if you book **in-person** lessons — so your tutor can find you. You choose the spot; we never take it in the background. It is shown **only to the tutor you are matched with**, only while that arrangement is live, and every time they view it we record that they did. See §3a. |
+| **Lesson location** (the exact spot you pin on the map) | Only if you book **in-person** lessons — so your tutor can find you. You choose the spot; we never take it in the background. It is shown **only to the tutor you are matched with**, only while that arrangement is live, and every time they view it we record that they did. If that tutor has been to you and thinks the pin is slightly wrong, they can propose a corrected spot: we hold their proposal until **you** accept or decline it, and your pin does not move unless you accept. See §3a. |
 | Your children's first and last name, and school class | So a tutor knows who they are teaching and at what level. |
 | Payment records (references, amounts, status) | To take payment, hold it in escrow and refund it. |
 
@@ -64,7 +64,7 @@ Where a child uses their own device to check in, that device is **paired by the 
 
 - We do not sell your personal data, ever, to anyone.
 - We do not use your data for advertising or profiling.
-- We do not track your location. The only location we hold is the approximate area **you** set, the lesson spot **you** pin yourself, and a one-off check-in signal (see above). Neither app follows you around, and nothing runs in the background.
+- We do not track your location. The only location we hold is the approximate area **you** set, the lesson spot **you** pin yourself (plus any correction your own tutor has proposed and you have not yet answered), and a one-off check-in signal (see above). Neither app follows you around, and nothing runs in the background.
 - We do not show your location or phone number to anyone you have not been matched with. Browsing tutors see a coarse area and nothing more.
 - We do not show phone numbers or email addresses **in chat**. Messages are automatically redacted before they are stored, so the written record stays clean and reviewable. Numbers are shared once — deliberately and visibly — when a booking is confirmed (§3a).
 - We do not read your messages routinely. An administrator can open a conversation **only** to investigate a dispute or a safeguarding concern, and every such access is logged.
@@ -172,3 +172,15 @@ If we change this policy in a way that affects you, we will tell you in the app 
 ---
 
 > **⚠️ NOT YET LEGALLY REVIEWED.** This document was drafted to describe the Sua platform's actual data practices accurately. It has **not** been reviewed by a qualified Ghanaian lawyer and must be before the pilot. Confirm in particular: the controller's registered details, Data Protection Commission registration, the lawful basis stated for each processing purpose, cross-border transfer wording, and statutory retention periods for financial records.
+>
+> **Also confirm — the tutor's proposed pin correction (added 2026-09, §2 and §3a).**
+> The version was deliberately **not** bumped for it, on the reading that it adds no
+> new recipient and no new purpose: the coordinate concerns a lesson location already
+> disclosed under §2, is held only for the purpose already stated there, and is visible
+> only to the two people who already hold it — the tutor proposing it has the parent's
+> pin, and the parent knows their own house. The sentences in §2 and §3 were corrected
+> editorially so neither overstates what Sua holds. If a reviewer takes the contrary
+> view — that holding a coordinate authored by someone other than the data subject is
+> new processing — this needs a version bump and a re-consent, which would be the
+> **second** in a matter of weeks; weigh that against consent fatigue, which is itself
+> an Act 843 problem.

@@ -1,5 +1,6 @@
 import type {
   SetLessonLocationRequest,
+  SuggestLessonLocationRequest,
   MeetingPointDto,
   ConsentStatusDto,
   AccountDeletionCheckDto,
@@ -644,6 +645,24 @@ export class SuaApi {
   /** Parent only — a tutor must never write the place they are sent to. */
   setLessonLocation(contractId: string, body: SetLessonLocationRequest): Promise<MeetingPointDto> {
     return this.request('PUT', `/contracts/${contractId}/location`, body);
+  }
+  /**
+   * Tutor only — a correction proposed after actually going there. It writes a
+   * SUGGESTION, never the location: the parent approving is what applies it.
+   */
+  suggestLessonLocation(
+    contractId: string,
+    body: SuggestLessonLocationRequest,
+  ): Promise<MeetingPointDto> {
+    return this.request('POST', `/contracts/${contractId}/location/suggestion`, body);
+  }
+  /** Parent only: accept the tutor's correction. */
+  approveLessonLocationSuggestion(contractId: string): Promise<MeetingPointDto> {
+    return this.request('POST', `/contracts/${contractId}/location/suggestion/approve`);
+  }
+  /** Parent only: decline it. Nothing moves, and the tutor is told. */
+  rejectLessonLocationSuggestion(contractId: string): Promise<MeetingPointDto> {
+    return this.request('POST', `/contracts/${contractId}/location/suggestion/reject`);
   }
 
   // --- re-consent after a material policy change ---

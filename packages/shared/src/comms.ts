@@ -131,6 +131,9 @@ export const NOTIFICATION_TEMPLATES = [
   'verification_rejected',
   'verification_more_info',
   'lesson_location_needed',
+  'lesson_location_suggested',
+  'lesson_location_suggestion_approved',
+  'lesson_location_suggestion_rejected',
   'contact_shared',
   'session_resolved_no_log',
 ] as const;
@@ -144,6 +147,13 @@ export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
 export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = [
   'session_reminder',
   'lesson_location_needed',
+  // The tutor has been there and says the pin is wrong. Critical because an
+  // unfindable house becomes `no_access`, which pays a share of a lesson nobody
+  // taught out of this family's escrow — a parent who never sees this keeps
+  // paying for it. The two REPLIES to a suggestion are deliberately NOT
+  // critical: they need no action, and SMS-ing them would spend the gateway
+  // minute-budget that interactive OTP logins share.
+  'lesson_location_suggested',
   'meeting_link_missing',
   'teacher_late',
   'teacher_no_show',
