@@ -4937,3 +4937,89 @@ sua/
   - **Operational note, 4th occurrence:** `pkill -f "<pattern>"` killed this shell again (exit 144) when the
     pattern matched its own command string. **Kill a dev server by port (`fuser -k -n tcp 3000`), in its own
     call.**
+
+- **A parent who pays comes straight back, and Sua finally has a website (DONE).** Two of the three things
+  the user asked for after Phase 7. **No migration.**
+  - **⚠️ The gateway was never told where to send anyone back to.** `InitializeParams.callbackUrl` has
+    existed since Phase 2 and `paystack.client.ts` has always forwarded it as `callback_url` — with **zero
+    callers**. So a parent finished paying, the browser stopped on Paystack's own completion page, and the
+    only route back was to find the Sua app themselves and tap **"I've paid — re-check"**. That button was
+    designed as the recovery for a failed return; with no return it *was* the flow.
+  - **Three constraints shaped the fix, and they rule out the obvious version.** (1) A callback is a
+    ROUTING HINT, never proof of payment — anyone can point a browser at it, and the gateway redirects on
+    abandon too; the signed webhook and the payer-restricted reconcile stay the only authorities. (2) It
+    cannot be a raw `suaparent://` callback: browsers refuse an unknown scheme from a server redirect and
+    it dead-ends without the app installed — so the gateway returns to https and **that page** hands off.
+    (3) It has to survive moving to a real domain, so everything on the page is client-side.
+  - **New `GET /pay/:paymentId` + `GET /pay/app.js`** (payments module), in the proven `/join/:code` mould:
+    public, throttled, script served as a file because helmet's CSP is `script-src 'self'`, and app.js
+    declared **before** the param route or Nest serves HTML as JavaScript. The page **reveals nothing** —
+    no amount, no status, not even whether the id exists — and interpolates nothing into the markup (the
+    id travels in the URL the script reads), so there is no injection surface at all. The script validates
+    the id against the characters a UUID is made of before building the deep link, **with no regex**: a
+    regex inside a template literal that emits code loses a level of escaping before the browser sees it,
+    which shipped a broken guard on the join page once already.
+  - **The id goes in the PATH, not a query parameter** — the gateway appends its own
+    `?reference=…&trxref=…` on redirect, and a path segment survives however it chooses to join them
+    (verified in a browser with both params appended).
+  - **`PAYMENT_RETURN_BASE`** mirrors `STUDENT_JOIN_LINK_BASE` exactly: empty by default, so the URL is
+    built from the origin the request arrived on (`requestOrigin`, reused from the sessions controller) and
+    is right on localhost, on Render and on any future host with nothing configured. `paymentReturnUrl` is
+    a **pure exported function** so every branch is unit-tested. **`SITE_BASE_URL` was added and then
+    deleted** — nothing read it, and unused config is the dead-constant shape this repo keeps removing.
+  - **Client:** new parent route **`app/pay/[id].tsx`** reached by `suaparent://pay/<id>`. It gates on
+    `hydrated` before reading `session` (a deep link opens the app cold — acting on a null session would
+    bounce a signed-in parent to login and lose the return), runs `reconcilePayment` **once** behind a ref,
+    and routes to `/booking/detail/<bookingId>` or, for escrow funding which has no booking, the Wallet.
+    "Not confirmed" is an ordinary outcome here, not an error. Both finish-payment surfaces now lead with
+    **"Open the payment page"** and demote re-check to **"Already paid? Check again"**.
+  - **⚠️ Paystack's dashboard callback URL must stay BLANK** — a dashboard-wide callback overrides the
+    per-transaction one and loses the payment id. Recorded in the deployment runbook and the go-live list.
+  - **The website (`site/`)** — a new workspace, plain static files, no framework or bundler. It exists
+    because the API was Sua's only public face: both stores require a Privacy URL and a Support URL, and
+    both pointed at `sua-api.onrender.com`, an API host doing a website's job — while the privacy policy
+    itself says users can reach Sua "at the contact details published on our website", and there wasn't one.
+    Landing page, the three legal documents, a help page, a 404.
+  - **The legal pages are built from `docs/legal/*.md` — the same files the API serves.** To make that
+    literal rather than aspirational, `renderMarkdown`/`escapeHtml` **moved to `@sua/shared`**
+    (`markdown.ts`, with the 292-second parser-hang history and its regression tests), and the filename map
+    + front-matter parser moved with them (`policy-source.ts`); the API now imports all of it. A second
+    renderer over one source is exactly the hand-maintained-copy shape this codebase keeps fixing, and a
+    site publishing a different version of the privacy policy than the one consent records are stamped with
+    is an Act 843 problem, not a formatting one. `site/build.test.mjs` fails the build if a markdown file
+    appears under `site/`, if the build hardcodes a filename instead of reading `POLICY_FILES`, or if a page
+    publishes a version its source does not declare.
+  - **The help page fetches `GET /support` at VIEW time, deliberately not at build time.** Emptying a
+    `SUPPORT_*` var on the API removes that contact on the next request — the valve that matters when a
+    wrong number is found mid-pilot — and a static bake would take it away. It must therefore distinguish
+    "nothing is published" from "we could not ask", which is the `HelpView` bug class from #128; a test
+    pins the failure copy and the `<noscript>` fallback. **`GET /support` now sends
+    `access-control-allow-origin: *`** (public, unguarded, no credentials, same content already served as
+    HTML at `/help`) so a restrictive `CORS_ORIGINS` cannot silently break the store-listed Support URL.
+  - **Store links live in `@sua/shared` (`app-store.ts`)**, because the site's download buttons, the apps'
+    wrong-app recovery and the submission runbook must never disagree about a package name. New
+    **`playListed: boolean`** gates the Play URL: it is derivable from the package from day one, so
+    returning it before launch hands out a **404** — which is what the app's wrong-app recovery was already
+    doing. Both apps fall back to "what to search for" while it is false. `mobile-core/app-identity.ts`
+    keeps only the React Native half (opening a scheme, picking the store for the platform).
+  - **⚠️ Two workspace-wide traps this tripped, both already documented and both caught:** the new package
+    had to be added to `api/Dockerfile`'s manifest list or `--frozen-lockfile` fails the image build — so
+    `dockerfile.spec` now **derives that list from `pnpm-workspace.yaml`** instead of repeating it (probed:
+    dropping the line fails it). And CI runs `pnpm test` **before** `pnpm build` while `@sua/shared` is
+    consumed from its gitignored `dist/`, so `site` gained `prebuild`/`pretest` hooks — reproduced by
+    deleting `dist/` and watching the suite fail, then pass.
+  - **Verified in real browsers, not only by tests** (typecheck and lint were green throughout): the return
+    page renders with Paystack's query string appended and its button href is exactly
+    `suaparent://pay/<id>`; the parent route shows the sign-in branch with **no API call** when signed out,
+    fires `POST /me/payments/:id/reconcile` **exactly once** when signed in, renders an honest "we could not
+    check this payment" on a 503, and on success routes onward with zero console errors; the site's landing,
+    help (live emergency numbers + contacts from the API), legal index and privacy pages all render, the
+    privacy page has **one** H1 and 6 tables at version 2026-09-10, and a **forced `/support` failure** shows
+    "we could not load our contact details" with a working link rather than claiming none are published.
+  - **Probed adversarially:** removing the id charset guard fails exactly 6; dropping `callbackUrl` from
+    both init paths fails exactly 2 (one per path); reversing the route declaration order fails exactly 1;
+    removing `site/package.json` from the Dockerfile fails exactly 1.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **432**, shared **97**, admin 44,
+    mobile-core 75, site 8, scripts 16) · **full e2e 30 suites / 316 tests** · `pnpm build`.
+  - **⚠️ Operational note, 5th occurrence:** `pkill -f "<pattern>"` killed this shell again (exit 144).
+    **Kill a dev server by port (`fuser -k -n tcp <port>`), in its own call.** Never with `-f`.

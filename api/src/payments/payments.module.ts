@@ -11,6 +11,7 @@ import { PaystackClient } from './paystack.client';
 import { PaystackWebhookController } from './paystack-webhook.controller';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
+import { PaymentReturnPageController } from './pay-return-page.controller';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Payment, Booking, Contract, ParentProfile, User]), WalletModule, SessionsModule, CommsModule],
@@ -20,6 +21,7 @@ import { PaymentsService } from './payments.service';
     MyEscrowController,
     PaymentsController,
     AdminPaymentsController,
+    PaymentReturnPageController,
   ],
   providers: [PaymentsService, PaystackClient, { provide: PAYMENT_PROVIDER, useExisting: PaystackClient }],
   exports: [PaymentsService],

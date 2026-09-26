@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **196 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **198 endpoints across 53 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -49,7 +49,7 @@ Standard NestJS error envelope:
 
 ## Contents
 
-- [Public — no authentication](#public-no-authentication) — 23 endpoints
+- [Public — no authentication](#public-no-authentication) — 25 endpoints
 - [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 43 endpoints
 - [Teacher](#teacher) — 27 endpoints
 - [Parent](#parent) — 23 endpoints
@@ -415,6 +415,32 @@ The public help page — the Support URL an app-store listing requires (renderHe
 **Response:** `text/html` — the configured channels as live `wa.me` / `tel:` / `mailto:` links, plus what to do when none is published.
 
 **Notes:** Rate-limited 30/min. No inline script (CSP `script-src 'self'`). With nothing configured the page still serves and says so rather than showing a placeholder.
+
+### Payment return (after hosted checkout)
+
+#### `GET` /pay/:paymentId
+
+The page the payment gateway returns a parent's browser to after hosted checkout. Hands off to the Sua Parent app, which re-verifies the charge.
+
+**Auth:** Public — no auth
+
+**Request:** _none_ — `:paymentId` identifies the charge; the gateway also appends its own `?reference=…&trxref=…`
+
+**Response:** `text/html` — "back to the app", plus a manual "Open the Sua app" button
+
+**Notes:** Rate-limited. **Reveals nothing about the payment** — no amount, no status, not even whether the id exists: a browser can be pointed here by anyone, and the gateway redirects on abandon too. Settlement is decided by the signed webhook and by the payer-restricted `POST /me/payments/:id/reconcile`, which the app runs once it has the parent's own token. The page cannot be a raw `suaparent://` callback (browsers refuse an unknown scheme from a server redirect, and it would dead-end without the app installed), so the gateway returns to https and this page deep-links. The payment id is in the **path**, not a query parameter, because the gateway appends its own query string on redirect. Everything is client-side, so pointing `PAYMENT_RETURN_BASE` at a static site later needs no server behind it.
+
+#### `GET` /pay/app.js
+
+The return page's hand-off, served as a file rather than inline.
+
+**Auth:** Public — no auth
+
+**Request:** _none_
+
+**Response:** `application/javascript`
+
+**Notes:** Declared **before** `/pay/:paymentId` so the param route cannot swallow it and return HTML as JavaScript. It exists because helmet's CSP (`script-src 'self'`) silently blocks an inline `<script>`. The payment id is read from `location.pathname` and checked against the characters a UUID is made of before being used to build a URL — and there is deliberately **no regex** in the emitted script, because a regex written inside a template literal that emits code loses a level of escaping before the browser sees it.
 
 ### Student join (account-free)
 
@@ -3639,4 +3665,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**196 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**198 endpoints across 53 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

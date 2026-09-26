@@ -256,23 +256,28 @@ export default function BookingDetail() {
               <Muted>Your {money(b.bookingFeeMinor, b.currency)} booking fee isn’t paid yet — complete it to be matched.</Muted>
             </View>
           </View>
+          <Button
+            title={pendingFee ? 'Get a new payment link' : 'Pay booking fee'}
+            primary
+            icon="lock"
+            loading={resume.isPending}
+            onPress={() => resume.mutate()}
+          />
+          {/*
+            The gateway now returns here by itself once a payment goes through,
+            so re-checking is the fallback for when that hand-off doesn't land —
+            no redirect, a dropped connection, the app not installed on the
+            device that paid. It is deliberately secondary, not the main action.
+          */}
           {pendingFee && (
             <Button
-              title="I’ve paid — re-check"
-              primary
+              title="Already paid? Check again"
+              tone="ghost"
               icon="refresh"
               loading={recheck.isPending && recheck.variables === pendingFee.id}
               onPress={() => recheck.mutate(pendingFee.id)}
             />
           )}
-          <Button
-            title={pendingFee ? 'Get a new payment link' : 'Pay booking fee'}
-            tone={pendingFee ? 'ghost' : undefined}
-            primary={!pendingFee}
-            icon="lock"
-            loading={resume.isPending}
-            onPress={() => resume.mutate()}
-          />
         </Card>
       )}
 
@@ -374,10 +379,11 @@ export default function BookingDetail() {
                   {pending && (
                     <>
                       <AlertNote tone="info" icon="information-outline">
-                        Paid but still showing pending? Tap re-check — we’ll confirm it with the gateway.
+                        We normally confirm this the moment you finish paying. Still showing
+                        pending? Check again and we’ll ask the payment provider directly.
                       </AlertNote>
                       <Button
-                        title="I’ve paid — re-check"
+                        title="Already paid? Check again"
                         tone="ghost"
                         icon="refresh"
                         loading={recheck.isPending && recheck.variables === p.id}

@@ -151,6 +151,20 @@ export const envSchema = z.object({
   // hardcoded https://sua.gh/join, which does not resolve — every link was dead.
   STUDENT_JOIN_LINK_BASE: z.string().default(''),
 
+  // Where Paystack sends the parent's browser after hosted checkout.
+  //
+  // Empty by default for the same reason as STUDENT_JOIN_LINK_BASE: the API
+  // serves the return page itself, so the URL is built from the request's own
+  // origin and is correct on localhost, on Render and on any future host with
+  // nothing to configure. Point it at the site once a real domain exists — the
+  // page is entirely client-side (it reads the payment id from its own path and
+  // hands off to the app), so a static host can serve it unchanged.
+  //
+  // The return is a ROUTING HINT, never proof of payment: the browser can be
+  // redirected by anyone. Settlement is decided by the signed webhook and by the
+  // payer-restricted reconcile, which re-verifies against the gateway.
+  PAYMENT_RETURN_BASE: z.string().default(''),
+
   // How a person reaches Sua for help. ALL OPTIONAL AND EMPTY BY DEFAULT — a
   // hardcoded default here would publish a number nobody answers, which is worse
   // than publishing none. With every one unset the help surfaces still work (they

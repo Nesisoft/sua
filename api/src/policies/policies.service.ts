@@ -2,7 +2,7 @@ import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/com
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import type { PolicyDocumentDto, PolicySummaryDto, PolicyType } from '@sua/shared';
-import { POLICY_TYPES } from '@sua/shared';
+import { POLICY_FILES, POLICY_TYPES, parsePolicyFile } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 
 interface LoadedPolicy {
@@ -31,12 +31,6 @@ const SMS_PROCESSOR_NAME: Record<string, string | null> = {
   log: null,
   hubtel: 'Hubtel',
   arkesel: 'Arkesel',
-};
-
-const FILES: Record<PolicyType, string> = {
-  terms: 'terms-of-service.md',
-  privacy: 'privacy-policy.md',
-  child_safety: 'child-safety-policy.md',
 };
 
 /**
@@ -131,16 +125,10 @@ export class PoliciesService implements OnModuleInit {
 
   private load(type: PolicyType): LoadedPolicy {
     // __dirname: <repo>/api/src/policies (ts-node) or <repo>/api/dist/policies (built)
-    const path = resolve(__dirname, '../../../docs/legal', FILES[type]);
-    const raw = readFileSync(path, 'utf8');
-    const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(raw);
-    const meta = fm ? fm[1] : '';
-    const body = fm ? raw.slice(fm[0].length) : raw;
-    return {
-      title: /title:\s*(.+)/.exec(meta)?.[1].trim() ?? type,
-      declaredVersion: /version:\s*(.+)/.exec(meta)?.[1].trim() ?? '',
-      body: body.trim(),
-    };
+    const path = resolve(__dirname, '../../../docs/legal', POLICY_FILES[type]);
+    // Same filename map and same front-matter parser the site builds from, so
+    // the two can never publish different titles or versions of one document.
+    return parsePolicyFile(readFileSync(path, 'utf8'), type);
   }
 
   list(): PolicySummaryDto[] {

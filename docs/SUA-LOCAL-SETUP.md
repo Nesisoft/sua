@@ -134,6 +134,26 @@ pnpm --filter @sua/api admin:phone --list
 pnpm --filter @sua/api admin:phone --from +233241234567 --to +233201112222
 ```
 
+### Public website — http://127.0.0.1:4321
+
+```bash
+pnpm --filter @sua/site preview            # build, then serve site/dist
+```
+
+Static files, built by a plain Node script — no framework and no dev server with
+hot reload; re-run the command after a change. The legal pages come from
+`docs/legal/*.md`, so editing a policy and rebuilding is the whole loop.
+
+The help page reads Sua's contact details from the API at view time, so start the
+API too and point the build at it:
+
+```bash
+SITE_API_URL=http://127.0.0.1:3000 pnpm --filter @sua/site build
+```
+
+With nothing set it points at the deployed API, which is fine for checking layout
+but will not show your local `SUPPORT_*` values.
+
 ### Sua Tutor app — Metro on :8081
 
 ```bash

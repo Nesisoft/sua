@@ -88,6 +88,9 @@ services:
         sync: false
 
       # CORS — set to your admin origin, e.g. https://admin.yourdomain.com
+      # The public website does NOT need to be listed: it only reads GET /support,
+      # which sends `access-control-allow-origin: *` on its own (public, unguarded,
+      # no credentials) so the store-listed Support URL cannot silently break.
       - key: CORS_ORIGINS
         sync: false
 
@@ -97,6 +100,14 @@ services:
       # only if a real web front end ever fronts the join page.
       # - key: STUDENT_JOIN_LINK_BASE
       #   value: https://yourdomain.com/join
+
+      # Where the gateway returns a parent's browser after hosted checkout, which
+      # then hands off to the Sua Parent app. Deliberately NOT set, for the same
+      # reason: the API serves that page (GET /pay/:paymentId) and builds the URL
+      # from the request's own origin. Set it only to move the return to another
+      # host — the page is entirely client-side, so a static site can serve it.
+      # - key: PAYMENT_RETURN_BASE
+      #   value: https://yourdomain.com/pay
 
       # Support / help. ALL OPTIONAL, but set at least one BEFORE store submission:
       # Apple and Google each require a support URL AND a support email on a
@@ -249,3 +260,27 @@ services:
       - type: rewrite
         source: /*
         destination: /index.html
+
+  # --- Public website (static) -------------------------------------------------
+  # The landing page, the published legal documents and the help page. This is
+  # what a store listing's Privacy URL and Support URL should point at once a
+  # domain exists; until then they point at the API's own /legal and /help.
+  #
+  # The legal pages are BUILT FROM docs/legal/*.md — the same files the API
+  # serves — so the site cannot publish a different version of the privacy policy
+  # than the one users' consent records are stamped with.
+  - type: web
+    name: sua-site
+    runtime: static
+    buildCommand: corepack enable && pnpm install && pnpm --filter @sua/shared build && pnpm --filter @sua/site build
+    staticPublishPath: site/dist
+    envVars:
+      # Where the help page reads Sua's current contact details from, at VIEW
+      # time rather than build time — emptying a SUPPORT_* var on the API then
+      # removes that contact immediately, instead of waiting for a rebuild.
+      - key: SITE_API_URL
+        sync: false # e.g. https://api.yourdomain.com
+    routes:
+      - type: rewrite
+        source: /404
+        destination: /404.html

@@ -1,4 +1,4 @@
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 
 /**
@@ -9,6 +9,33 @@ import { join } from 'path';
  */
 const ROOT = join(__dirname, '../..');
 const dockerfile = readFileSync(join(ROOT, 'api/Dockerfile'), 'utf8');
+
+
+/**
+ * Every directory in the workspace that holds a package.json, expanded from
+ * pnpm-workspace.yaml's globs (which are only ever `dir` or `dir/*` here).
+ */
+function workspaceDirs(): string[] {
+  const yaml = readFileSync(join(ROOT, 'pnpm-workspace.yaml'), 'utf8');
+  const patterns = yaml
+    .split(/\r?\n/)
+    .map((line) => /^\s*-\s*['"]?([^'"#]+?)['"]?\s*$/.exec(line)?.[1])
+    .filter((p): p is string => Boolean(p));
+  const dirs: string[] = [];
+  for (const pattern of patterns) {
+    if (!pattern.endsWith('/*')) {
+      if (existsSync(join(ROOT, pattern, 'package.json'))) dirs.push(pattern);
+      continue;
+    }
+    const parent = pattern.slice(0, -2);
+    for (const name of readdirSync(join(ROOT, parent))) {
+      const dir = `${parent}/${name}`;
+      if (existsSync(join(ROOT, dir, 'package.json'))) dirs.push(dir);
+    }
+  }
+  expect(dirs.length).toBeGreaterThan(1);
+  return dirs;
+}
 
 describe('api/Dockerfile', () => {
   it('installs from the committed lockfile', () => {
@@ -25,13 +52,12 @@ describe('api/Dockerfile', () => {
   });
 
   it('copies every workspace manifest, since --frozen-lockfile validates them all', () => {
-    // A new workspace package that is not listed here fails the image build with
-    // ERR_PNPM_OUTDATED_LOCKFILE. Keeping this in step with pnpm-workspace.yaml is
-    // the price of the guarantee above.
-    const manifests = ['admin', 'api', 'packages/shared', 'mobile/packages/mobile-core']
-      .concat(['mobile/apps/teacher', 'mobile/apps/parent']);
-    for (const m of manifests) {
-      expect(dockerfile).toContain(`COPY ${m}/package.json`);
+    // A workspace package that is not listed here fails the image build with
+    // ERR_PNPM_OUTDATED_LOCKFILE. The list is READ FROM pnpm-workspace.yaml
+    // rather than repeated: a second hand-maintained copy would fall behind the
+    // first time someone adds a package, which is exactly how this broke before.
+    for (const dir of workspaceDirs()) {
+      expect(dockerfile).toContain(`COPY ${dir}/package.json`);
     }
   });
 });

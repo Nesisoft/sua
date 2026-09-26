@@ -1,6 +1,7 @@
 packages:
   - 'api'
   - 'admin'
+  - 'site'
   - 'mobile/apps/*'
   - 'mobile/packages/*'
   - 'packages/*'
