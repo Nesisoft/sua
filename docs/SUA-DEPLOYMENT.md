@@ -33,6 +33,19 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
 ## 2. Before you start — external accounts
 
 - **Paystack** (live): business verified, **Transfers enabled** (teacher payouts), live secret key, webhook + public key configured in their dashboard.
+  - ⚠️ **Set settlement to MANUAL.** Teacher payouts are Transfers issued with `source: 'balance'`, so
+    they are paid out of the Paystack balance. With automatic settlement Paystack sweeps that balance to
+    your bank on a schedule, and every payout then fails for want of funds — with nothing in the ledger
+    to say where the money went. Manual settlement keeps the float where payouts can reach it.
+  - **Keep the balance funded.** `GET /admin/treasury` (admin console → Reconciliation → *Money at the
+    gateway*) shows what Paystack holds against what tutors could withdraw today; the `monitor` job pages
+    admins (`ops_treasury_short`) when it runs short. A withdrawal that cannot be funded is **held, not
+    failed** — no attempts are spent and the tutor is not told their payout failed — and resumes on its
+    own once you top up.
+  - **The first live charge verifies the fee posting.** Gateway fees are now booked as a real expense
+    (`platform_revenue −fee / momo_clearing +fee`, reference `gateway:fee:<paymentId>`), read from the
+    webhook payload. If the field is not where expected the API logs `no usable gateway fee on payment …`
+    and posts nothing rather than guessing — check that log line after the first live charge.
 - **SMS gateway** — pick one (**Hubtel** is the default):
   - **Hubtel**: API **Client ID + Secret** and an approved **Sender ID** (≤11 alphanumeric chars). Sua calls the **SMS for Business** endpoint (`POST https://sms.hubtel.com/v1/messages/send`, Basic auth, PascalCase `{From,To,Content}`) for OTP codes *and* every other SMS — not the GET variant, which would put the client secret in the query string.
     > ⚠️ **Hubtel runs two separate SMS platforms and the accounts are not interchangeable.** The retail/consumer docs describe `smsc.hubtel.com` with a lowercase `{from,to,content}` body; **business** accounts live on `sms.hubtel.com` with a **PascalCase** body. Presenting business API keys to the retail host is rejected as `status 100 — "invalid api key credentials"`, which reads like a bad key but means *wrong platform*. Sua targets the business API; do not switch the host or the casing.

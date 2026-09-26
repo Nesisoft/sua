@@ -18,6 +18,10 @@ detailed how-to lives in two runbooks:
 ## 0. Prerequisites — external accounts & legal (start early; several have lead time)
 
 - [ ] **Paystack** live account — business verified, **Transfers enabled** (payouts), live keys.
+- [ ] **Paystack settlement set to MANUAL** — payouts draw from the Paystack balance, and auto-settlement
+      sweeps it to your bank so every transfer fails. See SUA-DEPLOYMENT §2.
+- [ ] **Paystack balance funded** above what tutors could withdraw — check admin → Reconciliation →
+      *Money at the gateway*, and confirm the figure matches the Paystack dashboard on day one.
 - [ ] **SMS gateway** — **Hubtel** (default: Client ID + Secret + approved Sender ID; confirm your account's req/min limit) *or* **Arkesel** (self-serve). A **USSD short code** is tier-3/optional and expects Hubtel's callback shape.
 - [ ] **Firebase** project — FCM service-account JSON (HTTP v1).
 - [ ] **Object storage** — S3-compatible **private** bucket (e.g. Cloudflare R2) + keys.

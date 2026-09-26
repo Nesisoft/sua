@@ -23,6 +23,7 @@ import { EscrowService } from './escrow.service';
 import { LedgerService } from './ledger.service';
 import { PayoutService } from './payout.service';
 import { ReconciliationService } from './reconciliation.service';
+import { TreasuryService } from './treasury.service';
 
 /** Teacher wallet: balance/statement, payout preferences, withdrawals. */
 @Controller('wallet/me')
@@ -92,6 +93,7 @@ export class AdminMoneyController {
     private readonly payouts: PayoutService,
     private readonly escrow: EscrowService,
     private readonly escrowLifecycle: EscrowLifecycleService,
+    private readonly treasury: TreasuryService,
   ) {}
 
   /** Live contracts whose current month has not been paid for — the chase list. */
@@ -103,6 +105,25 @@ export class AdminMoneyController {
   @Get('reconciliation')
   reconcile() {
     return this.reconciliation.check();
+  }
+
+  /**
+   * Sua's cash position at the payment gateway.
+   *
+   * Reconciliation only ever compared the books to themselves, so it read `ok`
+   * whether or not the money existed. This is the other half: what the gateway
+   * actually holds, what the books say should be there, and what tutors could
+   * withdraw today.
+   */
+  @Get('treasury')
+  treasuryPosition() {
+    return this.treasury.position();
+  }
+
+  /** Withdrawals parked because the gateway balance was short — nothing was sent. */
+  @Get('payouts/held')
+  heldPayouts() {
+    return this.payouts.listHeldForFunding().then((rows) => rows.map((p) => this.payouts.toPublicDto(p)));
   }
 
   @Get('payouts/failed')

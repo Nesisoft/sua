@@ -27,6 +27,7 @@ import { EscrowLifecycleService } from './escrow-lifecycle.service';
 import { EscrowService } from './escrow.service';
 import { LedgerService } from './ledger.service';
 import { PAYOUT_PROVIDER } from './payout-provider';
+import { TreasuryService } from './treasury.service';
 import { PaystackTransferClient } from './paystack-transfer.client';
 import { PayoutService } from './payout.service';
 import { ReconciliationService } from './reconciliation.service';
@@ -61,6 +62,7 @@ import { SettlementService } from './settlement.service';
     EscrowService,
     EscrowLifecycleService,
     EarningsService,
+    TreasuryService,
     SettlementService,
     PayoutService,
     ReconciliationService,
@@ -75,6 +77,7 @@ import { SettlementService } from './settlement.service';
     SettlementService,
     PayoutService,
     ReconciliationService,
+    TreasuryService,
   ],
 })
 export class WalletModule {}

@@ -4864,3 +4864,76 @@ sua/
     from escrow, so in an under-funded month — where only the compensation share is reserved — the draw can
     be refused. Pre-existing for `full_refund` on any session, not a regression, and changing it is a money
     decision about what "full refund" means when the family's own credit already covers part of it.
+
+- **Payouts draw from a gateway balance nothing could see (DONE).** Phase 7, the last of the batch. Teacher
+  payouts are Paystack Transfers issued with **`source: 'balance'`** — so the Paystack balance is the hard
+  ceiling on every withdrawal — and a grep for it returned **one hit in the whole repo**: the transfer body
+  itself. `momo_clearing` had **five writers and zero readers**, and `ReconciliationService` only ever
+  compared the books to themselves, so it reported `ok: true` whether or not the money existed. **No
+  migration.**
+  - **⚠️ MEASURED, NOT REASONED: an empty balance was an unbounded storm, not a one-off.** A scratch probe
+    against the real service proved it: `process()` treats the refusal as ambiguous, so all **four**
+    attempts burn across four sweeps; `fail()` then **overwrites Paystack's own message** with "Transfer
+    never reached the gateway" — destroying the diagnosis at the moment it lands in the ops queue a human
+    finally reads; the tutor is sent `payout_failed`, whose copy tells them to check their MoMo number; and
+    because `availableBalance` reserves only `requested`/`processing`, a **`failed` payout frees the
+    balance again** and `autoWithdrawDue` mints a fresh one on the next hourly tick. One critical SMS per
+    cycle, forever, against the same gateway minute-budget **interactive OTP logins share**.
+  - **The fix is to HOLD, not to fail.** `process()` asks the treasury *before* touching the row, so a
+    platform-funding problem spends nothing: the payout stays `processing` with **`attemptCount: 0`**,
+    which reserves the tutor's balance (no duplicate can be minted), keeps it in the existing reconcile
+    sweep (it resumes by itself on top-up), and sends the tutor **nothing** — they did nothing wrong and
+    there is nothing they can do. `fail()` now *preserves* the gateway's message instead of clobbering it,
+    and `reconcileInFlight` skips the verify call for a payout that was never sent.
+  - **FAILS OPEN, and that is the design.** Only a *confident* figure below the amount holds a withdrawal.
+    Unconfigured, an unknown currency, or a failed call all return `null` → send anyway. Probing the
+    opposite is the argument: making an unreadable balance fail **closed** breaks **9** tests, because
+    every payout on the platform stops on one bad HTTP call. (Same reasoning as the re-consent gate.)
+  - **`TreasuryService` is the ONE reader.** The payout pre-check, the ops monitor and the admin card all
+    come through it, so the number that holds a withdrawal is the number that raises the alarm is the
+    number an operator sees. Its expectation is free: `LedgerService.post` refuses an unbalanced
+    transaction, so the five account types sum to zero and therefore **`−momo_clearing` = escrow + Σtutor
+    wallets + platform revenue + refunds owed** — verified on the dev ledger (entries summed to exactly 0).
+    New `LedgerService.totalByType`, because `balanceOf` answers for ONE account and nothing could total a
+    type.
+  - **Gateway fees are now a real expense** (decision 2026-09): `platform_revenue −fee / momo_clearing +fee`
+    under `gateway:fee:<paymentId>`. Without it the books overstate the cash by every fee ever charged, and
+    a permanently non-zero drift destroys the signal — the exact trap the refunds queue hit and documented.
+  - **⚠️ I COULD NOT VERIFY PAYSTACK'S CONTRACT: api.paystack.co and paystack.com/docs are both refused by
+    the egress proxy** (`connect_rejected`). So both parsers **refuse rather than guess** — `readBalance`
+    takes only an integer, non-negative, currency-matched figure, and `gatewayFeeMinor` additionally
+    requires the fee to be strictly below the charge (a fee at or above it is a different field or a
+    unit mix-up, and posting it would move real money on every charge). Anything else returns `null`,
+    posts nothing and logs. **A wrong number on a treasury screen is worse than no number**, because a
+    wrong one gets acted on. The first live charge is the real verification, and the docs say where to look.
+  - **⚠️ THE TRAP THAT WOULD HAVE SHIPPED A RUNTIME CRASH:** `ProviderOverride.useValue` is typed `unknown`
+    and neither payout fake declared `implements PayoutProvider` — so adding a method to that interface
+    **compiles clean and blows up at runtime**. Both fakes now implement it.
+  - **Also fixed: `detectFailedPayouts` was the only monitor in the file that paged nobody** — one
+    `logger.warn` where every sibling records an admin notification. The one queue that means a person is
+    waiting for their own money was the one nothing told an operator about. New `ops_payouts_failed` +
+    `ops_treasury_short` (both critical → SMS), deduped on the REASON like the refund backlog.
+  - **Ops surface:** `GET /admin/treasury` + `GET /admin/payouts/held`, a **Money at the gateway** card on
+    the Reconciliation page, and `treasuryBalanceMinor`/`treasuryWithdrawableMinor`/`payoutsHeldForFunding`
+    on `GET /admin/metrics`.
+  - **Verified:** unit `treasury.spec` (9) + `gateway-fee.spec` (5); `wallet.e2e` **17 → 23** (holds without
+    burning, no duplicates over 6 cycles, ops paged + deduped, the ledger identity asserted on the wire,
+    resumes on top-up, and **fails open**). **Probed adversarially:** removing the hold fails exactly 4;
+    failing closed fails 9. Driven over real HTTP against a local gateway stub through all four states —
+    healthy, short, rejected (`readError` verbatim), and a **junk shape refused rather than coerced** — then
+    in a real browser, which caught a copy bug typecheck could not: the unreadable card still claimed
+    tutors' withdrawals were **"Covered"**, a claim about money made from absent data. Full sweep:
+    `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **418**, shared 89, admin **44**, mobile-core 75,
+    scripts 16) · **full e2e 30 suites / 313 tests** · admin `build`.
+  - **⚠️ NEEDED FROM THE USER:** set Paystack settlement to **MANUAL** (auto-settlement sweeps the balance
+    to the bank and every payout then fails), keep the balance above what tutors could withdraw, and check
+    the treasury card against the Paystack dashboard on day one — that is what confirms the two parsers.
+  - **⚠️ Flagged, NOT built (each its own job):** there is **no way to pause payouts** platform-wide, one of
+    the three levers an alarm would want; `platform_revenue` is not withdrawable through any code path;
+    Paystack **transfer** fees are not booked (only charge fees); a balance swept to a bank has no ledger
+    representation, so it surfaces only as unexplained drift; and `handleWebhook` still drops a genuine
+    `charge.success` on an unknown reference or an amount mismatch with nothing but a log line — real money
+    in the balance with no ledger row.
+  - **Operational note, 4th occurrence:** `pkill -f "<pattern>"` killed this shell again (exit 144) when the
+    pattern matched its own command string. **Kill a dev server by port (`fuser -k -n tcp 3000`), in its own
+    call.**

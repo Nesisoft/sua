@@ -112,6 +112,8 @@ export const NOTIFICATION_TEMPLATES = [
   'ops_stuck_session',
   'ops_settlement_stuck',
   'ops_refund_backlog',
+  'ops_treasury_short',
+  'ops_payouts_failed',
   'ops_welfare_report',
   'ops_safeguarding_overdue',
   'welfare_report_resolved',
@@ -180,6 +182,8 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   // Money owed to a family that nobody is sending. Nothing else surfaces it —
   // the books balance whether or not a refund is ever paid.
   'ops_refund_backlog',
+  'ops_treasury_short',
+  'ops_payouts_failed',
   // A child-welfare concern must reach an on-call admin even with no push token.
   'ops_welfare_report',
   // The child-safety backstop. If push is unavailable this is precisely the

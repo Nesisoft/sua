@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **194 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **196 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 27 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 75 endpoints
+- [Admin & operations](#admin-operations) — 77 endpoints
 
 ---
 
@@ -2514,6 +2514,41 @@ Pays a family back for a lesson that has **already settled** (SettlementService.
 **Notes:** Returns 201. A dispute can only be raised before a session settles, so this is the only route for a family who comes to us after the window closed. **The tutor is not clawed back** — their wallet may already be empty and `settled` is terminal; Sua absorbs it, posting `platform_revenue −X / refund_clearing +X` (the same shape as a no-match booking-fee refund), and the obligation joins the ordinary refunds worklist. `amountMinor` is capped at what the lesson actually took from the family (`netToTeacherMinor + commissionMinor`) — for a wasted trip that is only the no-access compensation share, because the rest never left escrow. One per lesson: a second attempt is **409** rather than a silent no-op. Writes an `audit_log` `session.goodwill_refund` row carrying the amount, the cap and the reason. 400 if the session is not settled.
 
 
+#### `GET` /admin/treasury
+
+Sua's cash position at the payment gateway (TreasuryService.position).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Response:** `TreasuryPositionDto`
+
+```ts
+{
+  currency: string;
+  balanceMinor: number | null;   // null = could not be read; NOT zero
+  readAt: string; readError: string | null;
+  expectedMinor: number;          // −momo_clearing: what the books say is there
+  driftMinor: number | null;      // balance − expected
+  owedToOthersMinor: number;      // escrow + tutor wallets + refunds owed
+  withdrawableNowMinor: number;   // what every tutor could withdraw today
+  escrowHeldMinor: number; refundsOwedMinor: number; platformRevenueMinor: number;
+}
+```
+
+**Notes:** Teacher payouts are gateway transfers issued with `source: 'balance'`, so this balance is the hard ceiling on everything the platform can pay out — `GET /admin/reconciliation` only ever compares the books to themselves and reads `ok` whether or not the money exists. Because every ledger transaction balances, `expectedMinor` (`−momo_clearing`) equals escrow + tutor wallets + refunds owed + Sua's own revenue, so the identity is free. `balanceMinor: null` means the gateway could not be asked (no credential, a currency it does not list, or a failed call — `readError` says which) and **must not be rendered as an empty balance**. An unexplained `driftMinor` usually means the balance was swept to a bank account, or a charge the webhook never recorded. Gateway fees are posted to the ledger (`gateway:fee:<paymentId>`) from the moment that shipped, so charges settled before it are not fee-adjusted.
+
+
+#### `GET` /admin/payouts/held
+
+Withdrawals parked because the gateway balance was short (PayoutService.listHeldForFunding).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Response:** `PayoutDto[]`
+
+**Notes:** `status: 'processing'` with `attemptCount: 0` — nothing was sent and no attempt was spent. A platform-funding problem is not the payout's fault, so it does not consume the tutor's attempt budget, the tutor is **not** sent `payout_failed`, and the row stays reserved against their wallet so no duplicate is minted. The ordinary reconcile sweep resumes it automatically once the balance is topped up.
+
+
 #### `GET` /admin/reconciliation
 
 Runs the ledger reconciliation check: for every account compares its denormalised balance against the sum of its entries and reports any drift.
@@ -3604,4 +3639,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**194 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**196 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

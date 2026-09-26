@@ -1,6 +1,6 @@
 import { BadGatewayException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { AppConfigService } from '../config/app-config.service';
-import type { PayoutProvider, TransferParams, TransferResult } from './payout-provider';
+import type { GatewayBalance, PayoutProvider, TransferParams, TransferResult } from './payout-provider';
 import { fetchWithTimeout } from '../common/fetch-with-timeout';
 
 const CHANNEL_BANK_CODE: Record<string, string> = {
@@ -45,6 +45,44 @@ export class PaystackTransferClient implements PayoutProvider {
     const status =
       transfer.status === 'success' ? 'success' : transfer.status === 'failed' ? 'failed' : 'pending';
     return { status, providerRef: transfer.transfer_code, raw: transfer as Record<string, unknown> };
+  }
+
+  /**
+   * `GET /balance` — what Paystack is holding, per currency.
+   *
+   * ⚠️ THE RESPONSE SHAPE IS NOT VERIFIED FROM THIS ENVIRONMENT. Both
+   * api.paystack.co and paystack.com/docs are refused by the egress proxy here,
+   * so this parser was written from the documented shape without being able to
+   * confirm it against the live gateway.
+   *
+   * That is exactly why it is written to REFUSE rather than guess. It reads only
+   * `data[].currency` + `data[].balance`, requires the amount to be a finite
+   * non-negative integer, and returns `null` the moment anything is not as
+   * expected. A treasury screen that shows a WRONG number is worse than one that
+   * says it could not read — a wrong number gets acted on.
+   *
+   * The first live call is therefore the real verification: the admin treasury
+   * card names the figure so it can be checked against the Paystack dashboard,
+   * and `GET /admin/treasury` reports `readError` verbatim when this refuses.
+   */
+  async balance(currency: string): Promise<GatewayBalance | null> {
+    if (!this.config.env.PAYSTACK_SECRET_KEY) return null; // not configured — not zero
+    const res = await fetchWithTimeout(
+      `${this.config.env.PAYSTACK_BASE_URL}/balance`,
+      { headers: { authorization: `Bearer ${this.secret()}` } },
+      undefined,
+      'Paystack',
+    );
+    let json: { status?: boolean; message?: string; data?: unknown };
+    try {
+      json = (await res.json()) as typeof json;
+    } catch {
+      throw new BadGatewayException('Paystack returned a non-JSON balance response');
+    }
+    if (!res.ok || json.status === false) {
+      throw new BadGatewayException(json.message ?? `Paystack balance read failed (${res.status})`);
+    }
+    return readBalance(json.data, currency);
   }
 
   /**
@@ -100,4 +138,31 @@ export class PaystackTransferClient implements PayoutProvider {
     }
     return json.data;
   }
+}
+
+
+/**
+ * Pull one currency's balance out of Paystack's `data` payload.
+ *
+ * Deliberately strict and side-effect free so it can be unit-tested against
+ * every shape a live gateway might return, including the ones this environment
+ * cannot reach to confirm. Anything unrecognised is `null` — never a guess, and
+ * never a coerced NaN.
+ */
+export function readBalance(data: unknown, currency: string): GatewayBalance | null {
+  const rows = Array.isArray(data) ? data : null;
+  if (!rows) return null;
+  const want = currency.toUpperCase();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const r = row as { currency?: unknown; balance?: unknown };
+    if (typeof r.currency !== 'string' || r.currency.toUpperCase() !== want) continue;
+    const amount = r.balance;
+    // Integer minor units only. A float, a numeric string or a negative would
+    // each be a different field than the one meant, and silently believing it
+    // would put a fabricated figure on a treasury screen.
+    if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 0) return null;
+    return { currency: want, amountMinor: amount };
+  }
+  return null;
 }

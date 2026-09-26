@@ -2,6 +2,7 @@ import type {
   MarkRefundPaidRequest,
   RefundDto,
   RefundsSummaryDto,
+  TreasuryPositionDto,
   MeetingPointAuditDto,
   AdminBookingQueueItemDto,
   AdminCancelContractRequest,
@@ -462,6 +463,18 @@ export class SuaAdminApi {
   listRefundsStuck(): Promise<RefundDto[]> {
     return this.request('GET', '/admin/refunds/stuck');
   }
+  /**
+   * Sua's cash position at the payment gateway — what it holds vs what the books
+   * say should be there. Payouts are transfers drawn from that balance.
+   */
+  treasury(): Promise<TreasuryPositionDto> {
+    return this.request('GET', '/admin/treasury');
+  }
+  /** Withdrawals parked because the balance was short. Nothing was sent. */
+  listHeldPayouts(): Promise<PayoutDto[]> {
+    return this.request('GET', '/admin/payouts/held');
+  }
+
   /** Totals plus the drift against the ledger — proves the queue is complete. */
   refundsSummary(): Promise<RefundsSummaryDto> {
     return this.request('GET', '/admin/refunds/summary');
