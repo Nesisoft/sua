@@ -114,6 +114,30 @@ for (const app of APPS) {
   });
 }
 
+test('every app has a Firebase client for the package it actually ships', () => {
+  // google-services.json registers Android apps BY PACKAGE NAME, and the Google
+  // Services Gradle plugin hard-fails the build with "No matching client found
+  // for package name" when they disagree. So renaming `android.package` is never
+  // just an app.json edit — a new Android app has to be registered in the
+  // Firebase project and a fresh google-services.json dropped in, or every EAS
+  // build for that app stops dead.
+  //
+  // That file downloads with EVERY Android app in the project, so one copy works
+  // for both apps once each package is registered.
+  for (const app of APPS) {
+    const expo = read(app, 'app.json').expo;
+    const path = expo.android?.googleServicesFile;
+    if (!path) continue; // no FCM wired for this app yet
+    const services = JSON.parse(readFileSync(join(ROOT, 'mobile/apps', app, path), 'utf8'));
+    const packages = (services.client ?? []).map((c) => c.client_info?.android_client_info?.package_name);
+    assert.ok(
+      packages.includes(expo.android.package),
+      `${app}: google-services.json has no client for ${expo.android.package} (it has ${packages.join(', ') || 'none'}) — ` +
+        'register the app in the Firebase console and replace the file, or the Android build fails',
+    );
+  }
+});
+
 test('the Parent app can render the lesson-location map', () => {
   // Parent-only: it is the one screen with a map. Without the key the picker still
   // works (GPS + a written note) and the map is deliberately hidden rather than shown

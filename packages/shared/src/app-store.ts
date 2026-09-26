@@ -51,7 +51,7 @@ export const APP_STORE_IDENTITY: Record<AuthApp, AppStoreIdentity> = {
     name: 'Sua Tutor',
     audience: 'for tutors',
     scheme: 'suatutor',
-    androidPackage: 'com.nesisoftinc.suateacher',
+    androidPackage: 'com.nesisoftinc.suatutor',
     playListed: false,
     iosAppId: null,
   },
