@@ -54,6 +54,11 @@ detailed how-to lives in two runbooks:
       `SUPPORT_WHATSAPP_E164` on the API host, and the **support URL** (`/help`) in both
       listings. Both stores block release without a support URL and email, and the
       published Privacy Policy tells users they can reach us.
+- [ ] **Emergency numbers CONFIRMED** — `GET /support` publishes police, DOVVSU and two
+      helplines by default, and they are **unverified**. Check each against the publishing
+      body and correct or suppress it with `EMERGENCY_*` on the API host (an empty value
+      removes that contact, no deploy needed). A wrong number on a child-safety path is
+      worse than none.
 - [ ] `eas submit` both apps → send for review.
 - [ ] Release: Play staged rollout / App Store phased release.
 

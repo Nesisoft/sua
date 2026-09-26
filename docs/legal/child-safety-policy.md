@@ -70,6 +70,11 @@ Contact the police or Ghana's Domestic Violence and Victim Support Unit (DOVVSU)
 Do not wait for Sua to reply. Then report it to us through the app so we can act on our
 side.
 
+The current numbers are published on Sua's help page and on the Help screen in the app.
+They are deliberately not printed here: a number in a signed document can only be corrected
+by issuing a new version of it, and a wrong emergency number is worse than one you have to
+look up.
+
 ---
 
 > **⚠️ NOT YET LEGALLY REVIEWED.** This document was drafted to describe the standard Sua
@@ -79,3 +84,9 @@ side.
 > Ghanaian law, the correct referral bodies and their current contact numbers, whether this
 > code must be registered with or reflect a statutory child-protection policy, and the
 > interaction with the Children's Act, 1998 (Act 560).
+>
+> **The emergency numbers Sua publishes have not been verified either.** They were supplied
+> for the pilot and have not been confirmed against the police, DOVVSU or the helplines
+> themselves. Confirm every one before launch. They live in configuration, not in this
+> document, so a correction takes effect immediately and does not require re-issuing this
+> code or asking every tutor to sign it again.

@@ -253,6 +253,40 @@ while none is configured.
 The page is deliberately script-free: helmet's CSP is `script-src 'self'` and an
 inline script is dropped silently.
 
+#### Emergency contacts — the opposite rule
+
+The help page and the in-app Help screen also publish the numbers to call
+**before** Sua when a child is at risk, and the welfare-report dialog shows the
+two most urgent inline. Unlike `SUPPORT_*` these **ship with defaults**, because
+they are public national services rather than a Sua line: they answer whether or
+not you have hired anyone, and every "contact the police first" notice in the
+product needs a number to give.
+
+| Variable | Default |
+| --- | --- |
+| `EMERGENCY_POLICE_NUMBERS` | `112` |
+| `EMERGENCY_DOVVSU_NUMBERS` | `055 100 0900` |
+| `EMERGENCY_CHILD_HELPLINE_NUMBERS` | `0800 800 800,0800 900 900` |
+| `EMERGENCY_DOMESTIC_VIOLENCE_NUMBERS` | `0800 111 222` |
+
+Each is comma-separated. **Setting one EMPTY removes that contact from every
+surface on the next request** — that is the correction valve, and it needs no
+deploy. A value that cannot be dialled at all is dropped with a warning; the
+numbers are deliberately *not* validated as E.164, since `112` is a short code
+and `0800 800 800` is a domestic toll-free line.
+
+They are **not listed in `render.yaml`** on purpose: a `sync: false` key that the
+blueprint creates blank would read as "suppress", silently stripping every
+emergency number. Add one in the Render dashboard by hand only to correct or
+suppress a default.
+
+> **⚠️ The shipped defaults are UNVERIFIED.** They were supplied for the pilot and
+> have not been confirmed against the police, DOVVSU or the helplines themselves.
+> **Confirm every one before launch** — a wrong number on a child-safety path is
+> worse than no number at all. They live in configuration, not in the signed
+> Child Safety policy, precisely so a correction is immediate and does not require
+> re-issuing that document and asking every tutor to sign it again.
+
 
 ## 8. Wire webhooks & callbacks
 

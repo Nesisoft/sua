@@ -79,3 +79,4 @@ export type { Fix, FixResult } from './devices/location';
 // The one route a user can always reach — works signed out.
 export { HelpView } from './support';
 export type { HelpRoutes } from './support';
+export { EmergencyContacts, EmergencyContactsList, useEmergencyContacts } from './support/emergency';

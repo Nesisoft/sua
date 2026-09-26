@@ -16,6 +16,11 @@ import { qk } from '../query/keys';
 import { useDispute, useMyWelfareReports } from '../query/hooks';
 import { loadState } from '../query/load-state';
 import {
+  EmergencyContactsList,
+  IMMEDIATE_DANGER_CONTACT_IDS,
+  useEmergencyContacts,
+} from '../support/emergency';
+import {
   AlertNote,
   Button,
   Card,
@@ -129,6 +134,7 @@ export function ReportWelfareConcernButton({
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState<WelfareReportCategory>('welfare');
   const [detail, setDetail] = useState('');
+  const emergency = useEmergencyContacts(IMMEDIATE_DANGER_CONTACT_IDS);
 
   const file = useMutation({
     mutationFn: () => api.createWelfareReport({ category, detail: detail.trim(), wardId, contractId }),
@@ -149,10 +155,14 @@ export function ReportWelfareConcernButton({
         <Dialog visible={open} onDismiss={() => setOpen(false)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
           <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>Report a concern about a child</Dialog.Title>
           <Dialog.Content style={{ gap: 12 }}>
-            <AlertNote tone="info" icon="information-outline">
-              If a child is in immediate danger, contact the police or Ghana&apos;s Domestic Violence
-              and Victim Support Unit first, then report here.
-            </AlertNote>
+            {/* Fetched in this component's BODY, not inside the Portal: Paper
+                mounts Portal children above SuaProvider, so a hook in here
+                throws and takes the screen down. */}
+            <EmergencyContactsList
+              contacts={emergency}
+              lead="If a child is in immediate danger, call one of these first, then report here."
+              onError={(m) => toast.error(m)}
+            />
             <View style={{ gap: 8 }}>
               <Label>Type</Label>
               <View style={styles.row}>

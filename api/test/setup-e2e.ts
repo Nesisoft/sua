@@ -67,6 +67,16 @@ process.env.SUPPORT_PHONE_E164 = '';
 process.env.SUPPORT_WHATSAPP_E164 = '';
 process.env.SUPPORT_EMAIL = '';
 process.env.SUPPORT_HOURS = '';
+
+// The opposite property for the emergency numbers: they are national services
+// and SHIP with a default, so an unconfigured deployment still tells someone
+// who to call. Delete rather than assign, so the suite exercises the real
+// schema default instead of a value copied here (and so a developer's shell
+// cannot quietly change what is asserted).
+delete process.env.EMERGENCY_POLICE_NUMBERS;
+delete process.env.EMERGENCY_DOVVSU_NUMBERS;
+delete process.env.EMERGENCY_CHILD_HELPLINE_NUMBERS;
+delete process.env.EMERGENCY_DOMESTIC_VIOLENCE_NUMBERS;
 setDefault('POLICY_VERSION_CHILD_SAFETY', '2026-01-01');
 setDefault('POLICY_VERSION_CHILD_DATA', '2026-01-01');
 setDefault('POLICY_VERSION_KYC_PROCESSING', '2026-01-01');

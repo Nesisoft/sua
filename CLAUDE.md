@@ -4732,3 +4732,60 @@ sua/
     registries and `CLAUDE.md`; only the changelog conflicted, the three registries auto-merged): `pnpm -r
     typecheck` (6) · `pnpm lint` (6) · unit (api **385**, shared **84**, admin **43**, mobile-core 75,
     scripts 16) · **full e2e 30 suites / 293 tests**.
+
+- **"Contact the police first" now gives a number (DONE).** Six surfaces told someone to call the police or
+  DOVVSU when a child is at risk — the public help page, the in-app Help screen, the welfare-report dialog,
+  and both legal documents — and **not one of them carried a phone number anywhere**. CLAUDE.md recorded why:
+  *"Ghana's emergency numbers are deliberately not published anywhere — I will not guess a number on a
+  child-safety path; supply them and they can go on the help page."* The user supplied them (2026-09), and
+  picked the first DOVVSU line. **No migration.**
+  - **They ship with DEFAULTS, which is the opposite rule to `SUPPORT_*`** and the whole design decision.
+    A Sua number depends on Sua hiring someone to answer it, so publishing one nobody answers is worse than
+    none; a national emergency number answers whether or not we exist. An empty-by-default emergency list
+    would have left the gap open on any deployment where nobody remembered to set it — which is exactly the
+    gap being closed.
+  - **⚠️ EVERY DEFAULT IS UNVERIFIED** — supplied for the pilot, not confirmed against the police, DOVVSU or
+    the helplines. That is flagged in `env.schema.ts`, both env templates, `render.yaml`,
+    `SUA-DEPLOYMENT.md` §7, the go-live checklist and the Child Safety policy's own review checklist. The
+    numbers therefore live in **configuration, not code and not the signed policy**: a correction is an env
+    change, and **setting a var empty removes that contact on the next request** — the valve that matters
+    when a wrong number is discovered mid-pilot.
+  - **They are deliberately NOT in `render.yaml`.** A `sync: false` key the blueprint creates **blank** would
+    read as "suppress", silently stripping every emergency number from the product — so `render.yaml` carries
+    a comment naming the four vars and saying to add one by hand only to correct or suppress.
+  - **Not printed in the Child Safety policy either.** Tutors sign that document per version and there is no
+    renewal flow, so a number inside it could only be corrected by a bump that **un-signs every tutor**. It
+    now points at the live help page and says why.
+  - **`isDialable`, not `isE164`:** `112` is a short code, `0800 800 800` is domestic toll-free and
+    `055 100 0900` is how a Ghanaian keys a local mobile — E.164 rejects all three, and someone in an
+    emergency dials locally. It rejects only what cannot be dialled at all (letters, a bare label), so a
+    typo'd-but-dialable number still publishes: that is an ops correction, not something to swallow silently.
+  - **Structure:** `EMERGENCY_CONTACT_COPY` is a `Record` over the id union, so a new contact **fails to
+    compile** until it has a name and a "when to call this one" line — the guard the scheduler catalogue and
+    the notification renderers use. Only the NUMBER is env-driven, because the number is the part that rots.
+  - **⚠️ The browser pass caught a real bug typecheck and lint could not: anything rendered inside a Paper
+    `<Portal>` is OUTSIDE `SuaProvider` and `ToastProvider`.** `AppRoot` is SafeAreaProvider → PaperProvider →
+    SuaProvider → Toast → Dialog, and Portal mounts its children at the *PaperProvider*. So the first cut,
+    which called `useSupport()` from inside the welfare-report Dialog, threw `useCore must be used within a
+    SuaProvider` and **took the whole screen down**. Split into `useEmergencyContacts` (hook, body only) +
+    `EmergencyContactsList` (props only, portal-safe) + `EmergencyContacts` (connected, for an ordinary
+    screen). **Rule: call the hooks in the dialog's own component body and pass the result into the Portal.**
+  - Lives in `support/emergency.tsx` rather than `support/index.tsx` because that barrel imports
+    `ReportWelfareConcernButton` from `../trust`, and trust needs the numbers — importing the barrel back
+    would close a support → trust → support cycle. Trust deep-imports the file.
+  - **⚠️ I clobbered an existing spec with `cat >` and only the TEST COUNT caught it.** `support.service.spec.ts`
+    already existed with 7 cases; the file showed as `M`, not `??`, and api unit came back +4 where +11 was
+    expected. Restored and merged. **Check `git status` for `M` vs `??` before `cat >` on a spec path, and
+    reconcile the expected test delta every time.**
+  - **Verified in real browsers** against a live API: `/help` renders all five numbers as `tel:` links with
+    the emergency block **above** "Contact Sua" (367px vs 777px); the in-app Help screen renders them signed
+    OUT; the welfare dialog shows police + DOVVSU with **zero page errors** (it threw before the fix); and
+    tapping DOVVSU dials **`tel:0551000900`** (captured by patching the `URL` constructor — RN-web's Linking
+    does `new URL(url, location)` then `window.location = it` for `tel:`, so that is the only observable
+    point).
+  - **Probed adversarially:** removing the help-page block fails exactly 5 tests, ignoring an emptied var
+    fails exactly 3, and validating as E.164 fails exactly 2 — nothing else moves.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **396**, shared **89**, admin 43,
+    mobile-core 75, scripts 16) · **full e2e 30 suites / 295 tests** · `pnpm build`.
+  - **⚠️ NEEDED FROM THE USER BEFORE THE PILOT:** confirm all four contacts against their publishing bodies,
+    and correct or suppress any that are wrong with `EMERGENCY_*` on Render.

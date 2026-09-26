@@ -52,13 +52,38 @@ describe('support & help', () => {
     expect(res.text).toMatch(/police/i);
   });
 
-  it('never renders a placeholder contact when none is set', async () => {
+  it('never renders a placeholder SUA contact when none is set', async () => {
     const res = await http.get('/help').expect(200);
-    // No tel:, mailto: or wa.me link may appear — a number nobody answers is
-    // worse than publishing none, and an example one would be taken as real.
-    expect(res.text).not.toMatch(/tel:/);
+    // A Sua number nobody answers is worse than publishing none, and an example
+    // one would be taken as real. `class="channel"` is used only by our own
+    // rows — the emergency numbers below are national services and are meant to
+    // be there, so a blanket `not.toMatch(/tel:/)` would assert the wrong thing.
+    expect(res.text).not.toContain('class="channel"');
     expect(res.text).not.toMatch(/mailto:/);
     expect(res.text).not.toMatch(/wa\.me/);
+    expect(res.text).toContain('still setting up');
+  });
+
+  it('publishes the emergency numbers even with nothing else configured', async () => {
+    // These answer whether or not Sua has hired anyone, so unlike SUPPORT_* they
+    // carry a default. Before this, every "contact the police first" notice in
+    // the product gave no number at all.
+    const res = await http.get('/support').expect(200);
+    expect(res.body.available).toBe(false);
+    const ids = (res.body.emergency as { id: string }[]).map((c) => c.id);
+    expect(ids).toContain('police');
+    expect(ids).toContain('dovvsu');
+    for (const c of res.body.emergency as { numbers: string[] }[]) {
+      expect(c.numbers.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('gives the help page a dialable emergency number, above our own details', async () => {
+    const res = await http.get('/help').expect(200);
+    expect(res.text).toMatch(/immediate danger[\s\S]{0,80}police/i);
+    expect(res.text).toMatch(/href="tel:[0-9+]{3,}"/);
+    // Someone arriving because a child is at risk must not scroll past us.
+    expect(res.text.indexOf('tel:')).toBeLessThan(res.text.indexOf('Contact Sua'));
   });
 
   it('carries no script, so helmet’s CSP cannot silently break it', async () => {

@@ -112,6 +112,20 @@ services:
       - key: SUPPORT_HOURS
         sync: false
 
+      # Emergency contacts (child safety) are DELIBERATELY NOT LISTED HERE.
+      #
+      # They ship with defaults, because they are public national services
+      # rather than a Sua line, and every "contact the police first" notice
+      # needs a number to give. Declaring them `sync: false` would risk the
+      # blueprint creating them EMPTY — and an empty value is how you SUPPRESS a
+      # contact, so a blank dashboard field would silently strip every emergency
+      # number from the product. Add one in the Render dashboard by hand only to
+      # correct or suppress a default:
+      #   EMERGENCY_POLICE_NUMBERS, EMERGENCY_DOVVSU_NUMBERS,
+      #   EMERGENCY_CHILD_HELPLINE_NUMBERS, EMERGENCY_DOMESTIC_VIOLENCE_NUMBERS
+      #
+      # !! THE SHIPPED DEFAULTS ARE UNVERIFIED — confirm every one before launch.
+
       # Consent/policy versions — REQUIRED. Set to your PUBLISHED legal-doc versions.
       - key: POLICY_VERSION_TERMS
         sync: false
