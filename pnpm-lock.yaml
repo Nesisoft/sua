@@ -617,6 +617,12 @@ importers:
         specifier: ^5.5.4
         version: 5.9.3
 
+  site:
+    dependencies:
+      '@sua/shared':
+        specifier: workspace:*
+        version: link:../packages/shared
+
 packages:
 
   '@adobe/css-tools@4.5.0':

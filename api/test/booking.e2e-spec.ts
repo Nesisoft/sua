@@ -30,7 +30,10 @@ const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 /** Mocks the Paystack HTTP client; signature verification still runs for real. */
 class FakePaystack implements PaymentProvider {
   readonly name = 'paystack';
+  /** What the gateway was actually told, so the callback can be asserted on the wire. */
+  lastInit?: InitializeParams;
   async initialize(p: InitializeParams) {
+    this.lastInit = p;
     return { reference: p.reference, authorizationUrl: `https://paystack.test/${p.reference}` };
   }
   async verify(reference: string) {
@@ -50,10 +53,12 @@ describe('discovery & booking (Phase 2)', () => {
   let adminToken: string;
   let subjectId: string;
   let teacherId: string;
+  let gateway: FakePaystack;
 
   beforeAll(async () => {
     await resetAndMigrate();
-    const ctx = await createTestApp([{ provide: PAYMENT_PROVIDER, useValue: new FakePaystack() }]);
+    gateway = new FakePaystack();
+    const ctx = await createTestApp([{ provide: PAYMENT_PROVIDER, useValue: gateway }]);
     app = ctx.app;
     otpSender = ctx.otpSender;
     http = request(app.getHttpServer());
@@ -341,6 +346,9 @@ describe('discovery & booking (Phase 2)', () => {
       .send({ period })
       .expect(200);
     expect(fund.body.amountMinor).toBeGreaterThan(0);
+    // Escrow funding returns the browser to the app too — the controller has to
+    // thread the origin through, which is the half a grep would not catch.
+    expect(gateway.lastInit?.callbackUrl).toContain(`/pay/${fund.body.paymentId}`);
   });
 
   it('funds escrow right after a match with NO prior generate sweep (on-demand generation)', async () => {

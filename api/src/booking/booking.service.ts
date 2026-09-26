@@ -432,7 +432,12 @@ export class BookingService {
     };
   }
 
-  async pay(parentId: string, bookingId: string): Promise<PayBookingResponse> {
+  async pay(
+    parentId: string,
+    bookingId: string,
+    /** Public origin of the request, so the gateway can send the browser back. */
+    origin?: string,
+  ): Promise<PayBookingResponse> {
     const booking = await this.bookings.findOne({ where: { id: bookingId, parentId } });
     if (!booking) {
       throw new NotFoundException('Booking not found');
@@ -444,7 +449,7 @@ export class BookingService {
       throw new BadRequestException('Booking has no fee to pay');
     }
     const parent = await this.users.findOneOrFail({ where: { id: parentId } });
-    return this.payments.initializeBookingFee(booking, parent);
+    return this.payments.initializeBookingFee(booking, parent, origin);
   }
 
   /**

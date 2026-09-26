@@ -40,10 +40,12 @@ detailed how-to lives in two runbooks:
 - [ ] `GET /health/ready` → 200 (Redis + storage + migrations OK).
 - [ ] Create the first admin (`admin:create`).
 - [ ] Build + host the admin web (`VITE_API_URL` baked in); log in.
+- [ ] Build + host the **public website** (`site/`, `SITE_API_URL` baked in): landing page, legal documents, help. Check `/legal/privacy.html` renders and names the version `POLICY_VERSION_PRIVACY` is set to.
 
 ## 2. Wire integrations & verify
 
 - [ ] Paystack webhook → `POST /payments/paystack/webhook` (raw body preserved).
+- [ ] Paystack **callback URL left BLANK** in the dashboard — Sua sends a per-transaction one (`/pay/:paymentId`). A dashboard-wide callback overrides it and loses the payment id, which drops the parent back to "I've paid — re-check".
 - [ ] USSD callback → the public API (optional, tier-3). SMS needs no inbound wiring.
 - [ ] **Smoke test** (Deployment Runbook §10): OTP SMS arrives → teacher onboard + approve → parent book + pay (test mode) → match → generate → check-in → **settle → ledger reconciles to zero**.
 - [ ] Seed baseline catalog if needed (levels/subjects/pricing bands/fee rules via the admin Catalog).
@@ -57,13 +59,15 @@ detailed how-to lives in two runbooks:
 - [ ] **Support contact set** — at least one of `SUPPORT_EMAIL` / `SUPPORT_PHONE_E164` /
       `SUPPORT_WHATSAPP_E164` on the API host, and the **support URL** (`/help`) in both
       listings. Both stores block release without a support URL and email, and the
-      published Privacy Policy tells users they can reach us.
+      published Privacy Policy tells users they can reach us. Point the listings at the
+      website's `/help.html` and `/legal/privacy.html` once it is deployed.
 - [ ] **Emergency numbers CONFIRMED** — `GET /support` publishes police, DOVVSU and two
       helplines by default, and they are **unverified**. Check each against the publishing
       body and correct or suppress it with `EMERGENCY_*` on the API host (an empty value
       removes that contact, no deploy needed). A wrong number on a child-safety path is
       worse than none.
 - [ ] `eas submit` both apps → send for review.
+- [ ] **After the first release**, flip the store flags in `packages/shared/src/app-store.ts`: `playListed: true` per app, and `iosAppId` to the numeric id Apple assigned. Until then the website's download buttons say "coming soon" and the app's wrong-app recovery falls back to a search hint — both on purpose, because a Play URL built from the package name 404s before launch.
 - [ ] Release: Play staged rollout / App Store phased release.
 
 ## 4. Pilot

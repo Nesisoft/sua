@@ -1,11 +1,11 @@
 import {
+  escapeHtml,
   mailtoUrl,
   telUrl,
   whatsappUrl,
   type EmergencyContactDto,
   type SupportChannelsDto,
 } from '@sua/shared';
-import { escapeHtml } from '../policies/policy-page';
 
 /**
  * The public help page.

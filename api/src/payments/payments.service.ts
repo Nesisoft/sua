@@ -27,6 +27,7 @@ import { PayoutService } from '../wallet/payout.service';
 import { NotificationsService } from '../comms/notifications.service';
 import { LedgerService } from '../wallet/ledger.service';
 import { paymentEmail } from './payment-email';
+import { paymentReturnUrl } from './pay-return-page';
 import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider';
 import { mapPaystackChannel, verifyPaystackSignature } from './paystack-signature';
 
@@ -55,11 +56,29 @@ export class PaymentsService {
     return paymentEmail(parent.email, parent.phoneE164, parent.id);
   }
 
+  /**
+   * Where the gateway returns the parent's browser after hosted checkout.
+   *
+   * Without this the browser stops on the gateway's own "payment complete" page
+   * and the parent has to find the app again and tap "I've paid — re-check".
+   * With it, the return is the normal path and that button is the fallback for
+   * when the hand-off doesn't land (no redirect, connection dropped, app not
+   * installed). The URL itself is built by a pure helper — see paymentReturnUrl.
+   */
+  private returnUrl(paymentId: string, origin?: string): string | undefined {
+    return paymentReturnUrl(paymentId, {
+      configured: this.config.env.PAYMENT_RETURN_BASE,
+      origin,
+    });
+  }
+
   /** Initialize the monthly escrow prepayment for a contract (parent-initiated). */
   async initializeEscrowFunding(
     contractId: string,
     parentId: string,
     period?: string,
+    /** Public origin of the request, so the gateway can send the browser back. */
+    origin?: string,
   ): Promise<FundEscrowResponse> {
     const contract = await this.contracts.findOne({ where: { id: contractId } });
     if (!contract) throw new NotFoundException('Contract not found');
@@ -159,6 +178,7 @@ export class PaymentsService {
       currency: contract.currency,
       email: this.emailFor(parent),
       metadata: { contractId, paymentId: payment.id, kind: 'escrow_funding' },
+      callbackUrl: this.returnUrl(payment.id, origin),
     });
     payment.status = 'pending';
     // Kept so a repeat tap can resume THIS checkout instead of opening a second
@@ -185,7 +205,12 @@ export class PaymentsService {
    * was booked when the credit's source booking was paid). Otherwise create the
    * payment row + a gateway transaction as usual.
    */
-  async initializeBookingFee(booking: Booking, parent: User): Promise<PayBookingResponse> {
+  async initializeBookingFee(
+    booking: Booking,
+    parent: User,
+    /** Public origin of the request, so the gateway can send the browser back. */
+    origin?: string,
+  ): Promise<PayBookingResponse> {
     const settledFromCredit = await this.trySettleFromCredit(booking, parent.id);
     if (settledFromCredit) {
       return settledFromCredit;
@@ -214,6 +239,7 @@ export class PaymentsService {
       currency: booking.currency,
       email,
       metadata: { bookingId: booking.id, paymentId: payment.id },
+      callbackUrl: this.returnUrl(payment.id, origin),
     });
 
     payment.status = 'pending';

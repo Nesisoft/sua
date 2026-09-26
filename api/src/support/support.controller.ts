@@ -17,7 +17,18 @@ import { SupportService } from './support.service';
 export class SupportController {
   constructor(private readonly support: SupportService) {}
 
-  /** Read by both apps so the in-app help screen shows the same details as the page. */
+  /**
+   * Read by both apps so the in-app help screen shows the same details as the
+   * page, and by the public website's help page.
+   *
+   * Readable from any origin on purpose. `CORS_ORIGINS` is restrictive in
+   * production, and the website is a different origin — without this its help
+   * page would silently fall back to "we couldn't load our contact details" on
+   * the very URL both app stores list as Support. There is nothing for CORS to
+   * protect here: no guard, no cookie, no credential, and the same content is
+   * already served as HTML at /help to anyone who asks.
+   */
+  @Header('access-control-allow-origin', '*')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Get('support')
   channels(): SupportChannelsDto {

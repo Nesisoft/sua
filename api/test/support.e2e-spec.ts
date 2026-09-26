@@ -32,6 +32,17 @@ describe('support & help', () => {
     expect(res.body).toHaveProperty('email');
   });
 
+  it('is readable from another origin, so the website can render it', async () => {
+    // The public site's help page fetches this. CORS_ORIGINS is restrictive in
+    // production and the site is a different origin, so without an explicit
+    // allow-all here that page would silently fall back to "we couldn't load our
+    // contact details" — on the very URL both app stores list as Support.
+    // Nothing here is guarded, cookied or credentialed; the same content is
+    // already served as HTML at /help to anyone who asks.
+    const res = await http.get('/support').set('Origin', 'https://sua.gh').expect(200);
+    expect(res.headers['access-control-allow-origin']).toBe('*');
+  });
+
   it('reports nothing as published when nothing is configured', async () => {
     // The e2e env sets no SUPPORT_* vars, which is exactly a fresh deployment.
     const res = await http.get('/support').expect(200);

@@ -1,5 +1,12 @@
 import { Linking, Platform } from 'react-native';
-import { AUTH_APPS, type AuthApp } from '@sua/shared';
+import {
+  APP_STORE_IDENTITY,
+  AUTH_APPS,
+  appStoreUrl,
+  playStoreUrl,
+  type AppStoreIdentity,
+  type AuthApp,
+} from '@sua/shared';
 
 /**
  * Who each Sua app is for, and how to reach it from another one.
@@ -9,48 +16,14 @@ import { AUTH_APPS, type AuthApp } from '@sua/shared';
  * icon the two were identical, login screens included. That is what let a tutor
  * get all the way to a Parent-app sign-in before anything went wrong.
  *
- * `iosAppId` is null until the apps are published: an App Store link needs the
- * numeric id Apple assigns at first submission, and guessing one would send
- * people to a dead page. Until then iOS falls back to a search hint.
+ * The identities themselves live in `@sua/shared` because the public site's
+ * download buttons are built from the same packages: a Play URL is just the
+ * Android package, so a second copy here would eventually send someone to a 404.
+ * What stays here is the React Native part — opening a scheme, picking the store
+ * for the platform we are actually running on.
  */
-export interface AppIdentity {
-  /** Store / launcher name. */
-  name: string;
-  /** Who it is for, shown under the logo on the auth screens. */
-  audience: string;
-  /** Deep-link scheme, for hopping straight over if the app is installed. */
-  scheme: string;
-  androidPackage: string;
-  /** Numeric App Store id — null until the app has been submitted once. */
-  iosAppId: string | null;
-}
-
-export const APP_IDENTITY: Record<AuthApp, AppIdentity> = {
-  parent: {
-    name: 'Sua Parent',
-    audience: 'for families',
-    scheme: 'suaparent',
-    androidPackage: 'com.nesisoftinc.suaparent',
-    iosAppId: null,
-  },
-  teacher: {
-    name: 'Sua Tutor',
-    audience: 'for tutors',
-    scheme: 'suatutor',
-    // Unchanged on purpose: the store name is now "Sua Tutor", but an Android
-    // package is permanent once a Play listing reserves it, and it is never
-    // shown to users.
-    androidPackage: 'com.nesisoftinc.suateacher',
-    iosAppId: null,
-  },
-  admin: {
-    name: 'Sua Operations',
-    audience: 'for staff',
-    scheme: 'suaadmin',
-    androidPackage: '',
-    iosAppId: null,
-  },
-};
+export type AppIdentity = AppStoreIdentity;
+export const APP_IDENTITY = APP_STORE_IDENTITY;
 
 /** The other mobile apps a user might have meant. Never includes the console. */
 export function otherMobileApps(app: AuthApp): AuthApp[] {
@@ -59,15 +32,8 @@ export function otherMobileApps(app: AuthApp): AuthApp[] {
 
 /** Store page for an app, or null when we have no usable link on this platform. */
 export function storeUrlFor(app: AuthApp): string | null {
-  const id = APP_IDENTITY[app];
-  if (Platform.OS === 'android') {
-    return id.androidPackage
-      ? `https://play.google.com/store/apps/details?id=${id.androidPackage}`
-      : null;
-  }
-  if (Platform.OS === 'ios') {
-    return id.iosAppId ? `https://apps.apple.com/app/id${id.iosAppId}` : null;
-  }
+  if (Platform.OS === 'android') return playStoreUrl(app);
+  if (Platform.OS === 'ios') return appStoreUrl(app);
   return null;
 }
 

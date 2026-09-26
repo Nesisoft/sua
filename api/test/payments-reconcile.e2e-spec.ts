@@ -17,7 +17,10 @@ const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 /** Paystack mock whose verify always reports success (the money was really taken). */
 class FakePaystack implements PaymentProvider {
   readonly name = 'paystack';
+  /** What the gateway was actually told, so the callback can be asserted on the wire. */
+  lastInit?: InitializeParams;
   async initialize(p: InitializeParams) {
+    this.lastInit = p;
     return { reference: p.reference, authorizationUrl: `https://paystack.test/${p.reference}` };
   }
   async verify(reference: string) {
@@ -33,10 +36,12 @@ describe('payment status + reconcile (webhook-missed recovery)', () => {
   let subjectId: string;
   let teacherId: string;
   let adminToken: string;
+  let gateway: FakePaystack;
 
   beforeAll(async () => {
     await resetAndMigrate();
-    const ctx = await createTestApp([{ provide: PAYMENT_PROVIDER, useValue: new FakePaystack() }]);
+    gateway = new FakePaystack();
+    const ctx = await createTestApp([{ provide: PAYMENT_PROVIDER, useValue: gateway }]);
     app = ctx.app;
     otp = ctx.otpSender;
     http = request(app.getHttpServer());
@@ -161,5 +166,41 @@ describe('payment status + reconcile (webhook-missed recovery)', () => {
     // admin can list + filter
     const pending = await http.get('/admin/payments').query({ status: 'success' }).set(auth(adminToken)).expect(200);
     expect(pending.body.some((p: { id: string }) => p.id === paymentId)).toBe(true);
+  });
+
+  it('tells the gateway where to send the browser back, with the id in the path', async () => {
+    // Sua passed no callback_url at all until now, so the browser stopped on the
+    // gateway's completion page and the only way back was for the parent to find
+    // the app and tap "I've paid — re-check". This is what makes the return the
+    // normal path.
+    const { paymentId } = await bookAndInit('+233271000053');
+    const callbackUrl = gateway.lastInit?.callbackUrl as string;
+    expect(callbackUrl).toBeDefined();
+    expect(callbackUrl.endsWith(`/pay/${paymentId}`)).toBe(true);
+    // A query parameter could collide with the ?reference=…&trxref=… the gateway
+    // appends on redirect; a path segment cannot.
+    expect(callbackUrl).not.toContain('?');
+  });
+
+  it('serves the return page publicly, and says nothing about the payment', async () => {
+    const { paymentId } = await bookAndInit('+233271000054');
+
+    // No Authorization header: the browser coming back from the gateway has no
+    // Sua session, which is exactly why the page must reveal nothing.
+    const page = await http.get(`/pay/${paymentId}`).expect(200);
+    expect(page.headers['content-type']).toContain('text/html');
+    expect(page.text).toContain('/pay/app.js');
+    expect(page.text).not.toContain(paymentId);
+    // Not a bare 'GH' — 'font-weight' contains it. These are what an actual leak
+    // would look like.
+    for (const leak of ['GH\u20b5', 'amount', 'succeeded', 'booking fee', 'escrow']) {
+      expect(page.text.toLowerCase()).not.toContain(leak.toLowerCase());
+    }
+
+    // Declared before the :paymentId route, or the param route swallows it and
+    // serves HTML as JavaScript.
+    const script = await http.get('/pay/app.js').expect(200);
+    expect(script.headers['content-type']).toContain('javascript');
+    expect(script.text).toContain('suaparent://pay/');
   });
 });

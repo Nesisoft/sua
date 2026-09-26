@@ -218,6 +218,40 @@ Serve `admin/dist/` from any static host / CDN. (Default without the var is
 
 ---
 
+## 7a. Deploy the public website
+
+`site/` is Sua's public face: the landing page, the published legal documents and
+the help page. Plain static files — no framework, no bundler, no server.
+
+```
+pnpm --filter @sua/shared build            # the site reads shared code
+SITE_API_URL=https://api.yourdomain.com pnpm --filter @sua/site build
+```
+Serve `site/dist/` from any static host / CDN (Cloudflare Pages, or the
+`sua-site` service in `render.yaml`).
+
+**The legal pages are built from `docs/legal/*.md` — the same files the API
+serves**, parsed and rendered by the same code in `@sua/shared`. There is
+deliberately no copy of the legal text in `site/`, and `site/build.test.mjs`
+fails the build if one appears or if a page publishes a version its source does
+not declare. A site serving a different version of the privacy policy than the
+one users' consent records are stamped with is an Act 843 problem, not a broken
+link.
+
+**`SITE_API_URL` is where the help page reads Sua's contact details from, at view
+time rather than build time.** That is deliberate: emptying a `SUPPORT_*`
+variable on the API removes that contact on the next request, and baking the
+numbers into the build would take that valve away — the site would keep
+publishing a number an operator had already pulled. `GET /support` sends
+`access-control-allow-origin: *` for this reason, so the site does **not** need
+to be added to `CORS_ORIGINS`.
+
+Until a domain exists, keep the store listings pointing at the API's own
+`/legal/privacy` and `/help`. Once the site is live, move them — see
+[SUA-STORE-SUBMISSION.md](SUA-STORE-SUBMISSION.md) §4.
+
+---
+
 ### Student join links
 
 A parent can hand a child a one-time link to join a virtual lesson. **The API
@@ -304,6 +338,16 @@ suppress a default.
 ## 8. Wire webhooks & callbacks
 
 - **Paystack** → dashboard webhook URL: `https://api.yourdomain.com/payments/paystack/webhook` (HMAC-SHA512 over the raw body is verified server-side).
+- **Paystack callback URL** → **leave it blank in the dashboard.** Sua now passes
+  `callback_url` per transaction, pointing at `GET /pay/:paymentId` on the origin
+  the request arrived on. That page hands the browser to
+  `suaparent://pay/<paymentId>`, and the app re-verifies the charge with the
+  parent's own token — so a parent who pays comes straight back instead of having
+  to find the app and tap "I've paid — re-check", which is now the fallback.
+  A dashboard-wide callback would override the per-transaction one and lose the
+  payment id. Set `PAYMENT_RETURN_BASE` only to move that page to another host.
+  **The return is not proof of payment**: the signed webhook and the reconcile
+  are the only authorities, and the page deliberately reveals nothing.
 - **SMS**: nothing to wire — the gateway is called outbound. Just confirm a real OTP arrives (§10).
 - **USSD** callback (`POST /ussd`) → point your short-code provider at your public API; set `USSD_SHARED_SECRET` if you use the shared-secret header. The handler expects **Hubtel's** callback shape.
 

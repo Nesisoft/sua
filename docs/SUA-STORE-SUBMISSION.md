@@ -279,15 +279,20 @@ complete.
 - App name (`Sua Tutor` / `Sua Parent`), subtitle/short description, full description.
 - **Category:** Education.
 - Keywords (iOS), tags (Android).
-- **Support URL** — `https://<your-api-host>/help` (served by the API, like the legal
-  pages; there is no separate website). Works with nothing configured, but see below.
+- **Support URL** — `https://<your-site-host>/help.html` once the public website is
+  deployed (`site/`, see [SUA-DEPLOYMENT.md](SUA-DEPLOYMENT.md) §7a), otherwise
+  `https://<your-api-host>/help`, which the API serves itself. Either works with
+  nothing configured, but see below.
 - **Support email** — set `SUPPORT_EMAIL` on the host. **Both stores block a listing
   without one**, and the /help page cannot offer a direct channel until at least one of
   `SUPPORT_EMAIL` / `SUPPORT_PHONE_E164` / `SUPPORT_WHATSAPP_E164` is set. It never
   shows a placeholder, so an unconfigured deployment simply publishes no way to reach
   a human.
-- Marketing URL (optional).
-- **Privacy Policy URL** (required, both stores).
+- Marketing URL (optional) — the website's landing page, `https://<your-site-host>/`.
+- **Privacy Policy URL** (required, both stores) —
+  `https://<your-site-host>/legal/privacy.html`, or `https://<your-api-host>/legal/privacy`
+  until the site is deployed. **Both render the same `docs/legal/privacy-policy.md`
+  at the same version**; a drift test fails the build if they ever diverge.
 
 **Graphics (per app):**
 - **App icon** — already shipped (green + serif "s", gold=Teacher / coral=Parent).
@@ -339,6 +344,26 @@ This app touches three things reviewers scrutinize. Address each proactively.
 > account, or a documented reviewer path), and a short note that the app is a Ghana
 > tutoring marketplace using phone-OTP auth. Without this, expect a rejection for
 > "unable to sign in."
+
+---
+
+## 5a. After the first submission — flip the store flags
+
+`packages/shared/src/app-store.ts` decides whether anything in the product offers
+a store link. Until a listing exists, **every link must stay off**:
+
+| Field | Set it when |
+| --- | --- |
+| `playListed: true` | the Play listing is live for that app |
+| `iosAppId: '<numeric id>'` | Apple has assigned one — it appears in App Store Connect and in the listing URL |
+
+A Play URL is derivable from the package name from day one, so leaving
+`playListed` false is what stops the website's download button — and the app's own
+"you opened the wrong Sua app" recovery — sending people to a 404. Both fall back
+to telling someone what to search for while the flag is false.
+
+`packages/shared/src/app-store.test.ts` pins this, so flipping one without the
+other is a build failure rather than a dead link.
 
 ---
 

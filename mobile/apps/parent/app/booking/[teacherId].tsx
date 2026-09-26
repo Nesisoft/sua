@@ -440,18 +440,25 @@ export default function Booking() {
               <Muted>{money(dueNow)} · pay securely with MoMo or card.</Muted>
             </View>
           </View>
+          <Button title="Open the payment page" primary icon="open-in-new" onPress={() => Linking.openURL(pending.authorizationUrl).catch(() => toast.error('Could not open the payment page.'))} />
+          {/*
+            The gateway sends the browser back to the app once a payment goes
+            through, so this is the fallback for when that hand-off doesn't land
+            — no redirect, a dropped connection, paying on another device. It is
+            deliberately secondary now; it used to be the only way back.
+          */}
           <Button
-            title="I’ve paid — re-check"
-            primary
+            title="Already paid? Check again"
+            tone="ghost"
             icon="refresh"
             loading={recheck.isPending}
             onPress={() => recheck.mutate(pending.paymentId)}
           />
-          <Button title="Re-open payment page" tone="ghost" icon="open-in-new" onPress={() => Linking.openURL(pending.authorizationUrl).catch(() => toast.error('Could not open the payment page.'))} />
         </Card>
         <AlertNote tone="info" icon="information-outline">
-          Left the payment page without finishing? Complete it above, then tap “re-check” — we’ll
-          confirm it with the gateway. You can also finish later from the booking.
+          Once you’ve paid we’ll bring you straight back here. If that doesn’t happen, tap “check
+          again” and we’ll confirm it with the payment provider. You can also finish later from the
+          booking.
         </AlertNote>
         <Button title="See booking details" tone="ghost" icon="chevron-right" onPress={() => router.replace(`/booking/detail/${pending.bookingId}`)} />
       </Screen>
