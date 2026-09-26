@@ -531,6 +531,8 @@ describe('trust & operations (Phase 5)', () => {
     let sClaimRejected: string; // family wins → full refund
     let sWithdrawn: string; // family backs down → back to no_access, not verified
     let sAlreadySettled: string; // window closed → cannot be contested
+    let sSplit: string; // ruled part-way → the split must come out of the SHARE
+    let sOverRefund: string; // an amount aimed at the whole lesson must be refused
     let withdrawnArrivalId: string; // the immutable anchor the sweep must use
 
     /** The event a real no-access session always carries: the tutor's arrival. */
@@ -554,6 +556,8 @@ describe('trust & operations (Phase 5)', () => {
       sClaimRejected = await makeSession(contractDId, d.csId, teacherAId, 'no_access');
       sWithdrawn = await makeSession(contractDId, d.csId, teacherAId, 'no_access');
       sAlreadySettled = await makeSession(contractDId, d.csId, teacherAId, 'settled');
+      sSplit = await makeSession(contractDId, d.csId, teacherAId, 'no_access');
+      sOverRefund = await makeSession(contractDId, d.csId, teacherAId, 'no_access');
 
       // Arrivals are recorded at `now`, so the auto-release window has NOT
       // elapsed and the sweeps these tests fire leave them alone until each one
@@ -561,12 +565,14 @@ describe('trust & operations (Phase 5)', () => {
       // their own tests.)
       await recordArrival(sClaimUpheld);
       await recordArrival(sClaimRejected);
+      await recordArrival(sSplit);
+      await recordArrival(sOverRefund);
       withdrawnArrivalId = await recordArrival(sWithdrawn);
 
       await ds.getRepository(EscrowHold).save(
         ds.getRepository(EscrowHold).create({
           contractId: contractDId,
-          amountMinor: 30000,
+          amountMinor: 50000,
           currency: 'GHS',
           periodStart: null,
           periodEnd: null,
@@ -575,8 +581,8 @@ describe('trust & operations (Phase 5)', () => {
       await ledger.post(
         'test:escrow:fund:D',
         [
-          { account: { type: 'momo_clearing' }, amountMinor: -30000 },
-          { account: { type: 'escrow_holding' }, amountMinor: 30000 },
+          { account: { type: 'momo_clearing' }, amountMinor: -50000 },
+          { account: { type: 'escrow_holding' }, amountMinor: 50000 },
         ],
         { description: 'test escrow', currency: 'GHS' },
       );
@@ -670,6 +676,77 @@ describe('trust & operations (Phase 5)', () => {
       expect(await statusOf(sWithdrawn)).toBe('settled');
       const after = await balances();
       expect(after.wallet - before.wallet).toBe(NO_ACCESS_SHARE);
+    });
+
+    it('tells the admin only the compensation share is in play', async () => {
+      const dispute = await openDispute(parentToken, sSplit, 'We were out for ten minutes');
+      const detail = await http
+        .get(`/admin/disputes/${dispute.id}`)
+        .set(auth(adminToken))
+        .expect(200);
+
+      // Without this the console shows the session amount and an operator rules
+      // against a pot three times the size of the one that actually moves.
+      const p = detail.body.settlement;
+      expect(p.statusAtDispute).toBe('no_access');
+      expect(p.sessionAmountMinor).toBe(10000);
+      expect(p.poolMinor).toBe(NO_ACCESS_SHARE);
+      expect(p.maxRefundMinor).toBe(NO_ACCESS_SHARE);
+      expect(p.commissionBps).toBe(0);
+      expect(p.teacherFavourMinor).toBe(NO_ACCESS_SHARE);
+    });
+
+    it('refuses a partial refund aimed at the whole lesson', async () => {
+      const dispute = await openDispute(parentToken, sOverRefund, 'Half of it at most');
+      // 6000 is a perfectly ordinary partial refund on a GH₵100 lesson — and on
+      // a wasted trip it is DOUBLE everything that will ever leave escrow.
+      // Before the cap this paid the tutor net(10000 - 6000) = 3400 out of a
+      // 3000 pot: more than the uncontested claim, out of money that was not
+      // there.
+      await http
+        .post(`/admin/disputes/${dispute.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ resolution: 'partial_refund', refundMinor: 6000, rulingNote: 'Split it' })
+        .expect(400);
+      expect(await statusOf(sOverRefund)).toBe('disputed'); // untouched
+    });
+
+    it('splits only the compensation share, with no commission', async () => {
+      const list = await http
+        .get('/admin/disputes')
+        .query({ status: 'open' })
+        .set(auth(adminToken))
+        .expect(200);
+      const open = list.body.find((d: { sessionId: string }) => d.sessionId === sSplit);
+
+      const profileBefore = await ds
+        .getRepository(TeacherProfile)
+        .findOneByOrFail({ userId: teacherAId });
+      const before = await balances();
+      await http
+        .post(`/admin/disputes/${open.id}/resolve`)
+        .set(auth(adminToken))
+        .send({ resolution: 'partial_refund', refundMinor: 1000, rulingNote: 'Both partly right' })
+        .expect(200);
+
+      expect(await statusOf(sSplit)).toBe('settled');
+      const after = await balances();
+      // 3000 leaves escrow, split 1000 to the family and 2000 to the tutor. The
+      // other 7000 of the lesson never moves — it stays as the family's credit,
+      // exactly as it would have if nobody had argued.
+      expect(after.escrow - before.escrow).toBe(-NO_ACCESS_SHARE);
+      expect(after.refund - before.refund).toBe(1000);
+      expect(after.wallet - before.wallet).toBe(2000);
+      expect(after.platform - before.platform).toBe(0); // no commission on a wasted trip
+
+      // And it is not a delivered lesson: the tutor's public count must not move.
+      const profileAfter = await ds
+        .getRepository(TeacherProfile)
+        .findOneByOrFail({ userId: teacherAId });
+      expect(profileAfter.completedSessions).toBe(profileBefore.completedSessions);
+
+      const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+      expect(rec.body.ok).toBe(true);
     });
 
     it('refuses to contest a claim once it has settled', async () => {

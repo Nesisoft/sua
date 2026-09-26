@@ -84,6 +84,9 @@ export class BookingMatchService {
     // forward the day this tutor gets paid. See migration 0014.
     contract.disputeWindowHours = feeRule.disputeWindowHours;
     contract.escrowAutoreleaseHours = feeRule.escrowAutoreleaseHours;
+    // And the no-access rate (0017) — a money rate, so an edit to it would
+    // otherwise re-price a wasted trip this tutor has already made.
+    contract.noAccessFeeBps = feeRule.noAccessFeeBps;
     contract.confirmedBy = adminId;
     contract.startDate = startDate;
     contract.trialEndsOn = addDays(startDate, feeRule.trialDays);

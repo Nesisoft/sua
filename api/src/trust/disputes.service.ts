@@ -6,8 +6,15 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { DISPUTABLE_STATUSES } from '@sua/shared';
-import type { ContractParty, DisputeDetailDto, DisputeDto, DisputeStatus, SessionStatus } from '@sua/shared';
+import { applyBps, DISPUTABLE_STATUSES, splitCommission } from '@sua/shared';
+import type {
+  ContractParty,
+  DisputeDetailDto,
+  DisputeDto,
+  DisputeSettlementPreviewDto,
+  DisputeStatus,
+  SessionStatus,
+} from '@sua/shared';
 import { MessagingService } from '../comms/messaging.service';
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
@@ -20,6 +27,7 @@ import {
   SessionLog,
 } from '../database/entities';
 import { SessionEventsService } from '../sessions/session-events.service';
+import { EscrowService } from '../wallet/escrow.service';
 import { SettlementService } from '../wallet/settlement.service';
 import { AddEvidenceDto } from './dto/add-evidence.dto';
 import { OpenDisputeDto } from './dto/open-dispute.dto';
@@ -40,6 +48,7 @@ export class DisputesService {
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     private readonly events: SessionEventsService,
     private readonly settlement: SettlementService,
+    private readonly escrow: EscrowService,
     private readonly notifications: NotificationsService,
     private readonly messaging: MessagingService,
     private readonly audit: AuditService,
@@ -303,14 +312,61 @@ export class DisputesService {
     return this.detail(disputeId);
   }
 
-  detail(disputeId: string): Promise<DisputeDetailDto> {
-    return this.mustDispute(disputeId).then(async (d) => {
-      const evidence = await this.evidence.find({
-        where: { disputeId },
-        order: { createdAt: 'ASC' },
-      });
-      return toDisputeDetailDto(d, evidence);
+  async detail(disputeId: string): Promise<DisputeDetailDto> {
+    const d = await this.mustDispute(disputeId);
+    const evidence = await this.evidence.find({
+      where: { disputeId },
+      order: { createdAt: 'ASC' },
     });
+    return toDisputeDetailDto(d, evidence, await this.settlementPreview(d));
+  }
+
+  /**
+   * What a ruling on this dispute would move, stated by the side that will
+   * actually move it.
+   *
+   * The admin dialog needs this because the answer is not "the session amount":
+   * a contested "nobody was home" divides only the no-access compensation
+   * share, and an operator typing a refund against the full lesson would hand
+   * the tutor most of a lesson they did not teach. Computing it in the console
+   * would put a second copy of that policy somewhere no ledger test can reach
+   * it — the same drift shape as every other hand-maintained copy in this repo.
+   *
+   * null once the dispute is closed (nothing left to rule on) or when it has no
+   * session (a contract-level dispute has no automatic ledger effect).
+   */
+  private async settlementPreview(d: Dispute): Promise<DisputeSettlementPreviewDto | null> {
+    if (!d.sessionId || !(ACTIVE_STATUSES as readonly string[]).includes(d.status)) return null;
+    const session = await this.sessions.findOne({ where: { id: d.sessionId } });
+    if (!session) return null;
+    const contract = await this.contracts.findOneByOrFail({ id: d.contractId });
+    const statusAtDispute = await this.disputedFrom(d.id, session.id);
+    const gross = session.amountMinor;
+
+    if (statusAtDispute === 'no_access') {
+      // Only the compensation share ever leaves escrow for a wasted trip, and
+      // no commission is taken on it — `settleNoAccess` takes none either.
+      const pool = applyBps(gross, await this.escrow.noAccessRate(contract));
+      return {
+        currency: session.currency,
+        sessionAmountMinor: gross,
+        statusAtDispute,
+        poolMinor: pool,
+        maxRefundMinor: pool,
+        commissionBps: 0,
+        teacherFavourMinor: pool,
+      };
+    }
+    return {
+      currency: session.currency,
+      sessionAmountMinor: gross,
+      statusAtDispute,
+      poolMinor: gross,
+      // Refunding the whole lesson IS `full_refund`, so a partial stops short.
+      maxRefundMinor: Math.max(0, gross - 1),
+      commissionBps: contract.commissionBps,
+      teacherFavourMinor: splitCommission(gross, contract.commissionBps).netMinor,
+    };
   }
 
   // --- internals ---

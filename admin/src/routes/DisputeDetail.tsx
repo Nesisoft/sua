@@ -4,8 +4,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, MessagesSquare } from 'lucide-react';
 import {
   DISPUTE_RESOLUTIONS,
+  splitCommission,
   type DisputeEvidenceDto,
   type DisputeResolution,
+  type DisputeSettlementPreviewDto,
 } from '@sua/shared';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
@@ -41,12 +43,26 @@ export function DisputeDetail() {
 
   const key = ['admin', 'dispute-detail', disputeId];
   const detailQ = useQuery({ queryKey: key, queryFn: () => api.getDispute(disputeId), enabled: !!disputeId });
+  const preview = detailQ.data?.settlement ?? null;
 
   async function submit() {
+    // Validated before it is sent, because a money field that reaches the
+    // server as `null` slips past `@IsOptional` and silently applies a default
+    // — the lesson from the commission-bps match-dialog defect.
+    let refundMinor: number | undefined;
+    if (resolution === 'partial_refund') {
+      refundMinor = Math.round(parseFloat(refundGhs.replace(/,/g, '')) * 100);
+      if (!Number.isFinite(refundMinor) || refundMinor <= 0) {
+        toast.error('Enter the refund as a plain amount, e.g. 40.00');
+        return;
+      }
+      if (preview && refundMinor > preview.maxRefundMinor) {
+        toast.error(`The most you can refund here is ${money(preview.maxRefundMinor)}`);
+        return;
+      }
+    }
     setBusy(true);
     try {
-      const refundMinor =
-        resolution === 'partial_refund' ? Math.round(parseFloat(refundGhs || '0') * 100) : undefined;
       await api.resolveDispute(disputeId, {
         resolution,
         refundMinor,
@@ -193,9 +209,14 @@ export function DisputeDetail() {
                   value={refundGhs}
                   onChange={(e) => setRefundGhs(e.target.value)}
                 />
-                <p className="text-xs text-muted-foreground">Must be greater than 0 and less than the session gross.</p>
+                <p className="text-xs text-muted-foreground">
+                  {preview
+                    ? `Greater than 0, up to ${money(preview.maxRefundMinor)}.`
+                    : 'Greater than 0 and less than the session gross.'}
+                </p>
               </div>
             )}
+            <SettlementSplit preview={preview} resolution={resolution} refundGhs={refundGhs} />
             <div className="space-y-1.5">
               <Label htmlFor="note">Ruling note</Label>
               <Input id="note" placeholder="Rationale for the decision" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -251,6 +272,76 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
     <div className="flex items-start justify-between gap-3">
       <span className="text-muted-foreground">{label}</span>
       <span className="text-right font-medium">{value}</span>
+    </div>
+  );
+}
+
+/**
+ * What this ruling will actually move, as the operator picks it.
+ *
+ * Every number here comes from the server's own `settlement` preview — the side
+ * that will post the ledger entries — rather than being re-derived from the
+ * session amount. That matters most on a contested "nobody was home": only the
+ * no-access compensation share is ever in play there, and an operator typing a
+ * refund against the full lesson would hand the tutor most of a lesson they did
+ * not teach.
+ */
+function SettlementSplit({
+  preview,
+  resolution,
+  refundGhs,
+}: {
+  preview: DisputeSettlementPreviewDto | null;
+  resolution: DisputeResolution;
+  refundGhs: string;
+}) {
+  if (!preview || preview.sessionAmountMinor === null) return null;
+  const noAccess = preview.statusAtDispute === 'no_access';
+  const typed = Math.round(parseFloat(refundGhs.replace(/,/g, '')) * 100);
+  const refund = Number.isFinite(typed) && typed > 0 ? Math.min(typed, preview.maxRefundMinor) : 0;
+
+  let rows: Array<[string, string]>;
+  if (resolution === 'full_refund') {
+    rows = [
+      ['Family gets back', money(preview.sessionAmountMinor)],
+      ['Tutor keeps', money(0)],
+      ['Lesson', 'Cancelled'],
+    ];
+  } else if (resolution === 'partial_refund') {
+    const { commissionMinor, netMinor } = splitCommission(
+      preview.poolMinor - refund,
+      preview.commissionBps,
+    );
+    rows = [
+      ['Family gets back', money(refund)],
+      ['Tutor gets', money(netMinor)],
+      ['Sua commission', money(commissionMinor)],
+    ];
+  } else {
+    rows = [
+      ['Family gets back', money(0)],
+      ['Tutor gets', money(preview.teacherFavourMinor)],
+    ];
+  }
+
+  return (
+    <div className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+      <p className="mb-2 font-medium">This ruling moves</p>
+      {noAccess && (
+        <p className="mb-2 text-xs text-muted-foreground">
+          Contested &ldquo;nobody was home&rdquo; claim. Only the compensation share (
+          {money(preview.poolMinor)} of {money(preview.sessionAmountMinor)}) is in play — the rest of the
+          lesson never left escrow and stays as the family&rsquo;s credit.
+        </p>
+      )}
+      <dl className="space-y-1">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="font-medium tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **193 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **194 endpoints across 52 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 27 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 74 endpoints
+- [Admin & operations](#admin-operations) — 75 endpoints
 
 ---
 
@@ -2497,6 +2497,23 @@ Records that ops could not send it — a dead number, a rejected transfer (Refun
 **Notes:** Returns 200 (@HttpCode). **Moves no money** — the obligation stands and the cash stays in `refund_clearing`. The row moves to `GET /admin/refunds/stuck` and stays payable once ops has a working number.
 
 
+#### `POST` /admin/refunds/goodwill
+
+Pays a family back for a lesson that has **already settled** (SettlementService.goodwillRefund).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ sessionId: string; amountMinor: number; reason: string }   // reason >= 10 chars
+```
+
+**Response:** `RefundDto`
+
+**Notes:** Returns 201. A dispute can only be raised before a session settles, so this is the only route for a family who comes to us after the window closed. **The tutor is not clawed back** — their wallet may already be empty and `settled` is terminal; Sua absorbs it, posting `platform_revenue −X / refund_clearing +X` (the same shape as a no-match booking-fee refund), and the obligation joins the ordinary refunds worklist. `amountMinor` is capped at what the lesson actually took from the family (`netToTeacherMinor + commissionMinor`) — for a wasted trip that is only the no-access compensation share, because the rest never left escrow. One per lesson: a second attempt is **409** rather than a silent no-op. Writes an `audit_log` `session.goodwill_refund` row carrying the amount, the cap and the reason. 400 if the session is not settled.
+
+
 #### `GET` /admin/reconciliation
 
 Runs the ledger reconciliation check: for every account compares its denormalised balance against the sum of its entries and reports any drift.
@@ -3587,4 +3604,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**193 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**194 endpoints across 52 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

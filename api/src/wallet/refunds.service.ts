@@ -94,6 +94,23 @@ export class RefundsService {
   }
 
   /**
+   * The obligation already recorded against this ledger reference, if any.
+   *
+   * `recordOwed` is idempotent, so a caller that wants to REFUSE a second
+   * attempt rather than silently return the first has to ask before posting —
+   * otherwise an operator correcting a typo'd amount is told it worked and
+   * nothing changes.
+   */
+  findBySourceRef(sourceRef: string): Promise<Payment | null> {
+    return this.payments.findOne({ where: { providerRef: sourceRef, paymentType: 'refund' } });
+  }
+
+  /** One refund row as the ops queue renders it (name + phone resolved). */
+  async asDto(payment: Payment): Promise<RefundDto> {
+    return (await this.enrich([payment]))[0];
+  }
+
+  /**
    * Tell the parent a refund is on its way. Deliberately NOT called inside the
    * settlement transaction — a notification write must never be able to roll back
    * money that has already moved (the same rule `settleSession` follows).

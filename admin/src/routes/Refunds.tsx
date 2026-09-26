@@ -39,6 +39,10 @@ export function Refunds() {
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [goodwillOpen, setGoodwillOpen] = useState(false);
+  const [gwSessionId, setGwSessionId] = useState('');
+  const [gwAmountGhs, setGwAmountGhs] = useState('');
+  const [gwReason, setGwReason] = useState('');
 
   const key = ['admin', 'refunds'];
   const owed = useQuery({ queryKey: key, queryFn: () => api.listRefundsOwed() });
@@ -85,6 +89,39 @@ export function Refunds() {
       toast.success('Marked as failed — the money is still held');
       setFailing(null);
       setReason('');
+    } catch (err) {
+      toast.error(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmGoodwill() {
+    // Validated before it is sent: a money field that reaches the server as
+    // `null` slips past `@IsOptional`, which is how a match dialog once applied
+    // a 100x-wrong commission while reporting success.
+    const amountMinor = Math.round(parseFloat(gwAmountGhs.replace(/,/g, '')) * 100);
+    if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
+      toast.error('Enter the amount as a plain figure, e.g. 60.00');
+      return;
+    }
+    if (gwReason.trim().length < 10) {
+      toast.error('Say why Sua is paying this — it goes on the audit record.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.goodwillRefund({
+        sessionId: gwSessionId.trim(),
+        amountMinor,
+        reason: gwReason.trim(),
+      });
+      await qc.invalidateQueries({ queryKey: key });
+      toast.success('Goodwill refund raised — it is now in the queue below');
+      setGoodwillOpen(false);
+      setGwSessionId('');
+      setGwAmountGhs('');
+      setGwReason('');
     } catch (err) {
       toast.error(messageOf(err));
     } finally {
@@ -322,6 +359,86 @@ export function Refunds() {
           </CardContent>
         </Card>
       )}
+
+      {/*
+        The only route for a family who came to us after the window closed. A
+        dispute can only be raised before a session settles, so without this an
+        operator taking that call could do nothing at all.
+      */}
+      <Card className="mt-6">
+        <CardHeader className="flex-row items-center justify-between space-y-0">
+          <div>
+            <CardTitle className="text-base">Put something right after the fact</CardTitle>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Pay a family back for a lesson that has already settled. Sua absorbs it — the tutor is not
+              charged, because the money may already be out of their wallet.
+            </p>
+          </div>
+          <Button variant="outline" onClick={() => setGoodwillOpen(true)} disabled={busy}>
+            Raise a goodwill refund
+          </Button>
+        </CardHeader>
+      </Card>
+
+      <Dialog open={goodwillOpen} onOpenChange={(o) => !o && setGoodwillOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Raise a goodwill refund</DialogTitle>
+            <DialogDescription>
+              Sua pays this out of its own revenue and it joins the queue as a normal refund to send by
+              mobile money. The tutor keeps what they were paid. One per lesson.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="gw-session">Session ID</Label>
+              <Input
+                id="gw-session"
+                placeholder="The settled lesson this is about"
+                value={gwSessionId}
+                onChange={(e) => setGwSessionId(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Copy it from the Sessions list. The lesson must already be settled.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="gw-amount">Amount (GHS)</Label>
+              <Input
+                id="gw-amount"
+                inputMode="decimal"
+                placeholder="e.g. 60.00"
+                value={gwAmountGhs}
+                onChange={(e) => setGwAmountGhs(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Capped at what the lesson actually took from the family. For a wasted trip that is only the
+                compensation share — the rest never left escrow.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="gw-reason">Why</Label>
+              <Input
+                id="gw-reason"
+                placeholder="What the family told us, and what was decided"
+                value={gwReason}
+                onChange={(e) => setGwReason(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setGoodwillOpen(false)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button
+              onClick={confirmGoodwill}
+              disabled={busy || !gwSessionId.trim() || !gwAmountGhs.trim() || gwReason.trim().length < 10}
+            >
+              Raise refund
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!target} onOpenChange={(o) => !o && setTarget(null)}>
         <DialogContent>

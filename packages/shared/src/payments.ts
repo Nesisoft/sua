@@ -42,6 +42,7 @@ export const REFUND_REASONS = [
   'dispute_full_refund',
   'dispute_partial_refund',
   'contract_cancelled',
+  'goodwill',
   'other',
 ] as const;
 export type RefundReason = (typeof REFUND_REASONS)[number];
@@ -60,6 +61,8 @@ export function refundReasonLabel(reason: RefundReason): string {
       return 'Dispute resolved — partial refund';
     case 'contract_cancelled':
       return 'Arrangement ended — unused escrow returned';
+    case 'goodwill':
+      return 'Goodwill refund from Sua';
     default:
       return 'Refund';
   }

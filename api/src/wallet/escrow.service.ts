@@ -238,11 +238,37 @@ export class EscrowService {
     const contract = await (manager ? manager.getRepository(Contract) : this.contracts).findOneByOrFail({
       id: contractId,
     });
-    const fee = await this.currentFeeRule(contract.currency);
+    const rate = await this.noAccessRate(contract);
     return pending.map((s) => ({
       day: s.scheduledStart.toISOString().slice(0, 10),
-      minor: s.status === 'no_access' ? applyBps(s.amountMinor, fee.noAccessFeeBps) : s.amountMinor,
+      minor: s.status === 'no_access' ? applyBps(s.amountMinor, rate) : s.amountMinor,
     }));
+  }
+
+  /**
+   * The no-access compensation rate that governs this contract.
+   *
+   * THE SINGLE SOURCE. Two places decide what a wasted trip is worth — the
+   * RESERVE here (what a refund must hold back for it) and the PAYOUT in
+   * `SettlementService.settleNoAccess` — and if they ever disagree, the money
+   * either strands (reserve high, pay low) or the draw is refused and the
+   * session quarantines (reserve low, pay high). So there is one method, and
+   * settlement asks it rather than reading `fee_rules` itself.
+   *
+   * Snapshot first, live rule as a fallback: a contract confirmed before
+   * migration 0017 has no snapshot, and falling back is exactly the behaviour
+   * it has today. Once snapshotted, a later fee-rule edit cannot re-price a
+   * wasted trip the tutor has already made.
+   */
+  async noAccessRate(contract: Contract): Promise<number> {
+    if (contract.noAccessFeeBps !== null) return contract.noAccessFeeBps;
+    return (await this.currentFeeRule(contract.currency)).noAccessFeeBps;
+  }
+
+  /** As `noAccessRate`, for a caller that holds only the session. */
+  async noAccessRateForSession(session: Session, manager?: EntityManager): Promise<number> {
+    const repo = manager ? manager.getRepository(Contract) : this.contracts;
+    return this.noAccessRate(await repo.findOneByOrFail({ id: session.contractId }));
   }
 
   /** Per-hold reserve for this contract's unsettled work. */

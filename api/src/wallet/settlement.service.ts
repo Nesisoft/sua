@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import {
@@ -7,6 +13,7 @@ import {
   splitCommission,
   type ContractParty,
   type DisputeResolution,
+  type RefundDto,
   type SessionStatus,
 } from '@sua/shared';
 import {
@@ -19,6 +26,7 @@ import {
   TeacherProfile,
 } from '../database/entities';
 import { NotificationsService } from '../comms/notifications.service';
+import { AuditService } from '../common/audit.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { orderHolds, spareMinor } from './escrow-cover';
@@ -67,6 +75,7 @@ export class SettlementService {
     private readonly redis: RedisService,
     private readonly notifications: NotificationsService,
     private readonly refunds: RefundsService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -365,22 +374,48 @@ export class SettlementService {
     }
 
     if (resolution === 'partial_refund') {
-      if (!(refundMinor > 0 && refundMinor < gross)) {
-        throw new BadRequestException('Partial refund must be between 0 and the session amount');
+      // A contested "nobody was home" divides only the NO-ACCESS SHARE, not the
+      // whole lesson.
+      //
+      // Without this, an admin typing a small refund on a contested wasted trip
+      // hands the tutor `net(gross - R)` — most of a lesson they did not teach,
+      // and far more than the uncontested claim would ever have paid them. That
+      // makes a family's objection profitable for the tutor, which is the same
+      // hole the `teacher_favour` branch below was written to close. The rest of
+      // the lesson stays in escrow as the family's credit, exactly as it would
+      // have uncontested; and no commission is taken, because `settleNoAccess`
+      // takes none.
+      const noAccess = from === 'no_access';
+      const pool = noAccess
+        ? applyBps(gross, await this.escrow.noAccessRateForSession(session))
+        : gross;
+      const maxRefund = noAccess ? pool : gross - 1;
+      if (!(refundMinor > 0 && refundMinor <= maxRefund)) {
+        throw new BadRequestException(
+          noAccess
+            ? `Partial refund on a no-access claim must be between 0 and the compensation share (${pool})`
+            : 'Partial refund must be between 0 and the session amount',
+        );
       }
-      const remainder = gross - refundMinor;
-      const { commissionMinor, netMinor } = splitCommission(remainder, contract.commissionBps);
+      const remainder = pool - refundMinor;
+      const { commissionMinor, netMinor } = noAccess
+        ? { commissionMinor: 0, netMinor: remainder }
+        : splitCommission(remainder, contract.commissionBps);
       let owed: Payment | null = null;
       await this.dataSource.transaction(async (m) => {
         if (!(await this.lockIfStatus(m, session.id, 'disputed'))) return;
-        const draw = await this.escrow.allocateForSession(session, gross, m);
+        const draw = await this.escrow.allocateForSession(session, pool, m);
         await this.ledger.post(
           `dispute:refund:${disputeId}`,
           [
-            { account: { type: 'escrow_holding' }, amountMinor: -gross },
+            { account: { type: 'escrow_holding' }, amountMinor: -pool },
             { account: { type: 'refund_clearing' }, amountMinor: refundMinor },
-            { account: { type: 'teacher_wallet', ownerId: session.teacherId }, amountMinor: netMinor },
-            { account: { type: 'platform_revenue' }, amountMinor: commissionMinor },
+            ...(netMinor > 0
+              ? [{ account: { type: 'teacher_wallet' as const, ownerId: session.teacherId }, amountMinor: netMinor }]
+              : []),
+            ...(commissionMinor > 0
+              ? [{ account: { type: 'platform_revenue' as const }, amountMinor: commissionMinor }]
+              : []),
           ],
           { sessionId: session.id, description: 'Dispute partial refund', currency: session.currency, manager: m },
         );
@@ -407,13 +442,29 @@ export class SettlementService {
           },
           m,
         );
-        await m.increment(TeacherProfile, { userId: session.teacherId }, 'completedSessions', 1);
+        // A wasted trip is not a completed lesson — `settleNoAccess` does not
+        // count one either, and the tutor's public `completedSessions` must not
+        // be inflated by a trip the family successfully contested.
+        if (!noAccess) {
+          await m.increment(TeacherProfile, { userId: session.teacherId }, 'completedSessions', 1);
+        }
         session.commissionMinor = commissionMinor;
         session.netToTeacherMinor = netMinor;
-        session.verifiedAt = session.verifiedAt ?? new Date();
         session.settledAt = new Date();
-        // ALLOWED has no disputed→settled, so pass through verified.
-        await this.events.transition(session, 'verified', { eventType: 'verified', manager: m });
+        // ALLOWED has no disputed→settled, so pass through the status the
+        // session actually came from. A contested wasted trip goes back through
+        // `no_access` — marking it `verified` would record a lesson that never
+        // happened, and `verifiedAt` is what the settle sweep reads.
+        if (noAccess) {
+          await this.events.transition(session, 'no_access', {
+            eventType: 'parent_not_available',
+            payload: { disputeId, restoredAfterDispute: true },
+            manager: m,
+          });
+        } else {
+          session.verifiedAt = session.verifiedAt ?? new Date();
+          await this.events.transition(session, 'verified', { eventType: 'verified', manager: m });
+        }
         await this.events.transition(session, 'settled', { eventType: 'settled', manager: m });
       });
       await this.refunds.notifyOwed(owed);
@@ -447,8 +498,11 @@ export class SettlementService {
     if (session.status !== 'no_access') {
       throw new BadRequestException(`Session ${session.id} is not in no_access`);
     }
-    const fee = await this.currentFeeRule(session.currency);
-    const comp = applyBps(session.amountMinor, fee.noAccessFeeBps);
+    // Through EscrowService so the PAYOUT and the RESERVE (`pendingDraws`)
+    // can never disagree about what this trip is worth — they are the same
+    // question and one of them getting it wrong either strands the money or
+    // quarantines the session. Snapshot first, live rule as a fallback (0017).
+    const comp = applyBps(session.amountMinor, await this.escrow.noAccessRateForSession(session));
 
     await this.dataSource.transaction(async (m) => {
       if (!(await this.lockIfStatus(m, session.id, 'no_access'))) {
@@ -474,9 +528,111 @@ export class SettlementService {
         }
       }
       session.netToTeacherMinor = comp;
+      // Explicit, not left to the column default: the goodwill-refund cap reads
+      // `netToTeacherMinor + commissionMinor` to work out what this lesson took
+      // from the family, and a stale value there would let Sua over-refund.
+      // No commission is taken on a wasted trip.
+      session.commissionMinor = 0;
       session.settledAt = new Date();
       await this.events.transition(session, 'settled', { eventType: 'settled', manager: m });
     });
+  }
+
+  /**
+   * Pay a family back out of Sua's own revenue, after the money has already
+   * settled.
+   *
+   * THE PROBLEM THIS SOLVES. A dispute can only be raised before a session
+   * settles (`DISPUTABLE_STATUSES` + the auto-release window), because after
+   * that the money is in the tutor's wallet and may already have been
+   * withdrawn. So a family who comes to us a day late — most sharply on a
+   * "nobody was home" claim, which runs entirely on the tutor's word — had no
+   * route at all, and the only thing an operator could do was nothing.
+   *
+   * NO CLAW-BACK, deliberately (decision 2026-09). Debiting a tutor's wallet
+   * for money they have already been paid can drive it negative, and
+   * `settled` is a terminal invariant the whole money engine leans on. So Sua
+   * absorbs it instead: `platform_revenue` pays, exactly as it does for a
+   * no-match booking-fee refund, and the obligation joins the ordinary refunds
+   * worklist where ops sends it by MoMo like any other.
+   *
+   * The cap is what this lesson actually took from the family and did not
+   * return — `netToTeacherMinor + commissionMinor`. For a delivered lesson that
+   * is the whole thing; for a wasted trip it is only the compensation share,
+   * because the rest never left escrow and comes back to them as credit.
+   * Refunding the full lesson there would pay them twice.
+   */
+  async goodwillRefund(
+    adminId: string,
+    sessionId: string,
+    amountMinor: number,
+    reason: string,
+  ): Promise<RefundDto> {
+    const session = await this.sessions.findOne({ where: { id: sessionId } });
+    if (!session) throw new NotFoundException('Session not found');
+    if (session.status !== 'settled') {
+      throw new BadRequestException(
+        `Only a settled session needs a goodwill refund — this one is '${session.status}'. ` +
+          'Rule on the dispute instead.',
+      );
+    }
+    const contract = await this.contracts.findOneByOrFail({ id: session.contractId });
+    const cap = (session.netToTeacherMinor ?? 0) + (session.commissionMinor ?? 0);
+    if (cap === 0) {
+      throw new BadRequestException('This session took nothing from the family — there is nothing to refund');
+    }
+    if (!(amountMinor > 0 && amountMinor <= cap)) {
+      throw new BadRequestException(
+        `A goodwill refund must be between 0 and what this lesson took from the family (${cap})`,
+      );
+    }
+    const ref = `goodwill:${session.id}`;
+    // Explicit 409 rather than leaning on the ledger's reference idempotency:
+    // that would silently return the FIRST posting and ignore a different
+    // amount, so an operator correcting a typo would be told it worked.
+    if (await this.refunds.findBySourceRef(ref)) {
+      throw new ConflictException('A goodwill refund has already been recorded for this lesson');
+    }
+
+    let owed: Payment | null = null;
+    await this.dataSource.transaction(async (m) => {
+      await this.ledger.post(
+        ref,
+        [
+          { account: { type: 'platform_revenue' }, amountMinor: -amountMinor },
+          { account: { type: 'refund_clearing' }, amountMinor },
+        ],
+        {
+          sessionId: session.id,
+          description: 'Goodwill refund',
+          currency: session.currency,
+          manager: m,
+        },
+      );
+      owed = await this.refunds.recordOwed(
+        {
+          parentId: contract.parentId,
+          amountMinor,
+          currency: session.currency,
+          reason: 'goodwill',
+          sourceRef: ref,
+          contractId: contract.id,
+        },
+        m,
+      );
+    });
+    // After the money has committed — a notification write must never be able
+    // to roll it back.
+    await this.refunds.notifyOwed(owed);
+    await this.audit.record({
+      actorId: adminId,
+      action: 'session.goodwill_refund',
+      entityType: 'sessions',
+      entityId: session.id,
+      changes: { amountMinor, capMinor: cap, reason },
+    });
+    if (!owed) throw new BadRequestException('Could not record the refund obligation');
+    return this.refunds.asDto(owed);
   }
 
   /**
