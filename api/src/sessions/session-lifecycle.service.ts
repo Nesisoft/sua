@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { teacherPhotoUrl } from '../teachers/teacher-photo-url';
 import { randomBytes } from 'crypto';
 import { In, IsNull, Repository, type FindOptionsWhere } from 'typeorm';
 import type {
@@ -31,6 +32,7 @@ import {
   SessionEvent,
   SessionLog,
   Subject,
+  TeacherProfile,
   User,
   Ward,
 } from '../database/entities';
@@ -60,6 +62,8 @@ export class SessionLifecycleService {
     @InjectRepository(CurriculumLevel) private readonly levels: Repository<CurriculumLevel>,
     @InjectRepository(Ward) private readonly wards: Repository<Ward>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(TeacherProfile)
+    private readonly teacherProfiles: Repository<TeacherProfile>,
     private readonly events: SessionEventsService,
     private readonly notifications: NotificationsService,
     private readonly wardDevices: WardDeviceService,
@@ -95,19 +99,28 @@ export class SessionLifecycleService {
     return token;
   }
 
-  async scanOpenByParent(parentId: string, sessionId: string, dto: ScanDto): Promise<SessionDto> {
+  async scanOpenByParent(
+    parentId: string,
+    sessionId: string,
+    dto: ScanDto,
+    origin?: string,
+  ): Promise<SessionDto> {
     const session = await this.mustSession(sessionId);
     await this.assertContractParent(session, parentId);
-    return this.openWithToken(session, dto, { type: 'parent', userId: parentId });
+    return this.openWithToken(session, dto, { type: 'parent', userId: parentId }, origin);
   }
 
-  async scanOpenByWardDevice(sessionId: string, dto: WardScanDto): Promise<SessionDto> {
+  async scanOpenByWardDevice(
+    sessionId: string,
+    dto: WardScanDto,
+    origin?: string,
+  ): Promise<SessionDto> {
     const session = await this.mustSession(sessionId);
     const device = await this.wardDevices.validateScanCredential(dto.wardDeviceId, dto.deviceSecret);
     if (!device || device.wardId !== session.wardId) {
       throw new UnauthorizedException('Invalid ward device credential');
     }
-    return this.openWithToken(session, dto, { type: 'ward', wardDeviceId: device.id });
+    return this.openWithToken(session, dto, { type: 'ward', wardDeviceId: device.id }, origin);
   }
 
   async closeCode(parentId: string, sessionId: string): Promise<CheckinTokenResponse> {
@@ -121,7 +134,12 @@ export class SessionLifecycleService {
     return token;
   }
 
-  async scanClose(teacherId: string, sessionId: string, dto: ScanDto): Promise<SessionDto> {
+  async scanClose(
+    teacherId: string,
+    sessionId: string,
+    dto: ScanDto,
+    origin?: string,
+  ): Promise<SessionDto> {
     const session = await this.mustSession(sessionId);
     if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
     if (session.status !== 'open') throw new BadRequestException('Session is not open');
@@ -134,7 +152,7 @@ export class SessionLifecycleService {
       eventType: 'session_closed',
       actorId: teacherId,
     });
-    return this.buildDto(session);
+    return this.buildDto(session, origin);
   }
 
   // --- virtual (dual-tap within the join window) ---
@@ -316,7 +334,7 @@ export class SessionLifecycleService {
     return { status: session.status, bothJoined, externalLink };
   }
 
-  async virtualClose(teacherId: string, sessionId: string): Promise<SessionDto> {
+  async virtualClose(teacherId: string, sessionId: string, origin?: string): Promise<SessionDto> {
     const session = await this.mustSession(sessionId);
     if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
     if (session.mode !== 'virtual') throw new BadRequestException('Not a virtual session');
@@ -329,12 +347,17 @@ export class SessionLifecycleService {
       eventType: 'session_closed',
       actorId: teacherId,
     });
-    return this.buildDto(session);
+    return this.buildDto(session, origin);
   }
 
   // --- edge cases + log ---
 
-  async noAccess(teacherId: string, sessionId: string, dto: NoAccessDto): Promise<SessionDto> {
+  async noAccess(
+    teacherId: string,
+    sessionId: string,
+    dto: NoAccessDto,
+    origin?: string,
+  ): Promise<SessionDto> {
     const session = await this.mustSession(sessionId);
     if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
     if (!['scheduled', 'reminded', 'teacher_arrived'].includes(session.status)) {
@@ -353,7 +376,7 @@ export class SessionLifecycleService {
         payload: { sessionId },
       });
     }
-    return this.buildDto(session);
+    return this.buildDto(session, origin);
   }
 
   async submitLog(
@@ -396,7 +419,12 @@ export class SessionLifecycleService {
    * is rejected (its money is in flight). No escrow move here; any funded escrow
    * for the cancelled session stays in the hold (recoverable via admin escrow-refund).
    */
-  async adminCancel(adminId: string, sessionId: string, reason?: string): Promise<SessionDto> {
+  async adminCancel(
+    adminId: string,
+    sessionId: string,
+    reason?: string,
+    origin?: string,
+  ): Promise<SessionDto> {
     const session = await this.mustSession(sessionId);
     if (!['scheduled', 'reminded'].includes(session.status)) {
       throw new BadRequestException(`Cannot cancel a session from status '${session.status}'`);
@@ -423,7 +451,7 @@ export class SessionLifecycleService {
       entityId: sessionId,
       changes: { reason: reason ?? null },
     });
-    return this.buildDto(session);
+    return this.buildDto(session, origin);
   }
 
   /**
@@ -455,6 +483,7 @@ export class SessionLifecycleService {
     sessionId: string,
     outcome: StuckSessionOutcome,
     note: string,
+    origin?: string,
   ): Promise<SessionDto> {
     const session = await this.mustSession(sessionId);
     if (!(RESOLVABLE_STUCK_STATUSES as readonly string[]).includes(session.status)) {
@@ -505,12 +534,12 @@ export class SessionLifecycleService {
       entityId: sessionId,
       changes: { outcome, note, from: payload.from },
     });
-    return this.buildDto(session);
+    return this.buildDto(session, origin);
   }
 
   // --- reads ---
 
-  async getMine(userId: string, role: string): Promise<SessionDto[]> {
+  async getMine(userId: string, role: string, origin?: string): Promise<SessionDto[]> {
     let rows: Session[];
     if (role === 'teacher') {
       rows = await this.sessions.find({ where: { teacherId: userId }, order: { scheduledStart: 'ASC' } });
@@ -525,20 +554,28 @@ export class SessionLifecycleService {
       return [];
     }
     const enriched = await this.enrich(rows);
-    return rows.map((r) => this.toDto(r, enriched));
+    return rows.map((r) => this.toDto(r, enriched, origin));
   }
 
   /** Admin session list (Phase D UI): optional status + contract filters, newest-scheduled first. */
-  async listForAdmin(filter: { status?: SessionStatus; contractId?: string }): Promise<SessionDto[]> {
+  async listForAdmin(
+    filter: { status?: SessionStatus; contractId?: string },
+    origin?: string,
+  ): Promise<SessionDto[]> {
     const where: FindOptionsWhere<Session> = {};
     if (filter.status) where.status = filter.status;
     if (filter.contractId) where.contractId = filter.contractId;
     const rows = await this.sessions.find({ where, order: { scheduledStart: 'DESC' }, take: 200 });
     const enriched = await this.enrich(rows);
-    return rows.map((r) => this.toDto(r, enriched));
+    return rows.map((r) => this.toDto(r, enriched, origin));
   }
 
-  async getById(userId: string, role: string, sessionId: string): Promise<SessionDetailDto> {
+  async getById(
+    userId: string,
+    role: string,
+    sessionId: string,
+    origin?: string,
+  ): Promise<SessionDetailDto> {
     const session = await this.mustSession(sessionId);
     await this.assertParticipant(session, userId, role);
     const [events, log, enriched] = await Promise.all([
@@ -547,7 +584,7 @@ export class SessionLifecycleService {
       this.enrich([session]),
     ]);
     return {
-      ...this.toDto(session, enriched),
+      ...this.toDto(session, enriched, origin),
       events: events.map((e) => this.events.toEventDto(e)),
       log: log ? this.events.toLogDto(log) : null,
     };
@@ -559,6 +596,7 @@ export class SessionLifecycleService {
     session: Session,
     dto: ScanDto,
     scanner: { type: 'parent' | 'ward'; userId?: string; wardDeviceId?: string },
+    origin?: string,
   ): Promise<SessionDto> {
     if (session.mode !== 'in_person') throw new BadRequestException('Not an in-person session');
     if (session.status !== 'teacher_arrived') {
@@ -587,7 +625,7 @@ export class SessionLifecycleService {
         });
       }
     }
-    return this.buildDto(session);
+    return this.buildDto(session, origin);
   }
 
   private async mintToken(
@@ -662,14 +700,22 @@ export class SessionLifecycleService {
     throw new ForbiddenException('Not a participant in this session');
   }
 
-  private async buildDto(session: Session): Promise<SessionDto> {
+  private async buildDto(session: Session, origin?: string): Promise<SessionDto> {
     const enriched = await this.enrich([session]);
-    return this.toDto(session, enriched);
+    return this.toDto(session, enriched, origin);
   }
 
-  private toDto(session: Session, enriched: Map<string, SessionNames>): SessionDto {
+  private toDto(
+    session: Session,
+    enriched: Map<string, SessionNames>,
+    origin?: string,
+  ): SessionDto {
     const e = enriched.get(session.id);
-    return this.events.toSessionDto(session, e?.subjectId ?? '', e);
+    return this.events.toSessionDto(session, e?.subjectId ?? '', {
+      ...e,
+      teacherPhotoUrl:
+        teacherPhotoUrl(session.teacherId, e?.teacherPhotoKey ?? null, origin) ?? null,
+    });
   }
 
   /**
@@ -724,6 +770,17 @@ export class SessionLifecycleService {
     const teacherIds = [...new Set(rows.map((r) => r.teacherId))];
     const teachers = teacherIds.length ? await this.users.find({ where: { id: In(teacherIds) } }) : [];
     const teacherNameById = new Map(teachers.map((u) => [u.id, u.fullName ?? undefined]));
+    // One more batched read beside the names — the APPROVED key only, so a photo
+    // still awaiting review can never reach a session card.
+    const photos = teacherIds.length
+      ? await this.teacherProfiles.find({
+          where: { userId: In(teacherIds) },
+          // Only the two columns needed — the same row carries the AES-GCM
+          // Ghana Card ciphertext and its blind index.
+          select: { userId: true, photoKey: true },
+        })
+      : [];
+    const photoKeyById = new Map(photos.map((t) => [t.userId, t.photoKey]));
     const linkBySession = await this.meetingLinks(rows);
 
     for (const r of rows) {
@@ -738,6 +795,7 @@ export class SessionLifecycleService {
         levelCode: level?.code,
         levelName: level?.name,
         wardName: wardFirstNameById.get(r.wardId),
+        teacherPhotoKey: photoKeyById.get(r.teacherId) ?? null,
         teacherName: teacherNameById.get(r.teacherId),
         externalLink: linkBySession.get(r.id),
       });
@@ -817,6 +875,8 @@ interface SessionNames {
   levelName?: string;
   wardName?: string;
   teacherName?: string;
+  /** APPROVED photo key only — turned into a URL by toDto, which has the origin. */
+  teacherPhotoKey?: string | null;
   externalLink?: string;
 }
 

@@ -11,6 +11,7 @@ import {
   Session,
   SessionLog,
   Subject,
+  TeacherProfile,
   User,
   Ward,
 } from '../src/database/entities';
@@ -174,6 +175,43 @@ describe('comms & notifications (Phase 6)', () => {
 
       const asTeacher = await http.get('/me/conversations').set(auth(teacherToken)).expect(200);
       expect(asTeacher.body.find((c: { contractId: string }) => c.contractId === contractId).counterpartName).toBe('Parent');
+    });
+
+    it('shows the tutor\u2019s approved photo on the parent\u2019s inbox row, and never a pending one', async () => {
+      const profiles = ds.getRepository(TeacherProfile);
+      await profiles.save(
+        profiles.create({
+          userId: teacherId,
+          capability: 'both',
+          verificationStatus: 'approved',
+          ratingAvg: 0,
+          completedSessions: 0,
+          serviceRadiusKm: 10,
+          languages: ['English'],
+          pendingPhotoKey: `uploads/${teacherId}/pending.jpg`,
+          pendingPhotoContentType: 'image/jpeg',
+          pendingPhotoAt: new Date(),
+        }),
+      );
+      const row = async (token: string) => {
+        const res = await http.get('/me/conversations').set(auth(token)).expect(200);
+        return res.body.find((c: { contractId: string }) => c.contractId === contractId);
+      };
+
+      // Awaiting review \u2014 not reachable from here either.
+      expect((await row(parentToken)).counterpartPhotoUrl).toBeNull();
+
+      await profiles.update(
+        { userId: teacherId },
+        { photoKey: `uploads/${teacherId}/live.jpg`, photoContentType: 'image/jpeg' },
+      );
+      expect((await row(parentToken)).counterpartPhotoUrl).toMatch(
+        new RegExp(`^https?://[^/]+/teachers/${teacherId}/photo$`),
+      );
+
+      // The tutor's own inbox: the counterpart is a PARENT, and parents have no
+      // photo, so the row keeps its glyph. Design, not a gap.
+      expect((await row(teacherToken)).counterpartPhotoUrl).toBeNull();
     });
 
     it('rejects a non-party (403)', async () => {

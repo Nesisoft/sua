@@ -5124,8 +5124,59 @@ sua/
     1. Note "Tests: 0 total" struck again on the first run (a shorthand property that did not exist stopped
     the suite compiling), and the first real failure was a 404 from `ensureProfile` never having run — the
     photo routes now call it, as every other teacher self-service route already did.
-  - **⚠️ Deliberately NOT done:** `SessionDto` and `ConversationListItem` do not carry the tutor's photo.
-    Both enrich paths are called from admin and settlement contexts and would each need an origin threaded
-    through several more call sites for modest gain; the two surfaces where a parent is choosing or
-    recognising a tutor (search, bookings) are covered. Parents have no photo of their own — this is a
-    tutor-only feature, as asked.
+  - **Follow-up (DONE, see the next entry):** the two surfaces deferred here — session cards and inbox
+    rows — now carry the photo too.
+
+- **The tutor's face on session cards and inbox rows (DONE).** The follow-up to the photo feature above,
+  which had deliberately left these two out. Re-reading that deferral found it overstated: the enriched
+  session DTO has **3 external call sites** (all controllers) and `listConversations` has **1**, so
+  threading the request origin is mechanical and is the pattern the codebase already uses for the payment
+  return, the student-join link and the photo endpoint itself. **No migration; two additive DTO fields.**
+  - **`SessionDto.teacherPhotoUrl` + `ConversationListItem.counterpartPhotoUrl`**, both resolved through
+    one shared pure builder **`api/src/teachers/teacher-photo-url.ts`** — the same `GET /teachers/:id/photo`
+    path the discovery card already uses, so a family never meets two different URLs for one face. A
+    **pending** photo is unreachable from either (both read `photoKey`, never `pendingPhotoKey`): the
+    pending/live pair exists precisely so no family sees an unreviewed face, and that has to hold on every
+    surface, not just the one it was built for.
+  - **An absolute URL, not a key or a boolean.** The bucket is private and a signed URL expires in 300s, so
+    a presigned URL embedded in a **client-cached** session list would 403 minutes after the parent fetched
+    it. `PublicTeacherDto.photoUrl` is already absolute, so returning a key here would mean two conventions
+    for the same thing. `requestOrigin(req)` (exported from `sessions.controller.ts`) builds it, so it is
+    right on localhost, on Render and anywhere else with nothing configured.
+  - **`origin` is threaded, never defaulted.** `teacherPhotoUrl()` returns `undefined` with no origin
+    rather than inventing a host — a relative path would break the moment a client on another origin
+    rendered it. `toSessionDto` stays origin-free and takes the finished URL, so the mapper has no
+    knowledge of transport.
+  - **Both lookups are batched** beside the name lookups already there (`In(teacherIds)` — one query per
+    list, no N+1) and **select only `userId` + `photoKey`**: the same row carries the AES-GCM Ghana Card
+    ciphertext and its blind index, and there is no reason to pull the most sensitive field in the product
+    into memory to draw an avatar. `TeacherProfile` is registered read-only in `SessionsModule`/
+    `CommsModule` `forFeature`.
+  - **`counterpartPhotoUrl` is null whenever the counterpart is a PARENT** — only tutors have photos — so a
+    tutor's own inbox keeps the generic glyph, and with it the unread tone the `IconTile` carries. Design,
+    not a gap, and the e2e asserts it from the tutor's side.
+  - **Client:** the shared `SessionCard` renders the tutor's face inline **beside the name** (the `DayTile`
+    owns the left slot — the date is the card's scanning key) and the shared `InboxView` renders it **in**
+    the left slot, replacing the glyph. Both only when a photo exists: initials at 18px are an illegible
+    smudge, so a photo-less tutor's row is byte-for-byte what it was.
+  - **Verified in a real browser** against a live API, since that is what caught the CORP defect in the
+    photo work and no test could: with a deliberately unmistakable test image, the session card shows it at
+    18px beside "Ama Mensah" and the inbox row at 44px, both decoding at their true 256×256 (not a broken
+    image) through the 302 → S3 redirect, with **zero console errors**; with the live photo nulled, the card
+    reads `07:05 PM · 2 hr · Ama Mensah` with no avatar and no stray separator, and the inbox falls back to
+    the tie glyph — i.e. both fallbacks are exactly the pre-change rendering.
+  - **Probed adversarially:** publishing `pendingPhotoKey` instead of `photoKey` fails exactly 2 (one per
+    suite); never threading the origin fails exactly 2. The second probe hit **"Tests: 0 total"** on the
+    first attempt — dropping `origin` left the parameter unused (TS6133), so nothing compiled and a
+    *filtered* signal read like a pass; re-run as `(true as boolean) ? undefined : origin` so every binding
+    stays referenced.
+  - **`requestOrigin` moved to `api/src/common/request-origin.ts`** (re-pointed, not duplicated). It was
+    exported from `sessions.controller.ts` and already imported by admin, booking, payments and teachers —
+    adding the inbox made **six** modules importing a generic HTTP helper out of another module's
+    controller. It now sits where the seventh caller will look, and gained its own spec: every one of those
+    six builds a link someone opens in a browser, and a wrong scheme fails **silently** (`http://` behind
+    Render's proxy is a link a browser refuses to treat as secure, and nothing in the app would report it).
+    The spec pins the proxy-header precedence, the first hop of a chained `x-forwarded-proto`, the
+    unconfigured-localhost fallback, the https-when-unsure default, and `undefined` with no host.
+  - **Sweep:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **452**, shared 97, admin 46,
+    mobile-core 75, site 8, scripts 16) · **full e2e 31 suites / 331 tests** · `pnpm build`.

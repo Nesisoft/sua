@@ -42,6 +42,12 @@ export interface SessionDto {
   levelName?: string;
   wardName?: string;
   teacherName?: string;
+  /**
+   * The tutor's APPROVED photo, as a stable URL on this API, or null when they
+   * have none. Same URL the discovery card uses — a photo still awaiting review
+   * is never reachable from here.
+   */
+  teacherPhotoUrl?: string | null;
 }
 
 export interface SessionEventDto {

@@ -14,6 +14,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import type { AuthUser } from '../common/auth-user';
+import { requestOrigin } from '../common/request-origin';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -34,14 +35,18 @@ export class SessionsController {
 
   @Get('me')
   @Roles('teacher', 'parent')
-  mine(@CurrentUser() user: AuthUser) {
-    return this.lifecycle.getMine(user.userId, user.role);
+  mine(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.lifecycle.getMine(user.userId, user.role, requestOrigin(req));
   }
 
   @Get(':id')
   @Roles('teacher', 'parent', 'admin', 'super_admin')
-  detail(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.lifecycle.getById(user.userId, user.role, id);
+  detail(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.lifecycle.getById(user.userId, user.role, id, requestOrigin(req));
   }
 
   // --- teacher actions ---
@@ -59,15 +64,20 @@ export class SessionsController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ScanDto,
+    @Req() req: Request,
   ) {
-    return this.lifecycle.scanClose(user.userId, id, dto);
+    return this.lifecycle.scanClose(user.userId, id, dto, requestOrigin(req));
   }
 
   @Post(':id/virtual-close')
   @HttpCode(HttpStatus.OK)
   @Roles('teacher')
-  virtualClose(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.lifecycle.virtualClose(user.userId, id);
+  virtualClose(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.lifecycle.virtualClose(user.userId, id, requestOrigin(req));
   }
 
   @Post(':id/no-access')
@@ -77,8 +87,9 @@ export class SessionsController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: NoAccessDto,
+    @Req() req: Request,
   ) {
-    return this.lifecycle.noAccess(user.userId, id, dto);
+    return this.lifecycle.noAccess(user.userId, id, dto, requestOrigin(req));
   }
 
   @Post(':id/log')
@@ -100,8 +111,9 @@ export class SessionsController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ScanDto,
+    @Req() req: Request,
   ) {
-    return this.lifecycle.scanOpenByParent(user.userId, id, dto);
+    return this.lifecycle.scanOpenByParent(user.userId, id, dto, requestOrigin(req));
   }
 
   @Post(':id/close-code')
@@ -144,8 +156,12 @@ export class WardSessionController {
 
   @Post(':id/ward-scan-open')
   @HttpCode(HttpStatus.OK)
-  wardScanOpen(@Param('id', ParseUUIDPipe) id: string, @Body() dto: WardScanDto) {
-    return this.lifecycle.scanOpenByWardDevice(id, dto);
+  wardScanOpen(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: WardScanDto,
+    @Req() req: Request,
+  ) {
+    return this.lifecycle.scanOpenByWardDevice(id, dto, requestOrigin(req));
   }
 
   /** Public: an account-free student redeems a one-time code to join a virtual session. */
@@ -155,22 +171,6 @@ export class WardSessionController {
   studentJoin(@Body() dto: RedeemStudentJoinDto) {
     return this.lifecycle.redeemStudentJoin(dto.code);
   }
-}
-
-/**
- * The public origin this request arrived on, so a join link points back at this
- * very deployment with nothing to configure.
- *
- * Reads `x-forwarded-proto` explicitly rather than `req.protocol`: behind
- * Render's proxy the socket is plain HTTP, and without `trust proxy` Express
- * would report `http` — producing links a browser refuses to treat as secure.
- */
-export function requestOrigin(req: Request): string | undefined {
-  const host = req.headers['x-forwarded-host'] ?? req.headers.host;
-  if (!host) return undefined;
-  const forwarded = req.headers['x-forwarded-proto'];
-  const proto = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
-  return `${proto || req.protocol || 'https'}://${Array.isArray(host) ? host[0] : host}`;
 }
 
 /**

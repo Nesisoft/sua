@@ -13,7 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { requestOrigin } from '../sessions/sessions.controller';
+import { requestOrigin } from '../common/request-origin';
 import { BADGE_TYPES, type BadgeType } from '@sua/shared';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';

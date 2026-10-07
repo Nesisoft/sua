@@ -976,6 +976,11 @@ export function SessionCard({
     : subjects || `${m.label} session`;
   const covers = session.levelCode ? subjects : ''; // avoid repeating subjects when they're the title
   const who = showTutor ? session.teacherName : session.wardName;
+  // The tutor's face, inline where their name already is. The DayTile owns the
+  // left slot (the date is the card's scanning key), so the recognition cue
+  // goes beside the name rather than displacing it. Parent side only — a tutor
+  // does not need their own photo on their own list.
+  const tutorPhoto = showTutor ? session.teacherPhotoUrl : null;
   const childName = showChild ? session.wardName : undefined;
   const mins = Math.round((new Date(session.scheduledEnd).getTime() - new Date(session.scheduledStart).getTime()) / 60000);
   const hrs = mins >= 45 ? `${Math.round((mins / 60) * 10) / 10} hr` : null;
@@ -993,7 +998,16 @@ export function SessionCard({
             <Icon name={m.icon} size={14} color={colors.muted} />
             <Muted>{sessionTime(session.scheduledStart)}</Muted>
             {hrs ? <Muted>· {hrs}</Muted> : null}
-            {who ? <Muted>· {who}</Muted> : null}
+            {who ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Muted>·</Muted>
+                {/* Only when there IS a photo. Two initials at 18px are an
+                    illegible smudge, so a photo-less tutor keeps the row
+                    exactly as it was rather than gaining noise. */}
+                {tutorPhoto ? <Avatar name={who} uri={tutorPhoto} size={18} /> : null}
+                <Muted>{who}</Muted>
+              </View>
+            ) : null}
           </View>
         </View>
         {action ?? <StatusBadge status={session.status} />}

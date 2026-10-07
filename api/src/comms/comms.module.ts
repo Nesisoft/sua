@@ -8,6 +8,7 @@ import {
   ProgressSummary,
   Session,
   SessionLog,
+  TeacherProfile,
   User,
   UserDevice,
   Ward,
@@ -35,6 +36,7 @@ import { UssdService } from './ussd/ussd.service';
     TypeOrmModule.forFeature([
       Notification,
       UserDevice,
+      TeacherProfile,
       User,
       Conversation,
       Message,

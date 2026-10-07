@@ -5,7 +5,7 @@ import type { NotificationDto } from '@sua/shared';
 import { useApi } from '../provider';
 import { useConversations, useNotifications } from '../query/hooks';
 import { qk } from '../query/keys';
-import { Badge, Card, EmptyState, IconTile, Loading, Muted, Segmented } from '../ui';
+import { Avatar, Badge, Card, EmptyState, IconTile, Loading, Muted, Segmented } from '../ui';
 import { colors, styles } from '../theme';
 import { templateMeta } from './templates';
 
@@ -64,7 +64,16 @@ export function InboxView({
           {conversations.data?.map((c) => (
             <Card key={c.id} onPress={() => onOpenConversation(c.contractId)}>
               <View style={styles.row}>
-                <IconTile icon="account-tie-outline" tone={c.unreadCount > 0 ? 'brandSoft' : 'sand'} />
+                {/* The tutor's face where the generic glyph was — a parent
+                    recognises the person, not the row. `counterpartPhotoUrl` is
+                    null whenever the counterpart is a PARENT (only tutors have
+                    photos), so a tutor's own inbox keeps the glyph and with it
+                    the unread tone. That is the design, not a gap. */}
+                {c.counterpartPhotoUrl ? (
+                  <Avatar name={c.counterpartName} uri={c.counterpartPhotoUrl} />
+                ) : (
+                  <IconTile icon="account-tie-outline" tone={c.unreadCount > 0 ? 'brandSoft' : 'sand'} />
+                )}
                 <View style={{ flex: 1, gap: 1 }}>
                   <Text style={styles.h3}>{c.counterpartName || counterpartLabel}</Text>
                   <Text numberOfLines={1} style={styles.muted}>

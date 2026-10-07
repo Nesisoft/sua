@@ -8,9 +8,12 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { SESSION_STATUSES, type SessionStatus } from '@sua/shared';
+import { requestOrigin } from '../common/request-origin';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -28,11 +31,18 @@ export class AdminSessionsController {
   constructor(private readonly lifecycle: SessionLifecycleService) {}
 
   @Get()
-  list(@Query('status') status?: string, @Query('contractId') contractId?: string) {
+  list(
+    @Req() req: Request,
+    @Query('status') status?: string,
+    @Query('contractId') contractId?: string,
+  ) {
     const validStatus = status && (SESSION_STATUSES as readonly string[]).includes(status)
       ? (status as SessionStatus)
       : undefined;
-    return this.lifecycle.listForAdmin({ status: validStatus, contractId: contractId || undefined });
+    return this.lifecycle.listForAdmin(
+      { status: validStatus, contractId: contractId || undefined },
+      requestOrigin(req),
+    );
   }
 
   @Post(':id/cancel')
@@ -41,8 +51,9 @@ export class AdminSessionsController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: AdminCancelSessionDto,
+    @Req() req: Request,
   ) {
-    return this.lifecycle.adminCancel(user.userId, id, dto.reason);
+    return this.lifecycle.adminCancel(user.userId, id, dto.reason, requestOrigin(req));
   }
 
   /**
@@ -58,7 +69,14 @@ export class AdminSessionsController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: AdminResolveStuckSessionDto,
+    @Req() req: Request,
   ) {
-    return this.lifecycle.adminResolveStuck(user.userId, id, dto.outcome, dto.note);
+    return this.lifecycle.adminResolveStuck(
+      user.userId,
+      id,
+      dto.outcome,
+      dto.note,
+      requestOrigin(req),
+    );
   }
 }
