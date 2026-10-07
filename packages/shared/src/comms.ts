@@ -34,6 +34,14 @@ export interface ConversationListItem extends ConversationDto {
   unreadCount: number;
   /** The other party's display name (the tutor for a parent, the parent for a tutor). */
   counterpartName?: string;
+  /**
+   * The other party's approved photo, when they have one.
+   *
+   * Null whenever the counterpart is a PARENT — only tutors have photos — so a
+   * tutor's own inbox falls back to the generic glyph. That is the design, not
+   * a gap.
+   */
+  counterpartPhotoUrl?: string | null;
 }
 
 export interface SendMessageRequest {

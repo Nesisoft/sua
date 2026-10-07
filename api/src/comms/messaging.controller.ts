@@ -7,8 +7,11 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { requestOrigin } from '../sessions/sessions.controller';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -25,8 +28,8 @@ export class MessagingController {
   constructor(private readonly messaging: MessagingService) {}
 
   @Get('me/conversations')
-  listConversations(@CurrentUser() user: AuthUser) {
-    return this.messaging.listConversations(user.userId);
+  listConversations(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.messaging.listConversations(user.userId, requestOrigin(req));
   }
 
   @Get('contracts/:contractId/messages')

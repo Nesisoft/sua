@@ -121,6 +121,8 @@ export class SessionEventsService {
       levelName?: string;
       wardName?: string;
       teacherName?: string;
+      /** Already resolved to a URL by the caller — this mapper stays origin-free. */
+      teacherPhotoUrl?: string | null;
       externalLink?: string;
     },
   ): SessionDto {
@@ -147,6 +149,7 @@ export class SessionEventsService {
       levelName: names?.levelName,
       wardName: names?.wardName,
       teacherName: names?.teacherName,
+      teacherPhotoUrl: names?.teacherPhotoUrl ?? null,
       externalLink: names?.externalLink,
     };
   }

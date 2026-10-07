@@ -34,14 +34,18 @@ export class SessionsController {
 
   @Get('me')
   @Roles('teacher', 'parent')
-  mine(@CurrentUser() user: AuthUser) {
-    return this.lifecycle.getMine(user.userId, user.role);
+  mine(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.lifecycle.getMine(user.userId, user.role, requestOrigin(req));
   }
 
   @Get(':id')
   @Roles('teacher', 'parent', 'admin', 'super_admin')
-  detail(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.lifecycle.getById(user.userId, user.role, id);
+  detail(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.lifecycle.getById(user.userId, user.role, id, requestOrigin(req));
   }
 
   // --- teacher actions ---
@@ -59,15 +63,20 @@ export class SessionsController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ScanDto,
+    @Req() req: Request,
   ) {
-    return this.lifecycle.scanClose(user.userId, id, dto);
+    return this.lifecycle.scanClose(user.userId, id, dto, requestOrigin(req));
   }
 
   @Post(':id/virtual-close')
   @HttpCode(HttpStatus.OK)
   @Roles('teacher')
-  virtualClose(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.lifecycle.virtualClose(user.userId, id);
+  virtualClose(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.lifecycle.virtualClose(user.userId, id, requestOrigin(req));
   }
 
   @Post(':id/no-access')
@@ -77,8 +86,9 @@ export class SessionsController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: NoAccessDto,
+    @Req() req: Request,
   ) {
-    return this.lifecycle.noAccess(user.userId, id, dto);
+    return this.lifecycle.noAccess(user.userId, id, dto, requestOrigin(req));
   }
 
   @Post(':id/log')
@@ -100,8 +110,9 @@ export class SessionsController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ScanDto,
+    @Req() req: Request,
   ) {
-    return this.lifecycle.scanOpenByParent(user.userId, id, dto);
+    return this.lifecycle.scanOpenByParent(user.userId, id, dto, requestOrigin(req));
   }
 
   @Post(':id/close-code')
@@ -144,8 +155,12 @@ export class WardSessionController {
 
   @Post(':id/ward-scan-open')
   @HttpCode(HttpStatus.OK)
-  wardScanOpen(@Param('id', ParseUUIDPipe) id: string, @Body() dto: WardScanDto) {
-    return this.lifecycle.scanOpenByWardDevice(id, dto);
+  wardScanOpen(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: WardScanDto,
+    @Req() req: Request,
+  ) {
+    return this.lifecycle.scanOpenByWardDevice(id, dto, requestOrigin(req));
   }
 
   /** Public: an account-free student redeems a one-time code to join a virtual session. */

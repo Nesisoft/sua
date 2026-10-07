@@ -210,6 +210,38 @@ describe('session lifecycle (Phase 3)', () => {
     });
   });
 
+  it('shows the tutor on a session card only once their photo is APPROVED', async () => {
+    const profiles = ds.getRepository(TeacherProfile);
+    const mine = async () => {
+      const res = await http.get('/sessions/me').set(auth(parentToken)).expect(200);
+      expect(res.body.length).toBeGreaterThan(0);
+      return res.body[0].teacherPhotoUrl as string | null;
+    };
+
+    expect(await mine()).toBeNull();
+
+    // A photo still waiting on review must not reach a family here either —
+    // the pending/live pair exists so no parent ever sees an unreviewed face.
+    await profiles.update(
+      { userId: teacherId },
+      {
+        pendingPhotoKey: `uploads/${teacherId}/pending.jpg`,
+        pendingPhotoContentType: 'image/jpeg',
+        pendingPhotoAt: new Date(),
+      },
+    );
+    expect(await mine()).toBeNull();
+
+    // Approved → the same stable path the discovery card already uses. A URL,
+    // not a key: the bucket is private and a signed URL expires in minutes,
+    // which a client-cached session list would outlive.
+    await profiles.update(
+      { userId: teacherId },
+      { photoKey: `uploads/${teacherId}/live.jpg`, photoContentType: 'image/jpeg' },
+    );
+    expect(await mine()).toMatch(new RegExp(`^https?://[^/]+/teachers/${teacherId}/photo$`));
+  });
+
   it('runs the in-person mutual scan → logged, with token security enforced', async () => {
     const session = await insertSession();
 

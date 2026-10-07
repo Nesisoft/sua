@@ -3,7 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { maskPii, type ConversationListItem, type MessageDto, type MessagesResponse } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
-import { Contract, Conversation, Message, User } from '../database/entities';
+import { Contract, Conversation, Message, TeacherProfile, User } from '../database/entities';
+import { teacherPhotoUrl } from '../teachers/teacher-photo-url';
 import { toConversationDto, toMessageDto } from './comms-view';
 import { NotificationsService } from './notifications.service';
 
@@ -20,11 +21,13 @@ export class MessagingService {
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(TeacherProfile)
+    private readonly teacherProfiles: Repository<TeacherProfile>,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
   ) {}
 
-  async listConversations(userId: string): Promise<ConversationListItem[]> {
+  async listConversations(userId: string, origin?: string): Promise<ConversationListItem[]> {
     const contracts = await this.contracts.find({
       where: [{ parentId: userId }, { teacherId: userId }],
     });
@@ -51,6 +54,15 @@ export class MessagingService {
         u.fullName ?? undefined,
       ]),
     );
+    // The counterpart's APPROVED photo, from the same batched set of ids. A row
+    // only resolves for a TUTOR — parents have no photo — so a tutor's own inbox
+    // simply keeps the generic glyph.
+    const photoKeyById = new Map(
+      (counterpartIds.length
+        ? await this.teacherProfiles.find({ where: { userId: In(counterpartIds) } })
+        : []
+      ).map((t) => [t.userId, t.photoKey]),
+    );
 
     const items: ConversationListItem[] = [];
     for (const c of rows) {
@@ -64,6 +76,9 @@ export class MessagingService {
         lastMessage: last ? toMessageDto(last) : null,
         unreadCount,
         counterpartName: counterpartId ? nameById.get(counterpartId) : undefined,
+        counterpartPhotoUrl: counterpartId
+          ? teacherPhotoUrl(counterpartId, photoKeyById.get(counterpartId) ?? null, origin) ?? null
+          : null,
       });
     }
     return items;

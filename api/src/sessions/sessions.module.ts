@@ -14,6 +14,7 @@ import {
   SessionEvent,
   SessionLog,
   Subject,
+  TeacherProfile,
   User,
   Ward,
 } from '../database/entities';
@@ -44,6 +45,7 @@ import {
       Subject,
       CurriculumLevel,
       Ward,
+      TeacherProfile,
       User,
     ]),
     CommsModule,
