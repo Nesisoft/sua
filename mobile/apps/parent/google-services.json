@@ -36,9 +36,9 @@
     },
     {
       "client_info": {
-        "mobilesdk_app_id": "1:416537925128:android:89e7dcdc3616606533a3bd",
+        "mobilesdk_app_id": "1:416537925128:android:72475888e439576c33a3bd",
         "android_client_info": {
-          "package_name": "com.nesisoftinc.suateacher"
+          "package_name": "com.nesisoftinc.suatutor"
         }
       },
       "oauth_client": [
