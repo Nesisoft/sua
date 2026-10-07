@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { SESSION_STATUSES, type SessionStatus } from '@sua/shared';
-import { requestOrigin } from './sessions.controller';
+import { requestOrigin } from '../common/request-origin';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';

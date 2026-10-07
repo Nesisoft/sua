@@ -14,6 +14,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import type { AuthUser } from '../common/auth-user';
+import { requestOrigin } from '../common/request-origin';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -170,22 +171,6 @@ export class WardSessionController {
   studentJoin(@Body() dto: RedeemStudentJoinDto) {
     return this.lifecycle.redeemStudentJoin(dto.code);
   }
-}
-
-/**
- * The public origin this request arrived on, so a join link points back at this
- * very deployment with nothing to configure.
- *
- * Reads `x-forwarded-proto` explicitly rather than `req.protocol`: behind
- * Render's proxy the socket is plain HTTP, and without `trust proxy` Express
- * would report `http` — producing links a browser refuses to treat as secure.
- */
-export function requestOrigin(req: Request): string | undefined {
-  const host = req.headers['x-forwarded-host'] ?? req.headers.host;
-  if (!host) return undefined;
-  const forwarded = req.headers['x-forwarded-proto'];
-  const proto = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
-  return `${proto || req.protocol || 'https'}://${Array.isArray(host) ? host[0] : host}`;
 }
 
 /**

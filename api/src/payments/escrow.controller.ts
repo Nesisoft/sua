@@ -16,7 +16,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
-import { requestOrigin } from '../sessions/sessions.controller';
+import { requestOrigin } from '../common/request-origin';
 import { FundEscrowDto } from './dto/fund-escrow.dto';
 import { PaymentsService } from './payments.service';
 import { EscrowLifecycleService } from '../wallet/escrow-lifecycle.service';

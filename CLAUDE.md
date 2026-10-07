@@ -5167,5 +5167,13 @@ sua/
     first attempt — dropping `origin` left the parameter unused (TS6133), so nothing compiled and a
     *filtered* signal read like a pass; re-run as `(true as boolean) ? undefined : origin` so every binding
     stays referenced.
-  - **Sweep:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api 447, shared 97, admin 46,
+  - **`requestOrigin` moved to `api/src/common/request-origin.ts`** (re-pointed, not duplicated). It was
+    exported from `sessions.controller.ts` and already imported by admin, booking, payments and teachers —
+    adding the inbox made **six** modules importing a generic HTTP helper out of another module's
+    controller. It now sits where the seventh caller will look, and gained its own spec: every one of those
+    six builds a link someone opens in a browser, and a wrong scheme fails **silently** (`http://` behind
+    Render's proxy is a link a browser refuses to treat as secure, and nothing in the app would report it).
+    The spec pins the proxy-header precedence, the first hop of a chained `x-forwarded-proto`, the
+    unconfigured-localhost fallback, the https-when-unsure default, and `undefined` with no host.
+  - **Sweep:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **452**, shared 97, admin 46,
     mobile-core 75, site 8, scripts 16) · **full e2e 31 suites / 331 tests** · `pnpm build`.
