@@ -5023,3 +5023,33 @@ sua/
     mobile-core 75, site 8, scripts 16) · **full e2e 30 suites / 316 tests** · `pnpm build`.
   - **⚠️ Operational note, 5th occurrence:** `pkill -f "<pattern>"` killed this shell again (exit 144).
     **Kill a dev server by port (`fuser -k -n tcp <port>`), in its own call.** Never with `-f`.
+
+- **Tutor identifiers renamed `suateacher` → `suatutor` (DONE).**
+  Done before the first submission because that is the only time it is possible: a package name and a
+  bundle id are permanent once a store listing reserves them, and the Android package is visible forever
+  in the app's own Play URL. Covers `mobile/apps/teacher/app.json` (`android.package` **and**
+  `ios.bundleIdentifier` — the same permanence argument applies to both) and the shared store identity.
+  **Unchanged on purpose:** `users.role = 'teacher'`, the pnpm workspace `@sua/teacher` and its directory —
+  none are user-visible, and every filter and CI path depends on them.
+  - **⚠️ IT IS NOT JUST AN APP.JSON EDIT, which is what the approval assumed.** `google-services.json`
+    registers Android apps **by package name**, and the Google Services Gradle plugin hard-fails with
+    *"No matching client found for package name"* when they disagree — so renaming invalidates FCM and
+    every EAS Android build for that app dies. Hand-editing the file would be worse than not renaming:
+    the `mobilesdk_app_id` is assigned by Firebase, so a doctored file **builds** and then fails at
+    runtime when the device tries to register for push. So the rename waited on a console step this
+    repository cannot do: the user registered `com.nesisoftinc.suatutor` in the `sua-gh` Firebase project
+    and committed the regenerated file (`9c26485`) — a fresh Android app id
+    (`…72475888e439576c33a3bd`, not the old one), and one file covers both apps since it lists every
+    Android app in the project.
+  - **⚠️ That commit landed on `main` BEFORE the rename, which left `main` itself unbuildable** —
+    `app.json` still said `suateacher` while the only clients were `suaparent` and `suatutor`, so an EAS
+    Android build of the tutor app would have died with exactly the error above. The two halves have to
+    move together; merging the rename is what made `main` consistent again.
+  - **`store-config.test.mjs` asserts app.json's package has a matching Firebase client.** It was
+    deliberately RED while the console step was outstanding (the guard working, not a defect — a red test
+    there means an EAS build would die), the PR was held as a **draft** for that reason, and it went green
+    the moment the regenerated file landed. It is the thing that would have caught the half-landed state.
+  - **Costs, all documented in `SUA-STORE-SUBMISSION.md` §1b:** a new EAS Android keystore (a tester
+    holding an older preview APK must uninstall first — Android refuses an update signed by a different
+    key) and a new iOS App ID. Nothing else: no listing exists yet, which is the whole point of doing it
+    now.

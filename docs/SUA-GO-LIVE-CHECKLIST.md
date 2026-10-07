@@ -53,6 +53,7 @@ detailed how-to lives in two runbooks:
 ## 3. Ship the mobile apps  → [Store Submission Runbook](SUA-STORE-SUBMISSION.md)
 
 - [ ] Pre-submission config (mostly done): set the real `EXPO_PUBLIC_API_URL` host + drop `eas submit` credentials into `credentials/`. Both apps' `eas init` (incl. the tutor slug migration), iOS `bundleIdentifier`, usage strings, `version`, and the `eas.json` env/submit scaffolding are ✅.
+- [x] **Firebase: `com.nesisoftinc.suatutor` registered** in project `sua-gh`, with the regenerated `google-services.json` committed to both apps — ✅ done. (`store-config.test.mjs` keeps app.json and that file in step; a red test there means an Android build would fail with "No matching client found for package name".)
 - [ ] `development` build → device test (real push + native KYC upload).
 - [ ] `production` builds (Android `.aab` + iOS `.ipa`) via EAS.
 - [ ] Store listings: text, screenshots, content rating, **data-safety / privacy label**, **reviewer demo account + OTP note**.

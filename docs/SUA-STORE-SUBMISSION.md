@@ -15,16 +15,17 @@ a separate store listing with its own identifiers:
 |---|---|---|
 | Expo slug | `sua-tutor` | `sua-parent` |
 | Expo owner | `nesisoft-inc` | `nesisoft-inc` |
-| Android package | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
-| iOS bundle id | `com.nesisoftinc.suateacher` | `com.nesisoftinc.suaparent` |
+| Android package | `com.nesisoftinc.suatutor` | `com.nesisoftinc.suaparent` |
+| iOS bundle id | `com.nesisoftinc.suatutor` | `com.nesisoftinc.suaparent` |
 | Workspace / dir | `@sua/teacher`, `mobile/apps/teacher` | `@sua/parent`, `mobile/apps/parent` |
 
-> **The tutor app is named "Sua Tutor" but its Android/iOS identifiers still say
-> `teacher`.** That is deliberate: a package/bundle id is permanent once a store listing
-> reserves it, and neither is ever shown to a user. `users.role = 'teacher'` is likewise
-> the API's role name, and the pnpm workspace stays `@sua/teacher` so every filter and CI
-> path keeps working. Only the **Expo slug** was migrated to `sua-tutor` — see
-> §1a below, because it could not simply be edited.
+> **The tutor app's identifiers now say `suatutor`, renamed from `suateacher` before
+> the first submission** — see §1b, because a package rename is never just an
+> `app.json` edit. They are permanent once a store listing reserves them, and the
+> Android package is visible forever in the app's own Play URL. `users.role = 'teacher'`
+> is still the API's role name, and the pnpm workspace stays `@sua/teacher` so every
+> filter and CI path keeps working; neither is user-visible. The **Expo slug** was
+> migrated separately — see §1a, because it could not simply be edited.
 | EAS project | linked (`extra.eas.projectId`) | linked (`extra.eas.projectId`) |
 
 ---
@@ -111,9 +112,47 @@ npx eas-cli credentials -p android    # on the OLD project: Keystore → Downloa
 Only worth doing if a preview APK is already installed on testers' phones — otherwise
 letting EAS generate a fresh keystore is simpler and equally safe pre-launch.
 
-> The Android package and iOS bundle id (`com.nesisoftinc.suateacher`) are **not**
-> affected and were deliberately left alone — they are permanent once a store listing
-> reserves them, and users never see them.
+> The Android package and iOS bundle id were renamed separately — see §1b.
+
+---
+
+## 1b. Tutor package rename (`suateacher` → `suatutor`)
+
+Done **before the first submission**, which is the only time it is possible: a
+package name and a bundle id are permanent once a store listing reserves them, and
+the Android package is visible forever in the app's own Play URL
+(`…/details?id=com.nesisoftinc.suatutor`).
+
+### ⚠️ It was not just an app.json edit — Firebase had to be updated too ✅ DONE
+
+`google-services.json` registers Android apps **by package name**, and the Google
+Services Gradle plugin hard-fails the build with *"No matching client found for
+package name"* when they disagree. So the rename needed one console step that cannot
+be done from this repository — now done: `com.nesisoftinc.suatutor` is registered in
+the `sua-gh` project with its own Android app id, and the regenerated
+`google-services.json` is committed to **both** apps (it lists every Android app in
+the project, so one file covers both).
+
+**If you ever rename a package again, the two halves must land together.** Here they
+did not: the Firebase file landed on `main` first, which left `main` itself
+unbuildable for the tutor app — `app.json` still said `suateacher` while the only
+clients were `suaparent` and `suatutor`. `mobile/scripts/store-config.test.mjs`
+asserts the match, so `pnpm test` names the package it expected and the packages it
+found; a red test there means an EAS build would die.
+
+For reference, the console step is: Firebase console → project **`sua-gh`** →
+Project settings → **Add app** → Android → the package name → download
+`google-services.json` → replace it in `mobile/apps/teacher/` **and**
+`mobile/apps/parent/`.
+
+### What the rename costs you
+
+- **A new Android keystore.** EAS keys credentials by package, so the first build
+  under the new package generates a fresh one. A tester holding an older preview APK
+  must **uninstall first** — Android refuses an update signed by a different key.
+- **A new iOS App ID.** Nothing is lost; EAS registers it at the next build.
+- **Nothing else.** No Play/App Store listing exists yet, so no URL, review or
+  rating is affected — which is exactly why this had to happen now.
 
 ---
 
@@ -130,7 +169,7 @@ One-time setup for the two apps before the first **production** build. Items mar
 (no iOS build can be produced without one):
 ```jsonc
 // mobile/apps/teacher/app.json  →  expo.ios
-"ios": { "bundleIdentifier": "com.nesisoftinc.suateacher", "supportsTablet": true }
+"ios": { "bundleIdentifier": "com.nesisoftinc.suatutor", "supportsTablet": true }
 // mobile/apps/parent/app.json   →  expo.ios
 "ios": { "bundleIdentifier": "com.nesisoftinc.suaparent",  "supportsTablet": true }
 ```

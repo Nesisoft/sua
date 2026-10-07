@@ -50,14 +50,14 @@
     "owner": "nesisoft-inc",
     "android": {
       "googleServicesFile": "./google-services.json",
-      "package": "com.nesisoftinc.suateacher",
+      "package": "com.nesisoftinc.suatutor",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#08654b"
       }
     },
     "ios": {
-      "bundleIdentifier": "com.nesisoftinc.suateacher",
+      "bundleIdentifier": "com.nesisoftinc.suatutor",
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Sua uses the camera to scan session check-in QR codes and to capture your verification documents.",
