@@ -773,7 +773,12 @@ export class SessionLifecycleService {
     // One more batched read beside the names — the APPROVED key only, so a photo
     // still awaiting review can never reach a session card.
     const photos = teacherIds.length
-      ? await this.teacherProfiles.find({ where: { userId: In(teacherIds) } })
+      ? await this.teacherProfiles.find({
+          where: { userId: In(teacherIds) },
+          // Only the two columns needed — the same row carries the AES-GCM
+          // Ghana Card ciphertext and its blind index.
+          select: { userId: true, photoKey: true },
+        })
       : [];
     const photoKeyById = new Map(photos.map((t) => [t.userId, t.photoKey]));
     const linkBySession = await this.meetingLinks(rows);

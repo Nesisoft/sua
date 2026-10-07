@@ -5148,7 +5148,10 @@ sua/
     rendered it. `toSessionDto` stays origin-free and takes the finished URL, so the mapper has no
     knowledge of transport.
   - **Both lookups are batched** beside the name lookups already there (`In(teacherIds)` — one query per
-    list, no N+1). `TeacherProfile` is registered read-only in `SessionsModule`/`CommsModule` `forFeature`.
+    list, no N+1) and **select only `userId` + `photoKey`**: the same row carries the AES-GCM Ghana Card
+    ciphertext and its blind index, and there is no reason to pull the most sensitive field in the product
+    into memory to draw an avatar. `TeacherProfile` is registered read-only in `SessionsModule`/
+    `CommsModule` `forFeature`.
   - **`counterpartPhotoUrl` is null whenever the counterpart is a PARENT** — only tutors have photos — so a
     tutor's own inbox keeps the generic glyph, and with it the unread tone the `IconTile` carries. Design,
     not a gap, and the e2e asserts it from the tutor's side.

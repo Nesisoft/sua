@@ -59,7 +59,14 @@ export class MessagingService {
     // simply keeps the generic glyph.
     const photoKeyById = new Map(
       (counterpartIds.length
-        ? await this.teacherProfiles.find({ where: { userId: In(counterpartIds) } })
+        ? await this.teacherProfiles.find({
+            where: { userId: In(counterpartIds) },
+            // Only the two columns needed: the same row carries the AES-GCM
+            // Ghana Card ciphertext and its blind index, and there is no reason
+            // to pull the most sensitive field in the product into memory to
+            // draw an avatar.
+            select: { userId: true, photoKey: true },
+          })
         : []
       ).map((t) => [t.userId, t.photoKey]),
     );
