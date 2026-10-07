@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **198 endpoints across 53 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **204 endpoints across 54 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -49,12 +49,12 @@ Standard NestJS error envelope:
 
 ## Contents
 
-- [Public — no authentication](#public-no-authentication) — 25 endpoints
+- [Public — no authentication](#public-no-authentication) — 26 endpoints
 - [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 43 endpoints
-- [Teacher](#teacher) — 27 endpoints
+- [Teacher](#teacher) — 29 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 77 endpoints
+- [Admin & operations](#admin-operations) — 80 endpoints
 
 ---
 
@@ -69,6 +69,7 @@ Reachable without a token. Auth bootstrapping, reference/catalog reads, public t
 | `POST` | `/auth/refresh` | Rotates a refresh token: validates it, detects reuse against the Redis allowlist, revokes the old jti, and issues a fresh access+refresh pair (AuthService.refresh → TokenService.rotate). |
 | `GET` | `/teachers` | Public discovery search over APPROVED, accepting-bookings, active teachers with subject/level/rate/capability/rating/geohash-distance filters and sorting. |
 | `GET` | `/teachers/:id` | Returns a single approved teacher's public discovery profile by user id. |
+| `GET` | `/teachers/:id/photo` | Redirects to a freshly signed URL for a tutor's APPROVED profile photo. |
 | `GET` | `/catalog/currencies` | Lists all configured currencies from the seeded reference data (CatalogService.listCurrencies → currencies.find()). |
 | `GET` | `/catalog/levels` | Lists curriculum levels ordered by sortOrder ascending (CatalogService.listLevels → levels.find({ order: { sortOrder: 'ASC' } })). |
 | `GET` | `/catalog/subjects` | Lists all subjects in the catalog (CatalogService.listSubjects → subjects.find()). |
@@ -179,6 +180,22 @@ path: { id: string(uuid) } — ParseUUIDPipe
 **Response:** `PublicTeacherDto (same shape as an element of GET /teachers)`
 
 **Notes:** Safe fields only (no PII). 404 unless the teacher is verification_status='approved', acceptingBookings=true, and users.status='active'.
+
+#### `GET` /teachers/:id/photo
+
+Redirects (302) to a freshly signed URL for a tutor's APPROVED profile photo.
+
+**Auth:** Public — no auth. Per-route `@Throttle` of 300/min (the throttler keys per handler, so this never consumes a caller's budget for other routes; the global 60/min would 429 avatars after three screens of a 20-card search page).
+
+**Request:**
+
+```ts
+path: { id: string(uuid) } — ParseUUIDPipe
+```
+
+**Response:** `302 Found` with `location: <presigned storage URL>`, `cache-control: private, max-age=60`. `404` when the tutor has no approved photo.
+
+**Notes:** Serves `teacher_profiles.photo_key` ONLY — a photo still awaiting review is not reachable from any public route. A redirect rather than a URL in `PublicTeacherDto` because the bucket is private and signed URLs expire in `STORAGE_SIGNED_URL_TTL_SECONDS` (300s): one embedded in a search result would 403 on every card minutes after the search. The signed target pins `ResponseContentType` to the type validated at submission, so a file stored as `image/svg+xml` can never come back as a script-bearing document. The cache window is deliberately shorter than the signed URL's life.
 
 ### Catalog
 
@@ -1494,6 +1511,37 @@ SetAvailabilityDto { acceptingBookings: boolean }
 
 **Notes:** When false: teacher is filtered out of GET /teachers + GET /teachers/:id and rejected for new bookings; existing contracts/sessions unaffected. Distinct from safeguarding users.status='suspended'. Emits audit teacher.bookings_paused / teacher.bookings_resumed.
 
+
+#### `PUT` /teachers/me/photo
+
+Submits a profile photo for review. The tutor's already-approved photo, if any, stays live and public until this one is approved.
+
+**Auth:** JWT + `@Roles('teacher')`
+
+**Request:**
+
+```ts
+SetTeacherPhotoRequest — {
+  key: string          // object key from POST /storage/uploads — NEVER a URL
+  contentType: string  // must be in PROFILE_PHOTO_CONTENT_TYPES (jpeg/png/webp/heic/heif)
+}
+```
+
+**Response:** `TeacherPhotoReviewDto — { status: 'none'|'pending'|'rejected', pendingPhotoUrl: string|null, pendingSince: string|null, reviewNote: string|null }`
+
+**Notes:** Takes an object KEY, not a URL — this replaces `UpdateTeacherProfileDto.photoUrl`, which accepted any string and was emitted raw on the unauthenticated `GET /teachers`, so a tutor could have aimed every searching parent's browser at a host of their choosing. 400 unless the key is under `uploads/<callerUserId>/` and the content type is in the raster allowlist (`image/svg+xml` is refused: an SVG can carry script and is opened in an admin's browser during review). A re-submission replaces the one waiting and deletes the superseded object, and clears any previous rejection note. Admins are notified (`ops_teacher_photo_pending`); audit `teacher.photo_submitted`.
+
+#### `DELETE` /teachers/me/photo
+
+Withdraws the tutor's photo entirely — the approved one and anything awaiting review — and deletes both objects.
+
+**Auth:** JWT + `@Roles('teacher')`
+
+**Request:** _none_
+
+**Response:** `TeacherPhotoReviewDto`
+
+**Notes:** Families fall back to the tutor's initials. Audit `teacher.photo_removed`.
 #### `POST` /teachers/me/subjects
 
 Adds or updates (upsert on subjectId) a subject the teacher offers with a per-subject hourly rate validated against the level's active pricing band.
@@ -3356,6 +3404,61 @@ Unfreezes a lesson that was delivered but never written up (SessionLifecycleServ
 
 **Notes:** Returns 200 (@HttpCode). Only `open`/`closed` — anything else is **400**. `closed` has a single exit in the session state machine and only the tutor can take it (submitting the log), so a removed tutor leaves the lesson frozen with no transition available at all and its escrow reserved against it indefinitely. `settle` supplies the missing **write-up only**: the session moves to `verified` and the ordinary settle sweep pays it out after the contract's own auto-release window, which leaves the family exactly the window to dispute it they would have had. `refund` moves it to `cancelled`, freeing the reserved escrow — no ledger movement here, the money becomes surplus and returns through the existing credit/refund paths. Both write an `audit_log` `session.resolved_stuck` row carrying the note, and notify both parties (`session_resolved_no_log` / `session_cancelled`).
 
+### Tutor photos
+
+> A tutor's photo is imagery shown to families on a child-safety product, so **every photo is checked by a person before any family sees it** (decision 2026-10). The part that shapes the data model: an already-approved photo **stays live and public the whole time a replacement is being reviewed**, so changing a photo never blanks a tutor's card and a rejection leaves them exactly as they were. Its own queue rather than a tab in the verification console, because a photo arrives both during onboarding and months later from a long-approved tutor — and the second has no verification row to hang off.
+
+#### `GET` /admin/teacher-photos
+
+Lists profile photos waiting on a reviewer. Nothing in this queue is visible to any family.
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+TeacherPhotoQueueItemDto[] — {
+  teacherId: string, fullName: string|null, phoneE164: string|null,
+  verificationStatus: TeacherVerifStatus,
+  pendingPhotoUrl: string|null,   // short-lived signed URL
+  pendingSince: string|null,
+  hasLivePhoto: boolean,          // true = this REPLACES a photo families can already see
+  livePhotoUrl: string|null       // the approved one, for side-by-side comparison
+}
+```
+
+**Notes:** Oldest first, capped at 200. `hasLivePhoto` is what the reviewer needs to decide well: declining a replacement leaves a working photo up, while declining a first photo leaves the tutor showing initials.
+
+#### `POST` /admin/teacher-photos/:teacherId/approve
+
+Makes the pending photo the one families see.
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:** `TeacherPhotoQueueItemDto[]` — the refreshed queue
+
+**Notes:** Returns 200 (@HttpCode). Copies `pending_photo_key` to `photo_key`, clears the pending columns and any rejection note, then deletes the superseded object — only once the replacement is safely live. 400 when that tutor has nothing waiting (two admins opening the same queue is ordinary; a silent success would leave the second thinking they had decided it). Notifies the tutor (`photo_approved`); audit `teacher.photo_approved`.
+
+#### `POST` /admin/teacher-photos/:teacherId/reject
+
+Declines the pending photo. The tutor's approved photo, if any, is left exactly as it was.
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+RejectTeacherPhotoRequest — { note: string /* 5–500, required */ }
+```
+
+**Response:** `TeacherPhotoQueueItemDto[]` — the refreshed queue
+
+**Notes:** Returns 200 (@HttpCode). The note is **required and read verbatim by the tutor** — declining without saying why just produces the same photo again and a second review. Clears the pending columns and deletes the object; `photo_key` is untouched. 400 when nothing is waiting. Notifies the tutor (`photo_rejected`, which deliberately carries no note — it is free text with no length bound and would break the one-SMS-segment rule; the app shows it in full). Audit `teacher.photo_rejected` records whether a working photo was left in place, never the note.
+
 ### Catalog management
 
 > **Soft-delete only, never hard-delete.** Subjects / levels / currencies toggle `isActive`; pricing bands and fee rules are effective-dated and closed with `effectiveTo`. Existing `teacher_subjects`, `teacher_levels` and `contract_subjects` rows reference these, so removing one would break referential integrity on live contracts. Migration `0006` added `curriculum_levels.is_active` — the only table that lacked a deactivation flag.
@@ -3665,4 +3768,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**198 endpoints across 53 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**204 endpoints across 54 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

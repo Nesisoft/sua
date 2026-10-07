@@ -564,14 +564,38 @@ export function IconTile({ icon, tone = 'sand', size = 44 }: { icon: IconName; t
   );
 }
 
-/** Circle with initials. `onDark` renders for use on the green header. */
-export function Avatar({ name, size = 44, onDark }: { name?: string | null; size?: number; onDark?: boolean }) {
+/**
+ * Circle with the person's photo, falling back to their initials.
+ *
+ * The initials are always rendered UNDERNEATH rather than swapped in: a remote
+ * photo arrives a moment after the card does, and an empty circle in the
+ * meantime reads as a broken image. `onError` drops back to them for good if
+ * the photo cannot be fetched — a tutor whose photo 404s should look like a
+ * tutor with no photo, not like a bug.
+ *
+ * `onDark` renders for use on the green header.
+ */
+export function Avatar({
+  name,
+  uri,
+  size = 44,
+  onDark,
+}: {
+  name?: string | null;
+  /** Approved photo URL, e.g. `PublicTeacherDto.photoUrl`. */
+  uri?: string | null;
+  size?: number;
+  onDark?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
   const initials = (name ?? '')
     .split(' ')
     .filter(Boolean)
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase())
     .join('');
+  const radiusFor = size / 3.2;
+  const showPhoto = Boolean(uri) && !failed;
   return (
     <View
       style={[
@@ -579,7 +603,7 @@ export function Avatar({ name, size = 44, onDark }: { name?: string | null; size
         {
           width: size,
           height: size,
-          borderRadius: size / 3.2,
+          borderRadius: radiusFor,
           backgroundColor: onDark ? 'rgba(255,255,255,0.16)' : colors.brand,
         },
       ]}
@@ -587,6 +611,22 @@ export function Avatar({ name, size = 44, onDark }: { name?: string | null; size
       <Text style={{ fontFamily: fonts.displaySemi, color: colors.brandInk, fontSize: size * 0.34 }}>
         {initials || '·'}
       </Text>
+      {showPhoto ? (
+        <Image
+          source={{ uri: uri as string }}
+          onError={() => setFailed(true)}
+          accessibilityIgnoresInvertColors
+          accessibilityLabel={name ? `Photo of ${name}` : 'Profile photo'}
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            width: size,
+            height: size,
+            borderRadius: radiusFor,
+          }}
+        />
+      ) : null}
     </View>
   );
 }

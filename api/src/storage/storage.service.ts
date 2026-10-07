@@ -59,8 +59,21 @@ export class StorageService {
     return { url, key, expiresIn: this.ttl };
   }
 
-  async getSignedDownloadUrl(key: string): Promise<SignedUrl> {
-    const command = new GetObjectCommand({ Bucket: this.bucket, Key: key });
+  /**
+   * `contentType` pins the type the object is SERVED as, regardless of what was
+   * stored. Object storage records whatever content type the uploader declared
+   * when the PUT was signed, which is client-controlled; a profile photo passes
+   * a type we validated against an allowlist on the way in, so a file uploaded
+   * as `image/svg+xml` can never come back as a script-bearing document.
+   */
+  async getSignedDownloadUrl(key: string, contentType?: string): Promise<SignedUrl> {
+    const command = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+      ...(contentType
+        ? { ResponseContentType: contentType, ResponseContentDisposition: 'inline' }
+        : {}),
+    });
     const url = await getSignedUrl(this.s3, command, { expiresIn: this.ttl });
     return { url, key, expiresIn: this.ttl };
   }

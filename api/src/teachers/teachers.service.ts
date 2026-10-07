@@ -55,6 +55,7 @@ import { ListTeachersQueryDto } from './dto/list-teachers.query.dto';
 import { SetGhanaCardDto } from './dto/set-ghana-card.dto';
 import { SignSafetyDeclarationDto } from './dto/sign-safety-declaration.dto';
 import { UpdateTeacherProfileDto } from './dto/update-teacher-profile.dto';
+import { TeacherPhotoService } from './teacher-photo.service';
 import {
   buildPublicTeacherDto,
   buildTeacherProfileDto,
@@ -96,6 +97,7 @@ export class TeachersService {
     private readonly audit: AuditService,
     private readonly storage: StorageService,
     private readonly config: AppConfigService,
+    private readonly photos: TeacherPhotoService,
   ) {}
 
   // --- profile lifecycle ----------------------------------------------------
@@ -141,9 +143,9 @@ export class TeachersService {
     return this.profiles.findOneOrFail({ where: { userId } });
   }
 
-  async getProfileDto(userId: string): Promise<TeacherProfileDto> {
+  async getProfileDto(userId: string, origin?: string): Promise<TeacherProfileDto> {
     const profile = await this.ensureProfile(userId);
-    return buildTeacherProfileDto(await this.collectParts(profile, false));
+    return buildTeacherProfileDto(await this.collectParts(profile, false, origin));
   }
 
   // --- Gate 1: profile + subjects ------------------------------------------
@@ -163,7 +165,6 @@ export class TeachersService {
       profile.serviceGeohash5 = dto.serviceGeohash5.trim().toLowerCase() || null;
     }
     if (dto.serviceRadiusKm !== undefined) profile.serviceRadiusKm = dto.serviceRadiusKm;
-    if (dto.photoUrl !== undefined) profile.photoUrl = dto.photoUrl;
     await this.profiles.save(profile);
 
     if (dto.fullName !== undefined) {
@@ -640,12 +641,12 @@ export class TeachersService {
 
   // --- admin-facing detail (reused by AdminVerificationService) -------------
 
-  async getVerificationDetail(userId: string): Promise<VerificationDetailDto> {
+  async getVerificationDetail(userId: string, origin?: string): Promise<VerificationDetailDto> {
     const profile = await this.profiles.findOne({ where: { userId } });
     if (!profile) {
       throw new NotFoundException('Teacher profile not found');
     }
-    const parts = await this.collectParts(profile, true);
+    const parts = await this.collectParts(profile, true, origin);
     const reviews = await this.reviews.find({
       where: { teacherId: userId },
       order: { createdAt: 'ASC' },
@@ -658,7 +659,7 @@ export class TeachersService {
 
   // --- public discovery -----------------------------------------------------
 
-  async listPublic(query: ListTeachersQueryDto): Promise<PublicTeacherDto[]> {
+  async listPublic(query: ListTeachersQueryDto, origin?: string): Promise<PublicTeacherDto[]> {
     // Phase 2 discovery: load approved teachers and filter in-app over the
     // enriched view (subjects/badges). Fine at pilot scale; a dedicated search
     // index (pg_trgm/PostGIS) is a later optimisation.
@@ -666,7 +667,7 @@ export class TeachersService {
       where: { verificationStatus: 'approved', acceptingBookings: true },
       take: 500,
     });
-    let result = await this.enrichPublic(profiles);
+    let result = await this.enrichPublic(profiles, origin);
 
     // Per-session model: discovery matches on LEVEL (the child's class), not
     // subject. A tutor is a match if they teach (have a priced row for) the level.
@@ -704,14 +705,14 @@ export class TeachersService {
     return sortDiscovery(result, query.sort);
   }
 
-  async getPublic(id: string): Promise<PublicTeacherDto> {
+  async getPublic(id: string, origin?: string): Promise<PublicTeacherDto> {
     const profile = await this.profiles.findOne({
       where: { userId: id, verificationStatus: 'approved', acceptingBookings: true },
     });
     if (!profile) {
       throw new NotFoundException('Teacher not found');
     }
-    const [dto] = await this.enrichPublic([profile]);
+    const [dto] = await this.enrichPublic([profile], origin);
     if (!dto) {
       throw new NotFoundException('Teacher not found');
     }
@@ -723,6 +724,7 @@ export class TeachersService {
   private async collectParts(
     profile: TeacherProfile,
     withDownloadUrls: boolean,
+    origin?: string,
   ): Promise<ProfileParts> {
     const userId = profile.userId;
     const [levelsRaw, subjectsRaw, docs, refs, badges, safety, kyc, user, windows] = await Promise.all([
@@ -764,10 +766,18 @@ export class TeachersService {
       safetyDeclaration: safety,
       kycConsentGranted: kyc,
       availabilityWindows: windows.map(toAvailabilityWindow),
+      // Signed on every read: a pending photo is shown only to the tutor who
+      // sent it and to an admin reviewing it, so there is no cached-URL problem
+      // to solve here (unlike the public one) and a short-lived link is right.
+      photoReview: await this.photos.reviewDto(profile),
+      origin,
     };
   }
 
-  private async enrichPublic(profiles: TeacherProfile[]): Promise<PublicTeacherDto[]> {
+  private async enrichPublic(
+    profiles: TeacherProfile[],
+    origin?: string,
+  ): Promise<PublicTeacherDto[]> {
     if (profiles.length === 0) {
       return [];
     }
@@ -810,7 +820,9 @@ export class TeachersService {
         toTeacherSubjectDto(s, meta.get(s.subjectId)),
       );
       const badges = (badgesByTeacher.get(profile.userId) ?? []).map(toTeacherBadgeDto);
-      result.push(buildPublicTeacherDto(profile, user, levels, subjects, badges, windows));
+      result.push(
+        buildPublicTeacherDto(profile, user, levels, subjects, badges, windows, origin),
+      );
     }
     return result;
   }

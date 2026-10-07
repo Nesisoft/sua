@@ -608,6 +608,29 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
     sms: 'Sua ops: a child-welfare concern has been reported. Review it today in the admin console.',
   },
 
+  // A tutor's photo is waiting on a human before any family sees it. NOT
+  // critical: a pending photo is shown to nobody, so a delay costs nothing,
+  // and SMS-ing admins on every photo change would burn the gateway
+  // minute-budget that interactive OTP logins share.
+  ops_teacher_photo_pending: {
+    title: 'Tutor photo to review',
+    body: 'A tutor has sent a profile photo for review. Approve or decline it in the Sua admin console.',
+    sms: 'Sua ops: a tutor profile photo is waiting for review in the admin console.',
+  },
+  photo_approved: {
+    title: 'Your photo is live',
+    body: 'Your profile photo has been approved. Families will now see it when they search for a tutor.',
+    sms: 'Sua: your profile photo has been approved and families can now see it.',
+  },
+  // The reviewer's note is deliberately NOT carried here. It is free text an
+  // admin typed, so it has no length bound and would break the one-segment
+  // rule; it is shown in full in the app, which is where they fix it anyway.
+  photo_rejected: {
+    title: 'Your photo needs changing',
+    body: 'We could not use the profile photo you sent. Open Sua to see why and send another.',
+    sms: 'Sua: we could not use your profile photo. Open the app to see why and send another.',
+  },
+
   // Overdue safeguarding work. Admin-only, so the STAGE and AGE are useful —
   // but never the category, the tutor or the child: this is read off a lock
   // screen, and the narrative is encrypted at rest precisely so it does not

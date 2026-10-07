@@ -44,6 +44,7 @@ Nesisoft is the data controller for personal data processed through Sua. You can
 | Identity and qualification documents | To verify you are who you say you are and are qualified to teach. Held in **private storage**; only Sua verification staff can open them. |
 | Referees' names and phone numbers | To carry out reference checks. |
 | Subjects, levels, rates, availability, approximate area | To appear in search and to be booked. |
+| **Your profile photo** (optional) | So families can see who they are inviting into their home. You choose whether to add one, you can remove it at any time, and families see your initials until you do. Every photo is checked by Sua staff before any family sees it; while a new one is being checked, the one already approved stays up. It is shown on your public tutor profile and in search results — the same places your name already appears. |
 | Mobile money number | To pay you. |
 
 ### Sessions
@@ -173,6 +174,18 @@ If we change this policy in a way that affects you, we will tell you in the app 
 
 > **⚠️ NOT YET LEGALLY REVIEWED.** This document was drafted to describe the Sua platform's actual data practices accurately. It has **not** been reviewed by a qualified Ghanaian lawyer and must be before the pilot. Confirm in particular: the controller's registered details, Data Protection Commission registration, the lawful basis stated for each processing purpose, cross-border transfer wording, and statutory retention periods for financial records.
 >
+> **Also confirm — the tutor's optional profile photo (added 2026-10, §2 Tutors).**
+> The version was deliberately **not** bumped for it. The reading: the tutor supplies
+> it themselves, entirely optionally, for a purpose already stated in §2 (appearing in
+> search and being booked); it is disclosed to no new recipient — it appears exactly
+> where their name, subjects and rates already appear — and it can be withdrawn at any
+> time from the app. The row above was added editorially so §2 does not understate what
+> Sua holds. If a reviewer takes the contrary view — that a photograph is biometric or
+> otherwise special-category data under Act 843 and needs its own lawful basis and
+> explicit consent — this needs a version bump and a re-consent. Note that would be the
+> **third** in a matter of weeks; weigh it against consent fatigue, which is itself an
+> Act 843 problem.
+
 > **Also confirm — the tutor's proposed pin correction (added 2026-09, §2 and §3a).**
 > The version was deliberately **not** bumped for it, on the reading that it adds no
 > new recipient and no new purpose: the coordinate concerns a lesson location already

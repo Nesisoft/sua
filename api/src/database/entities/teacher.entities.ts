@@ -41,8 +41,34 @@ export class TeacherProfile {
   @Column({ type: 'text', nullable: true })
   bio!: string | null;
 
-  @Column({ name: 'photo_url', type: 'text', nullable: true })
-  photoUrl!: string | null;
+  /**
+   * Object key of the APPROVED profile photo (migration 0018) — never a URL.
+   * Served only through `GET /teachers/:id/photo`, which signs it on demand.
+   */
+  @Column({ name: 'photo_key', type: 'text', nullable: true })
+  photoKey!: string | null;
+
+  /** Pinned as ResponseContentType when signing, so we serve a type we validated. */
+  @Column({ name: 'photo_content_type', type: 'text', nullable: true })
+  photoContentType!: string | null;
+
+  /**
+   * A photo awaiting admin review. Never public: `photoKey` above stays live
+   * until this one is approved, so changing a photo never blanks the tutor's
+   * card while they wait, and a rejection leaves them as they were.
+   */
+  @Column({ name: 'pending_photo_key', type: 'text', nullable: true })
+  pendingPhotoKey!: string | null;
+
+  @Column({ name: 'pending_photo_content_type', type: 'text', nullable: true })
+  pendingPhotoContentType!: string | null;
+
+  @Column({ name: 'pending_photo_at', type: 'timestamptz', nullable: true })
+  pendingPhotoAt!: Date | null;
+
+  /** Why the last photo was turned down, in words the tutor reads. */
+  @Column({ name: 'photo_review_note', type: 'text', nullable: true })
+  photoReviewNote!: string | null;
 
   @Column({ name: 'years_experience', type: 'smallint', nullable: true })
   yearsExperience!: number | null;

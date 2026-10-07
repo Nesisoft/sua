@@ -64,6 +64,8 @@ import type {
   TeacherEarningsDto,
   TeacherVerificationStatusDto,
   SetTeacherLevelsRequest,
+  SetTeacherPhotoRequest,
+  TeacherPhotoReviewDto,
   UpdateParentProfileRequest,
   UpdatePayoutPreferenceRequest,
   UpdateTeacherProfileRequest,
@@ -354,6 +356,18 @@ export class SuaApi {
   }
   createUpload(contentType: string): Promise<SignedUpload> {
     return this.request('POST', '/storage/uploads', { contentType });
+  }
+  /**
+   * Send a profile photo for review. Takes the object KEY from `createUpload`,
+   * never a URL — the server will not accept one, and the photo is not shown to
+   * any family until an admin approves it. An already-approved photo stays on
+   * show meanwhile.
+   */
+  setProfilePhoto(body: SetTeacherPhotoRequest): Promise<TeacherPhotoReviewDto> {
+    return this.request('PUT', '/teachers/me/photo', body);
+  }
+  removeProfilePhoto(): Promise<TeacherPhotoReviewDto> {
+    return this.request('DELETE', '/teachers/me/photo');
   }
   addDocument(docType: string, fileKey: string): Promise<unknown> {
     return this.request('POST', '/teachers/me/documents', { docType, fileKey });

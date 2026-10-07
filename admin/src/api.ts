@@ -58,6 +58,7 @@ import type {
   UnfundedContractDto,
   VerificationQueueItemDto,
   WelfareReportDetailDto,
+  TeacherPhotoQueueItemDto,
   WelfareReportDto,
   WelfareReportStatus,
   ResolveWelfareReportRequest,
@@ -397,6 +398,21 @@ export class SuaAdminApi {
   listComplaints(teacherId?: string): Promise<ConductComplaintDto[]> {
     const qs = teacherId ? `?teacherId=${encodeURIComponent(teacherId)}` : '';
     return this.request('GET', `/admin/complaints${qs}`);
+  }
+
+  // --- tutor profile photos (checked before any family sees one) ---
+  listTeacherPhotos(): Promise<TeacherPhotoQueueItemDto[]> {
+    return this.request('GET', '/admin/teacher-photos');
+  }
+
+  /** The photo goes live to families; any photo it replaces is deleted. */
+  approveTeacherPhoto(teacherId: string): Promise<TeacherPhotoQueueItemDto[]> {
+    return this.request('POST', `/admin/teacher-photos/${teacherId}/approve`);
+  }
+
+  /** Declines it. The tutor's already-approved photo, if any, is left as it was. */
+  rejectTeacherPhoto(teacherId: string, note: string): Promise<TeacherPhotoQueueItemDto[]> {
+    return this.request('POST', `/admin/teacher-photos/${teacherId}/reject`, { note });
   }
 
   // --- welfare reports (a concern about a child or household) ---

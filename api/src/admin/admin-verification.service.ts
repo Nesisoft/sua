@@ -114,8 +114,8 @@ export class AdminVerificationService {
     });
   }
 
-  getDetail(teacherId: string): Promise<VerificationDetailDto> {
-    return this.teachers.getVerificationDetail(teacherId);
+  getDetail(teacherId: string, origin?: string): Promise<VerificationDetailDto> {
+    return this.teachers.getVerificationDetail(teacherId, origin);
   }
 
   // --- transitions ----------------------------------------------------------

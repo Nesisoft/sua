@@ -73,7 +73,7 @@ export default function TeacherProfile() {
   return (
     <Screen header={<GreenHeader title={t.fullName ?? 'Tutor'} subtitle="Verified tutor" onBack={() => router.back()} compact />}>
       <Card style={{ alignItems: 'center', gap: 8 }}>
-        <Avatar name={t.fullName} size={72} />
+        <Avatar name={t.fullName} uri={t.photoUrl} size={72} />
         <Text style={styles.h2}>{t.fullName ?? 'Tutor'}</Text>
         <Muted>{subjectNames}</Muted>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>

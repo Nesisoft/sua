@@ -106,6 +106,40 @@ export function TeacherDetail() {
         actions={<Badge variant={verifVariant(status)} className="capitalize">{humanize(status)}</Badge>}
       />
 
+      {/*
+        The photo families see, and anything waiting on review. Decided in the
+        Tutor photos queue — shown here because a reviewer looking at this tutor
+        should not have to go elsewhere to find out they have one waiting.
+      */}
+      {(d.photoUrl || d.photoReview.status === 'pending') && (
+        <div className="mb-5 flex items-end gap-5">
+          {d.photoUrl ? (
+            <figure className="space-y-1.5">
+              <figcaption className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Live now
+              </figcaption>
+              <img
+                src={d.photoUrl}
+                alt={`Photo families see for ${d.fullName ?? 'this tutor'}`}
+                className="size-24 rounded-lg border object-cover"
+              />
+            </figure>
+          ) : null}
+          {d.photoReview.status === 'pending' && d.photoReview.pendingPhotoUrl ? (
+            <figure className="space-y-1.5">
+              <figcaption className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Waiting for review
+              </figcaption>
+              <img
+                src={d.photoReview.pendingPhotoUrl}
+                alt={`Photo awaiting review for ${d.fullName ?? 'this tutor'}`}
+                className="size-24 rounded-lg border object-cover"
+              />
+            </figure>
+          ) : null}
+        </div>
+      )}
+
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">
           {/* documents */}

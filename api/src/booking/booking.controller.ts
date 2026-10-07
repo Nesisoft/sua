@@ -35,13 +35,17 @@ export class BookingController {
   }
 
   @Get()
-  list(@CurrentUser() user: AuthUser) {
-    return this.bookings.listBookings(user.userId);
+  list(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.bookings.listBookings(user.userId, requestOrigin(req));
   }
 
   @Get(':id')
-  detail(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.bookings.getBookingDetail(user.userId, id);
+  detail(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.bookings.getBookingDetail(user.userId, id, requestOrigin(req));
   }
 
   @Post(':id/pay')

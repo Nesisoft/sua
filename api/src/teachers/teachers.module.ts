@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CommsModule } from '../comms/comms.module';
 import { ComplianceModule } from '../compliance/compliance.module';
 import {
   CurriculumLevel,
@@ -20,6 +21,7 @@ import {
   TeacherDiscoveryController,
   TeacherSelfController,
 } from './teachers.controller';
+import { TeacherPhotoService } from './teacher-photo.service';
 import { TeachersService } from './teachers.service';
 
 @Module({
@@ -40,11 +42,14 @@ import { TeachersService } from './teachers.service';
       User,
     ]),
     ComplianceModule,
+    // Admins are paged when a photo arrives for review; the tutor is told the
+    // outcome. Leaf module, no cycle.
+    CommsModule,
   ],
   // Self-service controller is registered first so GET /teachers/me resolves
   // before the public GET /teachers/:id wildcard.
   controllers: [TeacherSelfController, TeacherDiscoveryController],
-  providers: [TeachersService],
-  exports: [TeachersService],
+  providers: [TeachersService, TeacherPhotoService],
+  exports: [TeachersService, TeacherPhotoService],
 })
 export class TeachersModule {}

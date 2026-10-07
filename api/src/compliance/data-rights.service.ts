@@ -151,6 +151,9 @@ export class DataRightsService {
     if (!user) throw new NotFoundException('User not found');
 
     const documents = await this.documents.find({ where: { teacherId: userId } });
+    // Collected inside the transaction, deleted after it commits — same shape
+    // as the KYC objects above.
+    const photoKeys: string[] = [];
     const anonymized: string[] = [];
 
     await this.dataSource.transaction(async (m) => {
@@ -164,6 +167,13 @@ export class DataRightsService {
 
       const tp = await m.findOne(TeacherProfile, { where: { userId } });
       if (tp) {
+        // A profile photo is a picture of this person's face, so erasure has to
+        // reach the OBJECT as well as the column — the same gap that was closed
+        // for KYC documents below, and for contracts.location_* and
+        // meeting_link before that. Both keys go: the approved one families saw
+        // and any still waiting on a reviewer.
+        if (tp.photoKey) photoKeys.push(tp.photoKey);
+        if (tp.pendingPhotoKey) photoKeys.push(tp.pendingPhotoKey);
         await m.update(
           TeacherProfile,
           { userId },
@@ -171,7 +181,12 @@ export class DataRightsService {
             ghanaCardNumber: null,
             ghanaCardBlindIndex: null,
             bio: null,
-            photoUrl: null,
+            photoKey: null,
+            photoContentType: null,
+            pendingPhotoKey: null,
+            pendingPhotoContentType: null,
+            pendingPhotoAt: null,
+            photoReviewNote: null,
             serviceGeohash5: null,
           },
         );
@@ -284,12 +299,20 @@ export class DataRightsService {
       );
     });
 
-    // Best-effort delete of the KYC objects (outside the DB transaction).
+    // Best-effort delete of the KYC and profile-photo objects (outside the DB
+    // transaction).
     for (const doc of documents) {
       try {
         await this.storage.deleteObject(doc.fileUrl);
       } catch (err) {
         this.logger.warn(`failed to delete KYC object ${doc.fileUrl}: ${(err as Error).message}`);
+      }
+    }
+    for (const key of photoKeys) {
+      try {
+        await this.storage.deleteObject(key);
+      } catch (err) {
+        this.logger.warn(`failed to delete photo object ${key}: ${(err as Error).message}`);
       }
     }
 

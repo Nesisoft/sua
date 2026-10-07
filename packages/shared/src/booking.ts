@@ -125,6 +125,8 @@ export interface BookingDto {
    * names — privacy-minimal), and the subjects the session covers.
    */
   teacherName?: string | null;
+  /** The tutor's approved photo, as a stable URL on the API. Null when they have none. */
+  teacherPhotoUrl?: string | null;
   wardNames?: string[];
   subjectNames?: string[];
   /**

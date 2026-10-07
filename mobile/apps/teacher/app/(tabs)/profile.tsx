@@ -13,6 +13,7 @@ import {
   Loading,
   money,
   Muted,
+  ProfilePhotoCard,
   ReportWelfareConcernButton,
   Screen,
   SectionTitle,
@@ -91,7 +92,7 @@ export default function Profile() {
   return (
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-        <Avatar name={p?.fullName} size={68} />
+        <Avatar name={p?.fullName} uri={p?.photoUrl} size={68} />
         <View style={{ flex: 1, gap: 2 }}>
           <H1 style={{ fontSize: 24 }}>{p?.fullName ?? 'Your profile'}</H1>
           <Muted>{subjects || p?.phoneE164 || ''}</Muted>
@@ -105,6 +106,8 @@ export default function Profile() {
           ))}
         </View>
       )}
+
+      <ProfilePhotoCard profile={p} />
 
       {setupGap && (
         <Card onPress={() => router.push(gapRoute)} style={{ borderColor: colors.accent, borderWidth: 1 }}>

@@ -37,6 +37,48 @@ export const MIN_TEACHER_REFERENCES = 2;
 export const TEACHER_REAPPLY_AFTER_DAYS = 30;
 
 /**
+ * Content types a profile photo may be uploaded as.
+ *
+ * Raster only, and the omission of `image/svg+xml` is deliberate: an SVG is a
+ * document that can carry script, and a pending photo is opened in an admin's
+ * browser during review. The type is validated here on the way in and stored,
+ * then pinned as the response content type when the download is signed — so
+ * what a family's device receives is a type we checked, not whatever the
+ * uploader happened to declare to object storage.
+ */
+export const PROFILE_PHOTO_CONTENT_TYPES: readonly string[] = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+] as const;
+
+export function isProfilePhotoContentType(value: string | null | undefined): boolean {
+  return typeof value === 'string' && PROFILE_PHOTO_CONTENT_TYPES.includes(value.toLowerCase());
+}
+
+/**
+ * Where the tutor's own photo stands.
+ *
+ * `none` covers both "never sent one" and "the one they sent is live" — the
+ * live photo itself is `TeacherProfileDto.photoUrl`, so this field only ever
+ * describes something OUTSTANDING. Keeping the two apart is what lets a tutor
+ * hold an approved photo and a pending replacement at the same time.
+ */
+export type TeacherPhotoReviewStatus = 'none' | 'pending' | 'rejected';
+
+export interface TeacherPhotoReviewDto {
+  status: TeacherPhotoReviewStatus;
+  /** Short-lived signed URL for the photo awaiting review — the tutor's own, or an admin reviewing it. */
+  pendingPhotoUrl: string | null;
+  /** When it was sent for review. */
+  pendingSince: string | null;
+  /** Why the last one was turned down, in words the tutor reads. */
+  reviewNote: string | null;
+}
+
+/**
  * Does this tutor's coarse (~5km) service area requirement hold?
  *
  * Families search by distance from their own area, so a tutor without one shows
@@ -126,7 +168,10 @@ export interface TeacherProfileDto {
   yearsExperience: number | null;
   serviceGeohash5: string | null;
   serviceRadiusKm: number;
+  /** The APPROVED photo, as a stable URL we mint (`/teachers/:id/photo`). Null until one is approved. */
   photoUrl: string | null;
+  /** Any photo still awaiting review, plus the note from the last rejection. */
+  photoReview: TeacherPhotoReviewDto;
   /** Teacher-owned pause switch: when false, hidden from discovery and un-bookable (existing contracts unaffected). */
   acceptingBookings: boolean;
   verificationStatus: TeacherVerifStatus;
@@ -200,6 +245,15 @@ export interface PublicTeacherDto {
   yearsExperience: number | null;
   serviceGeohash5: string | null;
   serviceRadiusKm: number;
+  /**
+   * The tutor's approved photo, as a stable URL on this API
+   * (`/teachers/:id/photo`), or null when they have none approved.
+   *
+   * Deliberately NOT a presigned storage URL: the bucket is private and signed
+   * URLs expire in STORAGE_SIGNED_URL_TTL_SECONDS (300s), so one embedded in a
+   * search result would 403 on every card a few minutes after the parent
+   * searched. This URL is stable and redirects to a freshly signed one.
+   */
   photoUrl: string | null;
   ratingAvg: number;
   completedSessions: number;
@@ -239,6 +293,25 @@ export interface VerificationReviewDto {
 
 export interface VerificationDetailDto extends TeacherProfileDto {
   reviews: VerificationReviewDto[];
+}
+
+/** A photo waiting on an admin before any family sees it. */
+export interface TeacherPhotoQueueItemDto {
+  teacherId: string;
+  fullName: string | null;
+  phoneE164: string | null;
+  verificationStatus: TeacherVerifStatus;
+  /** Short-lived signed URL for the photo under review. */
+  pendingPhotoUrl: string | null;
+  pendingSince: string | null;
+  /**
+   * True when this tutor already has an approved photo that families can see
+   * right now. The reviewer needs it: rejecting a REPLACEMENT leaves a working
+   * photo in place, while rejecting a first photo leaves them with none.
+   */
+  hasLivePhoto: boolean;
+  /** The approved photo still on show, for side-by-side comparison. */
+  livePhotoUrl: string | null;
 }
 
 export interface ApprovalTimeKpiDto {
@@ -339,6 +412,18 @@ export interface GrantBadgeRequest {
  * tutor because of the badge, so taking it back is as consequential as awarding
  * it, and the audit row has to say why.
  */
+/** Submit a photo for review. The key must be one this tutor uploaded. */
+export interface SetTeacherPhotoRequest {
+  /** Object key returned by `POST /storage/uploads` — never a URL. */
+  key: string;
+  contentType: string;
+}
+
+/** Turning a photo down requires saying why; the tutor only sees this note. */
+export interface RejectTeacherPhotoRequest {
+  note: string;
+}
+
 export interface RevokeBadgeRequest {
   reason: string;
 }

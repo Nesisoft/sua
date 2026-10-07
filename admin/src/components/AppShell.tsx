@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Undo2,
+  UserRoundCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
@@ -28,6 +29,7 @@ const NAV = [
   { to: '/sessions', label: 'Sessions', icon: CalendarClock },
   { to: '/disputes', label: 'Disputes', icon: Scale },
   { to: '/safeguarding', label: 'Safeguarding', icon: ShieldAlert },
+  { to: '/tutor-photos', label: 'Tutor photos', icon: UserRoundCheck },
   { to: '/welfare-reports', label: 'Welfare reports', icon: HeartPulse },
   { to: '/unfunded', label: 'Unfunded months', icon: Banknote },
   { to: '/payouts', label: 'Payouts', icon: Banknote },
