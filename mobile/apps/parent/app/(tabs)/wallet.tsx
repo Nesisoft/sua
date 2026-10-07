@@ -102,7 +102,7 @@ function BookingCard({ b, onPress }: { b: BookingDto; onPress: () => void }) {
   return (
     <Card onPress={onPress} tone={needsPayment || paused ? 'accent' : 'plain'} style={{ gap: 10 }}>
       <View style={styles.row}>
-        <Avatar name={b.teacherName} size={44} />
+        <Avatar name={b.teacherName} uri={b.teacherPhotoUrl} size={44} />
         <View style={{ flex: 1, gap: 3 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Text style={styles.h3} numberOfLines={1}>{tutor}</Text>

@@ -5053,3 +5053,79 @@ sua/
     holding an older preview APK must uninstall first — Android refuses an update signed by a different
     key) and a new iOS App ID. Nothing else: no listing exists yet, which is the whole point of doing it
     now.
+
+- **A tutor has a face: profile photos, reviewed before any family sees one (DONE).** Migration **`0018`**.
+  - **⚠️ The backend was already built and had never been wired up — and wiring it up as-is would have
+    shipped a live hole.** `teacher_profiles.photo_url` has been in the schema since `0001` with the
+    entity, `UpdateTeacherProfileDto.photoUrl`, both `TeacherProfileDto` and `PublicTeacherDto`, the write
+    path and the erasure scrub all present; `grep photoUrl mobile/ admin/src` returned **nothing**. The
+    field was `@IsString() @MaxLength(1024)` — any string — written straight through and emitted **raw**
+    by `buildPublicTeacherDto` on the **unauthenticated** `GET /teachers`. So the moment a client rendered
+    it, a tutor could point it at `https://evil.example/t.gif` and every parent browsing search would
+    silently fetch it: their IP handed to a third party (an undisclosed processor under Act 843, the exact
+    class the boot-time check guards) with arbitrary imagery rendering in front of families. The column now
+    stores an **object KEY** — a key cannot name a host — and the URL families receive is minted by us.
+  - **The pending/live pair is the shape of the whole change (user decision, 2026-10):** every photo is
+    checked by a person before any family sees it, **and the already-approved photo stays live the entire
+    time a replacement is being reviewed**. So changing a photo never blanks a tutor's card, and a
+    rejection leaves them exactly as they were. Same shape as `contracts.suggested_location_*` in `0016`:
+    a proposal column beside a live column, where approving is what copies it across. `photo_key` is
+    approved and public; `pending_photo_key` is reachable only by the tutor who sent it and a reviewing
+    admin. One pending photo per tutor, not a history — a re-send overwrites and deletes the superseded
+    object.
+  - **Why a redirect and not a URL in the DTO:** the bucket is private and `getSignedDownloadUrl` expires
+    in **300s**, so a presigned URL embedded in a search result would 403 on every card minutes after the
+    parent searched — and search results are client-cached, which is the point of caching them.
+    `GET /teachers/:id/photo` is a stable path that signs a fresh target per request, keeps the image bytes
+    off the API (it redirects rather than streams), and serves `photo_key` **only**.
+  - **The content type is stored and pinned**, not trusted: `getSignedDownloadUrl` now sets
+    `ResponseContentType` to the type validated against `PROFILE_PHOTO_CONTENT_TYPES` on the way in, so a
+    file uploaded as `image/svg+xml` can never come back as a script-bearing document. The allowlist is
+    raster-only and the omission of SVG is deliberate — a pending photo is opened in an **admin's** browser
+    during review.
+  - **⚠️ The global throttle would have 429'd avatars.** It is 60/min and a search page fetches one photo
+    **per card**. Confirmed by reading the installed guard that the key is
+    `${ClassName}-${HandlerName}-${name}-${tracker}` — **per handler**, so photo loads never consume a
+    parent's budget for other routes — but 60 would still start refusing avatars after three screens of
+    ordinary browsing, so the handler carries its own `@Throttle` of 300/min.
+  - **Capture:** `profilePhotoUploader` (mobile-core `devices/uploader`) offers **Take a photo**
+    (`launchCameraAsync`, **front camera** — a profile photo is a selfie and opening on the back camera
+    makes every tutor's first action a flip) or **Choose a photo**, square-cropped because every surface
+    draws it in a circle. New dep **`expo-image-manipulator ~57.0.2`** (SDK-57 bundled, no config plugin,
+    works in Expo Go), lazily imported like `expo-notifications`: it downscales to **512px** and re-encodes
+    to **JPEG**. Both matter — straight off a phone camera the file is 2–4MB, which is a slow upload on
+    Ghanaian mobile data and then a repeated cost for every family scrolling past; and an iPhone returns
+    **HEIC**, which many browsers will not render, so an admin could otherwise approve a photo that shows
+    as nothing on a parent's device. Re-encoding also makes the stored type knowable rather than
+    handset-dependent.
+  - **Surfaces:** shared `ProfilePhotoCard` (onboarding **and** the tutor profile — the same interaction,
+    kept as one component so the two cannot drift), `Avatar` gains a `uri` prop with the initials rendered
+    **underneath** rather than swapped in (a remote photo arrives after the card, and an empty circle reads
+    as broken) plus an `onError` fallback, parent **search results**, the **tutor profile** screen, the
+    parent **Wallet** booking card (`BookingDto.teacherPhotoUrl`, from the batched lookup
+    `enrichBookings` already ran), the tutor's own home header, the admin **verification detail**, and a
+    new admin **Tutor photos** queue that shows the pending and live photos **side by side** — declining a
+    replacement leaves a working photo up, declining a first photo does not, and a reviewer must be able to
+    tell those apart without clicking into anything.
+  - **Erasure reaches the objects, not just the columns** — a profile photo is a picture of this person's
+    face, so it is deleted from storage alongside the KYC documents, the same gap closed before for
+    `contracts.location_*` and `meeting_link`.
+  - **Privacy policy: a row added to §2 Tutors, version deliberately NOT bumped** (user decision). The
+    tutor supplies it themselves, optionally, for a purpose §2 already states, disclosed to no new
+    recipient — it appears exactly where their name and rates already do. The contrary reading (a
+    photograph as special-category data needing its own lawful basis) is recorded on the document's
+    **NOT YET LEGALLY REVIEWED** checklist, together with the note that a bump would be the **third**
+    forced re-consent in weeks and consent fatigue is itself an Act 843 problem.
+  - **Verified:** new e2e `teacher-photo.e2e-spec` (12) — several assertions compare the actual **image
+    bytes** fetched through the public redirect, because a URL cannot tell you WHICH photo is being served
+    and that is the entire question. **Probed adversarially, five probes, each failing exactly its own
+    tests:** serving the pending photo publicly → 1; accepting any upload key → 1; accepting any content
+    type → 1; **publishing on submit with no review → 6** (the whole feature); skipping the erasure scrub →
+    1. Note "Tests: 0 total" struck again on the first run (a shorthand property that did not exist stopped
+    the suite compiling), and the first real failure was a 404 from `ensureProfile` never having run — the
+    photo routes now call it, as every other teacher self-service route already did.
+  - **⚠️ Deliberately NOT done:** `SessionDto` and `ConversationListItem` do not carry the tutor's photo.
+    Both enrich paths are called from admin and settlement contexts and would each need an origin threaded
+    through several more call sites for modest gain; the two surfaces where a parent is choosing or
+    recognising a tutor (search, bookings) are covered. Parents have no photo of their own — this is a
+    tutor-only feature, as asked.

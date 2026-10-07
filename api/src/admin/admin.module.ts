@@ -25,6 +25,7 @@ import { TeachersModule } from '../teachers/teachers.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminDashboardsController } from './admin-dashboards.controller';
 import { AdminKpiService } from './admin-kpi.service';
+import { AdminTeacherPhotoController } from './admin-teacher-photo.controller';
 import { AdminVerificationController } from './admin-verification.controller';
 import { AdminVerificationService } from './admin-verification.service';
 import { BookingMatchController } from './booking-match.controller';
@@ -58,7 +59,12 @@ import { BookingMatchService } from './booking-match.service';
     WalletModule,
     ObservabilityModule,
   ],
-  controllers: [AdminVerificationController, BookingMatchController, AdminDashboardsController],
+  controllers: [
+    AdminVerificationController,
+    AdminTeacherPhotoController,
+    BookingMatchController,
+    AdminDashboardsController,
+  ],
   providers: [AdminVerificationService, BookingMatchService, AdminKpiService],
 })
 export class AdminModule {}

@@ -9,8 +9,11 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { requestOrigin } from '../sessions/sessions.controller';
 import { BADGE_TYPES, type BadgeType } from '@sua/shared';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -45,8 +48,8 @@ export class AdminVerificationController {
   }
 
   @Get(':teacherId')
-  detail(@Param('teacherId', ParseUUIDPipe) teacherId: string) {
-    return this.verification.getDetail(teacherId);
+  detail(@Param('teacherId', ParseUUIDPipe) teacherId: string, @Req() req: Request) {
+    return this.verification.getDetail(teacherId, requestOrigin(req));
   }
 
   @Post(':teacherId/claim')

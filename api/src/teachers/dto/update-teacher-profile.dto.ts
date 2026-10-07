@@ -54,8 +54,10 @@ export class UpdateTeacherProfileDto {
   @Max(200)
   serviceRadiusKm?: number;
 
-  @IsOptional()
-  @IsString()
-  @MaxLength(1024)
-  photoUrl?: string;
+  // photoUrl deliberately REMOVED (migration 0018). It accepted any string,
+  // was written straight through, and was emitted raw on the unauthenticated
+  // GET /teachers — so a tutor could have pointed every searching parent's
+  // browser at a host of their choosing. A photo is now submitted as an object
+  // key via PUT /teachers/me/photo and is not shown to anyone until an admin
+  // approves it.
 }

@@ -105,3 +105,112 @@ export const imagePickerUploader: DocumentUploader = {
     return putToSignedUrl(api, file);
   },
 };
+
+// --- profile photo ----------------------------------------------------------
+
+/** Where a profile photo comes from. The tutor picks; neither is a fallback for the other. */
+export type PhotoSource = 'camera' | 'library';
+
+export interface CapturedPhoto {
+  /** Object key to submit — never a URL. */
+  key: string;
+  contentType: string;
+}
+
+export interface ProfilePhotoUploader {
+  capture(api: SuaApi, source: PhotoSource): Promise<CapturedPhoto>;
+}
+
+/**
+ * Longest edge of a stored profile photo.
+ *
+ * The largest this is ever drawn is a profile header at ~96pt, which is 288px
+ * on a 3x screen, so 512 is already generous — and it is downloaded by every
+ * parent who scrolls past the tutor in search. Straight off a phone camera the
+ * same image is 2–4MB, which on Ghanaian mobile data is a slow upload for the
+ * tutor and then a repeated cost for every family browsing.
+ */
+const PHOTO_MAX_EDGE = 512;
+
+/**
+ * Normalised to JPEG, deliberately.
+ *
+ * An iPhone camera returns HEIC, which plenty of browsers still will not
+ * render — so an admin could approve a photo that then shows as nothing on a
+ * parent's device. Re-encoding makes the stored type knowable rather than
+ * whatever the handset happened to produce, which is also what lets the server
+ * pin it as the response content type.
+ */
+const PHOTO_CONTENT_TYPE = 'image/jpeg';
+
+async function pickProfilePhoto(source: PhotoSource): Promise<string> {
+  // Lazy-imported like expo-notifications: a static import of a native module
+  // is loaded by every route expo-router eagerly resolves, and one throwing
+  // import takes the whole app down.
+  const ImagePickerLib = await import('expo-image-picker');
+
+  const permission =
+    source === 'camera'
+      ? await ImagePickerLib.requestCameraPermissionsAsync()
+      : await ImagePickerLib.requestMediaLibraryPermissionsAsync();
+  if (!permission.granted) {
+    throw new Error(
+      source === 'camera'
+        ? 'Sua needs permission to use the camera. You can allow it in your phone settings.'
+        : 'Sua needs permission to open your photos. You can allow it in your phone settings.',
+    );
+  }
+
+  const options = {
+    mediaTypes: 'images' as const,
+    // A square crop, because every surface draws this in a circle. Letting the
+    // tutor frame it beats centre-cropping a landscape photo and cutting their
+    // head off.
+    allowsEditing: true,
+    aspect: [1, 1] as [number, number],
+    quality: 1,
+  };
+  const res =
+    source === 'camera'
+      ? await ImagePickerLib.launchCameraAsync({
+          ...options,
+          // A profile photo is a selfie; opening on the back camera means
+          // every tutor's first action is to flip it.
+          cameraType: ImagePickerLib.CameraType.front,
+        })
+      : await ImagePickerLib.launchImageLibraryAsync(options);
+
+  if (res.canceled || res.assets.length === 0) {
+    throw new Error('No photo selected');
+  }
+  return res.assets[0].uri;
+}
+
+/**
+ * Real profile-photo uploader: pick (or shoot) → downscale → signed PUT → key.
+ *
+ * Returns the KEY, which is the only thing the server accepts. Submitting it is
+ * a separate call (`setProfilePhoto`) because the photo then waits for review —
+ * uploading is not publishing.
+ */
+export const profilePhotoUploader: ProfilePhotoUploader = {
+  async capture(api, source) {
+    const uri = await pickProfilePhoto(source);
+
+    const ImageManipulator = await import('expo-image-manipulator');
+    const shrunk = await ImageManipulator.manipulateAsync(
+      uri,
+      [{ resize: { width: PHOTO_MAX_EDGE } }],
+      { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG },
+    );
+
+    const key = await putToSignedUrl(api, {
+      uri: shrunk.uri,
+      contentType: PHOTO_CONTENT_TYPE,
+      // Produced by the manipulator into the app's own cache, which the proven
+      // legacy uploadAsync path reads — not a DocumentPicker cache path.
+      viaDocumentPicker: false,
+    });
+    return { key, contentType: PHOTO_CONTENT_TYPE };
+  },
+};

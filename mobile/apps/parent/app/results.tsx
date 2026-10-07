@@ -82,7 +82,7 @@ export default function Results() {
         return (
           <Card key={t.id} onPress={() => openTeacher(t.id)}>
             <View style={{ flexDirection: 'row', gap: 12 }}>
-              <Avatar name={t.fullName} size={52} />
+              <Avatar name={t.fullName} uri={t.photoUrl} size={52} />
               <View style={{ flex: 1, gap: 3 }}>
                 <View style={styles.rowBetween}>
                   <Text style={styles.h3}>{t.fullName ?? 'Tutor'}</Text>

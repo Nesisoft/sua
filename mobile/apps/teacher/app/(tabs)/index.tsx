@@ -102,7 +102,7 @@ export default function Home() {
         <GreenHeader
           subtitle="Welcome back"
           title={profile.isPending ? <Skeleton width="52%" height={30} radius={10} onDark /> : name}
-          right={<Avatar name={profile.data?.fullName} size={52} onDark />}
+          right={<Avatar name={profile.data?.fullName} uri={profile.data?.photoUrl} size={52} onDark />}
         >
           {!verificationKnown ? (
             <Skeleton width={132} height={26} radius={13} onDark />

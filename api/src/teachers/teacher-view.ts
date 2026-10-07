@@ -4,6 +4,7 @@ import type {
   TeacherBadgeDto,
   TeacherDocumentDto,
   TeacherLevelDto,
+  TeacherPhotoReviewDto,
   TeacherProfileDto,
   TeacherReferenceDto,
   TeacherSubjectDto,
@@ -21,6 +22,7 @@ import type {
   User,
   VerificationReview,
 } from '../database/entities';
+import { teacherPhotoUrl } from './teacher-photo-url';
 
 /** Map a stored availability row to the 'HH:MM' window shape used by the DTOs. */
 export function toAvailabilityWindow(av: TeacherAvailability): TeacherAvailabilityWindow {
@@ -124,6 +126,10 @@ export interface ProfileParts {
   safetyDeclaration: SafetyDeclaration | null;
   kycConsentGranted: boolean;
   availabilityWindows: TeacherAvailabilityWindow[];
+  /** Anything outstanding on their photo (pending review, or why the last was declined). */
+  photoReview: TeacherPhotoReviewDto;
+  /** Origin of the request, so the approved photo gets an absolute URL. */
+  origin?: string;
 }
 
 export function buildTeacherProfileDto(parts: ProfileParts): TeacherProfileDto {
@@ -138,7 +144,8 @@ export function buildTeacherProfileDto(parts: ProfileParts): TeacherProfileDto {
     yearsExperience: profile.yearsExperience,
     serviceGeohash5: profile.serviceGeohash5,
     serviceRadiusKm: profile.serviceRadiusKm,
-    photoUrl: profile.photoUrl,
+    photoUrl: teacherPhotoUrl(profile.userId, profile.photoKey, parts.origin) ?? null,
+    photoReview: parts.photoReview,
     acceptingBookings: profile.acceptingBookings,
     verificationStatus: profile.verificationStatus,
     approvedAt: iso(profile.approvedAt),
@@ -164,6 +171,7 @@ export function buildPublicTeacherDto(
   subjects: TeacherSubjectDto[],
   badges: TeacherBadgeDto[],
   availabilityWindows: TeacherAvailabilityWindow[] = [],
+  origin?: string,
 ): PublicTeacherDto {
   return {
     id: profile.userId,
@@ -174,7 +182,8 @@ export function buildPublicTeacherDto(
     yearsExperience: profile.yearsExperience,
     serviceGeohash5: profile.serviceGeohash5,
     serviceRadiusKm: profile.serviceRadiusKm,
-    photoUrl: profile.photoUrl,
+    // The APPROVED photo only — `pendingPhotoKey` is never reachable from here.
+    photoUrl: teacherPhotoUrl(profile.userId, profile.photoKey, origin) ?? null,
     ratingAvg: profile.ratingAvg,
     completedSessions: profile.completedSessions,
     levels,

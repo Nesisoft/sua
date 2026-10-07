@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { teacherPhotoUrl } from '../teachers/teacher-photo-url';
 import { In, Repository } from 'typeorm';
 import {
   activeFeeRule,
@@ -253,7 +254,7 @@ export class BookingService {
     return this.getBookingDetail(parentId, booking.id);
   }
 
-  async listBookings(parentId: string): Promise<BookingDto[]> {
+  async listBookings(parentId: string, origin?: string): Promise<BookingDto[]> {
     const bookings = await this.bookings.find({
       where: { parentId },
       order: { createdAt: 'DESC' },
@@ -266,7 +267,9 @@ export class BookingService {
     });
     const byBooking = new Map(contracts.map((c) => [c.bookingId, c]));
     const enrich = await this.enrichBookings(bookings, byBooking);
-    return bookings.map((b) => this.toBookingDto(b, byBooking.get(b.id) ?? null, enrich.get(b.id)));
+    return bookings.map((b) =>
+      this.toBookingDto(b, byBooking.get(b.id) ?? null, enrich.get(b.id), origin),
+    );
   }
 
   /**
@@ -288,6 +291,11 @@ export class BookingService {
     ];
     const people = await this.users.find({ where: { id: In(userIds) } });
     const nameById = new Map(people.map((u) => [u.id, u.fullName ?? null]));
+    // One batched read beside the names — the APPROVED key only, so a photo
+    // still awaiting review can never reach a booking card.
+    const teacherIds = [...new Set(bookings.map((b) => b.teacherId))];
+    const photos = await this.teachers.find({ where: { userId: In(teacherIds) } });
+    const photoKeyById = new Map(photos.map((t) => [t.userId, t.photoKey]));
 
     const contracts = [...contractByBooking.values()];
     const contractIds = contracts.map((c) => c.id);
@@ -331,6 +339,7 @@ export class BookingService {
       const c = contractByBooking.get(b.id);
       out.set(b.id, {
         teacherName: nameById.get(b.teacherId) ?? null,
+        teacherPhotoKey: photoKeyById.get(b.teacherId) ?? null,
         parentName: nameById.get(b.parentId) ?? null,
         wardNames: c ? [...new Set(wardsByContract.get(c.id) ?? [])] : [],
         subjectNames: c ? [...(subjectsByContract.get(c.id) ?? [])] : [],
@@ -339,24 +348,28 @@ export class BookingService {
     return out;
   }
 
-  async getBookingDetail(parentId: string, bookingId: string): Promise<BookingDetailDto> {
+  async getBookingDetail(
+    parentId: string,
+    bookingId: string,
+    origin?: string,
+  ): Promise<BookingDetailDto> {
     const booking = await this.bookings.findOne({ where: { id: bookingId, parentId } });
     if (!booking) {
       throw new NotFoundException('Booking not found');
     }
-    return this.buildDetail(booking);
+    return this.buildDetail(booking, origin);
   }
 
   /** Admin (unscoped) booking detail — used by the match-confirmation flow. */
-  async getDetailForAdmin(bookingId: string): Promise<BookingDetailDto> {
+  async getDetailForAdmin(bookingId: string, origin?: string): Promise<BookingDetailDto> {
     const booking = await this.bookings.findOne({ where: { id: bookingId } });
     if (!booking) {
       throw new NotFoundException('Booking not found');
     }
-    return this.buildDetail(booking);
+    return this.buildDetail(booking, origin);
   }
 
-  private async buildDetail(booking: Booking): Promise<BookingDetailDto> {
+  private async buildDetail(booking: Booking, origin?: string): Promise<BookingDetailDto> {
     const contract = await this.contracts.findOne({ where: { bookingId: booking.id } });
 
     let lines: BookingLineDto[] = [];
@@ -425,7 +438,7 @@ export class BookingService {
       contract ? new Map([[booking.id, contract]]) : new Map(),
     );
     return {
-      ...this.toBookingDto(booking, contract, enrich.get(booking.id)),
+      ...this.toBookingDto(booking, contract, enrich.get(booking.id), origin),
       lines,
       wardDiscounts,
       projectedDiscountMinor,
@@ -560,6 +573,7 @@ export class BookingService {
     booking: Booking,
     contract: Contract | null,
     enrich?: BookingEnrichment,
+    origin?: string,
   ): BookingDto {
     return {
       id: booking.id,
@@ -574,6 +588,8 @@ export class BookingService {
       contractStatus: contract?.status ?? null,
       createdAt: booking.createdAt.toISOString(),
       teacherName: enrich?.teacherName ?? null,
+      teacherPhotoUrl:
+        teacherPhotoUrl(booking.teacherId, enrich?.teacherPhotoKey ?? null, origin) ?? null,
       parentName: enrich?.parentName ?? null,
       wardNames: enrich?.wardNames ?? [],
       subjectNames: enrich?.subjectNames ?? [],
@@ -602,6 +618,8 @@ export class BookingService {
 
 interface BookingEnrichment {
   teacherName: string | null;
+  /** Object key of the tutor's APPROVED photo; turned into a URL by toBookingDto. */
+  teacherPhotoKey: string | null;
   parentName: string | null;
   wardNames: string[];
   subjectNames: string[];

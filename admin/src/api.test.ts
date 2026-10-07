@@ -445,6 +445,27 @@ describe('SuaAdminApi safeguarding actions', () => {
   });
 });
 
+describe('SuaAdminApi tutor photos', () => {
+  it('lists the queue and approves by teacher id', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listTeacherPhotos();
+    await api.approveTeacherPhoto('t1');
+    expect(calls[0].url).toBe('http://api/admin/teacher-photos');
+    expect(calls[1].method).toBe('POST');
+    expect(calls[1].url).toBe('http://api/admin/teacher-photos/t1/approve');
+  });
+
+  it('sends the reason when declining — the tutor reads it verbatim', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.rejectTeacherPhoto('t1', 'The face is not clearly visible.');
+    expect(calls[0].method).toBe('POST');
+    expect(calls[0].url).toBe('http://api/admin/teacher-photos/t1/reject');
+    expect(calls[0].body).toEqual({ note: 'The face is not clearly visible.' });
+  });
+});
+
 describe('SuaAdminApi welfare reports', () => {
   it('lists by status and never asks for the narrative', async () => {
     const calls: Call[] = [];

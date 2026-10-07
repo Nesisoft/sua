@@ -31,6 +31,7 @@ import {
   UploadRow,
   MIN_TEACHER_REFERENCES,
   ONBOARDING_STEPS,
+  ProfilePhotoCard,
   TEACHING_CAPABILITIES,
   colors,
   fonts,
@@ -45,6 +46,7 @@ import {
   useApi,
   useToast,
   usePolicy,
+  useProfile,
   PolicyDocument,
   validateGhanaCard,
   type CatalogLevel,
@@ -111,6 +113,9 @@ export default function Onboarding() {
   // 400'd on "the current version is X" — nobody could re-sign, and gate-2
   // submission would have been blocked for the whole tutor base until a store
   // release. A child-safety policy update has to be shippable on its own.
+  // The photo card reads and invalidates qk.profile itself; this screen's own
+  // profile fetch only seeds form fields, so it has no photo state to share.
+  const photoProfile = useProfile();
   const safetyPolicy = usePolicy('child_safety');
   const safetyVersion = safetyPolicy.data?.version ?? null;
 
@@ -320,6 +325,7 @@ export default function Onboarding() {
 
       {step === 'profile' && (
         <>
+          <ProfilePhotoCard profile={photoProfile.data} onChanged={() => void refresh()} />
           <Field label="Full name (as on Ghana Card)" value={fullName} onChangeText={setFullName} placeholder="Kwabena Osei" />
           <Field label="Short bio" value={bio} onChangeText={setBio} multiline placeholder="GES-licensed Maths & Physics tutor…" />
           <View style={{ gap: 6 }}>

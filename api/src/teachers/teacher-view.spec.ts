@@ -13,13 +13,25 @@ import type {
   User,
 } from '../database/entities';
 
+const noPhoto = {
+  status: 'none' as const,
+  pendingPhotoUrl: null,
+  pendingSince: null,
+  reviewNote: null,
+};
+
 const baseProfile = (over: Partial<TeacherProfile> = {}): TeacherProfile =>
   ({
     userId: 't1',
     ghanaCardNumber: null,
     ghanaCardBlindIndex: null,
     bio: 'Experienced SHS maths tutor',
-    photoUrl: null,
+    photoKey: null,
+    photoContentType: null,
+    pendingPhotoKey: null,
+    pendingPhotoContentType: null,
+    pendingPhotoAt: null,
+    photoReviewNote: null,
     yearsExperience: 6,
     capability: 'both',
     serviceGeohash5: 'gbjk2',
@@ -85,6 +97,7 @@ describe('teacher-view mappers', () => {
       safetyDeclaration: { id: 'sd1' } as SafetyDeclaration,
       kycConsentGranted: true,
       availabilityWindows: [],
+      photoReview: noPhoto,
     };
     const dto = buildTeacherProfileDto(parts);
     expect(dto.hasGhanaCard).toBe(true);
@@ -99,5 +112,56 @@ describe('teacher-view mappers', () => {
     expect(dto.ratingAvg).toBe(4.5);
     expect(dto).not.toHaveProperty('ghanaCardNumber');
     expect(dto).not.toHaveProperty('verificationStatus');
+  });
+
+  // The public DTO must publish a URL WE mint. The field it replaced accepted
+  // any string a tutor sent and emitted it raw on the unauthenticated
+  // GET /teachers, so rendering it would have aimed every searching parent's
+  // browser at a host of the tutor's choosing.
+  it('publishes an approved photo as a URL on this API, never a stored value', () => {
+    const profile = baseProfile({
+      photoKey: 'uploads/t1/abc',
+      photoContentType: 'image/jpeg',
+    });
+    const dto = buildPublicTeacherDto(
+      profile,
+      user,
+      [],
+      [],
+      [],
+      [],
+      'https://api.sua.test',
+    );
+    expect(dto.photoUrl).toBe('https://api.sua.test/teachers/t1/photo');
+    // The key is an internal detail; publishing it would hand out a handle to
+    // the private bucket.
+    expect(JSON.stringify(dto)).not.toContain('uploads/t1/abc');
+  });
+
+  it('never publishes a photo that is still awaiting review', () => {
+    const profile = baseProfile({
+      photoKey: null,
+      photoContentType: null,
+      pendingPhotoKey: 'uploads/t1/pending',
+      pendingPhotoContentType: 'image/jpeg',
+      pendingPhotoAt: new Date('2026-03-01T00:00:00Z'),
+    });
+    const dto = buildPublicTeacherDto(profile, user, [], [], [], [], 'https://api.sua.test');
+    expect(dto.photoUrl).toBeNull();
+    expect(JSON.stringify(dto)).not.toContain('pending');
+  });
+
+  // The whole point of the pending/live pair: a tutor who changes their photo
+  // keeps the approved one on show until the new one is approved.
+  it('keeps serving the approved photo while a replacement waits', () => {
+    const profile = baseProfile({
+      photoKey: 'uploads/t1/live',
+      photoContentType: 'image/jpeg',
+      pendingPhotoKey: 'uploads/t1/new',
+      pendingPhotoContentType: 'image/png',
+      pendingPhotoAt: new Date('2026-03-01T00:00:00Z'),
+    });
+    const dto = buildPublicTeacherDto(profile, user, [], [], [], [], 'https://api.sua.test');
+    expect(dto.photoUrl).toBe('https://api.sua.test/teachers/t1/photo');
   });
 });
