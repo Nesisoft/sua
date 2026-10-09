@@ -123,6 +123,12 @@ export interface SignedUpload {
   url: string;
   key: string;
   expiresIn: number;
+  /**
+   * The type the server SIGNED into the URL (normalised). Send exactly this as
+   * the PUT's `content-type` — the signature covers it, so anything else is a
+   * 403.
+   */
+  contentType: string;
 }
 
 /** A row from GET /catalog/pricing-bands — the allowed hourly-rate range for a level. */

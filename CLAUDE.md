@@ -5225,3 +5225,126 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **459**, shared 97, admin 46,
     mobile-core 75, site 8, scripts 16) · **full e2e 31 suites / 331 tests** (run against a
     password-bearing `redis://:p%40ss%2Fword@…` URL, which exercises `RedisService` too) · `pnpm build`.
+
+- **Two findings from the hosting review, fixed (DONE).** Both surfaced while researching hosts rather than
+  while writing features, which is why neither had a test: one was a stored-XSS path against the admins who
+  review KYC, the other a limiter that silently weakens the moment you scale. **No schema change** — and
+  `teacher_documents` has no content-type column, so the fix deliberately lands at the entrance rather than
+  inventing one.
+  - **`POST /storage/uploads` accepted ANY content type.** `CreateUploadDto.contentType` was
+    `@IsOptional() @IsString() @MaxLength(127)` with no allowlist, so a registered teacher could declare
+    `text/html` and have a reviewing admin's browser execute it from the storage origin. KYC downloads
+    (`teachers.service.ts:751`) pass no type, so no `ResponseContentType` pin either. (`rel="noreferrer"` on
+    the console's View link implies `noopener`, so it was credible phishing rather than session theft — but
+    the photo path already did this correctly and KYC had neither half.)
+  - **⚠️ MY FIRST FIX WAS BUILT ON A FALSE PREMISE, AND THE ALLOWLIST ALONE DOES NOTHING.** I shipped the
+    allowlist asserting — in the commit message, in four code comments and in this file — that "SigV4 signs
+    `content-type` onto the PUT, so it is the type object storage stores". **It does not.** Measured by
+    generating the real URL through this repo's own `StorageService` and reading the query string:
+    `X-Amz-SignedHeaders=host` alone, and the signature is **byte-identical with and without `ContentType`** —
+    the presigner *drops* it. So `ContentType` on a `PutObjectCommand` was doing literally nothing, and a
+    client could ask for an `image/jpeg` URL and then PUT `text/html` to it. The allowlist bounded only what
+    a client **declared to our API**; the stored-XSS path stayed wide open. **Rule: never assert a security
+    property of a signing library without reading what it actually emitted.**
+  - **The real fix is `signableHeaders: new Set(['content-type'])`**, which puts the type in the canonical
+    request so the signature varies with it. Proven with a verifier that recomputes the signature the way a
+    real S3 server does — and which **first reproduces the SDK's own signature**, so the assertions aren't
+    just testing my own arithmetic. Before: `text/html`, `image/svg+xml` and *no type at all* were all
+    accepted. After: only the signed type is.
+  - **This needs no cooperation from the provider**, which is why it beats the download-side pin: signed-header
+    verification is mandatory to SigV4 correctness (a store that skipped it would accept forged signatures
+    generally), whereas `response-content-type` is an optional *feature* R2 reportedly ignores.
+  - **The cost is byte-for-byte agreement, handled structurally.** A signed type pins the exact string, so
+    `IMAGE/JPEG` would 403 against a URL signed for `image/jpeg`. `getSignedUploadUrl` therefore normalises
+    (trim + lower-case) and **returns the type it signed** (`SignedUpload.contentType`), and the client sends
+    *that* back rather than its own — so the two cannot drift. Verified the native paths forward the header
+    verbatim before shipping: `expo-file-system` builds the BINARY_CONTENT body with `asRequestBody(null)` on
+    Android (so OkHttp's `BridgeInterceptor`, which overwrites `Content-Type` from a body that declares one,
+    leaves ours alone) and only overrides it for **multipart** on iOS.
+  - **⚠️ The e2e could not have caught any of this and still can't**: `s3rver` verifies no signature at all, so
+    a PUT with the wrong type succeeds there either way. The regression detector is
+    `src/storage/storage.service.spec.ts` (7 cases), the only place in the suite that does signature math.
+    Probed: removing `signableHeaders` fails 5 of its 7.
+  - **Claim-time `HeadObject` deliberately NOT added.** It looked like the provider-independent backstop, but
+    the e2e fabricates keys that were never uploaded (`uploads/x/ghana_card_front`), so it would either mean
+    rewriting fixtures across suites or allowing a 404 — and allowing 404 hands an attacker the ordering
+    "claim the key, then upload markup to it", defeating its own purpose. Signing closes that ordering too.
+  - **The allowlist is still necessary, just not sufficient.** It is what decides *which* type may be signed.
+    New shared
+    `UPLOAD_CONTENT_TYPES` + `isUploadContentType` (`packages/shared/src/storage.ts`), enforced by a custom
+    `@IsUploadContentType()` (mirrors `@IsGeohashCell`) so matching is **case-insensitive** — MIME types are
+    case-insensitive per RFC 2045 §5.1 and a device reporting `IMAGE/JPEG` is an upload, not an attack.
+    `contentType` is now **required**: omitting it would store an object of unknown type, the same hazard one
+    step removed. `StorageService.getSignedUploadUrl(key, contentType)` took the parameter from optional to
+    required as the structural half.
+  - **The list is a SUPERSET of both flows, deliberately.** Profile photos share this endpoint, so the photo
+    types are spread in rather than retyped (adding a photo format cannot silently fail to upload; photos are
+    narrowed again to `PROFILE_PHOTO_CONTENT_TYPES` when the key is claimed). The KYC document picker offers
+    `image/*`, so `image/gif|bmp|tiff` are allowed too — none render as markup, and refusing them would block
+    a tutor's verification over a file format. `application/octet-stream` is allowed because the picker falls
+    back to it when a device reports no MIME type, and browsers download rather than render it.
+    `text/html`, `image/svg+xml`, `application/xhtml+xml` and `text/xml` are the ones that matter, and
+    deny-by-default keeps the next one out without anyone having to think of it first.
+  - **The download-side comment was overstating the protection** and is corrected: `ResponseContentType` is an
+    *advisory* override that some S3-compatible stores reportedly ignore on presigned GETs (Cloudflare R2
+    among them), and a URL carrying `response-*` params still validates either way because they are part of
+    the canonical query string both signer and verifier compute — so a store that ignores them fails
+    **silently**. The signed upload type is the load-bearing control; the pin is the belt to its braces.
+  - **⚠️ Known limit, stated plainly:** this protects everything uploaded from now on. Any document stored
+    *before* this change keeps whatever type was declared at the time. Closing that needs either a
+    content-type column on `teacher_documents` (a migration — ask first, per the schema rule) or a HeadObject
+    probe at download-minting time; neither was taken unilaterally.
+  - **HTTP rate limits were per-process.** `ThrottlerModule` was configured with `throttlers:` and no
+    `storage:`, so it used the default in-memory `Map`: the global 60/min, `POST /ussd` 20/min and
+    student-join 10/min were **per instance**, and a restart forgot every counter. Invisible only because the
+    in-process scheduler pins `numInstances: 1`. New **`RedisThrottlerStorage`** (`api/src/common/`) puts them
+    in Redis, where the SMS budget and OTP daily cap already were. **No new dep** —
+    `nestjs-throttler-storage-redis` exists but the house pattern is a small service over the shared ioredis
+    client (`SmsRateLimiter`), and this is ~40 lines of Lua and glue.
+  - **Lua for atomicity**, because INCR → read PTTL → maybe SET block is three round trips two concurrent
+    requests interleave, which is the one race a rate limiter must not have. **Units are the trap**: `ttl` and
+    `blockDuration` arrive in **milliseconds** but `timeToExpire`/`timeToBlockExpire` must be returned in
+    **seconds** — the guard puts the latter straight into `Retry-After`. Verified against the built-in
+    `ThrottlerStorageService` (`Math.ceil((expiresAt - now) / 1000)`), and `blockDuration` confirmed to default
+    to `ttl` in the guard. A blocked key does **not** count further hits, mirroring the in-memory storage —
+    otherwise a client hammering during a block re-arms it forever.
+  - **It FAILS OPEN**, deliberately: the guard throws on `isBlocked`, so a throwing storage would turn a Redis
+    blip into a 500 on **every route**. The limiter is protective, not correctness-critical, and the abuse it
+    guards is mostly dead during such an outage anyway (OTP challenges live in the same Redis). Same reasoning
+    as the re-consent gate and the treasury pre-check.
+  - **⚠️ The existing 429 test could not have caught this**, and that is the lesson: `phase8.e2e`'s
+    student-join 429 passes with EITHER storage. Nothing failed if someone dropped `storage:` from
+    `app.module` — the same hand-maintained-copy drift this codebase keeps fixing — so a **wiring assertion**
+    now pins `app.get(ThrottlerStorage)` to `RedisThrottlerStorage`. Probed: removing the wiring fails exactly
+    that one test while the 429 test still passes.
+  - **Client:** `putToSignedUrl` pre-checks with the shared `isUploadContentType` so an unsupported file says
+    so in words instead of surfacing as a bare 400 after the picker has closed (the server stays the gate,
+    same pattern as the onboarding rate-band pre-validation), and PUTs with the **server-returned**
+    `contentType`, never its own.
+  - **⚠️ How the false premise was caught, because the mechanism matters more than the bug:** an adversarial
+    review raised it as CRITICAL and the harness filed it under `refuted` — but **6 of its 7 agents had died
+    on a weekly usage limit** and both refutations read `"why_not": "verifier did not return"`. A verifier
+    that died has not refuted anything. This is the third time in this file a failed run's empty/negative
+    summary has looked like a clean result ("Tests: 0 total", the #130 `confirmed: []`). **Always read the
+    per-finding vote count and the failure list before believing a review.**
+  - **Proved on TWO REAL API PROCESSES**, not just in tests, and the first run was an accidental control:
+    `api/dist` was stale, so it ran the OLD code and allowed **40 requests against a 30/min route limit**
+    (20 on each instance) with **zero throttle keys in Redis** — the bug, live. Rebuilt and re-run against
+    the same Redis: instance A allowed 20, instance B allowed 10 and **refused 10**, for **exactly 30**
+    across both. Instance B was refused on a budget instance A had spent, which is what "shared" means.
+    (`GET /support` carries `@Throttle({ limit: 30 })` and is public and side-effect free.)
+    **Lesson: `pnpm typecheck` does not emit — a dist-based check after a source edit is testing the old
+    build.** Confirmed by `grep -c RedisThrottlerStorage api/dist/app.module.js` returning 0.
+  - **Verified:** new `storage.service.spec` (**7** — the signature math: reproduces the SDK's own signature
+    first, `content-type` present in `X-Amz-SignedHeaders`, `text/html`/`image/svg+xml`/omitted all refused,
+    two types give two signatures, normalisation round-trips, allowlist enforced at the service) ·
+    `redis-throttler.storage.spec` (5 — ms→s conversion, key namespacing, fail-open, no negative
+    `Retry-After`) · new `throttler-storage.e2e-spec` (5, **against a real Redis** because a fake cannot
+    execute Lua and a canned tuple would pass against a broken script — shared counting across two
+    connections, no re-arming while blocked, release after the block, self-expiry, per-throttler isolation) ·
+    `storage.e2e` **2 → 13** (each markup type refused, missing type refused, the five real-world types still
+    accepted, odd-cased MIME accepted + the normalised type echoed) · `phase8.e2e` +1 wiring assertion.
+    **Probed adversarially:** removing `signableHeaders` fails exactly 5 of the 7 signing cases; defeating
+    the allowlist fails exactly the 4 markup tests; dropping the throttler wiring fails exactly 1. Full sweep
+    — `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **471**, shared 97, admin 46,
+    mobile-core 75, site 8) · **full e2e 32 suites / 348 tests**.

@@ -28,3 +28,4 @@ export * from './safeguarding-sla';
 export * from './markdown';
 export * from './app-store';
 export * from './policy-source';
+export * from './storage';
