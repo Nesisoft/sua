@@ -5180,3 +5180,48 @@ sua/
     unconfigured-localhost fallback, the https-when-unsure default, and `undefined` with no host.
   - **Sweep:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **452**, shared 97, admin 46,
     mobile-core 75, site 8, scripts 16) · **full e2e 31 suites / 331 tests** · `pnpm build`.
+
+- **The scheduler could not reach a managed Redis (DONE).** Found while scoping a move off Render.
+  `SchedulerModule.redisConnection()` hand-parsed `REDIS_URL` with `new URL()` and handed BullMQ
+  `{ host, port, db, password }`, dropping three things — none of which show up against Render's plain
+  `redis://` Key Value, all of which break on a managed provider. **No migration; no behaviour change on
+  Render.**
+  - **`rediss://` lost its TLS** (the scheme was read and never used), so a TLS-only endpoint — Upstash,
+    Redis Cloud, Aiven, essentially every managed Redis — got a plaintext socket. **The password stayed
+    percent-ENCODED**: `URL.password` does not decode, so a generated password containing `@`, `/` or `%`
+    failed AUTH. **`username` was dropped**, so any Redis 6 ACL user other than `default` could not
+    authenticate.
+  - **The failure mode is why this was worth finding before the move, not after.** `RedisService` passes
+    the URL *string* to ioredis, which parses it correctly — so the API boots, `/health/ready` reports
+    redis **up**, OTP login and rate limiting work. Only the scheduler never connects, and it does so by
+    **timing out silently** rather than throwing: settlement, payouts, escrow billing and notification
+    dispatch simply stop, with nothing anywhere reporting it.
+  - **The fix deletes the parser rather than patching it.** BullMQ's `RedisOptions` has a first-class
+    `url` field and does `new Redis(url, rest)` (`classes/redis-connection.js` → `init`) — the identical
+    call `RedisService` already makes. So `schedulerRedisConnection` returns `{ url, maxRetriesPerRequest:
+    null }` and ioredis owns the format: TLS, credential decoding, `db` from the path, IPv6 bracket
+    stripping and query params such as `?family=6` (needed where the private network is IPv6-only) all
+    come for free, and the two connections cannot drift. Same hand-maintained-copy shape as the scheduler
+    catalogue and the privacy processor table.
+  - **⚠️ bullmq pins ioredis EXACTLY (`"5.10.1"`) and loads its own nested copy**, not the app's root
+    5.11.1 — so the behaviour was verified against *that* copy, and the spec resolves ioredis **through
+    bullmq** rather than importing the root one. That also sidesteps a type clash: the two copies'
+    `RedisOptions` are nominally incompatible (`Connector` has protected members), which is what made the
+    first version of the spec fail to compile — **"Tests: 0 total" again**.
+  - **The spec mirrors bullmq's own `const { url, ...rest } = opts; url ? new Redis(url, rest) : new
+    Redis(rest)`**, keeping BOTH branches: the bug lived in the `else` one, so a test that only took the
+    `url` branch would pass against the broken code. `lazyConnect` resolves every option without opening a
+    socket, and the helper asserts `status === 'wait'` so the harness itself can't start depending on a
+    reachable Redis.
+  - **Verified against a real TLS Redis, not just unit tests** (redis-server 7.0.15 with `--tls-port`, a
+    self-signed cert, and the password `p@ss/word` — both characters that break percent-encoding): the
+    real `bullmq` `Queue` **connected and registered a repeatable job over `rediss://`**, while the old
+    hand-parsed options **never connected** (12s timeout, no error). Then the real API booted against it
+    with `SCHEDULER_ENABLED=true` → `repeatable money + session + comms + ops jobs registered` and
+    `ZCARD bull:sessions:repeat` = **12**.
+  - **Probed adversarially:** restoring the old parser fails exactly 4 of the 7 cases — TLS, password
+    decoding, username and `family=6` — while the three the old code did get right (plain `redis://`,
+    host/port/db, `maxRetriesPerRequest`) still pass.
+  - **Sweep:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **459**, shared 97, admin 46,
+    mobile-core 75, site 8, scripts 16) · **full e2e 31 suites / 331 tests** (run against a
+    password-bearing `redis://:p%40ss%2Fword@…` URL, which exercises `RedisService` too) · `pnpm build`.

@@ -8,19 +8,9 @@ import { ObservabilityModule } from '../observability/observability.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminSchedulerController } from './admin-scheduler.controller';
+import { schedulerRedisConnection } from './redis-connection';
 import { SchedulerBootstrap } from './scheduler.bootstrap';
 import { SessionQueueProcessor } from './session-queue.processor';
-
-function redisConnection(url: string): Record<string, unknown> {
-  const u = new URL(url);
-  return {
-    host: u.hostname,
-    port: Number(u.port || 6379),
-    db: u.pathname ? Number(u.pathname.slice(1)) || 0 : 0,
-    password: u.password || undefined,
-    maxRetriesPerRequest: null, // required by BullMQ workers
-  };
-}
 
 /**
  * Real BullMQ scheduler. The repeatable jobs (generate/reminders/timeouts) and
@@ -46,7 +36,7 @@ export class SchedulerModule {
               BullModule.forRootAsync({
                 inject: [AppConfigService],
                 useFactory: (config: AppConfigService) => ({
-                  connection: redisConnection(config.env.REDIS_URL),
+                  connection: schedulerRedisConnection(config.env.REDIS_URL),
                 }),
               }),
               BullModule.registerQueue({ name: 'sessions' }),
