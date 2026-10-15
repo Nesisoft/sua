@@ -5348,3 +5348,71 @@ sua/
     the allowlist fails exactly the 4 markup tests; dropping the throttler wiring fails exactly 1. Full sweep
     — `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **471**, shared 97, admin 46,
     mobile-core 75, site 8) · **full e2e 32 suites / 348 tests**.
+
+- **The Redis throttler put Redis on every request, including the health check (regression fixed; DONE).**
+  Asked "can I still run it on Render?", the deploy answer is yes — the throttler commit touches no
+  migration, no env var, no dependency, no Dockerfile and no `render.yaml`. But checking it properly turned
+  up a **regression I had introduced two commits earlier**, and it is the kind that only shows up in an
+  incident. **No migration.**
+  - **The throttler guard is a global `APP_GUARD`, so since it moved to Redis EVERY route asks Redis a
+    question first — `/health` included.** ioredis has **no default `commandTimeout`**, and
+    `maxRetriesPerRequest` does not cover this: that governs a connection ioredis KNOWS is down. A failover,
+    a partition or an overloaded instance all present as a socket that is open and simply silent, and a
+    command issued to one of those **never settles**. Measured on the real compiled API behind a TCP
+    blackhole: `/health` and `/support` returned **nothing at all for 20s**, where the parent commit served
+    both in ~10ms. `render.yaml` sets `healthCheckPath: /health/ready`, so that turns a merely *degraded*
+    Redis into a service the host takes out of rotation entirely.
+  - **The counterfactual is what made it mine:** identical blackhole, parent commit → `/health` 200 in 12ms,
+    `/support` 200 in 5ms. Mine → no response.
+  - **A `commandTimeout` alone is only half a fix, and the half that is easy to ship.** It converts "hangs
+    forever" into "**degraded forever**": ioredis rejects the command client-side but keeps the socket, with
+    the un-answered command still at the head of its queue, so every later reply is matched to the wrong
+    request. Measured: every request still took exactly 2.0s **36 seconds after the fault was lifted**. The
+    client never notices — it stays `'ready'` throughout.
+  - **So `healOnCommandTimeout` wraps `sendCommand`** (Redis.ts funnels every command through it, confirmed
+    in the installed source) and calls **`disconnect(true)`** — the no-arg form sets `manuallyClosing` and
+    would stop reconnection, the boolean form leaves ioredis's own retry strategy to build a fresh, in-sync
+    connection. A timeout **cannot** reach `reconnectOnError`: that only sees error *replies* from the
+    server, and `Command.setTimeout` rejects locally with a plain `new Error('Command timed out')`.
+    Observing must not consume — the caller keeps the original rejection and the derived promise is caught —
+    and the reconnect is guarded on `status === 'ready'` so an outage that times out every in-flight command
+    does not tear down the replacement as fast as it is built.
+  - **Verified on the real compiled API**, not only in tests: `/support` 11ms healthy → **2.0s** with Redis
+    silent (failing open, not hanging) → **4.7ms** once the fault lifted, with rate limiting counting in
+    Redis again and `Redis command timed out; reconnecting to resynchronise` in the log.
+  - **⚠️ My first version of the heal test was VACUOUS, and the probe is the only reason I know.** It
+    asserted the client returns to `'ready'` — which is trivially true when nothing ever disconnects, so it
+    **passed with the reconnect removed**. The property that actually separates the two is whether the
+    socket was *rebuilt*, so it now awaits a **`'reconnecting'` event**. Re-probed: removing the reconnect
+    fails exactly that test; removing the `commandTimeout` fails both.
+  - **Also rejected a test that looked stronger and was really testing my own fault injector:** asserting
+    the connection is *usable* again failed through a hand-rolled TCP proxy while the real API healed fine.
+    Where a harness and the real thing disagree, say which one you trust and why, in the test.
+  - **⚠️ `DEBUG SLEEP` is disabled by default** (`enable-debug-command`), so the obvious way to simulate a
+    stalled Redis silently does nothing — my first attempt "passed" because the server was never blocked.
+    A TCP proxy that accepts and stops relaying is the honest injector.
+  - **Verified:** new `redis-resilience.e2e-spec` (2, against real Redis behind a fault injector) · full
+    sweep `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api 471, shared 97, admin 46, mobile-core 75,
+    site 8, scripts 17) · **full e2e 33 suites / 350 tests**.
+  - **⚠️ FLAGGED, NOT FIXED — two pre-existing issues found by the same pass, both needing a decision:**
+    - **Every user shares ONE rate-limit budget.** `@nestjs/throttler`'s tracker is `req.ip`, and there is
+      **no `trust proxy`** anywhere in the API — so behind Render's edge every request carries the proxy's
+      address. Proved against the running API: four requests with four different `X-Forwarded-For` values
+      produced **one key with four hits**. The global 60/min is therefore a platform-wide cap, not a
+      per-user one, and one busy client 429s everyone. Pre-existing and unchanged in severity at one
+      instance (it was equally collapsed in memory before), so it is not a regression — but the limiter is
+      close to useless until `app.set('trust proxy', 1)` is added, and the right hop count depends on
+      whether anything else (Cloudflare, say) ever sits in front.
+    - **Every presigned PUT carries `x-amz-checksum-crc32=AAAAAA==`** — the CRC32 of a zero-byte body,
+      because the pinned SDK defaults `requestChecksumCalculation` to `WHEN_SUPPORTED` and a presigned PUT
+      has no body at signing time. R2 is reported to reject exactly this. Present on the parent commit too,
+      and latent only because object storage has never been exercised against R2 (still unchecked on the
+      go-live list). Verified locally that `requestChecksumCalculation: 'WHEN_REQUIRED'` drops both checksum
+      params while leaving `content-type;host` signed. Not applied unilaterally: it changes signing on the
+      KYC path and cannot be tested here against real R2. **If the first live upload fails, check this
+      before suspecting the content-type change** — a 501/400 naming the checksum is this; a 403
+      `SignatureDoesNotMatch` would be the content type.
+  - **⚠️ Method note, fourth occurrence:** the verification workflow lost **7 of 14 agents** to a session
+    limit — and they were **all the verifiers**, so `confirmedBlockers: []` meant nothing. The real output
+    was the four investigators' raw findings, two of which were serious and both of which I re-proved from
+    scratch before acting. **Read the failures list before believing an empty result.**
