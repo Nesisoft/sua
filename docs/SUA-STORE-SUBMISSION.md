@@ -215,7 +215,7 @@ plain Google Maps URL.
 the human-facing `version`.)
 
 **e) Point the build at prod — ✅ DONE.** The `preview` and `production` profiles in
-both `eas.json` files carry `env.EXPO_PUBLIC_API_URL=https://sua-api.onrender.com`,
+both `eas.json` files carry `env.EXPO_PUBLIC_API_URL=https://sua-api-poeu.onrender.com`,
 the live API host. `mobile/scripts/store-config.test.mjs` fails the build if either
 ever reverts to a placeholder — without a real host the app silently falls back to
 `http://localhost:3000`, which on a phone reaches nothing. To build against a

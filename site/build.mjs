@@ -49,7 +49,7 @@ const OUT = join(HERE, 'dist');
  * mid-pilot, and a static bake would take it away — the site would keep
  * publishing a number the operator had already pulled.
  */
-const API_URL = (process.env.SITE_API_URL ?? 'https://sua-api.onrender.com').replace(/\/+$/, '');
+const API_URL = (process.env.SITE_API_URL ?? 'https://sua-api-poeu.onrender.com').replace(/\/+$/, '');
 
 /** Filenames are per-type so URLs read like URLs, not like enum values. */
 const SLUG = { terms: 'terms', privacy: 'privacy', child_safety: 'child-safety' };

@@ -9,36 +9,36 @@ import { requestOrigin } from './request-origin';
  * refuses to treat as secure, and nothing in the app would ever report it.
  */
 const req = (headers: Record<string, string | string[]>, protocol = 'http') =>
-  ({ headers, protocol }) as unknown as Request;
+    ({ headers, protocol }) as unknown as Request;
 
 describe('requestOrigin', () => {
-  it('prefers the proxy headers over the socket, so a link is https behind Render', () => {
-    expect(
-      requestOrigin(req({ host: 'internal:3000', 'x-forwarded-host': 'sua-api.onrender.com', 'x-forwarded-proto': 'https' })),
-    ).toBe('https://sua-api.onrender.com');
-  });
+    it('prefers the proxy headers over the socket, so a link is https behind Render', () => {
+        expect(
+            requestOrigin(req({ host: 'internal:3000', 'x-forwarded-host': 'sua-api.onrender.com', 'x-forwarded-proto': 'https' })),
+        ).toBe('https://sua-api-poeu.onrender.com');
+    });
 
-  it('takes the FIRST hop of a chained x-forwarded-proto', () => {
-    // Several proxies append rather than replace. The client-facing hop is the
-    // one that decides whether the browser saw TLS, and it comes first.
-    expect(requestOrigin(req({ host: 'api.example', 'x-forwarded-proto': 'https, http' })))
-      .toBe('https://api.example');
-    expect(requestOrigin(req({ host: 'api.example', 'x-forwarded-proto': ['https', 'http'] })))
-      .toBe('https://api.example');
-  });
+    it('takes the FIRST hop of a chained x-forwarded-proto', () => {
+        // Several proxies append rather than replace. The client-facing hop is the
+        // one that decides whether the browser saw TLS, and it comes first.
+        expect(requestOrigin(req({ host: 'api.example', 'x-forwarded-proto': 'https, http' })))
+            .toBe('https://api.example');
+        expect(requestOrigin(req({ host: 'api.example', 'x-forwarded-proto': ['https', 'http'] })))
+            .toBe('https://api.example');
+    });
 
-  it('falls back to the socket protocol with no proxy, so localhost works unconfigured', () => {
-    expect(requestOrigin(req({ host: '127.0.0.1:3000' }))).toBe('http://127.0.0.1:3000');
-  });
+    it('falls back to the socket protocol with no proxy, so localhost works unconfigured', () => {
+        expect(requestOrigin(req({ host: '127.0.0.1:3000' }))).toBe('http://127.0.0.1:3000');
+    });
 
-  it('assumes https when nothing says otherwise rather than emitting an insecure link', () => {
-    expect(requestOrigin({ headers: { host: 'api.example' } } as unknown as Request))
-      .toBe('https://api.example');
-  });
+    it('assumes https when nothing says otherwise rather than emitting an insecure link', () => {
+        expect(requestOrigin({ headers: { host: 'api.example' } } as unknown as Request))
+            .toBe('https://api.example');
+    });
 
-  it('returns undefined with no host at all', () => {
-    // Callers must then omit the URL entirely — never invent a host, and never
-    // fall back to a relative path a client on another origin cannot resolve.
-    expect(requestOrigin(req({}))).toBeUndefined();
-  });
+    it('returns undefined with no host at all', () => {
+        // Callers must then omit the URL entirely — never invent a host, and never
+        // fall back to a relative path a client on another origin cannot resolve.
+        expect(requestOrigin(req({}))).toBeUndefined();
+    });
 });

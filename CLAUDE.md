@@ -2554,7 +2554,7 @@ sua/
   - **Dead constant removed:** `mobile-core/src/config.ts` exported its own `STUDENT_JOIN_LINK_BASE` with the
     same broken default and **nothing read it** — the API returns the full link.
   - **Verified against a live API + a real browser**, not just tests: the link renders as
-    `https://sua-api.onrender.com/join/<code>` under Render's proxy headers; the page loads, the button
+    `https://sua-api-poeu.onrender.com/join/<code>` under Render's proxy headers; the page loads, the button
     redeems, and "Open the lesson" carries the tutor's actual Meet URL; an expired code shows "Invalid or
     expired join code". Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 36, admin 38,
     mobile-core 40) · **full e2e 24 suites / 176 tests**.
@@ -3937,7 +3937,7 @@ sua/
   - **What it was still asking for:** a **Google Maps SDK for Android key**, which is committed at
     `expo.android.config.googleMaps.apiKey` in `mobile/apps/parent/app.json`; and to *"replace the
     `EXPO_PUBLIC_API_URL` placeholder"* with the real host, when both `eas.json` files already carry
-    **`https://sua-api.onrender.com`**. Following the doc meant issuing a second billable Maps key and
+    **`https://sua-api-poeu.onrender.com`**. Following the doc meant issuing a second billable Maps key and
     **replacing a correct API URL with `api.yourdomain.com`** — a build that silently falls back to
     `http://localhost:3000` and reaches nothing from a phone. Only §f (the ASC API key ids, still literally
     `REPLACE_WITH_…`) was accurately outstanding.
