@@ -5416,3 +5416,45 @@ sua/
     limit — and they were **all the verifiers**, so `confirmedBlockers: []` meant nothing. The real output
     was the four investigators' raw findings, two of which were serious and both of which I re-proved from
     scratch before acting. **Read the failures list before believing an empty result.**
+
+- **Dependabot triage — 102 advisories down to 25 (DONE).** GitHub reported 94 open alerts (4 critical, 56
+  high) on `main`, far above the "effectively closed" state the last triage left. The Dependabot REST API is
+  403 for this session's credential, so the triage ran off `pnpm audit` locally instead — which is better
+  anyway, because it gives the **dependency path** for each advisory, and the path is what decides
+  reachability. 101 advisories across 39 modules. **No code change** — overrides plus two in-range direct bumps.
+  - **The one genuinely reachable finding was `qs`.** Its audit path reads `api>supertest>superagent>qs`,
+    which looks like test-only — but `express@5.2.1` declares `qs: ^6.14.0` and `body-parser@2.2.1` declares
+    `qs: ^6.15.2`, so it parses **every query string and urlencoded body on the public API**. The two
+    advisories (array-limit bypass via bracket-key comma parsing; DoS via attacker-controlled `isBuffer`)
+    were live. 6.15.2 → **6.16.0**, in-major. **Lesson: one audit path is not the whole story — check the
+    runtime parent's own `dependencies` before calling a module test-only.**
+  - **`proxy-addr` is CRITICAL by label and NOT reachable here**, established from the advisory text plus the
+    installed source rather than assumed. It bites only when an app configures a `trust proxy` **subnet** in
+    IPv4-mapped IPv6 form with a short prefix; we set no `trust proxy` at all, so Express compiles the trust
+    fn from `false` and `alladdrs` truncates to the socket address without ever running the subnet matcher.
+    Bumped 2.0.7 → **2.0.8** anyway: it is free, and it de-risks the still-open `trust proxy` item (adding
+    `app.set('trust proxy', 1)` uses a hop count, not a subnet, so that remedy is unaffected either way).
+  - **`react-router-dom` 6.30.4 → 6.30.6** clears an open-redirect→XSS that genuinely **ships to the admin
+    browser**. The other two `react-router` advisories need **v7** — a framework major under a pinned parent,
+    so left. **`typeorm` 0.3.30 → 0.3.31**: the advisory is `migration:generate` template-literal injection
+    and we never run it (custom checksum-guarded SQL runner), but it is an in-range patch on a direct dep.
+  - **The rule from the last triage still holds and decided every call:** only override a transitive when the
+    bump stays **within the parent's expected major**, and use **scoped keys** (`pkg@major`) where several
+    majors coexist. 21 overrides added or raised; `multer` 2.2.0→2.4.0 (still unreachable — presigned
+    direct-to-S3, no `FileInterceptor` anywhere) and `fast-copy` 3.0.2→3.1.0 (`api>pino-pretty`, a **prod**
+    dependency, not dev as its name suggests).
+  - **⚠️ Two traps hit while doing it.** (1) Computing "highest patched version per module" with an `awk`
+    string max put `brace-expansion@5` at **5.0.9** when the real target is **5.0.12** — lexicographic
+    comparison breaks on multi-digit patch numbers. **Never sort versions as strings.** (2) Round-tripping
+    `package.json` through `JSON.parse`/`stringify` silently rewrote `"Sua — …"` to a literal em-dash,
+    and the obvious fix double-escaped it; the output now re-escapes non-ASCII so the file is byte-identical
+    outside the overrides block. **Check `git diff` for collateral damage after any JSON round-trip.**
+  - **The 25 survivors are all deliberate**, and none is user-facing: **4 have no patch at all** (`braces`,
+    `dicer`, `node-forge`, `sprintf-js`), and every other needs a **cross-major jump under a pinned parent**
+    — `tinypool` 1→2 and `vitest`/`@vitest/mocker` 3→4 (admin dev), `image-size` 1→2 and `uuid` 7→11 (Expo
+    build tooling, not in the app bundle), `@opentelemetry/*` (under `@sentry/node`; needs untrusted W3C
+    `baggage`), `fast-xml-parser` 3/4→5 (`s3rver`, a devDependency test mock), `postcss-selector-parser` 6→7
+    (tailwind), `react-router` 6→7, and `decode-uri-component` 0.2→0.5 (outside `query-string`'s `^0.2.2`).
+  - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api 471, shared 97, admin 46,
+    mobile-core 75, site 8, scripts 17) · `pnpm build` · **full e2e 33 suites / 350 tests**. The e2e matters
+    more than usual here: `qs` parses every query string and `proxy-addr` runs on every `req.ip`.
