@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -7,12 +7,24 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { UPLOAD_CONTENT_TYPES, isUploadContentType } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 
 export interface SignedUrl {
   url: string;
   key: string;
   expiresIn: number;
+}
+
+export interface SignedUpload extends SignedUrl {
+  /**
+   * The type that was SIGNED, normalised. The client must send exactly this
+   * string as the PUT's `content-type` header or the signature will not match —
+   * so it is returned rather than left for the caller to reconstruct, which is
+   * how a casing or whitespace difference would turn into a 403 on a tutor's
+   * phone.
+   */
+  contentType: string;
 }
 
 /**
@@ -49,22 +61,71 @@ export class StorageService {
     return this.bucket;
   }
 
-  async getSignedUploadUrl(key: string, contentType?: string): Promise<SignedUrl> {
+  /**
+   * Mint a presigned PUT, with the content type SIGNED into it.
+   *
+   * `signableHeaders` is the whole point and is not optional tuning. Passing
+   * `ContentType` to `PutObjectCommand` alone does NOTHING on a presigned URL:
+   * the presigner drops it, `X-Amz-SignedHeaders` reads `host`, and the
+   * signature is byte-identical with or without a type — so a client could ask
+   * us for an `image/jpeg` URL and then PUT `text/html` to it. That is stored
+   * XSS against the admins who review KYC documents, and it is exactly what
+   * this repo shipped before this line existed.
+   *
+   * With `content-type` in the signed set, the type is part of the canonical
+   * request, so a server recomputing the signature gets a different value for
+   * any other type and refuses the PUT. Unlike the `response-content-type`
+   * override below, this needs no cooperation from the provider beyond
+   * verifying SigV4 correctly: a store that ignored a signed header would be
+   * accepting forged signatures generally.
+   *
+   * The cost is that the client must send the EXACT bytes we signed — hence
+   * the normalisation here and the `contentType` on the way back out. Verified
+   * against the native upload paths: expo-file-system builds the BINARY_CONTENT
+   * body with a null media type on Android (so OkHttp's BridgeInterceptor
+   * leaves our header alone) and only overrides Content-Type for multipart on
+   * iOS, so both forward it verbatim.
+   */
+  async getSignedUploadUrl(key: string, contentType: string): Promise<SignedUpload> {
+    // Normalised here rather than at the DTO because this is where it is signed:
+    // whatever string reaches `getSignedUrl` is the one the client has to echo.
+    const type = contentType.trim().toLowerCase();
+    // The DTO validates too, but the gate belongs with the signing — a future
+    // caller that skips the controller must not be able to sign `text/html`.
+    if (!isUploadContentType(type)) {
+      throw new BadRequestException(
+        `Sua does not accept ${contentType} uploads. Allowed: ${UPLOAD_CONTENT_TYPES.join(', ')}.`,
+      );
+    }
     const command = new PutObjectCommand({
       Bucket: this.bucket,
       Key: key,
-      ContentType: contentType,
+      ContentType: type,
     });
-    const url = await getSignedUrl(this.s3, command, { expiresIn: this.ttl });
-    return { url, key, expiresIn: this.ttl };
+    const url = await getSignedUrl(this.s3, command, {
+      expiresIn: this.ttl,
+      signableHeaders: new Set(['content-type']),
+    });
+    return { url, key, contentType: type, expiresIn: this.ttl };
   }
 
   /**
-   * `contentType` pins the type the object is SERVED as, regardless of what was
-   * stored. Object storage records whatever content type the uploader declared
-   * when the PUT was signed, which is client-controlled; a profile photo passes
-   * a type we validated against an allowlist on the way in, so a file uploaded
-   * as `image/svg+xml` can never come back as a script-bearing document.
+   * `contentType` ASKS for the type the object is served as, via the S3
+   * `response-content-type` override. Defence in depth, not the defence:
+   *
+   *  - the real guarantee is at the entrance. Every presigned PUT declares a
+   *    type from `UPLOAD_CONTENT_TYPES` and `getSignedUploadUrl` signs it into
+   *    the URL, so the STORED type is already one we allowlisted — raster
+   *    images, PDF or octet-stream, never `image/svg+xml`, never `text/html`;
+   *  - this override is advisory. It is honoured by S3 and MinIO, but some
+   *    S3-compatible stores reportedly ignore `response-*` parameters on
+   *    presigned GETs (Cloudflare R2 among them). A URL carrying them still
+   *    validates either way, because they are part of the canonical query
+   *    string both the signer and the verifier compute — so a store that
+   *    ignores them fails silently, serving the stored type instead.
+   *
+   * Which is why the allowlist is the load-bearing control and this is the belt
+   * to its braces. Callers that know the type should still pass it.
    */
   async getSignedDownloadUrl(key: string, contentType?: string): Promise<SignedUrl> {
     const command = new GetObjectCommand({

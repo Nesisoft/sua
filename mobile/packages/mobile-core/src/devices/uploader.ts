@@ -1,5 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 import { Platform } from 'react-native';
+import { isUploadContentType } from '@sua/shared';
 import type { SuaApi } from '../api/client';
 
 /**
@@ -54,9 +55,13 @@ async function pickFile(docType: string): Promise<PickedFile> {
  * PUT the picked file to a fresh presigned URL. On native the raw bytes are
  * streamed (never a Blob — React Native can't build one from a file's
  * ArrayBuffer on device, the original "Creating blobs from 'ArrayBuffer'"
- * failure). On web the browser's fetch/blob path works. The content-type must
- * match what `createUpload` signed (S3 signs it), so the same value is threaded
- * to both.
+ * failure). On web the browser's fetch/blob path works.
+ *
+ * The header is the content type the SERVER returned, not the one we asked
+ * with. The server signs the type into the URL and normalises it on the way
+ * (lower-cased, trimmed), so echoing its answer is what makes the two agree
+ * byte-for-byte — sending our own string would 403 on nothing worse than a
+ * handset reporting `IMAGE/JPEG`.
  *
  * Native uses two engines by picker source: image-picker files stream via the
  * proven `expo-file-system/legacy` `uploadAsync`; document-picker files land in
@@ -65,8 +70,17 @@ async function pickFile(docType: string): Promise<PickedFile> {
  * rewritten native module reads arbitrary picked-file URIs.
  */
 async function putToSignedUrl(api: SuaApi, file: PickedFile): Promise<string> {
-  const { url, key } = await api.createUpload(file.contentType);
-  const headers = { 'content-type': file.contentType };
+  // Checked here so an unsupported file says so in words, rather than surfacing
+  // as a bare 400 after the picker has already closed. The server is still the
+  // gate — this only decides what the tutor reads.
+  if (!isUploadContentType(file.contentType)) {
+    throw new Error(
+      `Sua can't accept a ${file.contentType} file. Please upload a photo (JPEG or PNG) or a PDF.`,
+    );
+  }
+
+  const { url, key, contentType } = await api.createUpload(file.contentType);
+  const headers = { 'content-type': contentType };
 
   if (Platform.OS === 'web') {
     const blob = await (await fetch(file.uri)).blob();

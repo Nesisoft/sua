@@ -20,6 +20,8 @@ import { LoggingModule } from './logging/logging.module';
 import { ParentsModule } from './parents/parents.module';
 import { PaymentsModule } from './payments/payments.module';
 import { RedisModule } from './redis/redis.module';
+import { RedisService } from './redis/redis.service';
+import { RedisThrottlerStorage } from './common/redis-throttler.storage';
 import { SchedulerModule } from './scheduler/scheduler.module';
 import { SessionsModule } from './sessions/sessions.module';
 import { StorageModule } from './storage/storage.module';
@@ -35,9 +37,14 @@ import { WalletModule } from './wallet/wallet.module';
     RedisModule,
     AuditModule,
     ThrottlerModule.forRootAsync({
-      inject: [AppConfigService],
-      useFactory: (config: AppConfigService) => ({
+      // `storage` is load-bearing, not tuning: without it the throttler keeps its
+      // counters in this process's memory, so every limit is per-instance and a
+      // second API instance silently doubles the configured rate. RedisModule is
+      // @Global, so RedisService injects here directly.
+      inject: [AppConfigService, RedisService],
+      useFactory: (config: AppConfigService, redis: RedisService) => ({
         throttlers: [{ ttl: 60_000, limit: config.isTest ? 100_000 : 60 }],
+        storage: new RedisThrottlerStorage(redis),
       }),
     }),
     ComplianceModule,

@@ -1,6 +1,8 @@
 import { INestApplication } from '@nestjs/common';
+import { ThrottlerStorage } from '@nestjs/throttler';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { RedisThrottlerStorage } from '../src/common/redis-throttler.storage';
 import {
   Booking,
   Consent,
@@ -298,6 +300,17 @@ describe('hardening, compliance & observability (Phase 8)', () => {
         last = res.status;
       }
       expect(last).toBe(429);
+    });
+
+    it('counts rate limits in Redis, not in this process', () => {
+      // The test above passes with EITHER storage, so it cannot catch the
+      // defect: ThrottlerModule's default is an in-memory Map, which makes every
+      // limit per-instance — two API processes would silently allow twice the
+      // configured rate, and a restart forgets every counter. Nothing else fails
+      // if `storage:` is dropped from app.module, so this asserts the wiring
+      // directly. The storage's own behaviour is covered in
+      // throttler-storage.e2e-spec.ts.
+      expect(app.get(ThrottlerStorage)).toBeInstanceOf(RedisThrottlerStorage);
     });
   });
 });

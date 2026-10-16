@@ -1317,16 +1317,16 @@ Mints a short-lived presigned S3-compatible PUT URL namespaced to the current us
 **Request:**
 
 ```ts
-{ contentType?: string (<=127 chars), filename?: string (<=255 chars) }
+{ contentType: string (<=127 chars, allowlisted), filename?: string (<=255 chars) }
 ```
 
 **Response:**
 
 ```ts
-SignedUrl { url: string, key: string, expiresIn: number }  // url = presigned PUT URL; key = 'uploads/<userId>/<uuid>'; expiresIn = STORAGE_SIGNED_URL_TTL_SECONDS
+SignedUpload { url: string, key: string, contentType: string, expiresIn: number }  // url = presigned PUT URL; key = 'uploads/<userId>/<uuid>'; contentType = the normalised type SIGNED into the URL — send exactly this on the PUT; expiresIn = STORAGE_SIGNED_URL_TTL_SECONDS
 ```
 
-**Notes:** Returns 201 Created (@HttpCode). Object key is generated server-side as `uploads/<user.userId>/<randomUUID>` and namespaced to the authenticated user — the client-supplied `filename` is accepted by the DTO but NOT used to build the key. `contentType` is passed to the PutObjectCommand ContentType. Bucket is private; the returned URL is time-limited and expires after STORAGE_SIGNED_URL_TTL_SECONDS; downloads use a separately-minted signed GET URL. No idempotency (each call mints a fresh UUID key).
+**Notes:** Returns 201 Created (@HttpCode). Object key is generated server-side as `uploads/<user.userId>/<randomUUID>` and namespaced to the authenticated user — the client-supplied `filename` is accepted by the DTO but NOT used to build the key. `contentType` is **required** and allowlisted against `UPLOAD_CONTENT_TYPES` (raster image types, `application/pdf`, `application/octet-stream`; matched case-insensitively) — anything else, notably `text/html` and `image/svg+xml`, is refused with 400. It is then **signed into the URL** (`signableHeaders: ['content-type']`), so it is the type the object is STORED as and therefore the type a browser is later told to render: a PUT carrying any other `content-type` fails signature verification. Note `ContentType` on the PutObjectCommand alone does nothing on a presigned URL — the presigner drops it, leaving `X-Amz-SignedHeaders=host`. The response echoes the normalised (trimmed, lower-cased) type; the client must send that exact string as the PUT's `content-type` header or the signature will not match. Bucket is private; the returned URL is time-limited and expires after STORAGE_SIGNED_URL_TTL_SECONDS; downloads use a separately-minted signed GET URL. No idempotency (each call mints a fresh UUID key).
 
 ---
 
