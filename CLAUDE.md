@@ -5458,3 +5458,67 @@ sua/
   - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api 471, shared 97, admin 46,
     mobile-core 75, site 8, scripts 17) · `pnpm build` · **full e2e 33 suites / 350 tests**. The e2e matters
     more than usual here: `qs` parses every query string and `proxy-addr` runs on every `req.ip`.
+
+- **Redis commands: the health check and the script body (DONE) — and the real cost measured.** The Upstash
+  free tier (500k commands/month) was ~498k gone in ~14 days on a platform with **no users**. Two fixes, both
+  approved; **no migration, no behaviour change**.
+  - **`@SkipThrottle()` on the health controller.** The throttler is a global `APP_GUARD` backed by Redis, so
+    since it moved off the in-memory Map **every** request costs a Redis round trip — `/health` included.
+    Render polls `healthCheckPath` about every 5s and **the interval is not configurable**: ~17,280/day,
+    ~518k/month, on its own more than the whole free tier.
+  - **The correctness half matters more than the cost.** `trust proxy` is unset, so the throttler's tracker
+    (`req.ip`) is the edge proxy's address for EVERY caller — one shared bucket. Render's own prober therefore
+    spends ~12 of the global 60/min before a single user arrives, and if real traffic pushed that bucket over,
+    **the health check itself would 429** — Render drops an instance from rotation after 15s of failures and
+    restarts the service after 60s. A rate limiter that can restart the service it protects is worse than none,
+    and there is nothing to protect: it is the host's own prober and liveness does no work.
+  - **`defineCommand` instead of `eval`.** `client.eval(INCREMENT, …)` re-sent the whole **1,173-byte** script
+    on every rate-limit check. ioredis sends the full EVAL **once per socket** to prime the server's script
+    cache (tracked in a `WeakSet` keyed on the socket) and the 40-char sha thereafter, re-priming on `NOSCRIPT`
+    — so it composes with the `healOnCommandTimeout` reconnect: a fresh socket simply primes once more. The
+    command is read off the client **at call time**, not cached as a bound reference.
+  - **The unit fake now models `defineCommand` and deliberately exposes NO `eval`**, so a regression back to
+    `client.eval` fails loudly instead of passing quietly. The e2e asserts the wire itself via
+    `INFO commandstats` (`cmdstat_eval` ≤ 1, `cmdstat_evalsha` ≥ 4) — Redis counts the OUTER call, so
+    Lua-internal commands do not muddy it. Probed: reverting to `.eval()` fails exactly 4 of the 7 unit cases
+    and the e2e one.
+  - **⚠️ MEASURED, AND THE TWO FIXES ARE NOT ENOUGH.** With the scheduler on, zero users and **zero HTTP
+    traffic**, `MONITOR` (splitting real client commands from `[0 lua]` internals) records **49 commands per
+    120s = ~35,280/day ≈ 1.06M/month** — one `sessions` queue, one worker: ~26 `evalsha`, ~19 `bzpopmin`, 2
+    `eval`. That matches the observed 498k/14 days (35,571/day) almost exactly, so **BullMQ's idle polling is
+    essentially the entire bill** and the health check had barely begun to contribute (the throttler only moved
+    to Redis recently; before that health checks cost nothing).
+  - **`drainDelay` is NOT the knob.** Raising it 5s → 60s cut idle traffic only 49 → 40 per 120s (bzpopmin
+    19 → 17): BullMQ wakes on the delayed-set marker, not merely the drain timeout, so the floor is structural.
+    **Do not "fix" this by tuning it.** The options are: move the queue's Redis to a non-metered instance
+    (Render Key Value), replace BullMQ with in-process scheduling (every job already lives in a
+    directly-tested service — the queue is only a trigger, and `render.yaml` pins `numInstances: 1`, so the
+    distributed queue is currently buying nothing), or pay Upstash (~$2/month at this rate). **Not decided.**
+  - **⚠️ Also still open (pre-existing, flagged before):** `app.set('trust proxy', 1)` is still unset, so every
+    caller shares one rate-limit bucket. Until it is set the limiter is close to useless — one busy client
+    429s everyone. The right hop count depends on whether anything else (Cloudflare) ever sits in front.
+  - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **473**, shared 97, admin 46,
+    mobile-core 75, site 8, scripts 17) · **full e2e 33 suites / 352 tests** · `pnpm build`.
+
+- **Three unrelated red tests on `main`, fixed in the same pass (DONE).** The sweep above could not be trusted
+  until these were cleared; none is from the throttler work.
+  - **A find-replace in `044b602` rewrote expectations but not inputs.** `request-origin.spec.ts` and
+    `virtual-amendments.e2e-spec.ts` both assert "the join link points at whatever host the request arrived
+    on", and the host was changed only on the `expect` side — so each test asserted the helper would **ignore**
+    the `x-forwarded-host` it was given. Inputs now match.
+  - **`escrow-billing.e2e-spec.ts` is month-boundary dependent.** `statusFor` bills the calendar month
+    containing `now`, and the suite seeded its only upcoming session at `dayFromNow(2)` — which on the
+    30th/31st lands in NEXT month, so the month under test has nothing due and three tests fail for a reason
+    unrelated to billing. Forward offsets are now clamped to the month end; backward ones need no clamp, since
+    `unfundedDelivered` is contract-wide, not month-scoped. **It would have failed in CI on the last two days
+    of every month.**
+  - **⚠️ Not a code bug at all — the 20+ money-engine e2e failures were THIS CONTAINER.** `/root/.bashrc`
+    exports a real 48-character `PAYSTACK_SECRET_KEY`, and `setup-e2e`'s `setDefault` deliberately skips any
+    var that is already set — so the suite signed webhooks with `sk_test_dummy` while the app verified against
+    the real key, 401, and every money test cascaded from there. Run the e2e with those cleared
+    (`env -u PAYSTACK_SECRET_KEY -u PAYSTACK_PUBLIC_KEY -u PAYSTACK_WEBHOOK_SECRET -u PAYSTACK_BASE_URL
+    -u HUBTEL_BASE_URL -u HUBTEL_SMS_URL`). **A green local e2e depends on the shell not carrying production
+    credentials.**
+  - **Method note, Nth occurrence:** the first adversarial probe printed **"Tests: 0 total"** — reverting to
+    `.eval()` orphaned the `ThrottleScript` type (TS6133), the suite never compiled, and a *filtered* signal
+    read like a pass. Probe with `(true as boolean) ? … : …` so every binding stays referenced.

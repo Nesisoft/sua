@@ -125,4 +125,34 @@ describe('RedisThrottlerStorage (real Redis)', () => {
     expect(other.totalHits).toBe(1);
     expect(other.isBlocked).toBe(false);
   });
+
+  it('sends EVALSHA per request, not the whole script body', async () => {
+    // The guard runs on EVERY route, so the script's size is paid on every
+    // request. `client.eval(INCREMENT, …)` re-sent all ~1.2KB each time, which
+    // is both bandwidth and, on a per-request-billed Redis, the reason a
+    // platform with no users was burning its quota. `defineCommand` primes the
+    // server's script cache with one EVAL per socket and sends the 40-char sha
+    // after that.
+    //
+    // Asserted against the server's own counters rather than by spying on
+    // ioredis: this is the thing actually on the wire. `cmdstat_eval` and
+    // `cmdstat_evalsha` count the OUTER call, so Lua-internal commands (which
+    // Redis also tallies) do not muddy it.
+    const storage = new RedisThrottlerStorage(redis);
+    const k = key();
+
+    await redis.client.config('RESETSTAT');
+    for (let i = 0; i < 5; i += 1) {
+      await storage.increment(k, 60_000, 100, 60_000, 'default');
+    }
+
+    const stats = await redis.client.info('commandstats');
+    const calls = (cmd: string): number =>
+      Number(/calls=(\d+)/.exec(new RegExp(`cmdstat_${cmd}:(.*)`).exec(stats)?.[1] ?? '')?.[1] ?? 0);
+
+    // At most one EVAL: the first call over a given socket primes the cache.
+    // Everything after is the sha. The old code produced eval=5, evalsha=0.
+    expect(calls('eval')).toBeLessThanOrEqual(1);
+    expect(calls('evalsha')).toBeGreaterThanOrEqual(4);
+  });
 });

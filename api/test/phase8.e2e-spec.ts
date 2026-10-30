@@ -3,6 +3,7 @@ import { ThrottlerStorage } from '@nestjs/throttler';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { RedisThrottlerStorage } from '../src/common/redis-throttler.storage';
+import { RedisService } from '../src/redis/redis.service';
 import {
   Booking,
   Consent,
@@ -311,6 +312,28 @@ describe('hardening, compliance & observability (Phase 8)', () => {
       // directly. The storage's own behaviour is covered in
       // throttler-storage.e2e-spec.ts.
       expect(app.get(ThrottlerStorage)).toBeInstanceOf(RedisThrottlerStorage);
+    });
+
+    it('does not spend a Redis round trip on health checks', async () => {
+      // Render polls the health path every few seconds and the interval is not
+      // configurable, so on a global Redis-backed guard that was ~17k commands a
+      // day before a single user existed.
+      //
+      // The sharper reason is correctness: `trust proxy` is unset, so every
+      // caller shares ONE bucket keyed on the edge proxy's address, and the
+      // prober alone spends ~12 of the global 60/min. Pushed over, the health
+      // check 429s — and Render restarts a service whose health check fails for
+      // 60s. Asserted by counting keys rather than by reading the decorator,
+      // because the decorator being present is not the same as the guard
+      // actually skipping.
+      const redis = app.get(RedisService);
+      const before = (await redis.client.keys('throttle:*')).length;
+
+      for (let i = 0; i < 5; i += 1) {
+        await http.get('/health').expect(200);
+      }
+
+      expect((await redis.client.keys('throttle:*')).length).toBe(before);
     });
   });
 });

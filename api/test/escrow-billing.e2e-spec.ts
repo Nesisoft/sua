@@ -54,7 +54,25 @@ describe('monthly escrow billing (roadmap #2)', () => {
   let parentId: string;
   let wardId: string;
 
-  const dayFromNow = (n: number) => new Date(Date.now() + n * 86_400_000);
+  /**
+   * Seed dates, clamped to stay inside the month being billed.
+   *
+   * `statusFor` bills the calendar month containing `now` (see
+   * `EscrowService.monthBounds`), so a naive `now + 2 days` silently lands in
+   * NEXT month on the 30th/31st — the month under test then has nothing
+   * scheduled, `dueMinor` is 0, and three of these tests fail for a reason that
+   * has nothing to do with billing. Backward offsets need no clamp:
+   * `unfundedDelivered` is contract-wide, not month-scoped.
+   */
+  const monthEnd = () => {
+    const n = new Date();
+    return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, 0, 12, 0, 0));
+  };
+  const dayFromNow = (n: number) => {
+    const d = new Date(Date.now() + n * 86_400_000);
+    const end = monthEnd();
+    return n > 0 && d > end ? end : d;
+  };
 
   beforeAll(async () => {
     await resetAndMigrate();

@@ -314,7 +314,7 @@ describe('virtual sessions & amendments (Phase 7)', () => {
                 .post(`/sessions/${virtualSessionId}/student-join-code`)
                 .set(auth(parentToken))
                 .set('x-forwarded-proto', 'https')
-                .set('x-forwarded-host', 'sua-api.onrender.com')
+                .set('x-forwarded-host', 'sua-api-poeu.onrender.com')
                 .expect(201);
             expect(res.body.link).toBe(`https://sua-api-poeu.onrender.com/join/${res.body.code}`);
 

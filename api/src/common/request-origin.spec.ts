@@ -14,7 +14,7 @@ const req = (headers: Record<string, string | string[]>, protocol = 'http') =>
 describe('requestOrigin', () => {
     it('prefers the proxy headers over the socket, so a link is https behind Render', () => {
         expect(
-            requestOrigin(req({ host: 'internal:3000', 'x-forwarded-host': 'sua-api.onrender.com', 'x-forwarded-proto': 'https' })),
+            requestOrigin(req({ host: 'internal:3000', 'x-forwarded-host': 'sua-api-poeu.onrender.com', 'x-forwarded-proto': 'https' })),
         ).toBe('https://sua-api-poeu.onrender.com');
     });
 

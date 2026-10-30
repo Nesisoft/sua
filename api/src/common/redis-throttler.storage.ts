@@ -85,11 +85,39 @@ return { hits, pttl, blocked, blockRemaining }
  * the same Redis, so logins are failing anyway). Same reasoning as the
  * re-consent gate and the treasury pre-check.
  */
+/**
+ * The script is registered on the shared client so ioredis sends EVALSHA.
+ *
+ * `client.eval(INCREMENT, …)` re-sends the whole script body on EVERY request —
+ * over a kilobyte per rate-limit check, on a global guard that runs for every
+ * route. `defineCommand` sends the full EVAL exactly once per socket to prime
+ * the server's script cache (ioredis tracks that in a WeakSet keyed on the
+ * socket) and the 40-character sha thereafter, re-priming automatically on
+ * NOSCRIPT. That also composes with the reconnect-on-timeout heal in
+ * RedisService: a fresh socket simply primes once more.
+ */
+const SCRIPT = 'suaThrottleIncrement';
+
+type ThrottleScript = (
+  hitsKey: string,
+  blockKey: string,
+  ttlMs: string,
+  limit: string,
+  blockMs: string,
+) => Promise<[number, number, number, number]>;
+
 @Injectable()
 export class RedisThrottlerStorage implements ThrottlerStorage {
   private readonly logger = new Logger('RedisThrottlerStorage');
 
-  constructor(private readonly redis: RedisService) {}
+  constructor(private readonly redis: RedisService) {
+    // Guarded because the client is shared: several storages may be built over
+    // one connection (the e2e does exactly that), and redefining is pointless.
+    const client = this.redis.client as unknown as Record<string, unknown>;
+    if (typeof client[SCRIPT] !== 'function') {
+      this.redis.client.defineCommand(SCRIPT, { numberOfKeys: 2, lua: INCREMENT });
+    }
+  }
 
   async increment(
     key: string,
@@ -104,15 +132,17 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
     const blockKey = `throttle:block:${throttlerName}:${key}`;
 
     try {
-      const raw = (await this.redis.client.eval(
-        INCREMENT,
-        2,
+      // Read the script off the client at call time rather than caching a bound
+      // reference, so this keeps working if the command is ever redefined.
+      const run = (this.redis.client as unknown as Record<string, ThrottleScript>)[SCRIPT];
+      const raw = await run.call(
+        this.redis.client,
         hitsKey,
         blockKey,
         String(ttl),
         String(limit),
         String(blockDuration),
-      )) as [number, number, number, number];
+      );
 
       const [hits, hitsPttlMs, blocked, blockPttlMs] = raw;
       return {
