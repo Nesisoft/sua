@@ -87,7 +87,7 @@ setDefault('PAYSTACK_BASE_URL', 'https://api.paystack.co');
 
 setDefault('CHECKIN_TOKEN_SECRET', 'test-checkin-secret-cccccccccccccccccccc');
 setDefault('SESSION_NO_SHOW_MINUTES', '20');
-// Keep BullMQ repeatable jobs off in tests; services are invoked directly.
+// Keep the scheduled jobs off in tests; services are invoked directly.
 setDefault('SCHEDULER_ENABLED', 'false');
 // Low payout attempt cap so the fallback-queue path is quick to exercise.
 setDefault('PAYOUT_MAX_ATTEMPTS', '2');

@@ -87,7 +87,7 @@ export const envSchema = z.object({
   SESSION_NO_SHOW_MINUTES: z.coerce.number().int().positive().default(20),
   VIRTUAL_JOIN_WINDOW_MINUTES: z.coerce.number().int().positive().default(10),
   SESSION_LOG_WINDOW_HOURS: z.coerce.number().int().positive().default(2),
-  // Scheduler (BullMQ) repeatable jobs — disabled in tests for determinism.
+  // In-process scheduled jobs — disabled in tests for determinism.
   SCHEDULER_ENABLED: z
     .string()
     .default('true')

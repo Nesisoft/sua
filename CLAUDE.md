@@ -22,7 +22,9 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
 - `docs/SUA-API-REFERENCE.md` — **descriptive** reference for all 129 REST endpoints (method/path/auth/payloads/description), grouped by audience. Regenerate/update when routes change; the controllers/DTOs remain the source of truth.
 
 ## Locked technical decisions — do not change without explicit approval
-- Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: **BullMQ**.
+- Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: an **in-process
+  scheduler** (decision 2026-10, replacing BullMQ — it was costing ~1.06M Redis commands/month while idle;
+  see the changelog entry). Redis is still required for OTP, the refresh allowlist, rate limiting and dedupe.
 - Mobile: **React Native (Expo)** — **two apps** (**Sua Parent** + **Sua Tutor**) over a shared core (decision 2026-07). Build in the deferred UI phase.
   The tutor app's **store name is "Sua Tutor"**; its workspace/dir/slug/package stay `teacher` (see the store-submission doc for why).
 - Admin: **React (web)**.
@@ -5522,3 +5524,76 @@ sua/
   - **Method note, Nth occurrence:** the first adversarial probe printed **"Tests: 0 total"** — reverting to
     `.eval()` orphaned the `ThrottleScript` type (TS6133), the suite never compiled, and a *filtered* signal
     read like a pass. Probe with `(true as boolean) ? … : …` so every binding stays referenced.
+
+- **BullMQ dropped for an in-process scheduler (DONE).** Approved by the user after the measurement in the
+  previous entry: with the scheduler on, no users and **zero HTTP traffic**, BullMQ was spending 49 Redis
+  commands every 120s (~1.06M/month) blocking on `BZPOPMIN` and re-running its scheduling scripts — which was
+  essentially the entire Upstash bill. **This reverses a locked decision**, so the stack line, the
+  architecture doc and the deployment runbook were updated with it. **No migration. Redis is still required**
+  for OTP, the refresh allowlist, the HTTP rate limiter, the SMS budget and the alert-dedupe keys.
+  - **Measured on the real compiled API, not argued:** booted with `SCHEDULER_ENABLED=true` against real
+    Postgres and Redis, `MONITOR` for 130s with no HTTP traffic recorded **one** line — MONITOR's own `OK`
+    reply. Sua's idle Redis traffic is now **zero**, against 35,280/day before. Three
+    `dispatch-notifications`, one `reminders` and one `timeouts` ran on their slots inside that window, so
+    the schedule is live, not merely quiet.
+  - **⚠️ `setInterval(fn, every)` would have been a real bug, which is why `nextSlot` exists.** BullMQ anchors
+    repeatable jobs to **epoch slots** — confirmed by reading `getNextMillis` out of the installed package and
+    then *executing* it: `Math.floor(now/every)*every + every`, so hourly jobs fire on the hour and daily jobs
+    at 00:00 UTC. Interval-from-boot would instead mean a service that restarts more often than 24h — a
+    deploy, a crash, a host move — runs the four DAILY sweeps (`progress`, `retention`, `advance-contracts`,
+    `escrow-billing`) **never**, because the clock restarts before it ever reaches the first fire. The runner
+    spec's `fires the daily jobs at the next 00:00 UTC, not 24h after boot` is the regression test for exactly
+    that.
+  - **A missed slot is deliberately not backfilled**, which is also what BullMQ did. Every job is an
+    idempotent catch-up sweep that asks the database what is due, so a slot missed while the process was down
+    costs latency and nothing else.
+  - **⚠️ The queue was doing more than timing, and one job depended on it.**
+    `NotificationsService.dispatchQueued` selects `{ status: 'queued' }` and dispatches with **no atomic
+    claim** — so two overlapping sweeps read the same rows and send the same SMS twice. BullMQ's single
+    concurrency-1 worker was the only thing preventing that. Dropping the queue without replacing it would
+    have been a regression, not a saving. So the port is explicit about each guarantee: timing → `nextSlot`;
+    one-job-at-a-time → a promise chain (the four daily jobs share the 00:00 slot, so concurrency would be a
+    change, not a port); not stacking a slow job behind itself → a `pending` set standing in for the fixed
+    `jobId`; **cross-instance single-flight → a Postgres advisory lock**.
+  - **The lock is session-level, not `pg_try_advisory_xact_lock`, on purpose.** A transaction-level lock
+    auto-releases, but it needs a transaction open around the whole job — and the jobs run their own
+    transactions on their own pooled connections, so the wrapper would not nest with them. It would merely
+    hold a connection `idle in transaction` for minutes, pinning a snapshot and blocking vacuum. It is also
+    **cheaper than what it replaces**: no table, no migration, no polling, nothing at idle, and it is released
+    when the holder's connection closes, so a crashed instance frees it with no lease or heartbeat to tune.
+    Everything unexpected skips the tick rather than doubling it.
+  - **⚠️ The first lock key was silently broken.** `0x53554153434845` ("SUASCHE") is **2.3e16 — above 2^53**,
+    so JavaScript could not carry it precisely and the lock would have been taken on a *different* key than
+    intended. Caught by printing `Number.isSafeInteger`. Replaced with Postgres's two-`int4` form
+    (`0x53554153` = "SUAS", object 1), which has no precision question at all. **Never put a key larger than
+    2^53 in a JS number.**
+  - **Three hand-maintained job lists became one.** The queue bootstrap and its processor switch were a
+    *separate* table from the admin routes, with a different spelling — `autopayouts` and `notifications`
+    against `auto-payouts` and `dispatch-notifications`. Both are gone: `SchedulerJobsService` has one method
+    per job, the controller is a thin shell over it, and `JOBS: Record<ScheduledJob, {everyMs, run}>` is the
+    single schedule. So an operator triggering a job by hand runs byte-for-byte the code the timer runs, and
+    a `Record` over the shared union means a new job cannot ship without both an interval and a runner.
+  - **`reconcile` is the one scheduled job with no route**, because `GET /admin/reconciliation` already runs
+    the identical check on demand — the scheduled run exists for the periodic alarm. Asserted in both
+    directions so nobody "fixes" the asymmetry by deleting the alarm.
+  - **`redis-connection.ts` and its 7-case spec were deleted with the queue**, and the bug class they guarded
+    is now structurally impossible: there is exactly one Redis connection, built by ioredis from the URL, so
+    a second parser cannot disagree with it about TLS, percent-encoded passwords or ACL usernames.
+  - **`MAX_TIMER_MS`:** `setTimeout` stores its delay in a signed 32-bit int and anything larger fires
+    **immediately**. Nothing here is close (24h max), but a clamp plus a "this wake is not the slot, wait
+    again" check is what stops the first weekly job from becoming a hot loop.
+  - **Verified:** `job-schedule.spec` (5, fixtures taken from BullMQ's own output before the dep was removed)
+    · `scheduler.runner.spec` (9, fake timers; the fake job service is built from the REAL class prototype so
+    a renamed method cannot leave a job calling nothing) · `admin-scheduler.routes.spec` 2 → 5 ·
+    **`scheduler-lock.e2e-spec` (4, against real Postgres** — a fake cannot prove a lock excludes anything;
+    it asserts peak concurrency 1, hand-off, release-on-throw, and that the lock is visible in `pg_locks`).
+    **Probed adversarially — five probes, each failing exactly its own test:** defeating the lock → the
+    concurrency e2e; interval-from-boot → the daily-jobs test; running without the chain → the
+    one-at-a-time test; dropping the `pending` guard → the stacking test; letting a job's error escape →
+    the keeps-running test.
+  - **Full sweep:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **483**, shared 97, admin 46,
+    mobile-core 75, site 8, scripts 17) · **full e2e 34 suites / 356 tests** · `pnpm build` ·
+    `pnpm install --frozen-lockfile` clean (the Docker image builds with it).
+  - **Method note, Nth occurrence:** the runner spec first printed **"Tests: 0 total"** — an unused `JOBS`
+    import (TS6133) stopped it compiling, and a *filtered* signal reads like a pass. It became the
+    `wires every job to its own distinct service method` test, which catches a copy-paste in the job table.

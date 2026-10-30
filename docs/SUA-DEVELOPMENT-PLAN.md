@@ -2,7 +2,7 @@
 
 *Phase-by-phase build plan. Companion to `SUA-ARCHITECTURE.md` and `sua_engine_init.sql`.*
 
-**Stack (locked):** NestJS + PostgreSQL 16 + Redis 7 (BullMQ) · React Native (Expo) · React admin · Paystack + Hubtel (MoMo/SMS/USSD) · FCM push · S3-compatible doc storage. The SQL schema is stack-agnostic, but NestJS is the confirmed backend (chosen to reuse the installment engine's wallet/MoMo/settlement code).
+**Stack (locked):** NestJS + PostgreSQL 16 + Redis 7 (in-process scheduler; BullMQ until 2026-10) · React Native (Expo) · React admin · Paystack + Hubtel (MoMo/SMS/USSD) · FCM push · S3-compatible doc storage. The SQL schema is stack-agnostic, but NestJS is the confirmed backend (chosen to reuse the installment engine's wallet/MoMo/settlement code).
 
 **Guiding rule:** ship the *trust spine* before the *money spine*. A parent will not pay until they believe the teacher is vetted; a teacher will not invest until they believe they will be paid for verified work. Phases are ordered so each one is independently demoable.
 
@@ -66,7 +66,7 @@
 **Goal:** the mutual-scan check-in and the full session state machine.
 
 **Scope**
-- **Scheduling engine** (BullMQ): generate concrete `sessions` rows from `contract_schedules`, skipping `calendar_exceptions`. Reschedule and one-off exception handling.
+- **Scheduling engine** (BullMQ at the time; in-process since 2026-10): generate concrete `sessions` rows from `contract_schedules`, skipping `calendar_exceptions`. Reschedule and one-off exception handling.
 - **Reminder jobs:** T-24h reminder to both parties; T+10min late alert; T+20min admin flag + free-cancel offer.
 - **In-person check-in:** "I've arrived" → server-issued single-use HMAC `checkin_tokens` (5-min expiry) → QR on teacher screen → parent/ward scans → session `open` with GPS + both device IDs. Close reverses roles.
 - **Virtual check-in:** dual "Join session" tap within a 10-min window; "Session started" tap logs the open. External video (Meet/WhatsApp) link issued.

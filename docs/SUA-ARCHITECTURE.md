@@ -51,7 +51,7 @@ This is the Meko escrow pattern and reuses your installment-engine settlement ma
 ### 2.5 (Medium) Reminder / scheduling engine — ADOPTED
 24-hour reminders, 10-minute and 20-minute late alerts, payout summaries, renewal alerts two weeks before expiry — these are all scheduled, time-triggered jobs. They are scattered across the document as features but never named as a subsystem.
 
-**Decision (adopted):** a single **scheduling engine** (BullMQ on Redis, delayed + repeatable jobs). It also generates concrete `sessions` rows from the recurring `contract_schedules` template, skipping `calendar_exceptions` (Ghana public holidays / term breaks). *Built in Phase 3; reused by Phases 4–6.*
+**Decision (adopted):** a single **scheduling engine**. Originally BullMQ on Redis; replaced in 2026-10 by an **in-process scheduler** (`api/src/scheduler`) after BullMQ's idle polling was measured at ~1.06M Redis commands/month with no users. Same epoch-anchored slots, same one-job-at-a-time execution; cross-instance single-flight is a Postgres advisory lock. It also generates concrete `sessions` rows from the recurring `contract_schedules` template, skipping `calendar_exceptions` (Ghana public holidays / term breaks). *Built in Phase 3; reused by Phases 4–6.*
 
 ### 2.6 (Medium) Identity, auth, and the "ward device" delegation model — ADOPTED
 The document never addresses authentication. For Ghana, **phone-first OTP login** is the right default. The trickier piece is the "ward as secondary scanner" (§6.3): a JHS/SHS student opening/closing sessions **without a full account**. That needs a delegated device-pairing model, not a user record.
@@ -100,7 +100,7 @@ The recommendation is shaped deliberately by reuse against your existing portfol
 | Layer | Recommendation | Rationale |
 |---|---|---|
 | **Backend** | **NestJS (TypeScript) + PostgreSQL 16 + Redis 7 — locked** | Near-identical to the installment engine. Reuse the wallet ledger, MoMo retry flow, and settlement math directly. (Go via Chi/sqlc/pgx/asynq was the only alternative considered; not chosen. The schema is stack-agnostic regardless.) |
-| **Async / jobs** | **BullMQ on Redis** | Reminders, session generation, escrow auto-release, payout retries, notification fan-out. |
+| **Async / jobs** | **In-process scheduler** (timers + a Postgres advisory lock) | Reminders, session generation, escrow auto-release, payout retries, notification fan-out. |
 | **Mobile apps** | **React Native (Expo) — two apps: Sua Parent + Sua Tutor over a shared core** (decision 2026-07; supersedes the single role-aware app) | Separate store presences and role-focused UX; native camera for QR scan, push, lightweight on 3G. Shared core package holds the API client, auth, and design system. UI/UX prototype: `docs/Sua Prototype.html`. |
 | **Admin panel** | **React (web)** | Consistent with RN; the live-ops dashboard can use WebSockets for real-time session monitoring. |
 | **Payments** | **Paystack + Hubtel** | MoMo (MTN, Telecel, AirtelTigo) + card. Hubtel also covers SMS and USSD. |
