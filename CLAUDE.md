@@ -5697,3 +5697,52 @@ sua/
   - **Still genuinely open, unchanged:** the **teacher** app has no Android Maps key (the parent app does);
     Paystack settlement must be set to **MANUAL** with its dashboard callback URL left **blank**; and the four
     emergency contact numbers still need confirming against their publishing bodies.
+
+- **The teacher app has its Maps key — and the map is gated off in BOTH apps, because the project has no
+  billing (DONE).** Asked to "add the maps key for the teacher app", which is one line. Probing the key
+  first turned up something larger. **Client + config only; no API change.**
+  - **⚠️ The key's Google Cloud project has BILLING DISABLED.** A read-only probe of the committed key
+    (`maps.googleapis.com/maps/api/geocode/json`) answers *"You must enable Billing on the Google Cloud
+    Project"* — a **project-level** refusal, not an API-level one. Google's own Android setup page lists
+    enabling billing beside obtaining the key as required before a map can be added to an app. So the Maps
+    SDK cannot render for **either** app today, and the **parent app has been shipping a key with the gate
+    flipped on since the meeting-point work** — its map has most likely never worked. CLAUDE.md already
+    recorded that it was never verified on-device (`expo-maps` has no web build and no Expo Go support), so
+    nothing would have caught it. *The exact on-device symptom (grey tiles) is from the SDK's documented
+    behaviour and the repo's own prior note, not from a source I could confirm in this session.*
+  - **This is why pasting the key in would have made the tutor app WORSE**, and the gate's own comment says
+    so: `mapsKeyConfigured()` was `!!apiKey`, so any non-empty string flipped the map on, and the code
+    directly above it explains that "a silent dead box is exactly what the gate exists to prevent". A key
+    proves a string was pasted; it proves nothing about billing or about restrictions.
+  - **Decision (user, 2026-10): add the key but keep the map gated.** New
+    **`expo.extra.androidMapsEnabled`**, `false` in both apps, and the gate is now **key AND flag**. The
+    flag is a human-set assertion that billing and the key's package/SHA restrictions were actually checked
+    for *that* app — neither being observable at runtime. Turning the map on is one line per app once the
+    console work is done.
+  - **Both apps are gated off, including the parent**, on the existing recorded principle that *"a blank box
+    that looks broken is worse than an honest 'use the button above'"*. If the parent map was in fact
+    working, re-enabling is that same one line — but the evidence says it was not.
+  - **`=== true`, not truthiness.** `app.json` is hand-edited and `"false"` is a truthy string; coercing it
+    would turn the typo into a map. A blank-or-whitespace key is likewise treated as no key.
+  - **The gate moved to its own module so it could be tested at all.** `meeting/android-maps.ts` is pure and
+    RN-free (the house pattern — `billing/prompt.ts`, `discovery/visibility.ts`, `query/load-state.ts`),
+    taking the config as an argument; `location-picker.tsx` passes `Constants.expoConfig`. Inside the picker
+    it was unreachable from the node test env and so had **no test**, which is how a load-bearing safety
+    control had none.
+  - **iOS is untouched and must stay that way:** expo-maps renders **Apple** Maps there, which needs no
+    Google key, no billing and no Google Cloud API. The gate is Android-scoped (`Platform.OS === 'android'`).
+  - **The store runbook was stale and is corrected:** it claimed *"The Teacher app needs no key… renders no
+    map"*, which stopped being true when the pin-correction work gave the tutor a picker. It now carries the
+    billing blocker and the two console steps (enable billing; restrict the key to **both** packages, each
+    with its own release certificate — they are separate EAS projects, so the SHA-1s differ).
+  - **Verified:** `android-maps.test.ts` (6 — key-only off, flag-only off, both on, truthy non-boolean off,
+    blank/absent key off, null config off) · `store-config.test.mjs` **8 → 9** (both apps carry a
+    non-placeholder key; the map is never enabled without one — the value of the flag is deliberately NOT
+    asserted, so enabling stays a one-line change). **Probed adversarially:** reverting to the key-only gate
+    fails exactly 3 unit cases; enabling the map with the key removed fails exactly 2 config cases with the
+    message naming the app. `npx expo config` resolves `extra.androidMapsEnabled: false` plus the key and
+    the distinct package for **both** apps, so the flag genuinely reaches `Constants.expoConfig`.
+  - **⚠️ NEEDED FROM THE USER:** enable **billing** on `sua-gh`, then restrict the key to
+    `com.nesisoftinc.suaparent` **and** `com.nesisoftinc.suatutor` with each app's release SHA-1
+    (`eas credentials -p android`), then flip `androidMapsEnabled` to `true` per app. An **unrestricted**
+    key is billable by anyone who extracts it from the APK, so restriction is not optional.

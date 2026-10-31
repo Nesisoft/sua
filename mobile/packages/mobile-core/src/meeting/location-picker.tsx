@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import Constants from 'expo-constants';
+import { androidMapsEnabled } from './android-maps';
 import type { LessonLocationDto } from '@sua/shared';
 import { isPlausibleCoordinate } from '@sua/shared';
 import { getCurrentFix, isPreciseEnough, type Fix } from '../devices/location';
@@ -34,23 +35,9 @@ import { colors, fonts } from '../theme';
 type MapModule = typeof import('expo-maps');
 
 /**
- * Google's Android Maps SDK needs its own API key. Without one the native view
- * still mounts and renders a GREY RECTANGLE with an auth error in logcat — a
- * blank box that looks broken is worse than no map at all, so the map only
- * appears once a key is actually configured. Adding the key to app.json turns
- * it on; nothing else to remember.
- *
- * iOS is deliberately exempt: expo-maps renders APPLE Maps there
- * (`expo-module.config.json` lists only `MapsModule`/`AppleMapsModule` for
- * apple), which needs no Google key and no Google Cloud API at all.
+ * The gate lives in `./android-maps` so it can be unit-tested without React
+ * Native; see that file for why a configured key is only half of it.
  */
-function mapsKeyConfigured(): boolean {
-  const cfg = Constants.expoConfig as
-    | { android?: { config?: { googleMaps?: { apiKey?: string } } } }
-    | null
-    | undefined;
-  return !!cfg?.android?.config?.googleMaps?.apiKey;
-}
 
 /**
  * The platform's own map view.
@@ -61,7 +48,7 @@ function mapsKeyConfigured(): boolean {
  * `return null`s. So it does not crash on iOS — it renders NOTHING, leaving the
  * 240px container as an empty sand rectangle under the caption "tap the map to
  * drop a pin", with the honest "map isn't available" note suppressed because
- * `maps` itself is truthy. A silent dead box is exactly what the key gate above
+ * `maps` itself is truthy. A silent dead box is exactly what the gate above
  * exists to prevent, which is what makes this a bug rather than degradation.
  * `AppleMaps.View` is the iOS counterpart and takes the same
  * `cameraPosition` / `markers` / `onMapClick` props we use.
@@ -198,7 +185,10 @@ export function LessonLocationPicker({
   // resolved at runtime and simply absent when unavailable.
   useEffect(() => {
     let live = true;
-    if (Platform.OS === 'web' || (Platform.OS === 'android' && !mapsKeyConfigured())) {
+    if (
+      Platform.OS === 'web' ||
+      (Platform.OS === 'android' && !androidMapsEnabled(Constants.expoConfig))
+    ) {
       setMapsChecked(true);
       return;
     }
