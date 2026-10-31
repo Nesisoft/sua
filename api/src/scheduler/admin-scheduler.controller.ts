@@ -1,84 +1,68 @@
 import { Controller, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
 import type { DispatchReport } from '../comms/notifications.service';
-import { NotificationsService } from '../comms/notifications.service';
-import { ProgressSummaryService } from '../comms/progress-summary.service';
-import { RetentionService, type RetentionReport } from '../compliance/retention.service';
-import { ContractLifecycleService } from '../contracts/contract-lifecycle.service';
-import { EscrowLifecycleService } from '../wallet/escrow-lifecycle.service';
+import type { RetentionReport } from '../compliance/retention.service';
 import { MonitoringService } from '../observability/monitoring.service';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
-import { SessionSchedulingService } from '../sessions/session-scheduling.service';
-import { PayoutService } from '../wallet/payout.service';
-import { SettlementService } from '../wallet/settlement.service';
+import { SchedulerJobsService } from './scheduler-jobs.service';
 
-const GENERATION_HORIZON_DAYS = 28;
-
-/** Manual scheduler triggers for ops + tests (the same logic the BullMQ jobs run). */
+/**
+ * Manual scheduler triggers for ops and tests.
+ *
+ * Every route is a thin shell over `SchedulerJobsService`, which is also what
+ * the timer calls — so triggering a job by hand during an incident runs exactly
+ * the code the schedule runs, rather than a second copy that can drift.
+ *
+ * `admin-scheduler.routes.spec` pins these paths to `SCHEDULER_JOBS`, the list
+ * the admin console renders its cards from.
+ */
 @Controller('admin/scheduler')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('admin', 'super_admin')
 export class AdminSchedulerController {
-  constructor(
-    private readonly scheduling: SessionSchedulingService,
-    private readonly settlement: SettlementService,
-    private readonly payouts: PayoutService,
-    private readonly notifications: NotificationsService,
-    private readonly progress: ProgressSummaryService,
-    private readonly monitoring: MonitoringService,
-    private readonly retention: RetentionService,
-    private readonly contractLifecycle: ContractLifecycleService,
-    private readonly escrowLifecycle: EscrowLifecycleService,
-  ) {}
+  constructor(private readonly jobs: SchedulerJobsService) {}
 
   @Post('generate')
   @HttpCode(HttpStatus.OK)
-  async generate(): Promise<{ generated: number }> {
-    const now = new Date();
-    const to = new Date(now.getTime() + GENERATION_HORIZON_DAYS * 86_400_000);
-    return { generated: await this.scheduling.generateForActiveContracts(now, to) };
+  generate(): Promise<{ generated: number }> {
+    return this.jobs.generate();
   }
 
   @Post('reminders')
   @HttpCode(HttpStatus.OK)
-  async reminders(): Promise<{ reminded: number }> {
-    return { reminded: await this.scheduling.runDueReminders(new Date()) };
+  reminders(): Promise<{ reminded: number }> {
+    return this.jobs.reminders();
   }
 
   @Post('timeouts')
   @HttpCode(HttpStatus.OK)
   timeouts() {
-    return this.scheduling.sweepTimeouts(new Date());
+    return this.jobs.timeouts();
   }
 
   @Post('settle')
   @HttpCode(HttpStatus.OK)
-  async settle(): Promise<{ verified: number; settled: number }> {
-    const now = new Date();
-    const verified = await this.settlement.verifyDueSessions(now);
-    const settled = await this.settlement.settleDueSessions(now);
-    return { verified, settled };
+  settle(): Promise<{ verified: number; settled: number }> {
+    return this.jobs.settle();
   }
 
   @Post('auto-payouts')
   @HttpCode(HttpStatus.OK)
-  async autoPayouts(): Promise<{ auto: number; retried: number }> {
-    const auto = await this.payouts.autoWithdrawDue();
-    const retried = await this.payouts.retryDue();
-    return { auto, retried };
+  autoPayouts(): Promise<{ auto: number; retried: number }> {
+    return this.jobs.autoPayouts();
   }
 
   @Post('dispatch-notifications')
   @HttpCode(HttpStatus.OK)
   dispatchNotifications(): Promise<DispatchReport> {
-    return this.notifications.dispatchQueued();
+    return this.jobs.dispatchNotifications();
   }
 
   @Post('progress')
   @HttpCode(HttpStatus.OK)
-  async progressSummaries(): Promise<{ generated: number }> {
-    return { generated: await this.progress.generateDue(new Date()) };
+  progressSummaries(): Promise<{ generated: number }> {
+    return this.jobs.progressSummaries();
   }
 
   /**
@@ -89,24 +73,24 @@ export class AdminSchedulerController {
   @Post('monitor')
   @HttpCode(HttpStatus.OK)
   monitor(): ReturnType<MonitoringService['runAll']> {
-    return this.monitoring.runAll(new Date());
+    return this.jobs.monitor();
   }
 
   @Post('retention')
   @HttpCode(HttpStatus.OK)
   retentionPurge(): Promise<RetentionReport> {
-    return this.retention.purgeDue(new Date());
+    return this.jobs.retentionPurge();
   }
 
   @Post('escrow-billing')
   @HttpCode(HttpStatus.OK)
   escrowBilling() {
-    return this.escrowLifecycle.sweep(new Date());
+    return this.jobs.escrowBilling();
   }
 
   @Post('advance-contracts')
   @HttpCode(HttpStatus.OK)
   advanceContracts(): Promise<{ toTrial: number; toActive: number; toCompleted: number }> {
-    return this.contractLifecycle.advanceDue(new Date());
+    return this.jobs.advanceContracts();
   }
 }

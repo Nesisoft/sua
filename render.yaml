@@ -24,13 +24,14 @@ databases:
     ipAllowList: [] # only reachable from Render services (no public access)
 
 services:
-  # --- Redis / Key Value (OTP challenges, refresh-token allowlist, BullMQ) -----
+  # --- Redis / Key Value (OTP challenges, refresh-token allowlist, rate limits) -
   - type: keyvalue
     name: sua-redis
     plan: starter
     region: frankfurt
     ipAllowList: []
-    # MUST NOT evict — BullMQ queues + the refresh-token allowlist rely on it.
+    # MUST NOT evict — the refresh-token allowlist, OTP challenges, the HTTP rate
+    # limiter and the alert-dedupe keys are all correctness-bearing.
     maxmemoryPolicy: noeviction
 
   # --- API (NestJS container) --------------------------------------------------
@@ -41,10 +42,11 @@ services:
     dockerContext: .
     region: frankfurt
     plan: starter
-    # Single instance so the in-process BullMQ scheduler runs exactly once.
+    # Single instance so the in-process scheduler runs exactly once.
     # SCALE-UP: when you need >1 web instance, set SCHEDULER_ENABLED=false here and
     # add a separate `type: worker` service (same image) with SCHEDULER_ENABLED=true
-    # and numInstances 1 — so the scheduler still runs on exactly one process.
+    # and numInstances 1. A Postgres advisory lock makes a second scheduler safe
+    # rather than merely discouraged, but only one should be asked to run.
     numInstances: 1
     healthCheckPath: /health/ready
     # Run migrations ONCE per release (not baked into the container start), then
@@ -56,6 +58,10 @@ services:
         value: production
       - key: PORT
         value: "3000"
+      # One hop: Render's edge. Put a CDN in front and this becomes 2 — the
+      # count must match reality, or a client can forge X-Forwarded-For.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
       - key: SCHEDULER_ENABLED
         value: "true"
 

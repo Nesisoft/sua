@@ -221,7 +221,7 @@ export class PayoutService {
 
   /**
    * Resolve every in-flight payout by ASKING the gateway, and only re-attempt the
-   * ones it has no record of (BullMQ retry job).
+   * ones it has no record of (the scheduled auto-payouts job).
    *
    * This replaces a loop that blindly re-issued `transfer()` for every
    * `processing` row every hour.

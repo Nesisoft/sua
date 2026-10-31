@@ -19,9 +19,9 @@ boot, so a misconfigured deploy fails fast instead of running half-broken.
 
 | Component | What it is | Notes |
 |---|---|---|
-| **API** | NestJS container (`api/Dockerfile`), listens on `:3000` | Also runs the BullMQ **scheduler** (see §6) |
+| **API** | NestJS container (`api/Dockerfile`), listens on `:3000` | Also runs the in-process **scheduler** (see §6) |
 | **PostgreSQL 16** | Primary datastore | Managed instance; TLS |
-| **Redis 7** | OTP challenges, refresh-token allowlist, BullMQ queues, transient session state | Managed instance; TLS |
+| **Redis 7** | OTP challenges, refresh-token allowlist, HTTP rate limits, transient session state | Managed instance; TLS |
 | **Object storage** | S3-compatible **private** bucket for KYC docs | R2 / B2 / S3 |
 | **Admin web** | Static Vite build (`admin/`) | Any static host / CDN |
 | **Mobile apps** | Expo (Parent + Teacher) via **EAS** | Point at the prod API |
@@ -152,14 +152,15 @@ exposes `:3000`).
   - `GET /health` — liveness.
   - `GET /health/ready` — readiness; checks **Redis**, **storage**, and
     **migrations up-to-date** (returns 503 until healthy).
-- **Scheduler (critical):** the API runs BullMQ repeatable jobs — session
+- **Scheduler (critical):** the API runs timed in-process jobs — session
   generation, reminders, **settlement**, **payouts**, notification dispatch,
   progress summaries, monitoring, retention, and contract-lifecycle advance.
   **Nothing settles or pays out if the scheduler isn't running.**
   - Single instance → keep `SCHEDULER_ENABLED=true`.
   - **Multiple replicas → set `SCHEDULER_ENABLED=true` on EXACTLY ONE instance**
-    (or a dedicated worker) and `false` on the rest, or the repeatable jobs fire
-    on every replica.
+    (or a dedicated worker) and `false` on the rest. A Postgres advisory lock
+    means a second scheduler is refused rather than double-running, but it would
+    still spend a connection per tick being told so.
 - **Webhook body:** the app boots with `rawBody:true` for HMAC verification —
   don't strip the raw request body at a proxy for `POST /payments/paystack/webhook`.
 

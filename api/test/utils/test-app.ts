@@ -1,6 +1,8 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module';
+import { AppConfigService } from '../../src/config/app-config.service';
+import { applyProxyTrust } from '../../src/common/trust-proxy';
 import { RedisService } from '../../src/redis/redis.service';
 import { OTP_SENDER, type OtpSender } from '../../src/identity/otp/otp-sender';
 
@@ -38,6 +40,9 @@ export async function createTestApp(overrides: ProviderOverride[] = []): Promise
   const moduleRef = await builder.compile();
 
   const app = moduleRef.createNestApplication({ rawBody: true });
+  // Same call `bootstrap()` makes, so the e2e exercises the real resolution of
+  // `req.ip` rather than a test-only default.
+  applyProxyTrust(app, app.get(AppConfigService).env.TRUST_PROXY_HOPS);
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   );
