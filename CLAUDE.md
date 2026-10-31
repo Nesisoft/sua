@@ -2721,9 +2721,11 @@ sua/
     were rendered through the real `renderPolicyPage` — **2ms, 6 tables, no stale claim** — because the new
     §3a table sits exactly where the old parser hang lived. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint`
     (6) · unit (api 95, **shared 47**, admin 38, mobile-core 47) · **full e2e 25 suites / 190 tests**.
-  - **⚠️ Render must be updated on deploy:** `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` are `sync: false`
-    (dashboard-set), so they still read `2026-01-01` there. The boot-time drift check will warn until both are
-    set to **`2026-09-10`**.
+  - **✅ Render updated (confirmed 2026-10-31).** `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` are
+    `sync: false` (dashboard-set) and both now read **`2026-09-10`** in production — verified against the live
+    `GET /policies`, which serves terms and privacy at 2026-09-10 and child_safety at 2026-01-01, matching the
+    `docs/legal/*.md` front matter exactly. The boot-time drift check is therefore silent and re-consent is
+    reachable. **Do not re-set these.**
   - **SLICE 2 (clients) DONE** — see the next entry.
 
 - **The meeting point — Slice 2 (the clients) + a CI fix: DONE.** The parent pins it, the tutor gets
@@ -2784,11 +2786,11 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 47, admin **39**, mobile-core
     **53**) · **full e2e 25 suites / 193 tests** · `pnpm build` · `expo config` resolves the new
     `expo-location` plugin (iOS usage string + both Android location permissions).
-  - **⚠️ Still needed from the user:** (1) a **Google Maps SDK for Android** key (the `sua-gh` GCP project can
-    issue it) added as `android.config.googleMaps.apiKey` in `mobile/apps/parent/app.json` — until then the
-    picker is GPS-only, which works; (2) set `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` to
-    **`2026-09-10`** on Render (they are `sync: false`), or the boot-time drift check warns and no one is
-    ever asked to re-consent.
+  - **✅ Both items done (confirmed 2026-10-31), nothing to redo here.** (1) The **Google Maps SDK for
+    Android** key is committed at `android.config.googleMaps.apiKey` in `mobile/apps/parent/app.json`, so the
+    parent picker has a real map. (2) `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` are set to
+    **`2026-09-10`** on Render and served as such. **The still-open Maps gap is the TEACHER app**, which has
+    no Android key — see the pin-correction entry below; iOS needs none (Apple Maps).
 
 - **Every refund now has a name, a queue and a phone number (DONE).** Refunds landed in `refund_clearing` and
   the MoMo reversal was "a manual ops step" — but **nothing recorded who was owed what**. Five code paths
@@ -2936,9 +2938,11 @@ sua/
     making the unconfigured page emit an example number fails 4 of 6 unit tests.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **110**, shared **56**, admin 41,
     mobile-core 58) · **full e2e 28 suites / 214 tests**.
-  - **⚠️ NEEDED FROM THE USER BEFORE STORE SUBMISSION:** set at least one of `SUPPORT_EMAIL` /
-    `SUPPORT_PHONE_E164` / `SUPPORT_WHATSAPP_E164` on Render, and give both listings the support URL
-    `https://<api-host>/help`. Until then the page publishes no direct channel — by design, not by accident.
+  - **✅ Render env set (confirmed 2026-10-31):** all three of `SUPPORT_PHONE_E164`, `SUPPORT_WHATSAPP_E164`
+    and `SUPPORT_EMAIL` are live — the deployed `GET /support` returns `available: true` with a phone, a
+    WhatsApp number and an email, and `/help` renders them. **Do not re-set these.** ⚠️ **Still open, and it
+    is a listing task rather than a config one:** give both store listings the support URL
+    `https://<api-host>/help`.
   - **Also flagged, NOT built (real dead ends the map found, each its own job):** a safeguarding-suspended
     user is trapped in a silent refresh loop (`TokenService.rotate` never checks `user.status`, so the client
     rotates a fresh token, 401s again, and is never signed out); a family whose tutor is suspended **cannot
@@ -5645,3 +5649,51 @@ sua/
     mobile-core 75, site 8, scripts 17) · **full e2e 34 suites / 357 tests** · `pnpm build`.
   - **⚠️ The count must track the topology.** It is one number in `render.yaml`; put Cloudflare or any other
     proxy in front of Render and it becomes 2, or the forgery window reopens.
+
+- **The month-end test fix was itself time-of-day dependent (DONE), and the live deployment state recorded.**
+  `escrow-billing.e2e-spec` went red on `main` within minutes of the scheduler merge — and the clue was the
+  timestamp, not the diff. The two PR runs passed at **01:04 and 01:29 UTC on 31 Oct**; the push run failed at
+  **13:19 UTC the same day, same commit**. **No code change outside the spec.**
+  - **⚠️ I had "fixed" this flake one commit earlier and only moved the window.** The clamp pinned a forward
+    offset to `Date.UTC(y, m+1, 0, 12, 0, 0)` — **midday** on the last day — so from 12:00 UTC on the 31st the
+    month's only session was seeded **in the past**. That is not a rounding error: `statusFor` marks a month
+    whose first session has passed as **`overdue`** (`escrow-lifecycle.service.ts:145`), so the sweep chases
+    instead of reminding and `reminded` comes back **0** where the test wants 1. The suite tested a different
+    billing state than it claims to.
+  - **Reproduced before touching anything**, on the real clock: 1 failed / 12 passed, identical to CI, with
+    `dayFromNow(2)` evaluating to `2026-10-31T12:00:00Z` against a `now` of `13:33`.
+  - **The load-bearing fix is the clock, not the clamp.** `sweep(now: Date = new Date())` and
+    `statusFor(contractId, now)` already accept an injectable clock — that is how the scheduler drives them —
+    but the test went through `POST /admin/scheduler/escrow-billing`, which can only ever sweep from the wall
+    clock. The case now resolves the month's own session and sweeps from **two days before it**, clamped to
+    that session's month start so a sweep can never bill a month the session is not in. "Due" is then pinned
+    by construction on any date. The route keeps its coverage from the pause/resume cases in the same file.
+  - **The clamp was fixed too, to `23:59` of the last day**, so the fixture still *means* what it says (an
+    upcoming session is upcoming) rather than merely passing. On its own that would still leave a ~60-second
+    hole at the very end of a month; the clock injection is what closes it.
+  - **Probed adversarially, and the probe is the interesting part:** forcing `monthEnd()` to return an hour in
+    the PAST — exactly the final-minute-of-month state no real clock here could produce — the suite is
+    **13/13**. So the dependence on the session being future in real time is genuinely gone, not narrowed.
+    A pure-arithmetic sweep over nine boundary instants (1st 00:00, 30th 23:00, 31st 00:30 / 13:33 / 23:58 /
+    23:59:30, 28 Feb, 31 Dec) confirms the seeded session is **in-month on every one** and the derived sweep
+    clock is valid on every one.
+  - **⚠️ "Tests: 0 total" struck again, and read as a FAILURE this time.** The first probe deleted the only
+    use of `MONTH_END_MARGIN_MS`, so TS6133 stopped the suite compiling and Jest printed *"1 failed, 0 total"* —
+    which looks like a result and is not one. Re-run as `(true as boolean) ? probe : real` so every binding
+    stays referenced. **Read `Tests:` and `Test Suites:` together; 0 total is never evidence either way.**
+  - **Deployment state, verified against the live API on 2026-10-31** (so nobody re-does settings that are
+    already in place): `TRUST_PROXY_HOPS=1` is set on Render and the service boots clean on it;
+    `POLICY_VERSION_TERMS`/`PRIVACY` serve **2026-09-10**, matching the `docs/legal` front matter; all three
+    `SUPPORT_*` vars are live (`GET /support` → `available: true`). The new code is confirmed deployed by a
+    behavioural probe rather than assumption — `/health` returns **no** `x-ratelimit-*` headers (the
+    `@SkipThrottle()` from this batch) while `/support` returns `x-ratelimit-limit: 30`, so the throttler is
+    bypassed exactly where intended and still counting everywhere else.
+  - **`DATABASE_URL` is Render's own Postgres** (`dpg-…-a`, no port, no pooler parameter), i.e. a direct
+    internal connection in session mode — **not** a transaction-mode pooler. That settles the one real risk the
+    in-process scheduler carried: `pg_try_advisory_lock` is session-scoped, so behind a transaction pooler the
+    unlock could land on a different backend, leak the lock and leave every later job **silently skipped**.
+    On this connection it is safe. **If the database ever moves to a pooled endpoint (Supabase's transaction
+    pooler among them), the scheduler lock must be revisited before the move.**
+  - **Still genuinely open, unchanged:** the **teacher** app has no Android Maps key (the parent app does);
+    Paystack settlement must be set to **MANUAL** with its dashboard callback URL left **blank**; and the four
+    emergency contact numbers still need confirming against their publishing bodies.
