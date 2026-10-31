@@ -16,6 +16,7 @@ import {
 import { TokenService } from '../src/identity/token/token.service';
 import { LedgerService } from '../src/wallet/ledger.service';
 import { SettlementService } from '../src/wallet/settlement.service';
+import { EscrowLifecycleService } from '../src/wallet/escrow-lifecycle.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { PAYMENT_PROVIDER, type InitializeParams } from '../src/payments/payment-provider';
 import { resetAndMigrate } from './utils/reset-db';
@@ -63,10 +64,18 @@ describe('monthly escrow billing (roadmap #2)', () => {
    * scheduled, `dueMinor` is 0, and three of these tests fail for a reason that
    * has nothing to do with billing. Backward offsets need no clamp:
    * `unfundedDelivered` is contract-wide, not month-scoped.
+   *
+   * The clamp lands just before midnight, NOT at midday. A clamped instant that
+   * has already passed is not merely imprecise: `statusFor` marks a month whose
+   * first session is in the past as `overdue`, which is a different billing
+   * state than these tests mean, so the sweep chases instead of reminding.
+   * (Clamping to 12:00 did exactly that for any CI run after midday on the
+   * 31st — green at 01:04 UTC, red at 13:19 on the same day.)
    */
+  const MONTH_END_MARGIN_MS = 60_000;
   const monthEnd = () => {
     const n = new Date();
-    return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, 0, 12, 0, 0));
+    return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, 1) - MONTH_END_MARGIN_MS);
   };
   const dayFromNow = (n: number) => {
     const d = new Date(Date.now() + n * 86_400_000);
@@ -240,15 +249,36 @@ describe('monthly escrow billing (roadmap #2)', () => {
   });
 
   it('reminds the parent when payment is due, and only once', async () => {
-    const first = await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
-    expect(first.body.reminded).toBe(1);
+    // Driven through the service with an explicit `now` rather than over HTTP,
+    // because this is the one case whose MEANING depends on where the clock
+    // sits: "due" is a month whose first session is still ahead, and the route
+    // can only ever sweep from the wall clock. Sweeping from two days before
+    // the month's own session pins that state on any date, including the last
+    // minutes of a month, where no future instant inside the month exists at
+    // all. The route itself stays covered by the pause/resume cases below.
+    const lifecycle = app.get(EscrowLifecycleService);
+    const upcoming = await ds.getRepository(Session).findOneOrFail({
+      where: { contractId, status: 'scheduled' as never },
+      order: { scheduledStart: 'ASC' },
+    });
+    const monthStart = new Date(
+      Date.UTC(upcoming.scheduledStart.getUTCFullYear(), upcoming.scheduledStart.getUTCMonth(), 1),
+    );
+    // Two days earlier, but never out of the session's own month — a sweep from
+    // the previous month would bill a month the session is not in.
+    const dueDay = new Date(
+      Math.max(upcoming.scheduledStart.getTime() - 2 * 86_400_000, monthStart.getTime()),
+    );
+
+    const first = await lifecycle.sweep(dueDay);
+    expect(first.reminded).toBe(1);
 
     const notes = await ds.getRepository(Notification).find({ where: { userId: parentId } });
     expect(notes.some((n) => n.template === 'escrow_funding_due')).toBe(true);
 
     // A daily sweep must not nag.
-    const again = await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
-    expect(again.body.reminded).toBe(0);
+    const again = await lifecycle.sweep(dueDay);
+    expect(again.reminded).toBe(0);
   });
 
   it('keeps lessons running while the month is unpaid, below the cap', async () => {
