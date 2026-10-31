@@ -19,15 +19,13 @@ import { StorageHealthIndicator } from './storage.health';
  * which on a per-request-billed Redis (Upstash) was consuming half the budget
  * on a platform with no users at all.
  *
- * CORRECTNESS, which matters more: `trust proxy` is not set, so the throttler's
- * tracker (`req.ip`) is the edge proxy's address for EVERY caller — one shared
- * bucket. Render's own prober therefore spends ~12 of the global 60/min before
- * a single user arrives. If real traffic pushed that bucket over, the health
- * check itself would get a 429 — and Render drops an instance from rotation
- * after 15s of failures and restarts the service after 60s. A rate limiter that
- * can restart the service it protects is worse than none here, and there is
- * nothing to protect anyway: this is the host's own prober, and liveness does
- * no work.
+ * CORRECTNESS: there is nothing here to rate-limit. This is the host's own
+ * prober and liveness does no work, so a budget spent on it buys nothing and
+ * can only cost something. That argument held even more sharply before
+ * `TRUST_PROXY_HOPS` was set, when every caller shared one bucket and the
+ * prober spent ~12 of the global 60/min before a single user arrived: a 429
+ * here takes the instance out of rotation after 15s and restarts the service
+ * after 60s, so the limiter could restart the service it was protecting.
  */
 @SkipThrottle()
 @Controller('health')

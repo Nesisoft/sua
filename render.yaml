@@ -58,6 +58,10 @@ services:
         value: production
       - key: PORT
         value: "3000"
+      # One hop: Render's edge. Put a CDN in front and this becomes 2 — the
+      # count must match reality, or a client can forge X-Forwarded-For.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
       - key: SCHEDULER_ENABLED
         value: "true"
 

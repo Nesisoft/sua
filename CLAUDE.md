@@ -5597,3 +5597,51 @@ sua/
   - **Method note, Nth occurrence:** the runner spec first printed **"Tests: 0 total"** — an unused `JOBS`
     import (TS6133) stopped it compiling, and a *filtered* signal reads like a pass. It became the
     `wires every job to its own distinct service method` test, which catches a copy-paste in the job table.
+
+- **`trust proxy` set, so a rate limit identifies the CALLER — and every consent record stops storing the
+  proxy's address (DONE).** The defect was flagged twice in this file and never fixed: `app.set('trust
+  proxy', …)` was never called anywhere, and `@nestjs/throttler`'s tracker is literally `return req.ip`
+  (`throttler.guard.js:141`) — so behind Render's edge **every caller resolved to the proxy's address**.
+  Measured on the running API before the change: four requests with four different `X-Forwarded-For` values
+  produced **one key with four hits**. The global 60/min was a platform-wide cap, not a per-user one, and one
+  busy client 429s everyone. **No migration.**
+  - **⚠️ The limiter was the SMALLER half.** Tracing `req.ip` found **five `@Ip()` consumers and every one of
+    them is consent evidence**: registration consent (`POST /auth/otp/verify`), re-consent, child-data consent
+    (`POST /parents/me/wards`), `kyc_processing` (`PUT /teachers/me/ghana-card`) and the child-safety
+    signature (`POST /teachers/me/safety-declaration`) — landing in `consents.source_ip` and
+    `safety_declarations.signature_ip`. So every consent row on the platform recorded the **edge proxy**,
+    identical for every user: a column kept as Act 843 evidence that proved nothing about who consented.
+  - **⚠️ Getting the hop count wrong in the OTHER direction turns the fix into a vulnerability, so the
+    semantics were measured against a real Express app before any code was written.** A numeric `trust proxy`
+    trusts exactly N hops **closest to the server**. Too LOW → the collapse above. Too HIGH → a client
+    prepends its own `X-Forwarded-For` and is believed, so it both evades its own limit **and can pin the
+    bucket of any address it names**, 429-ing someone else. With the count correct a forged prefix is simply
+    ignored. Hence **`TRUST_PROXY_HOPS` defaults to 0** — "I do not know my topology" can only safely mean
+    "trust nothing" — and `render.yaml` sets **1** explicitly, with a comment that a CDN in front makes it 2.
+    `trust-proxy.spec.ts` carries the overcount case as an **executable warning**, labelled a HAZARD rather
+    than an endorsement.
+  - **The helper is shared because `createTestApp` is a hand-maintained partial copy of `bootstrap()`.**
+    `applyProxyTrust`/`logProxyTrust` live in `api/src/common/trust-proxy.ts` and are called by **both**, so
+    the e2e exercises the real resolution of `req.ip` instead of a test-only default — a security control
+    applied only inside `bootstrap()` is structurally untestable by the e2e, which is the same
+    hand-maintained-copy shape this codebase keeps fixing. `setup-e2e` pins `TRUST_PROXY_HOPS=1`.
+  - **It is applied before `helmet()`**, i.e. before anything reads `req.ip`. At 0 the startup log says so,
+    and **warns** in production rather than passing silently — the failure is invisible from the outside.
+  - **Corrected a comment this made false:** the `@SkipThrottle()` note on the health controller asserted
+    "`trust proxy` is not set". The cost and liveness arguments for skipping stand (a 429 on `/health/ready`
+    would take the instance out of rotation after 15s and restart the service after 60s — a limiter that can
+    restart the service it protects), so only the stale premise changed.
+  - **Verified on TWO REAL API PROCESSES**, not only in tests, with the same three requests each time —
+    `203.0.113.9`, then a forged `66.66.66.66, 203.0.113.9`, then `198.51.100.7`: at **hops=1** Redis held
+    **2 buckets with hits 1 and 2** (the forged prefix landed in the honest caller's bucket — non-spoofability
+    end to end); at **hops=0**, **1 bucket with 3 hits** — the old behaviour, reproduced.
+  - **Probed adversarially:** making `applyProxyTrust` a no-op fails **exactly 4 unit + 1 e2e** tests and
+    nothing else moves.
+  - **Verified:** `trust-proxy.spec` (8 — real Express through the real helper via supertest: XFF ignored at
+    0, caller resolved at 1, **not spoofable when the count is right**, socket fallback with no header, one
+    entry walked back per hop, the overcount HAZARD, plus 2 log cases) · `phase8.e2e` 12 → **13** (three
+    requests across two caller addresses leave hit counts `[1, 2]` — the repeat caller shares its own
+    bucket). Full sweep: `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **491**, shared 97, admin 46,
+    mobile-core 75, site 8, scripts 17) · **full e2e 34 suites / 357 tests** · `pnpm build`.
+  - **⚠️ The count must track the topology.** It is one number in `render.yaml`; put Cloudflare or any other
+    proxy in front of Render and it becomes 2, or the forgery window reopens.

@@ -89,6 +89,10 @@ setDefault('CHECKIN_TOKEN_SECRET', 'test-checkin-secret-cccccccccccccccccccc');
 setDefault('SESSION_NO_SHOW_MINUTES', '20');
 // Keep the scheduled jobs off in tests; services are invoked directly.
 setDefault('SCHEDULER_ENABLED', 'false');
+// One proxy hop, so the e2e resolves `req.ip` the way production does and can
+// prove the rate limiter buckets per caller. Requests that send no
+// X-Forwarded-For still fall back to the socket address, as before.
+setDefault('TRUST_PROXY_HOPS', '1');
 // Low payout attempt cap so the fallback-queue path is quick to exercise.
 setDefault('PAYOUT_MAX_ATTEMPTS', '2');
 

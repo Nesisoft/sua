@@ -314,16 +314,39 @@ describe('hardening, compliance & observability (Phase 8)', () => {
       expect(app.get(ThrottlerStorage)).toBeInstanceOf(RedisThrottlerStorage);
     });
 
+    it('rate-limits per caller, not per proxy', async () => {
+      // The bucket key is `req.ip`. With no trusted hops that resolved to the
+      // edge for everyone, so this limiter was one platform-wide cap and a
+      // single busy client 429'd the whole platform — proved at the time by
+      // four requests from four addresses producing ONE key with four hits.
+      //
+      // Asserted on the hit counts, not just the key count: two keys could also
+      // mean the callers were split the wrong way.
+      const redis = app.get(RedisService);
+      for (const k of await redis.client.keys('throttle:*')) await redis.client.del(k);
+
+      await http.get('/support').set('X-Forwarded-For', '203.0.113.1').expect(200);
+      await http.get('/support').set('X-Forwarded-For', '203.0.113.2').expect(200);
+      await http.get('/support').set('X-Forwarded-For', '203.0.113.1').expect(200);
+
+      const keys = await redis.client.keys('throttle:*');
+      const counts = (await Promise.all(keys.map((k) => redis.client.get(k))))
+        .map(Number)
+        .sort();
+      expect(counts).toEqual([1, 2]); // the repeat caller shares its own bucket
+    });
+
     it('does not spend a Redis round trip on health checks', async () => {
       // Render polls the health path every few seconds and the interval is not
       // configurable, so on a global Redis-backed guard that was ~17k commands a
       // day before a single user existed.
       //
-      // The sharper reason is correctness: `trust proxy` is unset, so every
-      // caller shares ONE bucket keyed on the edge proxy's address, and the
-      // prober alone spends ~12 of the global 60/min. Pushed over, the health
-      // check 429s — and Render restarts a service whose health check fails for
-      // 60s. Asserted by counting keys rather than by reading the decorator,
+      // The sharper reason is correctness: there is nothing here to limit. It
+      // was sharper still before TRUST_PROXY_HOPS was set, when every caller
+      // shared ONE bucket keyed on the edge proxy and the prober alone spent
+      // ~12 of the global 60/min — pushed over, the health check 429s, and
+      // Render restarts a service whose health check fails for 60s.
+      // Asserted by counting keys rather than by reading the decorator,
       // because the decorator being present is not the same as the guard
       // actually skipping.
       const redis = app.get(RedisService);

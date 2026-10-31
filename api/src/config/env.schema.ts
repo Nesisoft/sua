@@ -15,6 +15,25 @@ export const envSchema = z.object({
   // permissive (all origins) — set this in production to lock the API down.
   CORS_ORIGINS: z.string().optional().default(''),
 
+  // How many reverse proxies sit in front of this API. Express trusts exactly
+  // this many hops closest to the server when resolving `req.ip`, and that one
+  // number decides whether the HTTP rate limiter and every consent record
+  // identify the CALLER or the proxy.
+  //
+  // Count the proxies, do not guess — both errors are real:
+  //   - too LOW (0 behind a proxy): every caller resolves to the edge's address,
+  //     so the global 60/min is a platform-wide cap and one busy client 429s
+  //     everyone. `consents.source_ip` and `safety_declarations.signature_ip`
+  //     record the proxy for every user, which is no evidence at all.
+  //   - too HIGH: a client can prepend its own `X-Forwarded-For` and be believed.
+  //     It could then evade its own limit AND pin the bucket of any address it
+  //     names, 429-ing someone else.
+  // Verified against Express: with the count correct, a forged prefix is ignored.
+  //
+  // Defaults to 0 — "I do not know my topology" can only safely mean "trust
+  // nothing". Render's edge is one hop, so `render.yaml` sets 1.
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+
   // Database
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   SUA_ENGINE_SQL_PATH: z.string().optional(),
