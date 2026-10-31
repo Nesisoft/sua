@@ -194,21 +194,40 @@ location so a family can pin where in-person lessons happen (see Privacy Policy 
 permissions. **Only foreground** — never background, never "always" — so no
 background-location justification is needed for either store.
 
-The **Google Maps SDK for Android** key is also committed, at
-`expo.android.config.googleMaps.apiKey` in `mobile/apps/parent/app.json`. An Android
-Maps key is designed to ship inside the binary and is scoped by package name plus
-signing certificate — the same reasoning that makes `google-services.json`
-committable. **Confirm in the `sua-gh` Google Cloud console that it is actually
-restricted** to `com.nesisoftinc.suaparent` plus your release signing certificate; an
-unrestricted Maps key is billable by anyone who extracts it from the APK. The Teacher
-app needs no key: it uses `expo-location` for the service-area geohash but renders no
-map.
+The **Google Maps SDK for Android** key is committed at
+`expo.android.config.googleMaps.apiKey` in **both** apps' `app.json`. An Android Maps
+key is designed to ship inside the binary and is scoped by package name plus signing
+certificate — the same reasoning that makes `google-services.json` committable. Both
+apps draw a map now: the parent pins the lesson location, and the tutor proposes a
+correction to it.
 
-If the key were ever removed the app is **not broken** — the picker falls back to "use
-my current location" plus a written note, and the map simply does not render (the
-client checks for a configured key precisely so it never shows a grey box).
-Navigation needs no key at all: the tutor's "Get directions" opens a `geo:` URI or a
-plain Google Maps URL.
+> ⚠️ **The map does not render yet, in either app, and the blocker is not the key.**
+> The `sua-gh` project has **billing disabled** — its own API answers *"You must
+> enable Billing on the Google Cloud Project"* — and Google lists enabling billing
+> beside the key itself as required setup for an Android map. So both apps ship with
+> **`expo.extra.androidMapsEnabled: false`**, which keeps the map hidden rather than
+> letting it mount and paint a grey box.
+
+**Two things to do in the `sua-gh` Google Cloud console**, after which flipping
+`androidMapsEnabled` to `true` per app is a one-line change:
+
+1. **Enable billing** on the project.
+2. **Restrict the key** to each app that uses it — `com.nesisoftinc.suaparent` *and*
+   `com.nesisoftinc.suatutor`, each with its own release signing certificate (they are
+   separate EAS projects, so the certificates differ; `eas credentials -p android`
+   prints the SHA-1). An unrestricted Maps key is billable by anyone who extracts it
+   from the APK, and a key restricted to only one of the two packages renders a grey
+   box in the other.
+
+Neither app is **broken** meanwhile — the picker falls back to "use my current
+location" plus a written note, which needs no key, no billing and no Google Cloud at
+all. Navigation needs no key either: "Get directions" opens a `geo:` URI or a plain
+Google Maps URL. **iOS is unaffected throughout** — expo-maps renders Apple Maps
+there.
+
+`mobile/scripts/store-config.test.mjs` pins that both apps carry a non-placeholder key
+and that the map is never switched on without one; the gate itself is unit-tested in
+`mobile-core/src/meeting/android-maps.test.ts`.
 
 **d) Marketing version — ✅ DONE.** Both apps are now `"version": "1.0.0"`. (Build/version *codes* are managed by EAS —
 `appVersionSource: "remote"` + `autoIncrement` in `eas.json` — so you only maintain
@@ -456,7 +475,7 @@ eas submit --profile production --platform ios
 - [ ] Apple Developer (org, D-U-N-S) + Google Play Console (org) accounts active.
 - [ ] Privacy Policy + Terms published at stable URLs.
 - [x] Both apps linked to their EAS project (`eas init`), iOS `bundleIdentifier` + usage strings — ✅ done.
-- [x] `EXPO_PUBLIC_API_URL` set to the real API host in both `eas.json`s, real `version`, both apps' `eas init`, Parent Maps key — ✅ done (pinned by `mobile/scripts/store-config.test.mjs`).
+- [x] `EXPO_PUBLIC_API_URL` set to the real API host in both `eas.json`s, real `version`, both apps' `eas init`, Maps key in **both** apps — ✅ done (pinned by `mobile/scripts/store-config.test.mjs`). ⚠️ The map stays gated off until **billing** is enabled on `sua-gh` and the key is restricted to both packages — see §3.
 - [x] **In-app account-deletion path shipped** (§2).
 - [ ] Listing text, screenshots, feature graphic, content rating, data disclosures ready.
 - [ ] Demo account + OTP instructions written for reviewers.

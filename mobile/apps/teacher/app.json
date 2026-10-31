@@ -43,6 +43,7 @@
     },
     "extra": {
       "router": {},
+      "androidMapsEnabled": false,
       "eas": {
         "projectId": "4e780ee2-ddb3-41da-9ce3-860e88889db7"
       }
@@ -50,6 +51,11 @@
     "owner": "nesisoft-inc",
     "android": {
       "googleServicesFile": "./google-services.json",
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyCVp2iHDUK25dyoOlQP43VLU3cS5aYpGI0"
+        }
+      },
       "package": "com.nesisoftinc.suatutor",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

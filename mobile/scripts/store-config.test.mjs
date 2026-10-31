@@ -138,12 +138,31 @@ test('every app has a Firebase client for the package it actually ships', () => 
   }
 });
 
-test('the Parent app can render the lesson-location map', () => {
-  // Parent-only: it is the one screen with a map. Without the key the picker still
-  // works (GPS + a written note) and the map is deliberately hidden rather than shown
-  // as a grey box — so a missing key is silent, which is why it is asserted here.
-  const expo = read('parent', 'app.json').expo;
-  const key = expo.android?.config?.googleMaps?.apiKey;
-  assert.ok(key, 'parent app.json has no android.config.googleMaps.apiKey');
-  assert.doesNotMatch(key, /REPLACE|YOUR_|xxx/i, 'parent Maps key is a placeholder');
+test('both apps carry a real Android Maps key', () => {
+  // Both have a lesson-location picker now, and a missing key is SILENT: the
+  // picker still works on GPS and the map is hidden rather than shown as a grey
+  // box, so nothing surfaces the gap until someone asks why there is no map.
+  for (const app of APPS) {
+    const key = read(app, 'app.json').expo.android?.config?.googleMaps?.apiKey;
+    assert.ok(key, `${app} app.json has no android.config.googleMaps.apiKey`);
+    assert.doesNotMatch(key, /REPLACE|YOUR_|xxx/i, `${app} Maps key is a placeholder`);
+  }
+});
+
+test('the Android map is never switched on without a key behind it', () => {
+  // `extra.androidMapsEnabled` asserts that billing AND the key's package/SHA
+  // restrictions were checked for that app — things the app cannot see at
+  // runtime, and which Google needs before it will render anything. This pins
+  // only the direction that can hurt: enabled with no key is a guaranteed grey
+  // box. The flag's VALUE is deliberately not asserted, so turning the map on
+  // stays a one-line change once billing is sorted.
+  for (const app of APPS) {
+    const expo = read(app, 'app.json').expo;
+    if (expo.extra?.androidMapsEnabled === true) {
+      assert.ok(
+        expo.android?.config?.googleMaps?.apiKey,
+        `${app} sets extra.androidMapsEnabled but has no Maps key — the map would render grey`,
+      );
+    }
+  }
 });

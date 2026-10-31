@@ -43,6 +43,7 @@
     },
     "extra": {
       "router": {},
+      "androidMapsEnabled": false,
       "eas": {
         "projectId": "43ae0325-0fc7-4665-a2e8-59884fd874ab"
       }
