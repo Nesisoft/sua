@@ -74,6 +74,8 @@ sua/
 - All:       lint `pnpm lint` · typecheck `pnpm typecheck` · unit tests `pnpm test` · build `pnpm build`
 - API:       `pnpm --filter @sua/api start:dev` · integration tests `pnpm --filter @sua/api test:e2e`
 - Admin:     `pnpm --filter @sua/admin dev`
+- Site:      `pnpm --filter @sua/site preview` (build + serve `site/dist` on :4321) · `pnpm --filter @sua/site test`
+             · illustrations are code in `site/illustrations.mjs`; fonts are committed in `site/assets/fonts/`.
 - Preview builds: `pnpm build:preview` (both apps → `mobile/dist/sua-{parent,tutor}-preview-v<ver>-<id>.apk`;
              needs `npx eas-cli login`). `--app parent|tutor` · `--profile` · `--platform` · `--skip-build`.
 - Mobile:    `pnpm --filter @sua/teacher start` (Sua Tutor, Metro :8081) · `pnpm --filter @sua/parent start`
@@ -4992,9 +4994,10 @@ sua/
     + front-matter parser moved with them (`policy-source.ts`); the API now imports all of it. A second
     renderer over one source is exactly the hand-maintained-copy shape this codebase keeps fixing, and a
     site publishing a different version of the privacy policy than the one consent records are stamped with
-    is an Act 843 problem, not a formatting one. `site/build.test.mjs` fails the build if a markdown file
-    appears under `site/`, if the build hardcodes a filename instead of reading `POLICY_FILES`, or if a page
-    publishes a version its source does not declare.
+    is an Act 843 problem, not a formatting one. `site/build.test.mjs` fails the build if a policy-shaped
+    markdown file appears under `site/` (anything but a `README.md`, or any `.md` carrying policy front
+    matter — narrowed in the redesign, see below), if the build hardcodes a filename instead of reading
+    `POLICY_FILES`, or if a page publishes a version its source does not declare.
   - **The help page fetches `GET /support` at VIEW time, deliberately not at build time.** Emptying a
     `SUPPORT_*` var on the API removes that contact on the next request — the valve that matters when a
     wrong number is found mid-pilot — and a static bake would take it away. It must therefore distinguish
@@ -5746,3 +5749,67 @@ sua/
     `com.nesisoftinc.suaparent` **and** `com.nesisoftinc.suatutor` with each app's release SHA-1
     (`eas credentials -p android`), then flip `androidMapsEnabled` to `true` per app. An **unrestricted**
     key is billable by anyone who extracts it from the APK, so restriction is not optional.
+
+- **Website redesign — modelled on Uber's ride page (DONE).** The site read as a *document*, not a landing
+  page: no imagery at all, system fonts (not the brand's), one narrow 60rem column, and the most prominent
+  elements were greyed-out "coming soon" buttons. Rebuilt on the reference's structure: a dark sticky nav with
+  pill links + a CTA, a sticky section-anchor bar, a hero (headline + a **Families / Tutors role switch** +
+  illustration), a four-card grid with spot art and pill "Details" buttons, the big coloured explanatory panel
+  beside a benefits card (here: escrow), a three-column illustrated feature row, a full-bleed dark section, a
+  FAQ accordion, a two-app download section, a sticky mobile CTA, and a four-column footer. **Site-only — no
+  API, app or schema change.**
+  - **Two deliberate departures from the reference.** Its business-solutions band became the **child-safety**
+    section — Sua has no B2B offering, and that is the thing it actually leads on. And the page prints **no
+    prices**: tutors set rates per level within published bands and the booking fee comes from `fee_rules`, so
+    a number on a static page is a money claim that drifts the first time an operator edits a fee rule. The
+    FAQ describes the *shape* of the cost and says the app shows the figure before anything is paid.
+  - **Still no JavaScript in the shell.** The role switch is a radio group driven by `:checked ~ .hero`, the FAQ
+    is `<details>`, the bars are `position: sticky`. The landing page carries **zero** scripts (tested); the
+    help page keeps its one, which fetches the live contacts. **`display:revert` was a trap here:** it reverts
+    to the *user-agent* value, not the author rule, so the switched-in hero image came back `inline`.
+  - **Illustrations are hand-drawn SVG, as code** (`site/illustrations.mjs`, 12 pieces, ~40 KB): no stock
+    licence to track, Ghanaian figures (which a stock library would not get right by accident), diffable, and
+    one palette with the apps by construction. Faces carry **one eye and no mouth** on purpose — a hand-drawn
+    mouth is where this style turns to clip art. **Every illustration draws its own background plate**: they are
+    `<img>`-loaded, so they cannot see the page's CSS variables or `prefers-color-scheme`, and a picture that
+    assumed a cream page would sit as a bright rectangle in dark mode. **No `<text>`** — a font named inside an
+    `<img>` SVG is not the page's font. Visual iteration found real drawing bugs: a heavily-rounded window
+    closed into a **porthole** (now an arch over straight sides), and a figure cropped by the frame read as a
+    **cone** until its sides went vertical below the shoulder.
+  - **Fonts are self-hosted** (`site/assets/fonts/`, Bricolage + Hanken, **variable** Latin WOFF2, 112 KB, with
+    their OFL texts — the licence must travel with the font). **Not the Google Fonts CDN, even though the admin
+    uses it:** the admin is behind a login; this is public, and a CDN font sends every visitor's IP to Google —
+    on the very page that *is* the privacy policy, whose processor table does not name Google. Same origin also
+    saves a DNS lookup, a TLS handshake and a render-blocking stylesheet on the connection this is for. Variable
+    fonts need a **weight range** on the `@font-face` or the browser synthesises bold. **The Latin subset has no
+    `₵` (U+20B5) — no Google subset of either family does**; the README says so before anyone prints a price.
+  - **Link bugs the new tests found** (two inherited from the old shell): the nav's `#how`/`#money`/`#safety`
+    were bare anchors on *every* page, so "How it works" on the help page did nothing; the logo and "Home"
+    emitted **`href=""`** on root-level pages, so the logo on the help page reloaded the help page; and the
+    404 used relative links, so served at a nested URL (`/a/b/c`, which a host does for any unknown path) it
+    lost its fonts, logo and nav. `page()` now takes one `root` (`./`, `../`, or `/` for the 404 via
+    `absolute: true`), bare anchors only on the page flagged `home`. **Rule: never emit an empty href.**
+  - **Bugs only the browser pass found** (typecheck, lint and tests were all green through every one):
+    `.band-deep a` (0,1,1) out-specified `.btn-white` (0,1,0), so the white button on the dark band was
+    mint-on-white and **unreadable**; anchored sections scrolled **under the two sticky bars** (fixed with
+    `scroll-margin-top`, and the anchor bar stands down on phones — two sticky bars is 120px of chrome);
+    spot art stretched to 340px tall on a phone; the benefit ticks' hard-coded green sank into the card in
+    dark mode (inline SVG *can* follow the theme, so it now does).
+  - **Tests 8 → 16.** Links and assets are checked with the **WHATWG URL resolver** — the algorithm a browser
+    uses — including anchors that cross pages, plus the 404 **served at nested URLs**; no empty hrefs; no
+    third-party origins (only Sua's API and `wa.me`); fonts are WOFF2, variable-ranged and licensed; the
+    landing page has no script and a working radio switch; every illustration referenced is drawn and every
+    one drawn is shown; every illustration opens with a plate and has no `<text>`. The old "no markdown under
+    `site/`" rule was **narrowed rather than deleted** — the font README is documentation — to "only
+    `README.md`, and nothing with policy front matter", so a policy copy cannot slip through by being renamed.
+    **Each new test was probed by reintroducing its bug** and fails exactly its own case (the first no-script
+    probe "passed" only because the test rebuilds `dist/` and wiped the injection — re-probed via source).
+  - **Verified:** every page in a real browser at 1440px and 390px, light and dark; the role switch toggles
+    exactly one headline, image and button row; a click on "How it works" from the help page lands on `/#how`
+    clear of the sticky bars; the 404 at `/a/b/c` loads fonts and logo with zero failed requests; no page-level
+    horizontal overflow at 390px. Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (7, with a probe confirming
+    ESLint reaches the new module) · unit (api 491, shared 97, admin 46, mobile-core 81, site **16**, scripts 18).
+  - **Not done, deliberately:** an `og:image` for link previews. WhatsApp and most social platforms do not
+    render SVG previews, so it needs a raster (the repo has no rasteriser dependency — `sharp` is a one-off),
+    and crawlers require an **absolute** URL, which a site with no configured base does not know.
+
