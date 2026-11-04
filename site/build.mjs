@@ -13,6 +13,18 @@
  * deliberately no copy of the legal text in this package: a site publishing a
  * different version of the privacy policy than the one users' consent records
  * are stamped with is an Act 843 problem, not a formatting one.
+ *
+ * WHAT THE COPY MAY AND MAY NOT SAY
+ * Marketing pages are where a product starts claiming things it does not do.
+ * Two rules held while writing this one, and should hold for anything added:
+ *   * **No prices.** Tutors set their own rate per class level inside a band
+ *     the admin console publishes, and the booking fee comes from `fee_rules`.
+ *     Printing a number here would be a money claim that drifts the first time
+ *     an operator edits a fee rule, so the page describes the shape and the app
+ *     shows the figure.
+ *   * **Nothing we do not ship.** The reference layout has a business-solutions
+ *     band; Sua has no B2B offering, so that slot is the child-safety section
+ *     instead — which is the thing Sua actually leads on.
  */
 import { createRequire } from 'node:module';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -34,9 +46,11 @@ const {
   renderMarkdown,
 } = require('@sua/shared');
 
-const { esc, page } = await import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'template.mjs')).href);
-
 const HERE = dirname(fileURLToPath(import.meta.url));
+const local = (f) => pathToFileURL(join(HERE, f)).href;
+const { band, esc, page } = await import(local('template.mjs'));
+const { ILLUSTRATIONS } = await import(local('illustrations.mjs'));
+
 const REPO = join(HERE, '..');
 const OUT = join(HERE, 'dist');
 
@@ -54,91 +68,346 @@ const API_URL = (process.env.SITE_API_URL ?? 'https://sua-api-poeu.onrender.com'
 /** Filenames are per-type so URLs read like URLs, not like enum values. */
 const SLUG = { terms: 'terms', privacy: 'privacy', child_safety: 'child-safety' };
 
-const STORE_NOTE =
-  'The apps are not in the stores yet. This page will link straight to them the day they are.';
+/** One drawn tick, reused down the benefits list. Inline, because it is 180 bytes. */
+const TICK = `<svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" focusable="false"><circle cx="17" cy="17" r="17" fill="#0F6B4F"/><path d="M10 17.4l4.6 4.6L24 12.6" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-function storeButtons(app) {
+const STORE_NOTE =
+  'Neither app is in the stores yet. This page links straight to them the day they are.';
+
+function storeButtons(app, { tone = 'btn' } = {}) {
   const play = playStoreUrl(app);
   const ios = appStoreUrl(app);
   const btn = (href, live, soon) =>
     href
-      ? `<a class="btn" href="${esc(href)}">${esc(live)}</a>`
+      ? `<a class="btn ${tone}" href="${esc(href)}">${esc(live)}</a>`
       : `<span class="btn" aria-disabled="true">${esc(soon)}</span>`;
-  return `<div class="btns">${btn(play, 'Get it on Google Play', 'Google Play \u2014 coming soon')}${btn(ios, 'Download on the App Store', 'App Store \u2014 coming soon')}</div>`;
+  return `<div class="btns">${btn(play, 'Get it on Google Play', 'Google Play — coming soon')}${btn(ios, 'Download on the App Store', 'App Store — coming soon')}</div>`;
 }
 
+/* ------------------------------------------------------------------ *
+ * The landing page                                                    *
+ * ------------------------------------------------------------------ */
+
+/** The hero, with a role switch that is a radio group rather than a script. */
+function hero() {
+  return `<div class="wrap roles">
+  <input type="radio" name="role" id="role-family" checked>
+  <input type="radio" name="role" id="role-tutor">
+  <div class="hero">
+    <div>
+      <span class="pin">&#9679;&nbsp; Available in <b>Ghana</b></span>
+      <div class="seg" role="group" aria-label="Who are you?">
+        <label for="role-family">For families</label>
+        <label for="role-tutor">For tutors</label>
+      </div>
+      <h1 class="for-family">A tutor for your child, checked before you ever meet.</h1>
+      <h1 class="for-tutor">Teach near home. Be paid for every lesson you deliver.</h1>
+      <p class="lede for-family">
+        Identity-checked, referenced, and signed to a child-safety declaration before you can book
+        them. Your money sits in escrow until a lesson has actually been delivered.
+      </p>
+      <p class="lede for-tutor">
+        Get verified once. Set the levels you teach, your rate and your hours &mdash; then take
+        bookings from families near you and be paid after every lesson, to mobile money.
+      </p>
+      <div class="btns for-family">
+        <a class="btn" href="#apps">Get Sua Parent</a>
+        <a class="btn btn-ghost" href="#how">See how it works</a>
+      </div>
+      <div class="btns for-tutor">
+        <a class="btn" href="#apps">Get Sua Tutor</a>
+        <a class="btn btn-ghost" href="#how">What verification involves</a>
+      </div>
+    </div>
+    <div class="hero-art">
+      <img class="for-family" src="assets/hero-family.svg" width="880" height="620" alt="A tutor and a child working through an exercise book at the family's own table.">
+      <img class="for-tutor" src="assets/hero-tutor.svg" width="880" height="620" alt="A tutor at the same table, checking what this month's lessons have paid.">
+    </div>
+  </div>
+</div>`;
+}
+
+const SPOTS = [
+  [
+    'spot-find.svg',
+    'Find a tutor',
+    'Search by your child&rsquo;s class level and see who teaches it near you &mdash; with their rate, their rating and how far away they are.',
+    '#how',
+    'A shortlist of tutors, with one chosen.',
+  ],
+  [
+    'spot-verified.svg',
+    'Know who is at the door',
+    'Ghana Card identity, academic certificates, at least two referees and a signed child-safety declaration. An admin reads every one.',
+    '#trust',
+    'A verified identity card with a green tick.',
+  ],
+  [
+    'spot-escrow.svg',
+    'Pay into escrow',
+    'Fund a month at a time. Sua holds it, and releases each lesson&rsquo;s share only once that lesson has been delivered.',
+    '#money',
+    'A locked shield holding coins.',
+  ],
+  [
+    'spot-checkin.svg',
+    'Check in together',
+    'A lesson only opens when the tutor and the family each confirm the other is there. Attendance is agreed, not claimed.',
+    '#how',
+    'Two phones, one showing a code and one scanning it.',
+  ],
+];
+
+const STEPS = [
+  ['Add your child', 'Their name and class level. Sua only shows you tutors who actually teach that level.'],
+  ['Pick a tutor and a timetable', 'Choose the days, the time and the subjects. One session covers up to three of them.'],
+  ['Fund the first month', 'Mobile money or card. Sua holds it &mdash; the tutor is not paid anything yet.'],
+  ['Both of you check in', 'The lesson opens when you each confirm the other is there, and the tutor is paid after it.'],
+];
+
+const BENEFITS = [
+  ['You never prepay a stranger', 'Sua holds the month. The tutor can see that it is funded, and that is all they can see.'],
+  ['A lesson has to happen first', 'Each lesson&rsquo;s share is released only after it has been delivered, and after the window to raise a problem has passed.'],
+  ['If it did not happen, you do not pay for it', 'A lesson nobody opened is cancelled and the money stays yours. A wasted trip pays the tutor a part share, not the whole fee.'],
+  ['Every movement is a ledger entry', 'Sua&rsquo;s books are double-entry and reconcile to zero. No money moves without a matching record on both sides.'],
+];
+
+const FEATURES = [
+  [
+    'feat-verified.svg',
+    'Checked by a person, not a form',
+    'Identity, certificates, referees and a signed child-safety declaration &mdash; reviewed one at a time by an admin who can say no. Rejected tutors cannot simply re-apply the next morning.',
+    'An admin reviewing a tutor&rsquo;s documents one by one.',
+  ],
+  [
+    'feat-session.svg',
+    'One session, up to three subjects, one fee',
+    'A session is booked at your child&rsquo;s class level, not per subject. It can cover up to three of them and is charged once, at the tutor&rsquo;s rate for that level.',
+    'One session covering three subjects, charged once.',
+  ],
+  [
+    'feat-progress.svg',
+    'A written report every month',
+    'Topics covered, homework set and how engaged your child was &mdash; rolled up automatically from the tutor&rsquo;s own lesson notes, and sent to both of you.',
+    'A monthly progress report with a chart of sessions.',
+  ],
+];
+
+const FAQ = [
+  [
+    'Where in Ghana does Sua work?',
+    'Anywhere a verified tutor covers. Tutors set the area they will travel to, and you see how far away each one is before you book. An online lesson has no distance at all.',
+  ],
+  [
+    'What does it cost?',
+    'Tutors set their own hourly rate for each class level, within a band Sua publishes. Before you pay anything you see the exact figures for your plan &mdash; the rate per session, what the first month comes to, and the one-off booking fee.',
+  ],
+  [
+    'What if the tutor does not turn up?',
+    'The lesson never opens, so nothing is released and your money stays in escrow. The missed session is recorded against the tutor, and repeated no-shows end the arrangement.',
+  ],
+  [
+    'What if nobody is home when the tutor arrives?',
+    'The tutor can mark it, and a part share of the fee is released to cover the wasted trip &mdash; not the whole lesson. If you were in fact there, you can contest it and a person at Sua rules on it.',
+  ],
+  [
+    'Can my child take the lesson on their own device?',
+    'For an online lesson, yes. You send them a one-time join link and they need no account and no password. In-person check-in stays with you, on your phone.',
+  ],
+  [
+    'How do I get a copy of my data, or close my account?',
+    'In either app, under Profile &rarr; Privacy. The export is everything Sua holds about you. Closing the account scrubs your personal details and keeps only the accounting records the law requires us to keep.',
+  ],
+  [
+    'How do I become a tutor on Sua?',
+    'Download Sua Tutor and start verification. You will need your Ghana Card, an academic certificate, and two referees we can actually reach by phone.',
+  ],
+];
+
 function landing() {
-  const apps = MOBILE_APPS.map((app) => {
+  const anyLive = MOBILE_APPS.some((a) => playStoreUrl(a) || appStoreUrl(a));
+
+  const spots = SPOTS.map(
+    ([art, title, body, href, alt]) => `<article class="card flat">
+      <img class="spot" src="assets/${art}" width="240" height="180" alt="${alt}" loading="lazy">
+      <h3>${title}</h3><p>${body}</p>
+      <div class="btns"><a class="btn btn-ghost btn-sm" href="${href}">Details</a></div>
+    </article>`,
+  ).join('');
+
+  const steps = STEPS.map(([t, d]) => `<div class="step"><h3>${t}</h3><p>${d}</p></div>`).join('');
+
+  const benefits = BENEFITS.map(
+    ([t, d]) => `<div class="benefit">${TICK}<div><b>${t}</b><span>${d}</span></div></div>`,
+  ).join('');
+
+  const features = FEATURES.map(
+    ([art, title, body, alt]) => `<article class="feature">
+      <img src="assets/${art}" width="560" height="380" alt="${alt}" loading="lazy">
+      <h3>${title}</h3><p>${body}</p>
+    </article>`,
+  ).join('');
+
+  const faq = FAQ.map(
+    ([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`,
+  ).join('');
+
+  const appCards = MOBILE_APPS.map((app) => {
     const id = APP_STORE_IDENTITY[app];
     const blurb =
       app === 'parent'
-        ? 'Find a verified tutor for your child’s class level, agree a weekly timetable, and pay month by month into escrow — released only after a lesson is actually delivered.'
-        : 'Get verified once, set the levels you teach and when you are free, and be paid automatically for every lesson you deliver.';
-    return `<section class="card">
-      <p class="eyebrow">${esc(id.name)}</p>
-      <h2 style="margin-top:0">${esc(id.audience[0].toUpperCase() + id.audience.slice(1))}</h2>
+        ? 'Find and book a verified tutor, fund the month, check your child in and read the monthly report.'
+        : 'Get verified, set your levels and your hours, run your lessons and watch what this month has paid.';
+    return `<article class="card">
+      <h3>${esc(id.name)}</h3>
       <p>${blurb}</p>
       ${storeButtons(app)}
-    </section>`;
+    </article>`;
   }).join('');
-
-  const anyLive = MOBILE_APPS.some((a) => playStoreUrl(a) || appStoreUrl(a));
 
   return page({
     title: 'Sua — verified home tutoring in Ghana',
+    home: true,
     description:
-      'Sua connects Ghanaian families with verified home tutors. Vetted tutors, a timetable you agree up front, and money held in escrow until a lesson is delivered.',
+      'Sua connects Ghanaian families with identity-checked home tutors. You agree the subjects, the timetable and the rate up front, and your money is held in escrow until a lesson has actually been delivered.',
     active: 'Home',
-    body: `
-<p class="eyebrow">Sua &middot; by Nesisoft</p>
-<h1>Verified home tutoring, built for Ghana.</h1>
-<p class="lede">
-  Every tutor on Sua is identity-checked and referenced before a family ever meets them. You agree the
-  subjects, the timetable and the rate up front, and your money is held in escrow &mdash; released to the
-  tutor only after a lesson has actually been delivered.
-</p>
+    subnav: {
+      here: 'Home tutoring',
+      links: [
+        ['#how', 'How it works'],
+        ['#money', 'Your money'],
+        ['#trust', 'Verification'],
+        ['#safety', 'Child safety'],
+        ['#questions', 'Questions'],
+        ['#apps', 'Get the app'],
+      ],
+    },
+    ctaBar: { href: '#apps', label: 'Get the Sua app' },
+    body: [
+      `<section class="band band-cream" style="padding-top:0">${hero()}</section>`,
 
-<div class="grid">${apps}</div>
+      band(
+        'surface',
+        `<div class="sectionhead">
+           <h2>Everything Sua does, and why</h2>
+           <p>Four things make a Sua booking different from a number passed around a WhatsApp group.</p>
+         </div>
+         <div class="grid g4">${spots}</div>`,
+      ),
 
-${anyLive ? '' : `<p class="note">${esc(STORE_NOTE)}</p>`}
+      band(
+        'cream',
+        `<div class="sectionhead">
+           <p class="eyebrow">How it works</p>
+           <h2>Four steps, and nobody is paid until the fourth</h2>
+           <p>This is the family&rsquo;s side. A tutor&rsquo;s first step is verification &mdash; everything after that is the same lesson, from the other chair.</p>
+         </div>
+         <div class="steps">${steps}</div>`,
+        { id: 'how' },
+      ),
 
-<h2>How it works</h2>
-<ul>
-  <li><strong>Verified tutors.</strong> Ghana Card identity, academic certificates, at least two referees and a signed child-safety declaration &mdash; reviewed by a person, not a form.</li>
-  <li><strong>One session, one fee.</strong> A session is booked at your child's class level and can cover up to three subjects, charged once per session at the tutor's hourly rate.</li>
-  <li><strong>Escrow, not prepayment to a stranger.</strong> You fund a month at a time. Sua holds it and releases each lesson's share after it is delivered, with a window to raise a problem first.</li>
-  <li><strong>Check-in that both sides confirm.</strong> A lesson only opens when the tutor and the family each confirm the other is there, so attendance is agreed rather than claimed.</li>
-  <li><strong>Somebody to tell.</strong> Families and tutors can both report a concern in the app, and a child-safety report reaches a person the same day.</li>
-</ul>
+      band(
+        'mint',
+        `<div class="sectionhead">
+           <p class="eyebrow">Your money</p>
+           <h2>Held by Sua, not handed to a stranger</h2>
+           <p>You fund a month at a time. Sua holds it and releases each lesson&rsquo;s share as that lesson is delivered &mdash; which is the whole reason a marketplace like this can be trusted with a term&rsquo;s fees.</p>
+         </div>
+         <div class="panel">
+           <div class="panel-art">
+             <img src="assets/escrow-flow.svg" width="620" height="520" alt="A family funds a month, Sua holds it, and the tutor is paid only after the lesson has been delivered." loading="lazy">
+           </div>
+           <div class="benefits">${benefits}</div>
+         </div>`,
+        { id: 'money' },
+      ),
 
-<h2>Privacy and child safety</h2>
-<p>
-  Sua handles children's data, so how it is collected and kept is written down rather than assumed. Our
-  <a href="legal/privacy.html">privacy policy</a> says exactly what is stored and for how long, the
-  <a href="legal/child-safety.html">child-safety policy</a> is the declaration every tutor signs, and the
-  <a href="legal/terms.html">terms of service</a> cover money, refunds and disputes.
-</p>
-<p><a class="btn ghost" href="help.html">Get help or report a concern</a></p>
-`,
+      band(
+        'surface',
+        `<div class="sectionhead">
+           <p class="eyebrow">Verification</p>
+           <h2>The parts you would otherwise have to take on trust</h2>
+         </div>
+         <div class="grid g3">${features}</div>`,
+        { id: 'trust' },
+      ),
+
+      band(
+        'deep',
+        `<div class="panel center">
+           <div>
+             <p class="eyebrow">Child safety</p>
+             <h2>Child safety is not a settings page</h2>
+             <p>Sua handles children&rsquo;s data and sends adults into family homes. Both of those are written down and enforced in the product rather than promised on a page.</p>
+             <ul style="padding-left:1.1rem;margin:1.25rem 0 1.75rem">
+               <li>Every tutor signs a child-safety declaration, by version, before a family can book them.</li>
+               <li>Either side can raise a concern from inside the app, and a child-welfare report reaches a person the same day.</li>
+               <li>A welfare or safety report suspends a tutor immediately while it is reviewed; three conduct complaints in thirty days does it automatically.</li>
+               <li>Ghana&rsquo;s Data Protection Act (Act 843) governs what is kept. A child&rsquo;s record is the minimum the service needs, and you can export or erase it.</li>
+             </ul>
+             <p><strong>If a child is in immediate danger, contact the police or DOVVSU first &mdash; not Sua.</strong> Their numbers are on our help page.</p>
+             <div class="btns">
+               <a class="btn btn-white" href="legal/child-safety.html">Read the policy</a>
+               <a class="btn btn-ghost" href="help.html">Report a concern</a>
+             </div>
+           </div>
+           <div><img src="assets/safety.svg" width="540" height="420" alt="A child inside a shield, with an adult on either side and a line of contact to each." loading="lazy" style="border-radius:24px"></div>
+         </div>`,
+        { id: 'safety' },
+      ),
+
+      band(
+        'cream',
+        `<div class="sectionhead"><h2>Questions families actually ask</h2></div>
+         <div class="faq">${faq}</div>`,
+        { id: 'questions', narrow: false },
+      ),
+
+      band(
+        'sand',
+        `<div class="panel center wide-art">
+           <div>
+             <p class="eyebrow">Two apps, one platform</p>
+             <h2>Get the app</h2>
+             <p class="lede wide">Families use <b>Sua Parent</b>. Tutors use <b>Sua Tutor</b>. They are separate apps because they are separate jobs &mdash; and an account only signs in to its own one.</p>
+             <div class="grid g2" style="margin-top:1.5rem">${appCards}</div>
+             ${anyLive ? '' : `<p class="note">${esc(STORE_NOTE)}</p>`}
+           </div>
+           <div><img src="assets/apps.svg" width="520" height="420" alt="The Sua Parent and Sua Tutor apps side by side." loading="lazy" style="border-radius:22px"></div>
+         </div>`,
+        { id: 'apps' },
+      ),
+    ].join('\n'),
   });
 }
+
+/* ------------------------------------------------------------------ *
+ * The published documents                                             *
+ * ------------------------------------------------------------------ */
 
 function legalIndex(docs) {
   const rows = docs
     .map(
-      (d) =>
-        `<li><a href="${SLUG[d.type]}.html">${esc(d.title)}</a> &mdash; <span class="meta" style="display:inline">version ${esc(d.declaredVersion || 'unversioned')}</span></li>`,
+      (d) => `<article class="card">
+        <h3>${esc(d.title)}</h3>
+        <p class="meta">Version ${esc(d.declaredVersion || 'unversioned')}</p>
+        <div class="btns"><a class="btn btn-ghost btn-sm" href="${SLUG[d.type]}.html">Read it</a></div>
+      </article>`,
     )
     .join('');
   return page({
     title: 'Sua — legal documents',
-    description: 'Sua’s terms of service, privacy policy and child-safety policy.',
+    description: 'Sua’s terms of service, privacy policy and child-safety policy, in full.',
     depth: 1,
     active: 'Legal',
-    body: `<h1>Legal</h1>
-<p class="lede">The documents you are asked to agree to, in full. Each one names the version it is, and
-that is the version recorded against your consent.</p>
-<ul>${rows}</ul>`,
+    body: band(
+      'cream',
+      `<p class="eyebrow">Legal</p>
+       <h1 style="font-size:clamp(2rem,4.6vw,3.2rem)">The documents you are asked to agree to</h1>
+       <p class="lede wide">In full, and nowhere else. Each one names the version it is, and that is the
+       version recorded against your consent &mdash; so you can always check what you actually agreed to.</p>
+       <div class="grid g3">${rows}</div>`,
+    ),
   });
 }
 
@@ -155,10 +424,20 @@ function legalPage(doc, all) {
     // No <h1> of our own: every document opens with its own `# Sua …` heading,
     // and the version line sits above it exactly as it does on the API's page.
     // Two H1s on a legal document is worse than the slightly odd ordering.
-    body: `<p class="meta">Version ${esc(doc.declaredVersion || 'unversioned')} &middot; also: ${others}</p>
-${renderMarkdown(doc.body)}`,
+    body: band(
+      'cream',
+      `<div class="prose">
+         <p class="meta">Version ${esc(doc.declaredVersion || 'unversioned')} &middot; also: ${others}</p>
+         ${renderMarkdown(doc.body)}
+       </div>`,
+      { narrow: true },
+    ),
   });
 }
+
+/* ------------------------------------------------------------------ *
+ * Help                                                                *
+ * ------------------------------------------------------------------ */
 
 /**
  * The help page reads the contact details from the API at view time.
@@ -173,32 +452,47 @@ function helpPage() {
     title: 'Sua — help and support',
     description: 'How to reach Sua, and who to call first if a child is at risk.',
     active: 'Help',
-    body: `<h1>Help</h1>
-<p class="lede">If a child is in immediate danger, contact the police or DOVVSU first — not Sua.
-We answer in working hours; they do not wait for that.</p>
-
-<div id="contacts" class="card">
-  <p id="status">Loading Sua's current contact details…</p>
-</div>
-
-<noscript>
-  <p class="note">Open <a href="${esc(API_URL)}/help">Sua's help page</a> for our current contact
-  details and the emergency numbers.</p>
-</noscript>
-
-<h2>Things you can do yourself</h2>
-<ul>
-  <li><strong>Report a concern about a child</strong> — in either Sua app, under Help. A child-safety report reaches a person the same day.</li>
-  <li><strong>Report a problem with a lesson</strong> — open the lesson in the app and choose "report a problem". Payment to the tutor pauses while it is looked at.</li>
-  <li><strong>Get a copy of your data, or close your account</strong> — in the app, under Profile → Privacy.</li>
-</ul>
-
-<h2>Legal</h2>
-<p><a href="legal/terms.html">Terms of service</a> &middot;
-   <a href="legal/privacy.html">Privacy policy</a> &middot;
-   <a href="legal/child-safety.html">Child-safety policy</a></p>
-
-<script src="assets/help.js" data-api="${esc(API_URL)}"></script>`,
+    body: [
+      band(
+        'cream',
+        `<p class="eyebrow">Help</p>
+         <h1 style="font-size:clamp(2rem,4.6vw,3.2rem)">Getting hold of a person</h1>
+         <p class="lede wide">If a child is in immediate danger, contact the police or DOVVSU first &mdash;
+         not Sua. We answer in working hours; they do not wait for that.</p>
+         <div id="contacts" class="card" style="margin-top:1.5rem">
+           <p id="status" class="meta" style="margin:0">Loading Sua&rsquo;s current contact details&hellip;</p>
+         </div>
+         <noscript>
+           <p class="note">Open <a href="${esc(API_URL)}/help">Sua&rsquo;s help page</a> for our current
+           contact details and the emergency numbers.</p>
+         </noscript>`,
+        { narrow: true },
+      ),
+      band(
+        'surface',
+        `<h2>Things you can do without waiting for us</h2>
+         <div class="grid g2" style="margin-top:1.5rem">
+             <article class="card flat"><h3>Report a concern about a child</h3>
+               <p>In either app, under Help. A child-welfare report reaches a person at Sua the same day.</p></article>
+             <article class="card flat"><h3>Report a problem with a lesson</h3>
+               <p>Open the lesson in the app and choose &ldquo;report a problem&rdquo;. Payment to the tutor pauses while it is looked at.</p></article>
+             <article class="card flat"><h3>Get a copy of your data</h3>
+               <p>Profile &rarr; Privacy, in either app. The export is everything Sua holds about you.</p></article>
+           <article class="card flat"><h3>Close your account</h3>
+             <p>Also under Profile &rarr; Privacy. Your personal details are scrubbed; the accounting records the law requires are kept.</p></article>
+         </div>`,
+        { narrow: true },
+      ),
+      band(
+        'cream',
+        `<h2>Legal</h2>
+         <p><a href="legal/terms.html">Terms of service</a> &middot;
+            <a href="legal/privacy.html">Privacy policy</a> &middot;
+            <a href="legal/child-safety.html">Child-safety policy</a></p>`,
+        { narrow: true, tight: true },
+      ),
+      `<script src="assets/help.js" data-api="${esc(API_URL)}"></script>`,
+    ].join('\n'),
   });
 }
 
@@ -244,7 +538,7 @@ const HELP_SCRIPT = `(function () {
     var html = '';
     var em = d.emergency || [];
     if (em.length) {
-      html += '<h2 style="margin-top:0">If a child is at risk</h2><ul>';
+      html += '<h3 style="margin-top:0">If a child is at risk</h3><ul style="padding-left:1.1rem;margin:0 0 1.25rem">';
       for (var i = 0; i < em.length; i++) {
         var c = em[i];
         var nums = [];
@@ -252,21 +546,21 @@ const HELP_SCRIPT = `(function () {
           var n = c.numbers[j];
           nums.push('<a href="tel:' + esc(digits(n)) + '">' + esc(n) + '</a>');
         }
-        html += '<li><strong>' + esc(c.name) + '</strong> — ' + nums.join(' · ') +
-          (c.detail ? '<br><span class="meta" style="display:inline">' + esc(c.detail) + '</span>' : '') +
+        html += '<li><strong>' + esc(c.name) + '</strong> &mdash; ' + nums.join(' &middot; ') +
+          (c.detail ? '<br><span class="meta">' + esc(c.detail) + '</span>' : '') +
           '</li>';
       }
       html += '</ul>';
     }
 
-    html += '<h2>Contact Sua</h2>';
+    html += '<h3>Contact Sua</h3>';
     if (d.available) {
-      html += '<ul>';
+      html += '<ul style="padding-left:1.1rem;margin:0">';
       if (d.whatsappE164) html += '<li>WhatsApp: <a href="https://wa.me/' + esc(digits(d.whatsappE164).replace('+','')) + '">' + esc(d.whatsappE164) + '</a></li>';
       if (d.phoneE164) html += '<li>Phone: <a href="tel:' + esc(digits(d.phoneE164)) + '">' + esc(d.phoneE164) + '</a></li>';
       if (d.email) html += '<li>Email: <a href="mailto:' + esc(d.email) + '">' + esc(d.email) + '</a></li>';
       html += '</ul>';
-      if (d.hours) html += '<p class="meta">' + esc(d.hours) + '</p>';
+      if (d.hours) html += '<p class="meta" style="margin:.9rem 0 0">' + esc(d.hours) + '</p>';
     } else {
       html += '<p>We have not published a direct line yet. Everything below can be done from the app ' +
         'without waiting for us, and a child-safety report always reaches a person the same day.</p>';
@@ -280,6 +574,8 @@ const HELP_SCRIPT = `(function () {
     .then(render)
     .catch(failed);
 })();`;
+
+/* ------------------------------------------------------------------ */
 
 async function main() {
   await rm(OUT, { recursive: true, force: true });
@@ -300,6 +596,13 @@ async function main() {
     await writeFile(join(OUT, `legal/${SLUG[doc.type]}.html`), legalPage(doc, docs));
   }
 
+  // The illustrations are code (site/illustrations.mjs) and become cached
+  // assets here, rather than being inlined into every page that shows one.
+  for (const [name, draw] of Object.entries(ILLUSTRATIONS)) {
+    await writeFile(join(OUT, 'assets', name), draw());
+  }
+
+  await cp(join(HERE, 'assets/fonts'), join(OUT, 'assets/fonts'), { recursive: true });
   await cp(join(REPO, 'admin/src/assets/sua-mark.png'), join(OUT, 'assets/sua-mark.png'));
   await cp(join(REPO, 'admin/public/favicon.png'), join(OUT, 'assets/favicon.png'));
 
@@ -309,13 +612,26 @@ async function main() {
     join(OUT, '404.html'),
     page({
       title: 'Sua — page not found',
+      absolute: true,
       description: 'That page does not exist.',
-      body: '<h1>Not found</h1><p>That page does not exist. <a href="/">Back to Sua</a>.</p>',
+      body: band(
+        'cream',
+        `<p class="eyebrow">404</p>
+         <h1 style="font-size:clamp(2rem,4.6vw,3.2rem)">That page does not exist</h1>
+         <p class="lede wide">It may have moved, or the link may be wrong. The documents and the help
+         page are both one click away.</p>
+         <div class="btns">
+           <a class="btn" href="/">Back to Sua</a>
+           <a class="btn btn-ghost" href="/help.html">Get help</a>
+         </div>`,
+        { narrow: true },
+      ),
     }),
   );
 
   console.log(
-    `site: built ${docs.length} legal page(s) + landing, help and 404 into site/dist (API ${API_URL})`,
+    `site: built ${docs.length} legal page(s) + landing, help and 404, with ` +
+      `${Object.keys(ILLUSTRATIONS).length} illustrations, into site/dist (API ${API_URL})`,
   );
 }
 
