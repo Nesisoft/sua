@@ -19,38 +19,53 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
 - `docs/SUA-ARCHITECTURE.md` — locked decisions, state machines (session, contract, verification, amendment), the check-in protocol, the double-entry money flow, and the NestJS module map (§8).
 - `docs/journey/*.svg` — user-journey diagrams for each flow.
 - `docs/Sua_Business_Proposal.docx` — business context (rates, fees, market). Context, not a code spec.
-- `docs/SUA-API-REFERENCE.md` — **descriptive** reference for all 129 REST endpoints (method/path/auth/payloads/description), grouped by audience. Regenerate/update when routes change; the controllers/DTOs remain the source of truth.
+- `docs/SUA-API-REFERENCE.md` — **descriptive** reference for **every** REST endpoint (method/path/auth/payloads/description), grouped by audience. Update it in the same change as a route: `api-reference.spec` fails the build when it and the controllers disagree, in either direction. The controllers/DTOs remain the source of truth.
+- `docs/legal/*.md` — the **published** Terms, Privacy Policy and Child Safety policy. The API (`/legal/:type`) and the site render these exact files, and every consent row is stamped with the version in their front matter — so a wording change is a **version bump**, and a bump of Terms/Privacy forces every user to re-consent. Each ends with a "NOT YET LEGALLY REVIEWED" checklist.
+- Runbooks: `docs/SUA-LOCAL-SETUP.md` (a fresh machine), `docs/SUA-DEPLOYMENT.md` (hosting, env, webhooks), `docs/SUA-GO-LIVE-CHECKLIST.md` (the ordered launch sequence), `docs/SUA-STORE-SUBMISSION.md` (the two store listings).
 
 ## Locked technical decisions — do not change without explicit approval
 - Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: an **in-process
   scheduler** (decision 2026-10, replacing BullMQ — it was costing ~1.06M Redis commands/month while idle;
   see the changelog entry). Redis is still required for OTP, the refresh allowlist, rate limiting and dedupe.
 - Mobile: **React Native (Expo)** — **two apps** (**Sua Parent** + **Sua Tutor**) over a shared core (decision 2026-07). Build in the deferred UI phase.
-  The tutor app's **store name is "Sua Tutor"**; its workspace/dir/slug/package stay `teacher` (see the store-submission doc for why).
+  The tutor app is **"Sua Tutor"** everywhere a user or a store can see it: slug `sua-tutor`, scheme `suatutor`,
+  Android package + iOS bundle id `com.nesisoftinc.suatutor`. Only the pnpm workspace `@sua/teacher`, its directory
+  `mobile/apps/teacher` and `users.role = 'teacher'` keep the old word — none are user-visible, and every filter and
+  CI path depends on them (see the store-submission doc §1a/§1b for the migrations).
 - Admin: **React (web)**.
 - Payments: **Paystack + Hubtel** — MoMo (MTN, Telecel, AirtelTigo), card, bank. SMS + USSD via Hubtel.
 - Push: **Firebase Cloud Messaging**.
 - Auth: **phone-first OTP + JWT** (access + refresh) with role guards. No email/password as the primary path.
 - Money: **integer minor units (pesewas) + ISO currency code. NEVER floats.** Every money movement is ONE balanced double-entry ledger transaction (entries sum to zero).
 - Escrow: **monthly** cadence — one `escrow_holds` row per contract per calendar month.
-- Commission: 15% (1500 bps), snapshotted per contract, configurable via `fee_rules`.
-- Privacy: store **coarse geohash only** (never home address/coordinates); check-in GPS is a transient signal. Encrypt Ghana Card numbers and KYC documents at the application layer.
+- Commission: 15% (1500 bps), configurable via `fee_rules`. It is **snapshotted per contract** at confirmation,
+  and so are the dispute window, the auto-release window (`0014`) and the no-access compensation rate (`0017`):
+  editing a fee rule never re-prices a live contract.
+- Privacy: discovery uses a **coarse geohash only** (a parent's area, a tutor's service area — about 5km). The
+  **one precise location** Sua holds is the per-contract **lesson location** the parent pins (`contracts.location_*`,
+  migration `0013`), disclosed only to the matched tutor of a **confirmed, live** contract — this **reversed** the
+  original "never coordinates" rule, **with approval (2026-09)**; a tutor may only *propose* a correction
+  (`suggested_location_*`, `0016`). Check-in GPS is a transient signal, scrubbed after `RETENTION_SESSION_GEO_DAYS`
+  (90). Encrypt Ghana Card numbers and KYC documents at the application layer.
 - System-Sentinel UUID `00000000-0000-0000-0000-000000000001` owns system-originated rows.
 
 ## Monorepo layout
 ```
 sua/
-  docs/             # the canonical design docs above (move the existing files here)
+  docs/             # the canonical sources above, the runbooks, and docs/legal/ (the published policies)
   api/              # NestJS. Modules mirror SUA-ARCHITECTURE.md §8:
                     #   identity, teachers, parents, catalog, discovery, booking,
                     #   contracts, sessions, payments, wallet, trust, comms,
                     #   compliance, admin, shared. USSD + SMS live here.
-  mobile/           # Expo React Native monorepo (UI phase):
+  mobile/           # Expo React Native monorepo:
     packages/mobile-core/  # @sua/mobile-core — API client, auth store, query hooks, theme, UI kit, device adapters
-    apps/teacher/          # @sua/teacher — Expo + expo-router (built end-to-end)
-    apps/parent/           # @sua/parent — Expo + expo-router (scaffold; full screens = next UI slice)
-  admin/            # React web (operations)
-  packages/shared/  # shared TS types, money utils, currency, enums
+    apps/teacher/          # @sua/teacher — "Sua Tutor" (Expo + expo-router)
+    apps/parent/           # @sua/parent — "Sua Parent" (Expo + expo-router)
+  admin/            # React web (operations), shadcn/ui
+  site/             # @sua/site — the public website: plain static files, legal pages built from docs/legal
+  packages/shared/  # shared TS types, money utils, currency, enums — and the rules client and server must agree on
+  brand/            # source brand artwork; scripts/gen-brand-assets.mjs derives every icon and logo from it
+  docker/           # local Postgres init — adds the `sua_test` e2e database beside `sua` (POSTGRES_DB)
 ```
 
 ## How we work — IMPORTANT
@@ -92,9 +107,10 @@ sua/
 - DB:        base schema `docs/sua_engine_init.sql` is applied as migration `0001` by the runner —
              `pnpm --filter @sua/api db:migrate` (or `db:reset` to drop+remigrate in dev).
              `db:migrate` **auto-creates the database** if it doesn't exist (no manual `CREATE DATABASE`).
-             Additional SQL migrations go in `api/db/migrations/NNNN_*.sql`; `0003` seeds the subjects
-             catalog; `0004` adds the unique `ledger_transactions.reference` index (money idempotency);
-             `0005` adds `teacher_profiles.accepting_bookings` (teacher self-pause for bookings).
+             Additional SQL migrations go in `api/db/migrations/NNNN_*.sql` and the runner applies **every
+             pending file, in order** — there is no target to choose. What each one adds is recorded in the
+             changelog entry that introduced it. Applied migrations are **immutable** (checksum-guarded,
+             line-ending-insensitive): a change is always a new file, never an edit.
 - Local deps: `docker compose up -d` (Postgres 16, Redis 7, MinIO). Copy `.env.example` → `api/.env`.
 
 ## Phase status & Phase-0 decisions (record as we go)
@@ -120,7 +136,8 @@ sua/
   - **Gate-2 requirements (defaults):** required docs = ghana_card_front, ghana_card_back,
     academic_certificate; **≥2 referees**; signed Child-Safety declaration (version via
     **`POLICY_VERSION_CHILD_SAFETY`** env); `kyc_processing` consent (captured when the card is saved).
-    Per-subject rates validated against the level's `pricing_bands`.
+    Per-subject rates validated against the level's `pricing_bands`. *(superseded: rates are per LEVEL since migration
+    `0009` — see "Per-session / per-level booking model — Slice 1")*
   - **Verification transitions** all write `verification_reviews` (teacher submit uses the System-Sentinel
     as actor). **Rejected → reapply after 30 days.**
   - **On approval:** profile enters public discovery (`GET /teachers`, `/teachers/:id` — approved + active
@@ -129,29 +146,33 @@ sua/
     `school_verified`/`community_referred` are admin-granted), and an **approval-time KPI** is emitted
     (computed from `verification_reviews`; `GET /admin/verifications/kpi/approval-time`).
   - **Discovery** here is minimal (subject/capability/name); full search is Phase 2. The `subjects` catalog
-    is seeded with a baseline GES set by migration **`0003`**; full catalog CRUD management is Phase 2.
+    is seeded with a baseline GES set by migration **`0003`**; full catalog CRUD management is Phase 2. *(it landed
+    later — see "Completeness gap-fills", Phase A)*
   - **Clients share `@sua/shared` DTO types.** Admin (React) and mobile (Expo) use a small typed fetch
     client; **no new runtime deps** (mobile imports shared types `import type`-only). Mobile KYC upload is
     behind a `DocumentUploader` interface (placeholder uploader now; expo-document-picker on device later),
     mirroring the Phase-0 `OtpSender` pattern.
 
 - **Phase 2 (Discovery & booking): API COMPLETE** (parent mobile booking flow + admin match UI are a
-  pending follow-up). Exit criterion met end-to-end (search → paid booking → confirmed pending contract).
-  Phase-2 decisions:
+  pending follow-up) *(both shipped since — "UI Phase — Part 3" and "Admin — Part 2")*. Exit criterion met end-to-end
+  (search → paid booking → confirmed pending contract). Phase-2 decisions:
   - **Parents/wards:** parent profile + ward CRUD; adding a ward **requires Act 843 child-data consent**
     in the same request (recorded `on_behalf_of_ward`, version via **`POLICY_VERSION_CHILD_DATA`**); only
     schema ward fields stored. **Address-proof file upload deferred** (no parent-document table) — coarse
     `address_geohash5` only.
-  - **Discovery:** subject/level/mode/rate-band/min-rating/name + **coarse-geohash distance** (haversine
-    over geohash5 centroids, `api/src/common/geohash.ts`; no PostGIS) with sort. **Availability excluded**
-    (no schema; Phase 3); **reviews deferred** to Phase 5.
+  - **Discovery:** subject/level/mode/rate-band/min-rating/name *(since the per-session model the subject filter is
+    ignored and discovery matches on the child's LEVEL — see "Per-session / per-level booking model — Slice 1")* +
+    **coarse-geohash distance** (haversine over geohash5 centroids, `api/src/common/geohash.ts` *(since merged into
+    `@sua/shared` `geohash.ts`)*; no PostGIS) with sort. **Availability excluded** (no schema; Phase 3) *(it came
+    later — migration `0008`, "Teacher availability + double-booking prevention")*; **reviews deferred** to Phase 5.
   - **Booking math:** `estimated_total = Σ rate×hours×sessions/wk×weeks`, `weeks = round(months×52/12)`;
     `booking_fee = clamp(applyBps(total, pct_bps), min, max)` → default `pct_bps=0` ⇒ fee = min (GHS 80).
     Teacher rate **snapshotted** per line (integer pesewas).
   - **Contract scaffolded at booking:** the schema has no booking-line store, so the parent's
     per-(ward,subject,schedule) selections are persisted as a **`pending` contract** (+ contract_wards/
     subjects/schedules) at booking time; admin match sets `commission_bps`/`confirmed_by`/dates and flips
-    the booking to `contract_created` (contract stays `pending` until the trial starts in Phase 3).
+    the booking to `contract_created` (contract stays `pending` until the trial starts in Phase 3) *(superseded:
+    `confirm` now moves it straight to `trial` — see "Contract lifecycle advance")*.
   - **Multi-ward discount:** `contract_wards.discount_bps` (10%/15% by ward index) + indicative preview;
     booking fee on **gross**; money effect (absorbed by commission, arch §3) is Phase 4.
   - **Payments:** **real Paystack** (hosted checkout) behind a `PaymentProvider` interface; public webhook
@@ -162,10 +183,10 @@ sua/
 
 - **Phase 3 (Session lifecycle): API COMPLETE.** Exit criterion met (scheduled → mutual-scan open →
   closed → logged, all edge cases + notifications). Phase-3 decisions:
-  - **Scheduling engine = real BullMQ** (`bullmq` + `@nestjs/bullmq` added) driving repeatable
-    generate/reminders/timeouts jobs; **all logic lives in directly-tested services**, the queue just
-    triggers them. Gated by **`SCHEDULER_ENABLED`** (off in tests). Admin trigger endpoints
-    (`POST /admin/scheduler/{generate,reminders,timeouts}`) run the same logic on demand.
+  - **Scheduling engine = real BullMQ** *(superseded 2026-10 — see "BullMQ dropped for an in-process scheduler")*
+    (`bullmq` + `@nestjs/bullmq` added) driving repeatable generate/reminders/timeouts jobs; **all logic lives in
+    directly-tested services**, the queue just triggers them. Gated by **`SCHEDULER_ENABLED`** (off in tests). Admin
+    trigger endpoints (`POST /admin/scheduler/{generate,reminders,timeouts}`) run the same logic on demand.
   - **Session generation** materialises `sessions` from `contract_schedules` for confirmed contracts over
     a rolling 28-day window, **skipping `calendar_exceptions`**, idempotent; `amount_minor` set to gross
     `rate×hours` (commission/net + settlement are Phase 4 — **no money moves here**).
@@ -181,7 +202,8 @@ sua/
     (hashed via the blind index); **scan-only**, parent notified on every ward action. No minor account.
   - **Notifications recorded only** (`notifications` rows, status `queued`) for reminders/late/no-show/
     log-submitted; FCM/SMS delivery is Phase 6. External video links live in `session_events.payload`
-    (no schema column); `progress_summaries` is Phase 6.
+    (no schema column) *(superseded: the room is `contracts.meeting_link` since migration `0015`)*;
+    `progress_summaries` is Phase 6.
   - **Transformer fix:** `bigintTransformer` now passes `undefined` through so columns with a DB DEFAULT
     (e.g. `sessions.commission_minor`) aren't forced to NULL on insert (same class as the Phase-1
     `rating_avg` fix).
@@ -198,13 +220,15 @@ sua/
   - **Settlement (scheduler two-window):** `logged→verified` after `fee_rules.dispute_window_hours`, then
     `verified→settled` after `escrow_autorelease_hours`, posting `escrow_holding −gross /
     teacher_wallet +net / platform_revenue +commission` (`splitCommission`, `contracts.commission_bps`).
-    `no_access` releases `no_access_fee_bps` (40%) escrow→wallet, **no commission**. Driven by
-    `POST /admin/scheduler/settle` + the repeatable BullMQ `settle` job.
+    `no_access` releases `no_access_fee_bps` (40%) *(30% since migration `0012`, and snapshotted per contract since
+    `0017`)* escrow→wallet, **no commission**. Driven by `POST /admin/scheduler/settle` + the repeatable BullMQ
+    `settle` job.
   - **Payouts:** **Paystack Transfers** behind a `PayoutProvider` interface (mocked in CI). On-demand
     (`POST /wallet/me/payouts`) + auto-withdraw (`payout_preferences.threshold_minor`); success posts
     `teacher_wallet −X / momo_clearing +X`; failures retry up to **`PAYOUT_MAX_ATTEMPTS`** then
     `status=failed` → **manual fallback queue** (`GET /admin/payouts/failed`, `POST
-    /admin/payouts/:id/retry`).
+    /admin/payouts/:id/retry`). *(revised since: a transfer already sent is verified with the gateway, never re-sent,
+    and the queue also lists transfers stuck in flight — see "Pre-pilot roadmap — #3 payout idempotency")*
   - **Refunds:** the Phase-2 booking-fee **ledger posting is now done here** (`momo_clearing →
     platform_revenue` on success); a no-match reject reverses it into `refund_clearing`; escrow
     cancellation refunds (`escrow_holding → refund_clearing`) via `POST /admin/contracts/:id/escrow-refund`.
@@ -226,12 +250,12 @@ sua/
     review recomputes the teacher's denormalised `rating_avg` (AVG of published). `completed_sessions` now
     increments on every **delivered** settlement (`settleSession` + partial/`teacher_favour` dispute settle;
     **not** `no_access` or `full_refund`). Public `GET /teachers/:id/reviews`.
-  - **Disputes:** either party (`raised_role` parent/teacher) opens on a **`logged`/`verified`** session
-    (`POST /sessions/:id/dispute`); this transitions the session to `disputed` (freezing auto-settlement)
-    and **auto-snapshots evidence** into `dispute_evidence` (session_log + session_events check-ins +
-    raiser statement; messages arrive Phase 6). Party statements via `POST /disputes/:id/evidence`;
-    raiser `POST /disputes/:id/withdraw` returns the session to `verified`. Admin rules via
-    `POST /admin/disputes/:id/resolve`.
+  - **Disputes:** either party (`raised_role` parent/teacher) opens on a **`logged`/`verified`** session *(and on
+    `no_access` since — see "A family can contest 'nobody was home'")* (`POST /sessions/:id/dispute`); this
+    transitions the session to `disputed` (freezing auto-settlement) and **auto-snapshots evidence** into
+    `dispute_evidence` (session_log + session_events check-ins + raiser statement; messages arrive Phase 6). Party
+    statements via `POST /disputes/:id/evidence`; raiser `POST /disputes/:id/withdraw` returns the session to
+    `verified`. Admin rules via `POST /admin/disputes/:id/resolve`.
   - **Dispute money (`SettlementService.settleDispute`, posts through the Phase-4 ledger):**
     `full_refund` → `escrow_holding −gross / refund_clearing +gross`, session `cancelled`;
     `partial_refund(R)` → `escrow −gross / refund_clearing +R / teacher_wallet +net(gross−R) /
@@ -332,7 +356,9 @@ sua/
     `parent_device`, JHS→`own_device_with_parent_notify`, SHS/Tertiary→`own_device`; surfaced as a
     computed `deviceStrategy` on the ward read DTO (`GET /parents/me/wards`).
   - **No new deps.** `ContractsModule` imports `SessionsModule` + `CommsModule` (no cycle). New env:
-    `STUDENT_JOIN_CODE_TTL_SECONDS`, `STUDENT_JOIN_LINK_BASE`.
+    `STUDENT_JOIN_CODE_TTL_SECONDS`, `STUDENT_JOIN_LINK_BASE`. *(`STUDENT_JOIN_LINK_BASE` now defaults to empty: the
+    link is built from the request's own origin and the API serves the page at `/join/:code` — see "The child's join
+    link now leads somewhere real")*
   - **Tests:** `device-strategy.test.ts` (shared) + `virtual-amendments.e2e-spec.ts` (mode change
     approve/reject/withdraw, proposer-can't-approve 403, future-only rate + band rejection, ward_add
     rejected, student-join open + single-use + invalid, device-strategy surfacing).
@@ -356,15 +382,18 @@ sua/
     `status='deactivated'`, keeps ledger/session/payment rows so books still reconcile), **consent coverage**
     (`GET /admin/compliance/consent-coverage`) and **withdrawal** (`POST /me/consents/:type/withdraw`).
   - **Retention** (`RetentionService`, `RETENTION_SESSION_GEO_DAYS`=90): scheduled `retention` job scrubs
-    transient check-in GPS (`sessions.open_lat/lng`) from settled sessions past the window.
+    transient check-in GPS (`sessions.open_lat/lng`) from settled sessions past the window. *(widened since: every
+    session, by `scheduled_start`, plus the check-in event payloads and dispute-evidence snapshots — see "Act 843:
+    three published promises")*
   - **Security hardening:** per-route `@Throttle` on the public unauthenticated endpoints (`POST /ussd`
     20/min, `POST /sessions/student-join` 10/min); confirmed **KYC signed-download URLs are admin-only**
     (minted solely in `TeachersService.getVerificationDetail`; self/public views get metadata only);
     webhook replay is idempotent (provider_ref + the new ledger-reference guard).
   - **Observability & alerting** (`observability` module: `MonitoringService`): `monitor` job detects
-    **stuck `open` sessions** (`STUCK_SESSION_HOURS`=6 → admin `ops_stuck_session` alert, Redis-deduped)
-    and **failed payouts**; `GET /admin/metrics` returns a single KPI + live-ops + alert-counter snapshot.
-    Scheduler gains `monitor`/`retention` repeatable jobs + `POST /admin/scheduler/{monitor,retention}`.
+    **stuck `open` sessions** *(since widened to `open` and `closed`, plus quarantined settlements, the refund
+    backlog, overdue safeguarding work and the gateway treasury)* (`STUCK_SESSION_HOURS`=6 → admin `ops_stuck_session`
+    alert, Redis-deduped) and **failed payouts**; `GET /admin/metrics` returns a single KPI + live-ops + alert-counter
+    snapshot. Scheduler gains `monitor`/`retention` repeatable jobs + `POST /admin/scheduler/{monitor,retention}`.
   - **No new deps.** New modules: `observability`; `compliance` expanded. `StorageService.deleteObject`
     added. New env: `RETENTION_SESSION_GEO_DAYS`, `STUCK_SESSION_HOURS`.
   - **Tests:** `wallet.e2e` (ledger idempotency + re-settle no-op + webhook replay) + `phase8.e2e-spec.ts`
@@ -608,12 +637,13 @@ sua/
     abort) before `confirmMatch`. **Lesson:** a client that omits a field via `NaN`→`null` bypasses
     class-validator `@IsOptional` — validate numeric optionals before sending on any money path.
 
-- **Backend API reference (DONE):** `docs/SUA-API-REFERENCE.md` documents **all 129 REST endpoints** across the
-  28 controllers, grouped by audience (public · shared/authenticated · teacher · parent · ward device · admin)
-  with method, path, auth/roles, JSON request + response payloads, and a description + notes each, plus a
-  conventions preamble (base URL, phone-first OTP→JWT + roles, pesewa money, error envelope, rate limits +
-  Paystack webhook). Extracted per-controller (one reader each) then assembled + cross-checked against a `grep`
-  of every route decorator (count matches: 129). PR #26.
+- **Backend API reference (DONE):** `docs/SUA-API-REFERENCE.md` documents **all 129 REST endpoints** *(it now covers
+  every route, and `api-reference.spec` keeps it that way — see "`SUA-API-REFERENCE.md` is complete")* across the 28
+  controllers, grouped by audience (public · shared/authenticated · teacher · parent · ward device · admin) with
+  method, path, auth/roles, JSON request + response payloads, and a description + notes each, plus a conventions
+  preamble (base URL, phone-first OTP→JWT + roles, pesewa money, error envelope, rate limits + Paystack webhook).
+  Extracted per-controller (one reader each) then assembled + cross-checked against a `grep` of every route decorator
+  (count matches: 129). PR #26.
 
 - **Admin — Part 3 (gap-fill screens — every admin capability now has UI): DONE.** With the six ops slices
   (Part 2) live, this closes the remaining admin `/admin/*` (and public `/catalog/*`) capabilities that had no
@@ -700,8 +730,8 @@ sua/
     next fee, no gateway; credit-covered cancel restores credit; can't cancel after `contract_created`;
     cross-parent 404) 4/4. Verified: `typecheck` green across all 7 packages; api unit 49, shared 21, e2e
     booking/booking-cancel/payments-reconcile/wallet/migrations/schema-drift green; lint clean.
-  - **Phase D — Contract cancellation + admin session cancel (backend DONE; client next):** the last gap-fill —
-    once a booking becomes a contract there was no way to end it. **No schema migration** (reuses
+  - **Phase D — Contract cancellation + admin session cancel (backend DONE; client DONE in D2/D3 below):** the last
+    gap-fill — once a booking becomes a contract there was no way to end it. **No schema migration** (reuses
     `contract_amendments` free-TEXT type, the already-allowed `scheduled→cancelled` transition, and the existing
     `contracts.cancelled_*` fields). **Money policy (user-confirmed):** delivered sessions stay settled;
     undelivered escrow is refunded **minus a 1-session penalty** (= Σ `rate×hours` per subject line, commission
@@ -801,8 +831,8 @@ sua/
   book-with-schedule → `POST /admin/scheduler/generate` → sessions>0 → `escrow/fund` amountMinor>0. Verified:
   parent `typecheck`/`lint` + booking e2e (6) green.
 
-- **Teacher availability + double-booking prevention (backend DONE; clients next):** parents were picking
-  session times blind (no teacher availability), and nothing stopped two families booking the same teacher at
+- **Teacher availability + double-booking prevention (backend DONE; clients DONE in Part 2 below):** parents were
+  picking session times blind (no teacher availability), and nothing stopped two families booking the same teacher at
   the same time. **Decisions (user):** (1) a **teacher availability calendar** constrains the parent's picker
   (chosen over a teacher propose/approve step — keeps the schedule-at-booking flow, no teacher-acceptance);
   (2) **prevent double-booking now**; (3) an approved teacher must **set availability to become bookable** —
@@ -1163,10 +1193,12 @@ sua/
     The step shows each referee as a `ListRow` card with a danger bin action, and **hides the add form once the
     `MIN_TEACHER_REFERENCES` (2) are provided** (removing one brings it back — the DB still allows more; UI cap
     matches the request, like subjects at 3). e2e `teachers.e2e` adds add-2 → remove-1 → 404-on-refetch.
-  - **Child-safety reading:** a `CHILD_SAFETY_SECTIONS` constant (7 headed paragraphs — commitment, one-to-one
-    contact, communication/boundaries, physical contact, recognising/reporting, online/data, consequences; Act-843
-    aligned) rendered in a **bounded `ScrollView`** (`maxHeight 300`, `nestedScrollEnabled`) above the `CheckCard`
-    + "I agree & sign" button, so the tutor scrolls the text while the button stays visible.
+  - **Child-safety reading:** a `CHILD_SAFETY_SECTIONS` constant *(superseded: the text is now the published
+    `docs/legal/child-safety-policy.md` — see "A child-safety policy bump no longer locks out every tutor")* (7 headed
+    paragraphs — commitment, one-to-one contact, communication/boundaries, physical contact, recognising/reporting,
+    online/data, consequences; Act-843 aligned) rendered in a **bounded `ScrollView`** (`maxHeight 300`,
+    `nestedScrollEnabled`) above the `CheckCard` + "I agree & sign" button, so the tutor scrolls the text while the
+    button stays visible.
   - **Spelling:** verified there is **no American "license" noun** in the code — the noun is already "licence"
     (row + toast) and the only "licensed" is the correct badge adjective; no change made.
   - **Verified:** `pnpm -r typecheck` (7) + mobile `lint` (3) + `teachers.e2e` (7, incl. remove-referee) green;
@@ -1516,7 +1548,8 @@ sua/
     irreversible confirm; a late 409 re-runs the check so the dialog says why (`ApiError` carries only
     status/message, so blockers are re-fetched rather than parsed off the body).
   - **iOS build config (the other pre-submission gap):** both `app.json`s gain `ios.bundleIdentifier`
-    (`com.nesisoftinc.sua{teacher,parent}`), `supportsTablet`, and the required
+    (`com.nesisoftinc.sua{teacher,parent}`) *(the tutor's since renamed `com.nesisoftinc.suatutor` — see "Tutor
+    identifiers renamed")*, `supportsTablet`, and the required
     `NSCameraUsageDescription`/`NSPhotoLibraryUsageDescription` (QR check-in + KYC capture), and `version`
     `0.0.0` → **`1.0.0`**. (`cd mobile/apps/parent && eas init` was run separately; the parent's
     `extra.eas.projectId` `43ae0325-0fc7-4665-a2e8-59884fd874ab` is committed.)
@@ -1882,13 +1915,14 @@ sua/
     **"Log a concern"** dialog on the admin Safeguarding queue: category picker that spells out which categories
     suspend immediately, a destructive-styled confirm for welfare/safety, and a free-text record of what was
     reported (becomes case evidence). Takes a tutor UUID for now — user lookup is the tier-2 roadmap item.
-  - **⚠️ STILL OPEN — the tutor's reporting path needs a schema decision.** Every verified tutor signs a
-    declaration promising to report concerns "immediately through the app", and there is no button, form, number
-    or email anywhere in the teacher app. It cannot be built as-is: **`conduct_complaints.teacher_id` and
-    `safeguarding_cases.teacher_id` are both `NOT NULL`**, so the entire safeguarding model is *teacher-as-subject*
-    — a tutor reporting a concern about **a child or a household** has nowhere to go. Recording it against the
-    reporting tutor's own id would wrongly make them the subject of a case. Needs migration `0010` (nullable
-    subject + a subject type, or a separate `welfare_reports` table) — **do not invent it; ask.**
+  - **⚠️ STILL OPEN — the tutor's reporting path needs a schema decision.** *(✅ resolved since — `welfare_reports`,
+    migration `0010`; see "Pre-pilot roadmap — #5 part 3")* Every verified tutor signs a declaration promising to
+    report concerns "immediately through the app", and there is no button, form, number or email anywhere in the
+    teacher app. It cannot be built as-is: **`conduct_complaints.teacher_id` and `safeguarding_cases.teacher_id` are
+    both `NOT NULL`**, so the entire safeguarding model is *teacher-as-subject* — a tutor reporting a concern about
+    **a child or a household** has nowhere to go. Recording it against the reporting tutor's own id would wrongly make
+    them the subject of a case. Needs migration `0010` (nullable subject + a subject type, or a separate
+    `welfare_reports` table) — **do not invent it; ask.**
   - **Verified:** api unit safeguarding **6 → 8** (freeze cancels sessions + notifies the parent; freeze does not
     move money) · trust e2e **16 → 18** (freeze leaves zero future sessions + parent notified; removal cancels,
     notifies and still reconciles to zero) · admin unit **32 → 33** · 57 e2e green across trust/wallet/comms/
@@ -2074,9 +2108,10 @@ sua/
     sides; a later session on the same contract inherits the room *before* it opens; a non-URL is rejected 400).
     Full sweep: `pnpm -r typecheck` (6) + `pnpm lint` (6) + unit (api 85, shared 36, admin 38, mobile-core 16) +
     **full e2e 24 suites / 158 tests**.
-  - **Possible follow-up (not done):** a `contracts.meeting_link` column would make the room explicit and
-    editable outside a join, rather than inferred from the last opened session. That is a migration, so it was
-    not taken unilaterally — the event-payload approach delivers the outcome today.
+  - **Possible follow-up (not done):** *(✅ done since — migration `0015`; see "The virtual meeting room is a stored
+    contract fact")* a `contracts.meeting_link` column would make the room explicit and editable outside a join,
+    rather than inferred from the last opened session. That is a migration, so it was not taken unilaterally — the
+    event-payload approach delivers the outcome today.
 
 - **Check-in survives the real world (DONE).** Every in-person session passes through the mutual-scan screen,
   and three ordinary failures — an expired token, a hard-denied camera, a flat battery — each ended in the
@@ -2370,9 +2405,10 @@ sua/
     false negative would skip an app the user actually has.
   - **Renamed "Sua Teacher" → "Sua Tutor"** (`app.json` `name`, and `scheme` → `suatutor`, which is safe —
     `STUDENT_JOIN_LINK_BASE` is an https URL, not a scheme). **Left alone on purpose:** the Android package
-    and iOS bundle id (permanent once a store listing reserves them), the workspace name `@sua/teacher` and
-    its directory, and `users.role = 'teacher'`. None are user-visible. (The Expo **slug** was migrated to
-    `sua-tutor` later — see the slug-migration entry below; it could not simply be renamed.)
+    and iOS bundle id (permanent once a store listing reserves them) *(both renamed to `com.nesisoftinc.suatutor`
+    since, before any listing existed — see "Tutor identifiers renamed")*, the workspace name `@sua/teacher` and its
+    directory, and `users.role = 'teacher'`. None are user-visible. (The Expo **slug** was migrated to `sua-tutor`
+    later — see the slug-migration entry below; it could not simply be renamed.)
   - **Verified in the real UI, since typecheck could not see the accent bug:** parent login reads
     "SUA PARENT · FOR FAMILIES", tutor login "SUA TUTOR · FOR TUTORS"; a tutor refused by the Parent app gets
     the role-blind message + "Open Sua Tutor"; and DOM colour sampling on the authenticated home of each app
@@ -2487,8 +2523,9 @@ sua/
     by a different key) — `eas credentials -p android` → Download keystore, then set it up from
     `credentials.json` on the new project if that matters; and `appVersionSource: 'remote'` restarts the
     `versionCode` counter (harmless pre-launch, would be rejected by Play post-launch).
-  - **Unchanged on purpose:** Android package + iOS bundle id (`com.nesisoftinc.suateacher`), the pnpm
-    workspace `@sua/teacher` and its directory, and `users.role='teacher'`.
+  - **Unchanged on purpose:** Android package + iOS bundle id (`com.nesisoftinc.suateacher`) *(since renamed
+    `com.nesisoftinc.suatutor` — see "Tutor identifiers renamed")*, the pnpm workspace `@sua/teacher` and its
+    directory, and `users.role='teacher'`.
 
 - **Parents are told what to pay and when; check-in redesigned around an explicit choice (DONE).** Two reported
   problems, one small additive endpoint plus client work.
@@ -2648,8 +2685,8 @@ sua/
     the skeleton is what makes the current behaviour correct either way.
 
 - **The meeting point — where an in-person lesson happens, and the two parties' numbers (SLICE 1: schema +
-  API + policy; clients next).** An app tester asked the question that exposed it: *"I don't know where they
-  live, so where do I go?"* A verified tutor accepted an in-person contract, had a confirmed timetable, and
+  API + policy; clients DONE in Slice 2 below).** An app tester asked the question that exposed it: *"I don't know
+  where they live, so where do I go?"* A verified tutor accepted an in-person contract, had a confirmed timetable, and
   the product never told them the address. Virtual lessons got a meeting link; **in-person got nothing** —
   that asymmetry was the whole bug. Migration **`0013`**.
   - **The data was already half-there and stranded.** `parent_profiles.address_line/city/region` exist and the
@@ -2750,10 +2787,11 @@ sua/
     confident on a map and would put a tutor in the wrong neighbourhood, so the parent is asked to nudge it.
   - **Both ways in, deliberately** (`LessonLocationPicker`): "Use my current location" needs **no API key**
     and is right whenever the parent is at home; the map is the **correction**, for the parent setting this
-    up on a bus. **The map is gated on a configured Maps key** (`Constants.expoConfig.android.config
-    .googleMaps.apiKey`) — without one Google's SDK still mounts and paints a **grey rectangle**, and a blank
-    box that looks broken is worse than an honest "use the button above". Add the key → the map appears,
-    nothing else to remember. `expo-maps` has no web build, so web takes the same path.
+    up on a bus. **The map is gated on a configured Maps key** *(since: a key AND `extra.androidMapsEnabled`, off in
+    both apps until Maps billing is enabled — see "The teacher app has its Maps key")*
+    (`Constants.expoConfig.android.config.googleMaps.apiKey`) — without one Google's SDK still mounts and paints a
+    **grey rectangle**, and a blank box that looks broken is worse than an honest "use the button above". Add the key
+    → the map appears, nothing else to remember. `expo-maps` has no web build, so web takes the same path.
   - **`MeetingPointCard` fetches its own data**, because every **tutor** read writes an `audit_log` row: the
     request must happen when a tutor opens a screen, never speculatively from a list. Placed **above** the
     check-in action on the tutor's session screen (directions are needed *before* arriving); `showLocation`
@@ -2790,11 +2828,12 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 95, shared 47, admin **39**, mobile-core
     **53**) · **full e2e 25 suites / 193 tests** · `pnpm build` · `expo config` resolves the new
     `expo-location` plugin (iOS usage string + both Android location permissions).
-  - **✅ Both items done (confirmed 2026-10-31), nothing to redo here.** (1) The **Google Maps SDK for
-    Android** key is committed at `android.config.googleMaps.apiKey` in `mobile/apps/parent/app.json`, so the
-    parent picker has a real map. (2) `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` are set to
-    **`2026-09-10`** on Render and served as such. **The still-open Maps gap is the TEACHER app**, which has
-    no Android key — see the pin-correction entry below; iOS needs none (Apple Maps).
+  - **Status of the two items** *(corrected — the first one was wrong)*: (1) a **Google Maps SDK for Android**
+    key is committed for **both** apps (`android.config.googleMaps.apiKey`), but its Google Cloud project
+    `sua-gh` has **billing disabled**, so the map is gated **off** in both (`extra.androidMapsEnabled: false`)
+    and has most likely never rendered — see "The teacher app has its Maps key". iOS needs no key (Apple Maps).
+    (2) `POLICY_VERSION_TERMS`/`POLICY_VERSION_PRIVACY` are set to **`2026-09-10`** on Render and served as
+    such (confirmed 2026-10-31) — **do not re-set these.**
 
 - **Every refund now has a name, a queue and a phone number (DONE).** Refunds landed in `refund_clearing` and
   the MoMo reversal was "a manual ops step" — but **nothing recorded who was owed what**. Five code paths
@@ -2874,12 +2913,13 @@ sua/
     signal that reads like a pass. Use `const probe = true as boolean` for these.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 97, shared 47, admin 41, mobile-core
     **58**) · **full e2e 27 suites / 208 tests** · `pnpm build`.
-  - **Still open (asked, not decided):** re-accepting the Privacy Policy does **not** refresh a tutor's
-    `kyc_processing` row, which is stamped with the same document's version — so it shows as permanently
-    outdated with no flow to clear it. Whether accepting the new Privacy Policy also renews the purpose-specific
-    KYC consent is a legal question, not a code one; the report tells the truth rather than guessing. Likewise
-    `child_data` is required once a parent has a ward but has no re-consent flow (`POLICY_TYPES` covers Terms
-    and Privacy only).
+  - **Still open (asked, not decided):** *(the KYC half is resolved — `kyc_processing` has its own version,
+    `POLICY_VERSION_KYC_PROCESSING`; see "Consent is judged and captured against the right version". `child_data` is
+    still open, listed there)* re-accepting the Privacy Policy does **not** refresh a tutor's `kyc_processing` row,
+    which is stamped with the same document's version — so it shows as permanently outdated with no flow to clear it.
+    Whether accepting the new Privacy Policy also renews the purpose-specific KYC consent is a legal question, not a
+    code one; the report tells the truth rather than guessing. Likewise `child_data` is required once a parent has a
+    ward but has no re-consent flow (`POLICY_TYPES` covers Terms and Privacy only).
 
 - **A way to reach a human (DONE).** Sua had **no support contact at all** — no phone, email, form,
   help screen or website — while *promising* one in four places. A five-lens map of the whole repo found
@@ -2946,11 +2986,16 @@ sua/
     and `SUPPORT_EMAIL` are live — the deployed `GET /support` returns `available: true` with a phone, a
     WhatsApp number and an email, and `/help` renders them. **Do not re-set these.** ⚠️ **Still open, and it
     is a listing task rather than a config one:** give both store listings the support URL
-    `https://<api-host>/help`.
-  - **Also flagged, NOT built (real dead ends the map found, each its own job):** a safeguarding-suspended
-    user is trapped in a silent refresh loop (`TokenService.rotate` never checks `user.status`, so the client
-    rotates a fresh token, 401s again, and is never signed out); a family whose tutor is suspended **cannot
-    end the contract or get their escrow back** (`suspended` is absent from `CANCELLABLE_CONTRACT_STATUSES`);
+    `https://<api-host>/help`. *(once the website is deployed, use its `/help.html` instead; the API's `/help` still
+    works — see `docs/SUA-STORE-SUBMISSION.md`)*
+  - **Also flagged, NOT built (real dead ends the map found, each its own job):** *(✅ all resolved since — the refresh
+    loop and the frozen family's exit: "A family whose tutor is suspended can get out"; a wrong-app signup:
+    "Registering in the wrong app is recoverable"; the other party's dispute: "A blocked account deletion no longer
+    asks the impossible"; the appeal: "A rejected tutor now has a route back"; reporting a tutor: "A parent can report
+    a tutor without a session"; the emergency numbers: "'Contact the police first' now gives a number")* a
+    safeguarding-suspended user is trapped in a silent refresh loop (`TokenService.rotate` never checks `user.status`,
+    so the client rotates a fresh token, 401s again, and is never signed out); a family whose tutor is suspended
+    **cannot end the contract or get their escrow back** (`suspended` is absent from `CANCELLABLE_CONTRACT_STATUSES`);
     registering in the wrong app is unrecoverable (no role-change path anywhere); account deletion can be
     blocked forever by a dispute only the *other* party can withdraw; a rejected tutor gets a 30-day lock,
     an optional note and no appeal; and a parent still has **no general route to report a concern about a
@@ -3069,12 +3114,12 @@ sua/
     run is not a clean bill of health, and the raw findings in `journal.jsonl` were the real output.
     Same trap as "Tests: 0 total", one level up: **always read `dimensionsThatDied` and the
     per-finding vote count before believing a review is clean.**
-  - **Open question for the user, deliberately NOT decided:** when a contract ends with delivered
-    lessons in an unfunded month and surplus sitting in an OLDER hold, this fix returns that surplus
-    to the family. The alternative is to `carryForward` the old hold first (extending `period_end`,
-    the mechanism that already exists) so the surplus pays the tutor for work they actually did.
-    That is a money-policy call, not a code one — CLAUDE.md says stop and ask on money — so the
-    conservative, non-stranding behaviour ships and the question is flagged.
+  - **Open question for the user, deliberately NOT decided:** *(✅ decided since — surplus pays delivered work first;
+    see "Escrow surplus pays delivered work before it is refunded")* when a contract ends with delivered lessons in an
+    unfunded month and surplus sitting in an OLDER hold, this fix returns that surplus to the family. The alternative
+    is to `carryForward` the old hold first (extending `period_end`, the mechanism that already exists) so the surplus
+    pays the tutor for work they actually did. That is a money-policy call, not a code one — CLAUDE.md says stop and
+    ask on money — so the conservative, non-stranding behaviour ships and the question is flagged.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 110, shared 56, admin 41,
     mobile-core 58) · **full e2e 28 suites / 219 tests** · `pnpm build`.
 
@@ -3131,8 +3176,10 @@ sua/
     admin 41, mobile-core **62**) · **full e2e 28 suites / 223 tests**. The frozen-contract copy was checked
     in a real browser against a live API — both branches, frozen and live — because typecheck and lint were
     green through the whole regression.
-  - **⚠️ Left for the user, deliberately (money policy — CLAUDE.md says stop and ask):** a session stuck in
-    `open`/`closed` when its tutor is permanently removed reserves escrow forever — nobody can log it, and
+  - **⚠️ Left for the user, deliberately (money policy — CLAUDE.md says stop and ask):** *(✅ all three settled since —
+    "A lesson delivered but never written up now has a way out"; "A month funded SHORT is now visible to ops", with
+    the pause rule deliberately unchanged; "Escrow surplus pays delivered work before it is refunded")* a session
+    stuck in `open`/`closed` when its tutor is permanently removed reserves escrow forever — nobody can log it, and
     who gets the value of a lesson that was delivered but never written up is a policy call, not a bug fix.
     Also unchanged: `unfundedDelivered`/`pausedForNonPayment` still ask "is there ANY escrow for this day"
     rather than "enough", so a partially covered session reads as funded and the family is never chased;
@@ -3997,7 +4044,8 @@ sua/
     e2e case, and nothing else moves. The e2e is the real-world one — insert a fee rule dated `2099-01-01` with
     a `bookingFeeMinMinor` of 99900, create a booking, assert the fee is still the **8000** in force today.
   - **⚠️ STILL OPEN, and a decision for the user, not a bug fix — the settlement windows are resolved at sweep
-    time, not per contract.** `verifyDueSessions`/`settleDueSessions` read the *current* rule and apply
+    time, not per contract.** *(✅ resolved by migration `0014` — see "Settlement windows are the terms agreed at
+    confirmation")* `verifyDueSessions`/`settleDueSessions` read the *current* rule and apply
     `disputeWindowHours`/`escrowAutoreleaseHours` to **every** already-`logged` session. So editing the rule
     shortens, retroactively, a window families were already told they had — including to 0, which CLAUDE.md
     records as a deliberate testing affordance. `contracts.commission_bps` **is** snapshotted precisely so a
@@ -4073,11 +4121,12 @@ sua/
     legacy contract). Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 138, shared 69,
     admin 42, mobile-core 71) · **full e2e 30 suites / 250 tests**. Migration applied to dev (5 confirmed
     contracts backfilled to 48/72).
-  - **⚠️ Adjacent, deliberately NOT widened: `fee_rules.no_access_fee_bps` has the identical shape.**
-    `settleNoAccess` reads it at sweep time, so editing it changes the compensation on a `no_access` session
-    already sitting in its auto-release window — a money *rate*, arguably worse than a window. It is
-    admin-editable and the default moved once already (`0012`, 40%→30%). Snapshotting it is a one-column
-    follow-up; it was out of the approved scope for this change, so it is flagged rather than assumed.
+  - **⚠️ Adjacent, deliberately NOT widened: `fee_rules.no_access_fee_bps` has the identical shape.** *(✅ resolved by
+    migration `0017` — see "The three money-policy holes around a wasted trip")* `settleNoAccess` reads it at sweep
+    time, so editing it changes the compensation on a `no_access` session already sitting in its auto-release window —
+    a money *rate*, arguably worse than a window. It is admin-editable and the default moved once already (`0012`,
+    40%→30%). Snapshotting it is a one-column follow-up; it was out of the approved scope for this change, so it is
+    flagged rather than assumed.
 
 - **Consent is judged and captured against the right version, in both directions (DONE).** Phase 2 of the
   agreed plan. It began as one fix — the Compliance screen reporting every tutor permanently non-compliant —
@@ -4466,12 +4515,14 @@ sua/
     is pre-existing drift on `refund_clearing`, an account this path never touches.)
   - **Full sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 158, shared 69, admin 43,
     mobile-core 71) · **full e2e 30 suites / 275 tests**.
-  - **⚠️ Flagged, NOT decided (money policy — CLAUDE.md says stop and ask):** (1) claw-back after settlement,
-    above; (2) `partial_refund` on a contested no-access still pays the tutor `net(gross − R)` out of the full
-    lesson, so an admin who types a small R hands them most of a lesson they did not teach — the number is
-    explicit and operator-chosen, and the evidence now names the claim, but a no-access-aware cap on R is a
-    product call; (3) `settleNoAccess` reads `fee_rules.no_access_fee_bps` **at sweep time** rather than from a
-    contract snapshot, so editing the rate changes compensation on claims already made — the same defect
+  - **⚠️ Flagged, NOT decided (money policy — CLAUDE.md says stop and ask):** *(✅ all three decided since — no
+    claw-back, Sua pays a goodwill refund instead; a no-access partial refund is capped at the compensation share; the
+    rate is snapshotted per contract (`0017`) — see "The three money-policy holes around a wasted trip")* (1)
+    claw-back after settlement, above; (2) `partial_refund` on a contested no-access still pays the tutor
+    `net(gross − R)` out of the full lesson, so an admin who types a small R hands them most of a lesson they did not
+    teach — the number is explicit and operator-chosen, and the evidence now names the claim, but a no-access-aware
+    cap on R is a product call; (3) `settleNoAccess` reads `fee_rules.no_access_fee_bps` **at sweep time** rather than
+    from a contract snapshot, so editing the rate changes compensation on claims already made — the same defect
     migration `0014` fixed for the two settlement windows, flagged there and still open.
 
 - **Notifications carry the facts they already had (DONE).** Phase 1 of the seven-phase batch approved
@@ -4683,7 +4734,8 @@ sua/
   - **⚠️ The map itself could NOT be verified here — `expo-maps` has no web build** (only `apple/` and
     `google/`), so the centre-pin gesture needs an on-device pass. It also has **no Expo Go support**, so that
     means a dev build.
-  - **⚠️ Needed from the user:** a **Google Maps SDK for Android key for the teacher app**
+  - **⚠️ Needed from the user:** a **Google Maps SDK for Android key for the teacher app** *(✅ added since — but the
+    map stays gated until billing is enabled on `sua-gh`; see "The teacher app has its Maps key")*
     (`android.config.googleMaps.apiKey`, as the parent app has). Without it the tutor's picker is **GPS-only on
     Android** — which works, and is arguably the better path for a correction since they are standing at the
     door, but there is no map to nudge. **iOS needs no key** (Apple Maps), and the key gate is correctly
@@ -5192,10 +5244,11 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **452**, shared 97, admin 46,
     mobile-core 75, site 8, scripts 16) · **full e2e 31 suites / 331 tests** · `pnpm build`.
 
-- **The scheduler could not reach a managed Redis (DONE).** Found while scoping a move off Render.
-  `SchedulerModule.redisConnection()` hand-parsed `REDIS_URL` with `new URL()` and handed BullMQ
-  `{ host, port, db, password }`, dropping three things — none of which show up against Render's plain
-  `redis://` Key Value, all of which break on a managed provider. **No migration; no behaviour change on
+- **[SUPERSEDED — see "BullMQ dropped for an in-process scheduler" below: BullMQ and this parser are gone, and the one
+  remaining Redis connection is built by ioredis from the URL] The scheduler could not reach a managed Redis (DONE).**
+  Found while scoping a move off Render. `SchedulerModule.redisConnection()` hand-parsed `REDIS_URL` with `new URL()`
+  and handed BullMQ `{ host, port, db, password }`, dropping three things — none of which show up against Render's
+  plain `redis://` Key Value, all of which break on a managed provider. **No migration; no behaviour change on
   Render.**
   - **`rediss://` lost its TLS** (the scheme was read and never used), so a TLS-only endpoint — Upstash,
     Redis Cloud, Aiven, essentially every managed Redis — got a plaintext socket. **The password stayed
@@ -5406,14 +5459,14 @@ sua/
     sweep `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api 471, shared 97, admin 46, mobile-core 75,
     site 8, scripts 17) · **full e2e 33 suites / 350 tests**.
   - **⚠️ FLAGGED, NOT FIXED — two pre-existing issues found by the same pass, both needing a decision:**
-    - **Every user shares ONE rate-limit budget.** `@nestjs/throttler`'s tracker is `req.ip`, and there is
-      **no `trust proxy`** anywhere in the API — so behind Render's edge every request carries the proxy's
-      address. Proved against the running API: four requests with four different `X-Forwarded-For` values
-      produced **one key with four hits**. The global 60/min is therefore a platform-wide cap, not a
-      per-user one, and one busy client 429s everyone. Pre-existing and unchanged in severity at one
-      instance (it was equally collapsed in memory before), so it is not a regression — but the limiter is
-      close to useless until `app.set('trust proxy', 1)` is added, and the right hop count depends on
-      whether anything else (Cloudflare, say) ever sits in front.
+    - **Every user shares ONE rate-limit budget.** *(✅ resolved since — `TRUST_PROXY_HOPS`; see "`trust proxy` set".
+      The checksum item below is still open.)* `@nestjs/throttler`'s tracker is `req.ip`, and there is **no
+      `trust proxy`** anywhere in the API — so behind Render's edge every request carries the proxy's address. Proved
+      against the running API: four requests with four different `X-Forwarded-For` values produced **one key with four
+      hits**. The global 60/min is therefore a platform-wide cap, not a per-user one, and one busy client 429s
+      everyone. Pre-existing and unchanged in severity at one instance (it was equally collapsed in memory before), so
+      it is not a regression — but the limiter is close to useless until `app.set('trust proxy', 1)` is added, and the
+      right hop count depends on whether anything else (Cloudflare, say) ever sits in front.
     - **Every presigned PUT carries `x-amz-checksum-crc32=AAAAAA==`** — the CRC32 of a zero-byte body,
       because the pinned SDK defaults `requestChecksumCalculation` to `WHEN_SUPPORTED` and a presigned PUT
       has no body at signing time. R2 is reported to reject exactly this. Present on the parent commit too,
@@ -5505,9 +5558,11 @@ sua/
     (Render Key Value), replace BullMQ with in-process scheduling (every job already lives in a
     directly-tested service — the queue is only a trigger, and `render.yaml` pins `numInstances: 1`, so the
     distributed queue is currently buying nothing), or pay Upstash (~$2/month at this rate). **Not decided.**
-  - **⚠️ Also still open (pre-existing, flagged before):** `app.set('trust proxy', 1)` is still unset, so every
-    caller shares one rate-limit bucket. Until it is set the limiter is close to useless — one busy client
-    429s everyone. The right hop count depends on whether anything else (Cloudflare) ever sits in front.
+    *(✅ decided — see "BullMQ dropped for an in-process scheduler")*
+  - **⚠️ Also still open (pre-existing, flagged before):** *(✅ resolved since — see "`trust proxy` set")*
+    `app.set('trust proxy', 1)` is still unset, so every caller shares one rate-limit bucket. Until it is set the
+    limiter is close to useless — one busy client 429s everyone. The right hop count depends on whether anything else
+    (Cloudflare) ever sits in front.
   - **Verified:** `pnpm -r typecheck` (7) · `pnpm lint` (7) · unit (api **473**, shared 97, admin 46,
     mobile-core 75, site 8, scripts 17) · **full e2e 33 suites / 352 tests** · `pnpm build`.
 
@@ -5699,9 +5754,10 @@ sua/
     unlock could land on a different backend, leak the lock and leave every later job **silently skipped**.
     On this connection it is safe. **If the database ever moves to a pooled endpoint (Supabase's transaction
     pooler among them), the scheduler lock must be revisited before the move.**
-  - **Still genuinely open, unchanged:** the **teacher** app has no Android Maps key (the parent app does);
-    Paystack settlement must be set to **MANUAL** with its dashboard callback URL left **blank**; and the four
-    emergency contact numbers still need confirming against their publishing bodies.
+  - **Still genuinely open, unchanged:** the **teacher** app has no Android Maps key (the parent app does) *(it has
+    one since, but billing on `sua-gh` is disabled, so both apps' maps stay gated — see the next entry)*; Paystack
+    settlement must be set to **MANUAL** with its dashboard callback URL left **blank**; and the four emergency
+    contact numbers still need confirming against their publishing bodies.
 
 - **The teacher app has its Maps key — and the map is gated off in BOTH apps, because the project has no
   billing (DONE).** Asked to "add the maps key for the teacher app", which is one line. Probing the key
