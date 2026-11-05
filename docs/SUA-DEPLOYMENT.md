@@ -226,10 +226,36 @@ the help page. Plain static files — no framework, no bundler, no server.
 
 ```
 pnpm --filter @sua/shared build            # the site reads shared code
-SITE_API_URL=https://api.yourdomain.com pnpm --filter @sua/site build
+SITE_URL=https://yourdomain.com SITE_API_URL=https://api.yourdomain.com pnpm --filter @sua/site build
 ```
 Serve `site/dist/` from any static host / CDN (Cloudflare Pages, or the
 `sua-site` service in `render.yaml`).
+
+**Link previews need the site's own address.** A link shared on WhatsApp,
+Facebook, X, LinkedIn or iMessage shows the Sua card (`site/assets/og-card.png`)
+only if the page names it by an **absolute** URL — Meta's WhatsApp spec requires
+it — and a static build has no request to read a host from:
+
+- **On Render there is nothing to set.** The build falls back to
+  `RENDER_EXTERNAL_URL`, which Render sets for a static site, at build time, to
+  its `onrender.com` address.
+- **Once a domain exists, set `SITE_URL`** to it, so shared links and canonical
+  URLs name the domain rather than `onrender.com`.
+- **On any other host, set `SITE_URL`.** With neither variable the build warns,
+  and pages preview with a title and description but no picture.
+- A malformed value (not `https://`, or carrying a query) **fails the build**. On
+  Render that leaves the last good deploy serving, rather than publishing tags
+  that point nowhere.
+
+To check a preview: paste a page's URL into a WhatsApp chat **without sending** —
+the card should appear above the message box within about 10 seconds. Facebook's
+Sharing Debugger shows exactly what Facebook read, and its "Scrape Again"
+refreshes Facebook's cache after a change. The image URL carries a hash of the
+picture (`?v=…`), so a new card is a new URL and no platform keeps the old one.
+The card is drawn in `site/og-card.mjs` and rendered by
+`pnpm --filter @sua/site og-card`. That needs Playwright, which is deliberately
+not a repo dependency. A test fails if the committed PNG no longer matches its
+source.
 
 **The legal pages are built from `docs/legal/*.md` — the same files the API
 serves**, parsed and rendered by the same code in `@sua/shared`. There is

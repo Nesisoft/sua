@@ -76,6 +76,8 @@ sua/
 - Admin:     `pnpm --filter @sua/admin dev`
 - Site:      `pnpm --filter @sua/site preview` (build + serve `site/dist` on :4321) · `pnpm --filter @sua/site test`
              · illustrations are code in `site/illustrations.mjs`; fonts are committed in `site/assets/fonts/`.
+             · link-preview card: `pnpm --filter @sua/site og-card` re-renders `site/assets/og-card.png` from
+             `site/og-card.mjs` (needs Playwright — a one-off, not a repo dep). Set `SITE_URL` for absolute preview tags.
 - Preview builds: `pnpm build:preview` (both apps → `mobile/dist/sua-{parent,tutor}-preview-v<ver>-<id>.apk`;
              needs `npx eas-cli login`). `--app parent|tutor` · `--profile` · `--platform` · `--skip-build`.
 - Mobile:    `pnpm --filter @sua/teacher start` (Sua Tutor, Metro :8081) · `pnpm --filter @sua/parent start`
@@ -5809,7 +5811,76 @@ sua/
     clear of the sticky bars; the 404 at `/a/b/c` loads fonts and logo with zero failed requests; no page-level
     horizontal overflow at 390px. Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (7, with a probe confirming
     ESLint reaches the new module) · unit (api 491, shared 97, admin 46, mobile-core 81, site **16**, scripts 18).
-  - **Not done, deliberately:** an `og:image` for link previews. WhatsApp and most social platforms do not
-    render SVG previews, so it needs a raster (the repo has no rasteriser dependency — `sharp` is a one-off),
-    and crawlers require an **absolute** URL, which a site with no configured base does not know.
+  - **Deferred at the time, done since:** an `og:image` for link previews. WhatsApp and most social
+    platforms do not render SVG previews, so it needed a raster, and crawlers require an **absolute** URL,
+    which a site with no configured base does not know. Both are solved in the "Link previews" entry below.
 
+
+- **Link previews — a real `og:image`, and absolute tags on every page (DONE).** A shared Sua link arrived
+  as bare text. The site had `og:title`/`og:description` but no image (no platform renders an SVG preview)
+  and no absolute URL (a static build does not know its own host). **Site-only — no API, app or schema
+  change.**
+  - **The card is code, rendered once.** `site/og-card.mjs` composes a 1200×630 card as self-contained
+    HTML: the brand faces, the gold mark and the family hero art are all inlined as `data:` URLs. The
+    headline is the hero's family line, with *checked* in gold. `render-og-card.mjs`
+    (`pnpm --filter @sua/site og-card`) renders it with Playwright into `site/assets/og-card.png` (57 KB).
+    It follows the `gen-brand-assets.mjs` arrangement: Playwright is **not** a repo dependency, and neither
+    the build nor a deploy needs a browser. It refuses to render with a fallback face. `document.fonts.check()`
+    is useless for that, because it answers true for a family that does not exist, so it forces `load()`
+    on every face and checks each one's status.
+  - **The PNG cannot go stale silently.** The renderer writes the SHA-256 of the exact HTML it rendered into
+    a PNG `tEXt` chunk (`Sua-Card-Source`). A test recomputes it, and fails with the re-render command when
+    the headline, a colour, a font or the hero drawing changed without re-rendering. Re-rendering on one
+    machine is byte-deterministic.
+  - **The numbers come from the platforms' own docs, read during this change, not from memory:**
+    - **Meta's WhatsApp link-preview spec.** `og:image` must be an **absolute** URL, under 600 KB, at least
+      300px wide and no wider than 4:1. The `<head>` must fall within the first 300 KB, `og:url` is
+      required, and `og:title` should carry the content's title "without any branding".
+    - **Facebook's image doc.** At least 1200×630, at 1.91:1. Declare `og:image:width`/`height` so the
+      image renders on first share. Images are cached **by URL**, so a replaced image needs a new URL, and
+      the old URL should keep resolving.
+    - **The budget is 300 KB**, because WhatsApp is widely reported to drop previews above it. That figure
+      is reported, not in Meta's spec.
+    - **X's card docs are gone from docs.x.com**, so the `twitter:*` tags are written out rather than left
+      to the long-standing Open Graph fallback, which nothing current promises.
+  - **The address.** `resolveSiteUrl()` takes `SITE_URL`, then Render's `RENDER_EXTERNAL_URL`, then nothing.
+    - Render's docs say `RENDER_EXTERNAL_URL` is set for static sites and available at build time, so a
+      Render deploy gets previews with **nothing configured**.
+    - With nothing, the build warns, and pages keep their title and description but claim **no picture**.
+      A relative `og:image` is not a smaller preview, it is a broken one.
+    - A malformed value (not https, or carrying a query, fragment or credentials) **fails the build**. On
+      Render that leaves the last good deploy serving.
+    - `render.yaml` gains `SITE_URL` (`sync: false`). Left blank, it falls back to the Render address.
+  - **The tags:**
+    - Open Graph: `og:site_name`/`type`/`title`/`description`/`url`/`image`, plus the image's
+      `type`/`width`/`height`/`alt`.
+    - `<link rel="canonical">`.
+    - `twitter:card=summary_large_image`, plus `title`/`description`/`image`/`image:alt`.
+    - `og:title` drops the brand (`unbrandedTitle()`); the `<title>` keeps it, for tabs and search.
+    - The image URL carries `?v=<first 12 hex of sha256(png)>`, so a new card is a new URL and an old
+      post's URL still resolves.
+    - The **404 gets the image but no `og:url`/`canonical`**, because a host serves it at every unknown URL.
+    - The alt text includes the headline. Words inside a picture are otherwise text a screen reader never
+      reaches.
+  - **`zlib.crc32` trap.** It only exists from Node 20.15 / 22.2, and a named import of a missing built-in
+    export fails when the module loads. So the PNG **writer** lives in the renderer, not in `og-card.mjs`,
+    which the site build imports.
+  - **Verified:**
+    - **Tests:** site tests 16 → **21**. The test build pins `SITE_URL=https://site.test`, the same origin
+      the link checker resolves against, so every absolute preview URL is checked against `dist/` like a
+      relative link. It also drops `RENDER_EXTERNAL_URL`, so a CI or deploy shell cannot change what is
+      tested.
+    - **Probes:** nine, each failing exactly its own test(s). They were: stale card; relative image;
+      branded title; unversioned image; 404 claiming an address; build not shipping the PNG; http
+      accepted; Render beating a configured domain; and a relative image emitted with no address.
+    - **Independent parse:** a check with Python's `html.parser` over every built page agrees with the tests.
+    - **Browser:** every page loads in Chromium with zero failed requests and zero console errors.
+    - **Image:** fetched by its versioned URL with a WhatsApp user agent, it returns `200 image/png`,
+      byte-identical to the committed file.
+    - **Visual:** the card checked at full size and at the ~360px a phone draws.
+    - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7, with probes confirming ESLint reaches both new
+      modules) · unit (api 491, shared 97, admin 46, mobile-core 81, site **21**, scripts 18).
+  - **Needed from the user:**
+    - **Nothing on Render to start** — the build falls back to the onrender.com address.
+    - **Set `SITE_URL` once a domain exists.**
+    - **Test it** by pasting the link into a WhatsApp chat without sending.

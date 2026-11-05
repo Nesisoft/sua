@@ -48,11 +48,21 @@ const {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const local = (f) => pathToFileURL(join(HERE, f)).href;
-const { band, esc, page } = await import(local('template.mjs'));
+const { band, esc, page, resolveSiteUrl } = await import(local('template.mjs'));
 const { ILLUSTRATIONS } = await import(local('illustrations.mjs'));
+const { OG_CARD, ogImageVersion } = await import(local('og-card.mjs'));
 
 const REPO = join(HERE, '..');
 const OUT = join(HERE, 'dist');
+
+/**
+ * What link previews need to know: the site's public address (SITE_URL, or
+ * the onrender.com one Render sets at build time) and the preview image, a
+ * committed PNG rendered by render-og-card.mjs. See resolveSiteUrl() for why
+ * this is the one thing on the site that is not relative.
+ */
+const OG_PNG = await readFile(join(HERE, 'assets', OG_CARD.file));
+const SITE = { url: resolveSiteUrl(process.env), imageVersion: ogImageVersion(OG_PNG) };
 
 /**
  * Where this site's help page reads Sua's contact details from.
@@ -268,6 +278,8 @@ function landing() {
   return page({
     title: 'Sua — verified home tutoring in Ghana',
     home: true,
+    site: SITE,
+    path: '',
     description:
       'Sua connects Ghanaian families with identity-checked home tutors. You agree the subjects, the timetable and the rate up front, and your money is held in escrow until a lesson has actually been delivered.',
     active: 'Home',
@@ -399,6 +411,8 @@ function legalIndex(docs) {
     title: 'Sua — legal documents',
     description: 'Sua’s terms of service, privacy policy and child-safety policy, in full.',
     depth: 1,
+    site: SITE,
+    path: 'legal/',
     active: 'Legal',
     body: band(
       'cream',
@@ -420,6 +434,8 @@ function legalPage(doc, all) {
     title: `${doc.title} — Sua`,
     description: `Sua's ${doc.title.toLowerCase()}, version ${doc.declaredVersion}.`,
     depth: 1,
+    site: SITE,
+    path: `legal/${SLUG[doc.type]}.html`,
     active: 'Legal',
     // No <h1> of our own: every document opens with its own `# Sua …` heading,
     // and the version line sits above it exactly as it does on the API's page.
@@ -451,6 +467,8 @@ function helpPage() {
   return page({
     title: 'Sua — help and support',
     description: 'How to reach Sua, and who to call first if a child is at risk.',
+    site: SITE,
+    path: 'help.html',
     active: 'Help',
     body: [
       band(
@@ -604,6 +622,7 @@ async function main() {
 
   await cp(join(HERE, 'assets/fonts'), join(OUT, 'assets/fonts'), { recursive: true });
   await cp(join(REPO, 'admin/src/assets/sua-mark.png'), join(OUT, 'assets/sua-mark.png'));
+  await writeFile(join(OUT, 'assets', OG_CARD.file), OG_PNG);
   await cp(join(REPO, 'admin/public/favicon.png'), join(OUT, 'assets/favicon.png'));
 
   // A static host with no server-side rewrites still needs a 404, and Netlify /
@@ -613,6 +632,9 @@ async function main() {
     page({
       title: 'Sua — page not found',
       absolute: true,
+      // No path: a host serves this at every unknown URL, so it has no
+      // canonical address to name. It still carries the picture.
+      site: SITE,
       description: 'That page does not exist.',
       body: band(
         'cream',
@@ -633,6 +655,16 @@ async function main() {
     `site: built ${docs.length} legal page(s) + landing, help and 404, with ` +
       `${Object.keys(ILLUSTRATIONS).length} illustrations, into site/dist (API ${API_URL})`,
   );
+  if (SITE.url) {
+    console.log(`site: link previews point at ${SITE.url}`);
+  } else {
+    // Not fatal — a local or CI build has no public address to give — but on
+    // a real deploy it means a shared link arrives with no picture.
+    console.warn(
+      'site: no SITE_URL (or Render RENDER_EXTERNAL_URL) — shared links will preview without the image. ' +
+        "Set SITE_URL to the site's public https address.",
+    );
+  }
 }
 
 await main();

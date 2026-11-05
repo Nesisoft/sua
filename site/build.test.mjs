@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -18,12 +18,28 @@ const require = createRequire(import.meta.url);
 const { APP_STORE_IDENTITY, MOBILE_APPS, POLICY_FILES, PUBLISHED_POLICIES, parsePolicyFile } =
   require('@sua/shared');
 const { ILLUSTRATIONS } = await import(new URL('./illustrations.mjs', import.meta.url).href);
+const { previewTags, resolveSiteUrl, unbrandedTitle } = await import(
+  new URL('./template.mjs', import.meta.url).href
+);
+const { OG_CARD, SOURCE_KEYWORD, ogCardSourceHash, ogImageVersion, pngDimensions, pngText } = await import(
+  new URL('./og-card.mjs', import.meta.url).href
+);
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const DIST = join(HERE, 'dist');
 
-execFileSync(process.execPath, [join(HERE, 'build.mjs')], { stdio: 'pipe' });
+/**
+ * The address this build is told it is served at. It is the same origin the
+ * link checker below resolves against, so every absolute link-preview URL is
+ * checked against the built files exactly like a relative one. Render's own
+ * variable is dropped so a CI or deploy shell cannot change what is tested.
+ */
+const SITE = 'https://site.test';
+const buildEnv = { ...process.env, SITE_URL: SITE };
+delete buildEnv.RENDER_EXTERNAL_URL;
+
+execFileSync(process.execPath, [join(HERE, 'build.mjs')], { stdio: 'pipe', env: buildEnv });
 
 const read = (p) => readFileSync(join(DIST, p), 'utf8');
 const SLUG = { terms: 'terms', privacy: 'privacy', child_safety: 'child-safety' };
@@ -162,8 +178,8 @@ function refsIn(file) {
  */
 function resolve(ref, servedAt) {
   if (/^(mailto:|tel:|data:)/.test(ref)) return null;
-  const url = new URL(ref, `https://site.test/${servedAt}`);
-  if (url.origin !== 'https://site.test') return null;
+  const url = new URL(ref, `${SITE}/${servedAt}`);
+  if (url.origin !== SITE) return null;
   let path = decodeURIComponent(url.pathname).replace(/^\//, '');
   if (path === '' || path.endsWith('/')) path += 'index.html';
   return { file: path, id: url.hash.slice(1) };
@@ -232,7 +248,8 @@ test('talks to nobody but Sua', () => {
   // policy does not name as a processor — including on the page that IS the
   // privacy policy. The only outbound origin allowed is Sua's API, which the
   // help page calls so that pulling a wrong support number takes effect at once.
-  const allowed = [/^https:\/\/sua-api[\w.-]*\.onrender\.com/, /^https:\/\/wa\.me\//];
+  // (The site's own address appears too: link-preview tags must be absolute.)
+  const allowed = [new RegExp(`^${SITE.replace(/\./g, '\\.')}/`), /^https:\/\/sua-api[\w.-]*\.onrender\.com/, /^https:\/\/wa\.me\//];
   const found = new Set();
   for (const file of pageFiles.concat(['assets/help.js'])) {
     for (const m of read(file).matchAll(/https?:\/\/[^"'\s)]+/g)) {
@@ -305,4 +322,140 @@ test('every illustration carries its own background', () => {
       `${name} does not open with a background plate`,
     );
   }
+});
+
+/* ------------------------------------------------------------------ *
+ * Link previews                                                       *
+ * ------------------------------------------------------------------ */
+
+const PNG = readFileSync(join(HERE, 'assets', OG_CARD.file));
+
+/** A built page's preview tags, keyed by property / name, as written. */
+function previewOf(file) {
+  const html = read(file);
+  const head = html.slice(0, html.indexOf('</head>'));
+  const tags = {};
+  for (const m of head.matchAll(/<meta (?:property|name)="([^"]+)" content="([^"]*)">/g)) tags[m[1]] ??= m[2];
+  const canonical = /<link rel="canonical" href="([^"]+)">/.exec(head)?.[1] ?? null;
+  return { head, tags, canonical };
+}
+
+/** Where each built page says it lives. The 404 is served at every unknown URL, so it has no one address. */
+const ADDRESS = {
+  'index.html': '',
+  'help.html': 'help.html',
+  'legal/index.html': 'legal/',
+  ...Object.fromEntries(PUBLISHED_POLICIES.map((t) => [`legal/${SLUG[t]}.html`, `legal/${SLUG[t]}.html`])),
+  '404.html': null,
+};
+
+test('the preview card is an image every platform will draw large', () => {
+  // Meta's WhatsApp spec: under 600 KB, at least 300px wide, no wider than 4:1.
+  // WhatsApp is widely reported to drop previews from about 300 KB, and it is
+  // how Sua links actually travel, so the budget is the lower figure. Facebook
+  // recommends at least 1200×630 and draws 1.91:1 without cropping.
+  assert.ok(PNG.equals(readFileSync(join(DIST, 'assets', OG_CARD.file))), 'the build did not ship the committed card');
+  const size = pngDimensions(PNG);
+  assert.deepEqual(size, { width: OG_CARD.width, height: OG_CARD.height }, 'the card is not the size its tags declare');
+  assert.ok(size.width >= 1200 && size.height >= 630, 'smaller than Facebook’s recommended 1200×630');
+  assert.ok(Math.abs(size.width / size.height - 1.91) < 0.01, 'not 1.91:1 — Facebook would crop it');
+  assert.ok(PNG.length <= OG_CARD.maxBytes, `the card is ${Math.round(PNG.length / 1024)} KB, over the 300 KB budget`);
+});
+
+test('the preview card was rendered from the composition as it stands', () => {
+  // The PNG is committed, so a new headline, colour, font or hero drawing that
+  // was never re-rendered would ship the old picture indefinitely. The renderer
+  // stamps the hash of exactly what it rendered into the file.
+  assert.equal(
+    pngText(PNG, SOURCE_KEYWORD),
+    ogCardSourceHash(),
+    'site/assets/og-card.png is stale — re-render it with: pnpm --filter @sua/site og-card',
+  );
+});
+
+test('every page names its picture, its address and its title the way WhatsApp asks', () => {
+  // Every page is accounted for, so a new one cannot quietly ship without.
+  assert.deepEqual(Object.keys(ADDRESS).sort(), [...pageFiles].sort(), 'a page has no expected address');
+
+  const image = `${SITE}/assets/${OG_CARD.file}?v=${ogImageVersion(PNG)}`;
+  for (const file of pageFiles) {
+    const { head, tags, canonical } = previewOf(file);
+    // WhatsApp only reads the first 300 KB of a page for these tags.
+    assert.ok(Buffer.byteLength(head) < 300 * 1024, `${file}: <head> ends past 300 KB`);
+    for (const k of ['og:title', 'og:description', 'og:site_name']) {
+      assert.ok(tags[k]?.trim(), `${file}: no ${k}`);
+    }
+    // The brand travels in og:site_name and in the picture; the title is the content's own.
+    assert.ok(!/^Sua —|— Sua$/.test(tags['og:title']), `${file}: og:title is branded ("${tags['og:title']}")`);
+
+    // Absolute, versioned, and a file this build actually wrote.
+    assert.equal(tags['og:image'], image, `${file}: og:image`);
+    assert.equal(tags['twitter:image'], image, `${file}: twitter:image`);
+    const hit = resolve(tags['og:image'], file);
+    assert.ok(hit && existsSync(join(DIST, hit.file)), `${file}: og:image does not resolve to a built file`);
+    assert.equal(tags['og:image:width'], String(OG_CARD.width), `${file}: og:image:width`);
+    assert.equal(tags['og:image:height'], String(OG_CARD.height), `${file}: og:image:height`);
+    assert.equal(tags['og:image:type'], OG_CARD.type, `${file}: og:image:type`);
+    assert.ok(tags['og:image:alt']?.trim(), `${file}: no og:image:alt`);
+    assert.equal(tags['twitter:card'], 'summary_large_image', `${file}: twitter:card`);
+
+    // A page's canonical address is its own; the 404 has none to give.
+    const address = ADDRESS[file];
+    if (address === null) {
+      assert.equal(tags['og:url'], undefined, `${file}: claims an address it does not have`);
+      assert.equal(canonical, null, `${file}: claims an address it does not have`);
+    } else {
+      assert.equal(tags['og:url'], `${SITE}/${address}`, `${file}: og:url`);
+      assert.equal(canonical, tags['og:url'], `${file}: canonical and og:url disagree`);
+      assert.equal(resolve(tags['og:url'], file)?.file, file, `${file}: og:url names another page`);
+    }
+  }
+});
+
+test('a build that does not know its address publishes no broken preview', () => {
+  // A relative og:image is not a smaller preview to WhatsApp, X or LinkedIn —
+  // it is a broken one. With no address a page keeps its title and description
+  // and claims no picture at all.
+  const tags = previewTags({
+    title: 'Sua — help and support',
+    description: 'How to reach Sua.',
+    siteUrl: null,
+    path: 'help.html',
+    imageVersion: 'abc123',
+  });
+  assert.ok(!/og:image|og:url|canonical|twitter:image/.test(tags), 'emitted an address-dependent tag with no address');
+  assert.match(tags, /<meta name="twitter:card" content="summary">/);
+  assert.match(tags, /<meta property="og:title" content="Help and support">/);
+  assert.equal(unbrandedTitle('Privacy Policy — Sua'), 'Privacy Policy');
+  assert.equal(unbrandedTitle('Sua — verified home tutoring in Ghana'), 'Verified home tutoring in Ghana');
+});
+
+test('the address comes from SITE_URL, then Render, and a malformed one stops the build', () => {
+  assert.equal(resolveSiteUrl({}), null);
+  assert.equal(resolveSiteUrl({ SITE_URL: '  ' }), null, 'a blank value is unset');
+  const render = 'https://sua-site.onrender.com';
+  assert.equal(resolveSiteUrl({ RENDER_EXTERNAL_URL: render }), render, 'Render’s own address is not used');
+  assert.equal(
+    resolveSiteUrl({ SITE_URL: 'https://sua.example/', RENDER_EXTERNAL_URL: render }),
+    'https://sua.example',
+    'a configured domain must win over the onrender.com address',
+  );
+  assert.equal(resolveSiteUrl({ SITE_URL: 'https://example.org/sua//' }), 'https://example.org/sua');
+  for (const bad of [
+    'http://sua.example',
+    'sua.example',
+    'https://sua.example/?utm_source=x',
+    'https://sua.example/#top',
+    'https://user:pw@sua.example',
+  ]) {
+    assert.throws(() => resolveSiteUrl({ SITE_URL: bad }), /SITE_URL/, `accepted "${bad}"`);
+  }
+  // And it really stops the build. On Render a failed build leaves the last
+  // good deploy serving, which beats publishing tags that point nowhere.
+  const run = spawnSync(process.execPath, [join(HERE, 'build.mjs')], {
+    env: { ...buildEnv, SITE_URL: 'http://sua.example' },
+    encoding: 'utf8',
+  });
+  assert.notEqual(run.status, 0, 'the build accepted an http:// address');
+  assert.match(run.stderr, /SITE_URL must be an https:\/\/ address/);
 });
