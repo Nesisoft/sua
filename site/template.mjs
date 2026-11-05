@@ -13,6 +13,7 @@
  * page, and it buys a first paint with no second round trip — the right trade
  * for the connection this is actually for.
  */
+import { OG_CARD } from './og-card.mjs';
 
 const ESCAPES = {
   '&': '&amp;',
@@ -321,6 +322,107 @@ const NAV = [
   ['help.html', 'Help'],
 ];
 
+/* ------------------------------------------------------------------ *
+ * Link previews                                                        *
+ * ------------------------------------------------------------------ */
+
+/**
+ * Where the site is publicly served — `https://host[/path]`, no trailing slash —
+ * or null when nothing says.
+ *
+ * Every other link on this site is relative, and works on any host with no
+ * configuration. Link previews are the one thing that cannot be: Meta's
+ * WhatsApp spec requires `og:image` to be an ABSOLUTE URL and `og:url` to name
+ * the page's canonical address, and a static build has no request to read a
+ * host from. So the build is told:
+ *
+ *   SITE_URL             the site's own address. Set it once a domain exists.
+ *   RENDER_EXTERNAL_URL  set by Render for a static site, at build time, to its
+ *                        onrender.com address — so a Render deploy gets
+ *                        previews with nothing configured at all.
+ *
+ * With neither, pages still carry a title and description, just no picture.
+ * A MALFORMED value fails the build instead of publishing tags that point
+ * nowhere; on Render a failed build leaves the last good deploy serving.
+ */
+export function resolveSiteUrl(env = {}) {
+  const name = ['SITE_URL', 'RENDER_EXTERNAL_URL'].find((k) => env[k]?.trim());
+  if (!name) return null;
+  const raw = env[name].trim();
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`${name} is not a URL: "${raw}"`);
+  }
+  // The site is only ever served over https, so anything else is a typo — and
+  // a preview pointing at http:// would advertise an unencrypted copy of it.
+  if (url.protocol !== 'https:') throw new Error(`${name} must be an https:// address (got "${raw}")`);
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error(`${name} must be a plain address, with no credentials, query or fragment (got "${raw}")`);
+  }
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+}
+
+/**
+ * `og:title` without the brand. Meta's WhatsApp spec asks for the title of the
+ * content "without any branding": the brand travels as `og:site_name` and in
+ * the picture itself. The page's <title> keeps it, for tabs and search results.
+ */
+export function unbrandedTitle(title) {
+  const bare = title.replace(/^Sua\s+—\s+/, '').replace(/\s+—\s+Sua$/, '').trim();
+  return bare.charAt(0).toUpperCase() + bare.slice(1);
+}
+
+/**
+ * The tags a link preview is built from.
+ *
+ * @param siteUrl from resolveSiteUrl; null emits only what needs no address.
+ * @param path the page's path from the site root ('' for the landing page), or
+ *   null for a page with no single address — the 404, which a host serves at
+ *   every unknown URL, so a canonical naming one of them would be a lie.
+ * @param imageVersion a hash of the image's bytes. Facebook caches preview
+ *   images by URL and says a replaced image needs a new one, so the URL changes
+ *   exactly when the picture does — and the old URL still resolves.
+ *
+ * The twitter:* tags are written out rather than left to fall back to og:*.
+ * The fallback is long-standing, but X's card documentation has gone from
+ * docs.x.com, so nothing current promises it.
+ */
+export function previewTags({ title, description, siteUrl = null, path = null, imageVersion = null }) {
+  const prop = (p, v) => `<meta property="${p}" content="${esc(v)}">`;
+  const name = (n, v) => `<meta name="${n}" content="${esc(v)}">`;
+  const heading = unbrandedTitle(title);
+  const tags = [
+    prop('og:site_name', 'Sua'),
+    prop('og:type', 'website'),
+    prop('og:title', heading),
+    prop('og:description', description),
+  ];
+  const twitter = [name('twitter:title', heading), name('twitter:description', description)];
+  if (!siteUrl) return [...tags, name('twitter:card', 'summary'), ...twitter].join('\n');
+
+  if (path !== null) {
+    const url = `${siteUrl}/${path}`;
+    tags.push(prop('og:url', url), `<link rel="canonical" href="${esc(url)}">`);
+  }
+  const image = `${siteUrl}/assets/${OG_CARD.file}${imageVersion ? `?v=${imageVersion}` : ''}`;
+  tags.push(
+    prop('og:image', image),
+    prop('og:image:type', OG_CARD.type),
+    prop('og:image:width', String(OG_CARD.width)),
+    prop('og:image:height', String(OG_CARD.height)),
+    prop('og:image:alt', OG_CARD.alt),
+  );
+  return [
+    ...tags,
+    name('twitter:card', 'summary_large_image'),
+    ...twitter,
+    name('twitter:image', image),
+    name('twitter:image:alt', OG_CARD.alt),
+  ].join('\n');
+}
+
 /**
  * @param depth how many directories deep the page sits, so relative links work
  *   on any static host without needing absolute URLs or a configured base.
@@ -333,6 +435,7 @@ const NAV = [
  *   nav that leads nowhere.
  * @param subnav section anchors for the sticky second bar; landing page only.
  * @param ctaBar the sticky bottom button shown on small screens.
+ * @param path / site for the link-preview tags — see previewTags().
  */
 export function page({
   title,
@@ -344,6 +447,8 @@ export function page({
   active = '',
   subnav = null,
   ctaBar = null,
+  path = null,
+  site = { url: null, imageVersion: null },
 }) {
   // Where the site root is, seen from this page. Never the empty string: an
   // empty href is a link to the page you are already on, which is how the logo
@@ -378,9 +483,7 @@ export function page({
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="theme-color" content="#0C1A14">
-<meta property="og:title" content="${esc(title)}">
-<meta property="og:description" content="${esc(description)}">
-<meta property="og:type" content="website">
+${previewTags({ title, description, siteUrl: site.url, path, imageVersion: site.imageVersion })}
 <link rel="icon" href="${up}assets/favicon.png">
 <link rel="preload" href="${up}assets/fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="${up}assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>

@@ -286,6 +286,13 @@ services:
       # removes that contact immediately, instead of waiting for a rebuild.
       - key: SITE_API_URL
         sync: false # e.g. https://api.yourdomain.com
+      # The site's own public address, for link previews: WhatsApp requires the
+      # preview image to be an ABSOLUTE URL, and a static build has no request
+      # to read a host from. Leave it blank until a custom domain exists — the
+      # build then uses RENDER_EXTERNAL_URL, which Render sets at build time to
+      # this service's onrender.com address. Must be https://.
+      - key: SITE_URL
+        sync: false # e.g. https://yourdomain.com
     routes:
       - type: rewrite
         source: /404

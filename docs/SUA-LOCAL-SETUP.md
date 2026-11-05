@@ -154,6 +154,10 @@ SITE_API_URL=http://127.0.0.1:3000 pnpm --filter @sua/site build
 With nothing set it points at the deployed API, which is fine for checking layout
 but will not show your local `SUPPORT_*` values.
 
+A local build also warns that it has no `SITE_URL`. That is expected: link
+previews need the site's public `https` address, which a local build does not
+have, so the pages are built without a preview image.
+
 ### Sua Tutor app — Metro on :8081
 
 ```bash

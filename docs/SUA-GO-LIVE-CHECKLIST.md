@@ -41,6 +41,7 @@ detailed how-to lives in two runbooks:
 - [ ] Create the first admin (`admin:create`).
 - [ ] Build + host the admin web (`VITE_API_URL` baked in); log in.
 - [ ] Build + host the **public website** (`site/`, `SITE_API_URL` baked in): landing page, legal documents, help. Check `/legal/privacy.html` renders and names the version `POLICY_VERSION_PRIVACY` is set to.
+- [ ] **Link previews:** set `SITE_URL` to the site's domain once there is one (on Render it otherwise uses the `onrender.com` address). Paste the site's link into a WhatsApp chat **without sending** and confirm the Sua card appears above the message box.
 
 ## 2. Wire integrations & verify
 

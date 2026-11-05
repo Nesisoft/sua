@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "pretest": "pnpm --filter @sua/shared build",
     "test": "node --test build.test.mjs",
-    "preview": "node build.mjs && node serve.mjs"
+    "preview": "node build.mjs && node serve.mjs",
+    "og-card": "node render-og-card.mjs"
   },
   "dependencies": {
     "@sua/shared": "workspace:*"
