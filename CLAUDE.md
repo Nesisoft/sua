@@ -4594,12 +4594,13 @@ sua/
     because nothing was left alive to raise one. The 8 surviving **draft** agents carried the real findings
     (the GSM-7 encoding defect and the missing `contractId`), in `payloadGaps`, not in `problems`. **Read the
     failures list and the per-agent results before believing a review is clean.**
-  - **Still open from the drafters' `payloadGaps`, NOT done:** adding `mode` and the lesson length to the
-    reminder payload (both free at the call site) so a reminder can say *"be at home"* vs *"be at a screen"*
-    and *"for an hour"*; and putting the meeting-room URL on a virtual reminder so the push taps straight
-    through. Both are additive and worth a follow-up. Deliberately NOT added: the contract's
-    `locationLat/lng/Label`, which are the privacy-gated meeting point — `MeetingPointService` is the only
-    sanctioned discloser and every tutor read is audited, so a payload copy would bypass both.
+  - **Still open from the drafters' `payloadGaps`, NOT done:** *(✅ mode and length done since, and a tapped push
+    now opens its lesson, where the room's link is one tap away — see "Reminders say how and how long")* adding
+    `mode` and the lesson length to the reminder payload (both free at the call site) so a reminder can say *"be
+    at home"* vs *"be at a screen"* and *"for an hour"*; and putting the meeting-room URL on a virtual reminder so
+    the push taps straight through. Both are additive and worth a follow-up. Deliberately NOT added: the
+    contract's `locationLat/lng/Label`, which are the privacy-gated meeting point — `MeetingPointService` is the
+    only sanctioned discloser and every tutor read is audited, so a payload copy would bypass both.
 
 - **Families can see how far a tutor is (DONE).** A parent testing the app asked how close each tutor was.
   Everything to answer that was already built and dark: `PublicTeacherDto.distanceKm` is computed from
@@ -5940,3 +5941,75 @@ sua/
     - **Nothing on Render to start** — the build falls back to the onrender.com address.
     - **Set `SITE_URL` once a domain exists.**
     - **Test it** by pasting the link into a WhatsApp chat without sending.
+
+- **Reminders say how and how long, and a tapped push opens its lesson (DONE).** Three asks, all approved
+  (2026-11): name the mode on every surface **including SMS**; give the length in push and in-app text **but
+  not SMS**; and make a tapped push open the right screen. **No migration.**
+  - **The payload carries facts, the renderer decides how to say them.** `notifyBoth` adds `mode` and
+    `scheduledEnd`. The END is the **scheduled** one: `sessions.duration_minutes` is the actual length,
+    written only at close, so it is always null at reminder time.
+  - **Why the mode goes in the SMS too.** It can change after booking (a `mode_change` amendment flips every
+    future session) and siblings on one contract can differ, and it decides whether a family must be at home
+    or at a screen. SMS is what many families actually read: push reaches Android only. "in-person" and
+    "online" are GSM-7, so a typical reminder stays one segment (measured: 65 characters). A ward name with a
+    non-GSM letter (Akan ɛ, ɔ) already made the message UCS-2 before this, and with the mode it can reach two
+    segments. Accepted: a family at the wrong place costs a lesson.
+  - **The length stays out of the SMS**: it is the one fact a family can do without on a text, and it is what
+    would push a typical reminder over one segment. `lengthPhrase` refuses a gap of zero, a negative one, over
+    a day, or an unparseable time, rather than printing a wrong length.
+  - **An unknown mode is never guessed at.** Looked up through `SESSION_MODES.includes`, not `mode in
+    MODE_WORD` — `'constructor' in {}` is true. A row queued without the new fields renders as before.
+  - **Neither app handled a push tap at all.** The server has sent `sessionId`/`contractId` with every push
+    since the notification-content work, and nothing on the device read them: a tap opened the app where it
+    was.
+  - **One route table** (`mobile-core/src/inbox/routes.ts`, `notificationHref(app, template, payload)`) now
+    drives both apps' inbox AND push taps, so a reminder tapped in the tray opens the same screen as the same
+    reminder in the inbox. Each app keeps its own ORDER, because the order is the decision (a parent's
+    `lesson_location_needed` goes to the picker before the session rule; a tutor's `session_earned` with a
+    sessionId goes to the lesson before the wallet rule).
+    - **Proved behaviour-preserving** with a one-off check against the old inline code for every template ×
+      5 payload shapes (315 cases per app), probed by reordering one rule (it failed), then **deleted**: a test
+      that embeds the old code would freeze routing.
+    - **Ids go into a path only when UUID-shaped.** On the push path the value comes off an Android intent,
+      which is not proof it came from Sua's server, so `../wallet` or `id?tab=x` reads as absent.
+  - **`tapFromResponse`** (`devices/push-tap.ts`, pure) reads the shape expo-notifications 57 builds for an
+    Android tray tap, read from the installed source (`NotificationSerializer.toResponseBundleFromExtras`):
+    the intent extras become `content.data`, FCM's message id becomes `request.identifier`, and the action is
+    the default one. Only the default action counts (not an action button), a response with no `template` is
+    not Sua's, and it never throws on junk.
+  - **`usePushTaps`** covers both ways a tap arrives: the one that LAUNCHED the app
+    (`getLastNotificationResponse` on mount) and later ones (the listener). The same tap can arrive both ways,
+    so a module-level Set acts once per notification, and `clearLastNotificationResponse` stops a remount
+    re-routing it. It marks the notification read, as the inbox does. Lazy import plus the Expo Go and web
+    guards, same as `registerForPush`.
+  - **Mounted in each app's signed-in tab layout (`AuthedTabs`), deliberately not the root layout.** The root
+    layout also renders the sign-in screens, and the re-consent gate replaces its navigator outright, so a
+    navigation from there can find no navigator. `AuthedTabs` is the first place that is both signed in and
+    inside a navigator, and it mounts only after the entry route's redirect, so the two cannot race. A tap
+    that launched the app waits on the native side until the user gets that far. With no better screen, a tap
+    opens the Alerts tab (`ALERTS_HREF`).
+  - **⚠️ A phone stays registered for an account's pushes after that account signs out.** Sign-out revokes
+    the refresh token only, `user_devices` is keyed by (user, token) and nothing deletes the row, and a second
+    account signing in on the same phone adds its own row with the same token. So a tap can belong to someone
+    else. `pushData` now carries **`recipientId`** and `tapIsFor` ignores a tap for another user; `pushData`
+    also writes its routing keys LAST, so no payload key can overwrite them. **The underlying issue is NOT
+    fixed:** the banners themselves (a child's first name, the tutor's name, the time) still arrive on that
+    phone. Unregistering a device on sign-out is an auth change, so it is flagged for a decision rather than
+    made.
+  - **⚠️ A container restart wiped the uncommitted work mid-way** — the working tree, the scratchpad,
+    `node_modules` and the local Postgres cluster, all of it (the repo is re-cloned shallow). It was rebuilt
+    from the conversation. **Push a WIP commit as soon as a change exists**: a local commit does not survive a
+    re-clone either.
+  - **Verified:** api unit 491 → **511** (renderer + `pushData`); mobile-core 81 → **110** (routes 14,
+    push-tap 15); the reminder e2e asserts `mode` and `scheduledEnd` in both parties' payloads and "in-person
+    lesson" / "for 1 hour" in the tutor's rendered inbox text. **Probes, each failing exactly its own tests:**
+    id guard off (3); any action counted as a tap (1); recipient guard off (1); routing keys left in the
+    payload (1); `pushData` keys written first (1); no recipient (2); length in the SMS (1); mode via `in` (1);
+    mode not named (2); and mode dropped from the reminder payload (the e2e, 1). **Real browser** (parent web
+    bundle against a stub API): the reminder opens `/session/<id>`, the pin alert opens
+    `/lesson-location/<contractId>`, `amendment_responded` stays in the inbox, each marked read, zero errors.
+    **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api 511, shared 97, admin 46, mobile-core
+    110, site 21, scripts 18) · **full e2e 34 suites / 357 tests**.
+  - **⚠️ The tap itself can only be verified on a device.** `usePushTaps` does nothing on web or in Expo Go
+    (remote push is gone there), so it needs a dev or preview build with FCM. Test: background the app, send a
+    reminder, tap it, and the lesson opens; then kill the app and repeat.
