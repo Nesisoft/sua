@@ -20,7 +20,7 @@
  * existed are still in the table, and a sweep can always fail to resolve a name.
  * A renderer that assumes its payload is complete produces "undefined's lesson".
  */
-import { formatMinor, type NotificationTemplate } from '@sua/shared';
+import { formatMinor, SESSION_MODES, type NotificationTemplate, type SessionMode } from '@sua/shared';
 
 export interface RenderedNotification {
   title: string;
@@ -182,6 +182,44 @@ function lessonMid(p: NotificationPayload): string {
   return ward ? `${ward}’s lesson` : 'your lesson';
 }
 
+/** How the lesson happens, in the words a family uses. */
+const MODE_WORD: Record<SessionMode, string> = { in_person: 'in-person', virtual: 'online' };
+
+/**
+ * 'in-person' / 'online', or null for anything else. Looked up through
+ * SESSION_MODES rather than `mode in MODE_WORD`, because `'constructor' in {}`
+ * is true and a payload value is never trusted to be a known mode.
+ */
+function modeWord(p: NotificationPayload): string | null {
+  const mode = str(p, 'mode');
+  return mode && (SESSION_MODES as readonly string[]).includes(mode) ? MODE_WORD[mode as SessionMode] : null;
+}
+
+/** "Kojo’s online lesson", or exactly `lesson()` when the mode is unknown. */
+function lessonWithMode(p: NotificationPayload): string {
+  const kind = modeWord(p);
+  if (!kind) return lesson(p);
+  const ward = str(p, 'wardName');
+  return ward ? `${ward}’s ${kind} lesson` : `Your ${kind} lesson`;
+}
+
+/**
+ * "2 hours", "45 minutes", "1 hour 15 minutes" from the scheduled start and end,
+ * or null. Refuses an end at or before the start, or more than a day after it,
+ * rather than telling a family a wrong length.
+ */
+export function lengthPhrase(startIso: string | null, endIso: string | null): string | null {
+  if (!startIso || !endIso) return null;
+  const minutes = Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 60_000);
+  if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 24 * 60) return null;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const bits: string[] = [];
+  if (hours) bits.push(`${hours} hour${hours === 1 ? '' : 's'}`);
+  if (rest) bits.push(`${rest} minute${rest === 1 ? '' : 's'}`);
+  return bits.join(' ');
+}
+
 /** " with Kofi Mensah", or nothing. The counterpart is per-recipient. */
 function withWhom(p: NotificationPayload): string {
   const name = str(p, 'counterpartName');
@@ -213,15 +251,26 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
   // --- sessions ------------------------------------------------------------
   // The time was ALWAYS in the payload (notifyBoth has passed scheduledStart
   // since Phase 3) and this table threw it away. That is the reported bug.
+  //
+  // The MODE goes on every surface, SMS included: it can change after booking
+  // (a mode change amendment flips every future session) and siblings on one
+  // contract can differ, and it decides whether a family needs to be at home or
+  // at a screen. SMS is what many families actually read (push reaches Android
+  // only). 'in-person'/'online' are GSM-7, so a typical reminder stays one
+  // segment; a name with a non-GSM letter (Akan ɛ, ɔ) already made the message
+  // UCS-2 at 70 characters a segment, and with the mode it can reach two. That
+  // cost is accepted: a family at the wrong place costs a lesson.
+  //
+  // The LENGTH stays out of the SMS: it is the one fact a family can do without
+  // on a text, and it is what would push a typical reminder over one segment.
   session_reminder: (p, now) => {
     const when = whenPhrase(str(p, 'scheduledStart'), now);
-    const who = withWhom(p);
+    const length = lengthPhrase(str(p, 'scheduledStart'), str(p, 'scheduledEnd'));
+    const what = `${lessonWithMode(p)}${withWhom(p)}`;
     return {
       title: 'Lesson reminder',
-      body: when ? `${lesson(p)}${who} is ${when}.` : `${lesson(p)}${who} is coming up soon.`,
-      sms: when
-        ? `Sua: ${lesson(p)}${who} is ${when}.`
-        : `Sua: ${lesson(p)}${who} is coming up soon.`,
+      body: when ? `${what} is ${when}${length ? `, for ${length}` : ''}.` : `${what} is coming up soon.`,
+      sms: when ? `Sua: ${what} is ${when}.` : `Sua: ${what} is coming up soon.`,
     };
   },
   // To the TUTOR in place of the reminder: Sua does not create meeting rooms, so

@@ -1,5 +1,5 @@
 import { NOTIFICATION_TEMPLATES } from '@sua/shared';
-import { renderNotification, whenPhrase, smsSegments, SMS_SOFT_LIMIT } from './notification-content';
+import { renderNotification, whenPhrase, smsSegments, SMS_SOFT_LIMIT, lengthPhrase } from './notification-content';
 import { pushData } from './notifications.service';
 import type { Notification } from '../database/entities';
 
@@ -22,6 +22,8 @@ const RICH: Record<string, unknown> = {
   sessionId: '8f1c0b2e-0000-4000-8000-000000000001',
   contractId: '8f1c0b2e-0000-4000-8000-000000000002',
   scheduledStart: '2026-09-25T16:00:00Z',
+  scheduledEnd: '2026-09-25T18:00:00Z',
+  mode: 'in_person',
   wardName: 'Akosua',
   counterpartName: 'Akosua Frimpong-Mensah',
   amountMinor: 125_000,
@@ -158,14 +160,92 @@ describe('whenPhrase', () => {
   });
 });
 
+describe('session_reminder: mode and length', () => {
+  const reminder = (extra: Record<string, unknown>) =>
+    renderNotification('session_reminder', { ...RICH, ...extra }, NOW);
+
+  it.each([
+    ['in_person', 'in-person'],
+    ['virtual', 'online'],
+  ])('names the mode on every surface, the SMS included (%s)', (mode, word) => {
+    const out = reminder({ mode });
+    expect(out.body).toContain(`${word} lesson`);
+    expect(out.sms).toContain(`${word} lesson`);
+  });
+
+  it('gives the length in the push and in-app text, and keeps it out of the SMS', () => {
+    const out = reminder({});
+    expect(out.body).toContain('for 2 hours');
+    expect(out.sms).not.toMatch(/hour|minute/);
+  });
+
+  it('reads as before for a row queued without a mode or an end', () => {
+    const { mode: _mode, scheduledEnd: _end, ...older } = RICH;
+    const out = renderNotification('session_reminder', older, NOW);
+    expect(out.body).toContain('Akosua’s lesson');
+    expect(`${out.body} ${out.sms}`).not.toMatch(/in-person|online|for \d/);
+  });
+
+  it.each(['hybrid', 'constructor', '', 42, null])('does not guess at a mode it does not know (%p)', (mode) => {
+    const out = reminder({ mode });
+    expect(out.body).toContain('Akosua’s lesson');
+    expect(`${out.body} ${out.sms}`).not.toMatch(/function|undefined|\[object/);
+  });
+
+  it('stays one GSM-7 segment at its widest', () => {
+    // The longer mode word, a two-part length and a dated (not "tomorrow") time.
+    const out = reminder({
+      mode: 'in_person',
+      scheduledStart: '2026-09-28T07:05:00Z',
+      scheduledEnd: '2026-09-28T08:20:00Z',
+    });
+    expect(smsSegments(out.sms)).toEqual({ encoding: 'GSM-7', segments: 1 });
+  });
+});
+
+describe('lengthPhrase', () => {
+  const start = '2026-09-25T16:00:00Z';
+  const after = (minutes: number) => new Date(Date.parse(start) + minutes * 60_000).toISOString();
+
+  it.each([
+    [60, '1 hour'],
+    [120, '2 hours'],
+    [45, '45 minutes'],
+    [75, '1 hour 15 minutes'],
+    [90, '1 hour 30 minutes'],
+    [480, '8 hours'],
+    [1, '1 minute'],
+  ])('reads %i minutes as "%s"', (minutes, phrase) => {
+    expect(lengthPhrase(start, after(minutes))).toBe(phrase);
+  });
+
+  it('is absent rather than wrong', () => {
+    expect(lengthPhrase(start, start)).toBeNull();
+    expect(lengthPhrase(start, after(-30))).toBeNull();
+    expect(lengthPhrase(start, after(25 * 60))).toBeNull();
+    expect(lengthPhrase(null, after(60))).toBeNull();
+    expect(lengthPhrase(start, null)).toBeNull();
+    expect(lengthPhrase(start, 'not-a-date')).toBeNull();
+  });
+});
+
 describe('pushData', () => {
   const row = (payload: Record<string, unknown>): Notification =>
-    ({ id: 'n1', template: 'session_reminder', payload }) as Notification;
+    ({ id: 'n1', userId: 'u1', template: 'session_reminder', payload }) as Notification;
 
   it('carries the payload so a tapped push can deep-link', () => {
     // It used to send only { template }, so a tap had nowhere to go.
     const data = pushData(row({ sessionId: 's1', contractId: 'c1' }));
     expect(data).toMatchObject({ template: 'session_reminder', notificationId: 'n1', sessionId: 's1', contractId: 'c1' });
+  });
+
+  it('says who it was sent to, so a tap on a shared phone is not routed into someone else’s lesson', () => {
+    expect(pushData(row({})).recipientId).toBe('u1');
+  });
+
+  it('never lets a payload key overwrite what a tap is routed by', () => {
+    const data = pushData(row({ template: 'x', notificationId: 'x', recipientId: 'x', sessionId: 's1' }));
+    expect(data).toMatchObject({ template: 'session_reminder', notificationId: 'n1', recipientId: 'u1', sessionId: 's1' });
   });
 
   it('stringifies every value, because FCM rejects a non-string', () => {

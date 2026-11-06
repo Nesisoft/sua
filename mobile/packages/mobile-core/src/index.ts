@@ -57,6 +57,9 @@ export * from './account';
 
 // Unified inbox (messages + alerts)
 export * from './inbox';
+// Where a notification opens: shared by the inbox and a tapped push.
+export { notificationHref, ALERTS_HREF } from './inbox/routes';
+export type { InboxApp } from './inbox/routes';
 export * from './progress';
 
 // Published legal documents (Terms, Privacy) — readable in-app.
@@ -71,7 +74,9 @@ export * from './profile-photo';
 // Device adapters
 export * from './devices/uploader';
 export { QrView, CheckinScanner, CheckinCapture, ManualCodeEntry, formatCheckinCode } from './devices/qr';
-export { registerForPush } from './devices/push';
+export { registerForPush, usePushTaps } from './devices/push';
+export { tapFromResponse, tapIsFor, DEFAULT_TAP_ACTION } from './devices/push-tap';
+export type { PushTap } from './devices/push-tap';
 // Reading the device's position. The tutor app turns a fix into a COARSE
 // geohash cell for its service area; the parent app pins a lesson location.
 export { getCurrentFix, isPreciseEnough, ACCEPTABLE_ACCURACY_METRES } from './devices/location';

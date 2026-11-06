@@ -441,6 +441,24 @@ describe('virtual sessions & amendments (Phase 7)', () => {
             const rendered = dto.find((n) => n.payload?.sessionId === soon.id);
             expect(rendered?.body).toBeTruthy();
             expect(rendered!.body).toMatch(/\d(am|pm)/); // a real clock time, not "soon"
+
+            // How and how long: the mode decides whether a family needs to be at
+            // home or at a screen, and it can change after booking. The END is
+            // the scheduled one — the row's own length is only written at close.
+            const stored = await ds.getRepository(Session).findOneByOrFail({ id: soon.id });
+            for (const payload of [parentPayload, teacherPayload]) {
+                expect(payload.mode).toBe('in_person');
+                expect(payload.scheduledEnd).toBe(stored.scheduledEnd.toISOString());
+            }
+            // This contract has no lesson pin, so the parent is sent the pin nudge
+            // instead; the tutor gets the reminder itself.
+            const tutorInbox = (await http.get('/me/notifications').set(auth(teacherToken)).expect(200))
+                .body as Array<{ template: string; payload: { sessionId?: string }; body?: string }>;
+            const reminder = tutorInbox.find(
+                (n) => n.template === 'session_reminder' && n.payload?.sessionId === soon.id,
+            );
+            expect(reminder?.body).toContain('in-person lesson');
+            expect(reminder?.body).toContain('for 1 hour');
         });
 
         it('hands the student the meeting room when the tutor has shared one', async () => {

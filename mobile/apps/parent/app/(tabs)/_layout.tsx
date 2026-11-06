@@ -1,7 +1,16 @@
 import { type ColorValue } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Redirect, Tabs } from 'expo-router';
-import { colors, fonts, useAuth, useConversations, useNotifications } from '@sua/mobile-core';
+import { Redirect, Tabs, router } from 'expo-router';
+import {
+  ALERTS_HREF,
+  colors,
+  fonts,
+  notificationHref,
+  useAuth,
+  useConversations,
+  useNotifications,
+  usePushTaps,
+} from '@sua/mobile-core';
 
 type IconName = keyof typeof MaterialCommunityIcons.glyphMap;
 
@@ -25,6 +34,10 @@ export default function TabsLayout() {
 }
 
 function AuthedTabs() {
+  // A tapped push opens what it is about, through the same table the inbox
+  // uses. Here, not in the root layout: this is the first place that is both
+  // signed in and inside a navigator. With no better screen, the Alerts tab.
+  usePushTaps((tap) => router.push(notificationHref('parent', tap.template, tap.payload) ?? ALERTS_HREF));
   const conversations = useConversations();
   const notifications = useNotifications();
   const unread =
