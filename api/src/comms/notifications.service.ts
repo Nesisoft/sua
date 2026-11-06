@@ -211,7 +211,7 @@ export class NotificationsService {
 const PUSH_DATA_VALUE_LIMIT = 256;
 
 export function pushData(n: Notification): Record<string, string> {
-  const out: Record<string, string> = { template: n.template, notificationId: n.id };
+  const out: Record<string, string> = {};
   const payload = (n.payload ?? {}) as Record<string, unknown>;
   for (const [key, value] of Object.entries(payload)) {
     if (value === null || value === undefined) continue;
@@ -221,5 +221,11 @@ export function pushData(n: Notification): Record<string, string> {
     const str = typeof value === 'object' ? JSON.stringify(value) : String(value);
     out[key] = str.length > PUSH_DATA_VALUE_LIMIT ? str.slice(0, PUSH_DATA_VALUE_LIMIT) : str;
   }
+  // Written LAST, so no payload key can overwrite what the app routes a tap by.
+  // `recipientId` lets the app ignore a tap meant for someone else: a phone stays
+  // registered for an account's pushes after that account signs out.
+  out.template = n.template;
+  out.notificationId = n.id;
+  out.recipientId = n.userId;
   return out;
 }

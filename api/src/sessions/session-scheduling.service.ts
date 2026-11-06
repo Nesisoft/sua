@@ -324,10 +324,19 @@ export class SessionSchedulingService {
     // CONTRACT-keyed screens — the meeting room is contracts.meeting_link and
     // the lesson pin is contracts.location_lat/lng — so with only a sessionId
     // the notification tells someone to act and hands them no route there.
+    // mode + scheduledEnd: a lesson's mode can change after booking (a mode
+    // change amendment flips every future session) and siblings on one contract
+    // can differ, so "Kojo's lesson is tomorrow at 4pm" alone cannot tell a
+    // family whether to be at home or at a screen. The END, not a length, so the
+    // payload carries facts and the renderer decides how to say them. It is the
+    // SCHEDULED end — `durationMinutes` on the row is the actual length, written
+    // only when the lesson closes, so it is always null at reminder time.
     const base = {
       sessionId: session.id,
       contractId: session.contractId,
       scheduledStart: session.scheduledStart.toISOString(),
+      scheduledEnd: session.scheduledEnd.toISOString(),
+      mode: session.mode,
     };
     // `counterpartName` is per-recipient — the OTHER party — so one copy string
     // ("Kojo's lesson with X") reads correctly to both. Same term the inbox
