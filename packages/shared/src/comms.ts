@@ -86,6 +86,16 @@ export interface RegisterDeviceRequest {
 }
 
 /**
+ * Sign out. `pushToken` is this phone's push token, when it registered one: the
+ * server forgets it for the signed-in account, so the phone stops receiving that
+ * account's notifications. Optional, so a build that predates it still signs out.
+ */
+export interface LogoutRequest {
+  refreshToken: string;
+  pushToken?: string;
+}
+
+/**
  * Every notification template the platform emits. Free TEXT in the schema; this
  * is the controlled vocabulary the application uses. Keep in lock-step with the
  * `template:` values recorded across the services.

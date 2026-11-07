@@ -35,6 +35,7 @@ import {
   TeacherProfile,
   TeacherReference,
   User,
+  UserDevice,
   Ward,
 } from '../database/entities';
 import { StorageService } from '../storage/storage.service';
@@ -291,6 +292,12 @@ export class DataRightsService {
         await m.delete(TeacherDocument, { teacherId: userId });
         anonymized.push('teacher_documents');
       }
+      // The account's phones. A push token identifies the person's device, and
+      // keeping it leaves that phone registered to an account that no longer
+      // exists. The users row is anonymised rather than deleted, so ON DELETE
+      // CASCADE never fires: this has to be said out loud.
+      const devices = await m.delete(UserDevice, { userId });
+      if ((devices.affected ?? 0) > 0) anonymized.push('user_devices');
       // withdraw any live consents
       await m.update(
         Consent,
