@@ -13,6 +13,7 @@ import {
   Subject,
   TeacherProfile,
   User,
+  UserDevice,
   Ward,
 } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
@@ -304,6 +305,124 @@ describe('comms & notifications (Phase 6)', () => {
       const res = await http.get('/me/notifications').set(auth(teacherToken)).expect(200);
       expect(Array.isArray(res.body)).toBe(true);
       expect(res.body.length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe('a phone signed out of an account stops receiving it', () => {
+    // Each case mints its own users and tokens: revoking a refresh token or
+    // taking a phone over must not reach into the fixtures the other suites use.
+    let issue: TokenService;
+    let seq = 0;
+    const mint = async () => {
+      seq += 1;
+      const user = await ds.getRepository(User).save(
+        ds.getRepository(User).create({
+          role: 'parent',
+          phoneE164: `+23326100${String(seq).padStart(4, '0')}`,
+          fullName: `Phone Owner ${seq}`,
+          status: 'active',
+          phoneVerifiedAt: new Date(),
+        }),
+      );
+      const pair = await issue.issuePair({ id: user.id, role: 'parent' });
+      return { user, access: pair.accessToken, refresh: pair.refreshToken };
+    };
+    const register = (access: string, pushToken: string) =>
+      http.put('/me/devices').set(auth(access)).send({ platform: 'android', pushToken }).expect(204);
+    const devicesOf = async (userId: string) =>
+      (await ds.getRepository(UserDevice).find({ where: { userId } })).map((d) => d.pushToken).sort();
+    const alert = (userId: string) =>
+      ds.getRepository(Notification).save(
+        ds
+          .getRepository(Notification)
+          .create({ userId, template: 'teacher_no_show', payload: {}, channel: 'in_app', status: 'queued' }),
+      );
+    const dispatch = () => http.post('/admin/scheduler/dispatch-notifications').set(auth(adminToken)).expect(200);
+
+    beforeAll(() => {
+      issue = app.get(TokenService);
+    });
+    beforeEach(() => {
+      pushCalls.length = 0;
+      smsCalls.length = 0;
+    });
+
+    it('signing out unregisters the phone, so the next alert goes by SMS instead', async () => {
+      const a = await mint();
+      await register(a.access, 'fcm_signout_a');
+      // Before: the phone receives the account's alerts.
+      await alert(a.user.id);
+      await dispatch();
+      expect(pushCalls.some((c) => c.token === 'fcm_signout_a')).toBe(true);
+
+      await http
+        .post('/auth/logout')
+        .set(auth(a.access))
+        .send({ refreshToken: a.refresh, pushToken: 'fcm_signout_a' })
+        .expect(204);
+      expect(await devicesOf(a.user.id)).toEqual([]);
+
+      // After: nothing more reaches that phone. A critical alert still reaches the
+      // person, by SMS to their own number rather than to whoever holds the phone.
+      pushCalls.length = 0;
+      await alert(a.user.id);
+      await dispatch();
+      expect(pushCalls.some((c) => c.token === 'fcm_signout_a')).toBe(false);
+      expect(smsCalls.some((c) => c.to === a.user.phoneE164)).toBe(true);
+    });
+
+    it('can only unregister the caller’s own phone', async () => {
+      const a = await mint();
+      const b = await mint();
+      await register(b.access, 'fcm_owner_b');
+      // a names b's token. The server scopes the delete to the signed-in caller,
+      // so naming someone else's phone does nothing to it.
+      await http
+        .post('/auth/logout')
+        .set(auth(a.access))
+        .send({ refreshToken: a.refresh, pushToken: 'fcm_owner_b' })
+        .expect(204);
+      expect(await devicesOf(b.user.id)).toEqual(['fcm_owner_b']);
+    });
+
+    it('still signs out a build that does not send the token', async () => {
+      const a = await mint();
+      await register(a.access, 'fcm_old_build');
+      await http.post('/auth/logout').set(auth(a.access)).send({ refreshToken: a.refresh }).expect(204);
+      // The session ended...
+      await http.post('/auth/refresh').send({ refreshToken: a.refresh }).expect(401);
+      // ...and the phone stays registered until the next account takes it over.
+      expect(await devicesOf(a.user.id)).toEqual(['fcm_old_build']);
+    });
+
+    it('the next account to register a phone takes it over, and only that phone', async () => {
+      const a = await mint();
+      const b = await mint();
+      await register(a.access, 'fcm_shared_phone');
+      await register(a.access, 'fcm_a_tablet');
+      // b signs in on a's old phone. a never signed out from it (an old build, or
+      // offline), which is exactly the case sign-out alone cannot cover.
+      await register(b.access, 'fcm_shared_phone');
+      await register(b.access, 'fcm_shared_phone'); // idempotent for its new owner
+      expect(await devicesOf(a.user.id)).toEqual(['fcm_a_tablet']);
+      expect(await devicesOf(b.user.id)).toEqual(['fcm_shared_phone']);
+
+      // So a's alerts reach a's own tablet and never the phone b now holds.
+      await alert(a.user.id);
+      await dispatch();
+      expect(pushCalls.some((c) => c.token === 'fcm_a_tablet')).toBe(true);
+      expect(pushCalls.some((c) => c.token === 'fcm_shared_phone')).toBe(false);
+    });
+
+    it('deleting an account removes its phones', async () => {
+      const a = await mint();
+      await register(a.access, 'fcm_erased');
+      const res = await http
+        .post(`/admin/compliance/users/${a.user.id}/erase`)
+        .set(auth(adminToken))
+        .expect(200);
+      expect(res.body.anonymized).toContain('user_devices');
+      expect(await devicesOf(a.user.id)).toEqual([]);
     });
   });
 
