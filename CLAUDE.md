@@ -5988,14 +5988,14 @@ sua/
     inside a navigator, and it mounts only after the entry route's redirect, so the two cannot race. A tap
     that launched the app waits on the native side until the user gets that far. With no better screen, a tap
     opens the Alerts tab (`ALERTS_HREF`).
-  - **⚠️ A phone stays registered for an account's pushes after that account signs out.** Sign-out revokes
-    the refresh token only, `user_devices` is keyed by (user, token) and nothing deletes the row, and a second
-    account signing in on the same phone adds its own row with the same token. So a tap can belong to someone
-    else. `pushData` now carries **`recipientId`** and `tapIsFor` ignores a tap for another user; `pushData`
-    also writes its routing keys LAST, so no payload key can overwrite them. **The underlying issue is NOT
-    fixed:** the banners themselves (a child's first name, the tutor's name, the time) still arrive on that
-    phone. Unregistering a device on sign-out is an auth change, so it is flagged for a decision rather than
-    made.
+  - **⚠️ A phone stays registered for an account's pushes after that account signs out.** *(✅ fixed since — see
+    "Signing out stops a phone receiving the account's notifications")* Sign-out revokes the refresh token only,
+    `user_devices` is keyed by (user, token) and nothing deletes the row, and a second account signing in on the
+    same phone adds its own row with the same token. So a tap can belong to someone else. `pushData` now carries
+    **`recipientId`** and `tapIsFor` ignores a tap for another user; `pushData` also writes its routing keys LAST,
+    so no payload key can overwrite them. **The underlying issue is NOT fixed:** the banners themselves (a child's
+    first name, the tutor's name, the time) still arrive on that phone. Unregistering a device on sign-out is an
+    auth change, so it is flagged for a decision rather than made.
   - **⚠️ A container restart wiped the uncommitted work mid-way** — the working tree, the scratchpad,
     `node_modules` and the local Postgres cluster, all of it (the repo is re-cloned shallow). It was rebuilt
     from the conversation. **Push a WIP commit as soon as a change exists**: a local commit does not survive a
@@ -6013,3 +6013,54 @@ sua/
   - **⚠️ The tap itself can only be verified on a device.** `usePushTaps` does nothing on web or in Expo Go
     (remote push is gone there), so it needs a dev or preview build with FCM. Test: background the app, send a
     reminder, tap it, and the lesson opens; then kill the app and repeat.
+
+- **Signing out stops a phone receiving the account's notifications (DONE).** Approved by the user (2026-11)
+  after the push-tap work flagged it. Nothing ever removed a `user_devices` row, so a phone kept receiving an
+  account's notifications after it signed out, and a second account signing in on the same phone added its own
+  row with the same token: both accounts' banners (a child's first name, a tutor's name, a lesson time) then
+  reached one lock screen. **No migration.**
+  - **Sign-out forgets the phone.** `POST /auth/logout` takes an optional `pushToken` and deletes it for the
+    **authenticated caller**, never for whoever the body's refresh token belongs to: this route does not tie
+    that token to the caller, so trusting it would let anyone unregister another account's phone by naming its
+    token. The revoke runs first and a failed cleanup is logged, not surfaced, because ending the session
+    matters more and the next half heals what this one misses.
+  - **Registering a phone takes it over.** `PUT /me/devices` deletes any OTHER account's row with the same
+    token. A push token identifies one install of one app, and an install is signed in to one account at a
+    time, so a token held elsewhere is stale by definition. This is the half that covers what sign-out cannot:
+    a sign-out that never reached the server (offline), and every build already installed, none of which sends
+    the token yet. It is enforced in code rather than by a unique index on purpose: the data may already hold
+    cross-account duplicates (that is the bug), and a migration that fails on production data is worse than a
+    delete before the upsert.
+  - **OTP verify now registers through the same upsert** rather than a bare `addDevice` insert, so a device
+    sent at sign-in gets the takeover too and a second sign-in adds no second row. Dormant today (neither app
+    sends `device` on verify), but the rule should not depend on which route wrote the row.
+  - **Account erasure deletes the account's device rows.** The `users` row is anonymised rather than deleted,
+    so `ON DELETE CASCADE` never fired and an erased account's push token stayed forever: an identifier for a
+    person's phone, kept after a right-to-erasure request. Reported as `user_devices` in `anonymized`.
+  - **Client:** the auth store's `logout()` sends the token from an injected lookup
+    (`createAuthStore(…, { pushToken })`, wired in `createRuntime` to `currentPushToken`). `registerForPush`
+    remembers the token it registered; the fallback asks the OS only where registration could have happened
+    (not web, not Expo Go, not without permission) and never prompts. **The lookup is raced against
+    `PUSH_TOKEN_DEADLINE_MS` (2s) and any failure reads as "no token"**: it touches a native module, so it is
+    the one part of sign-out that can stall, and sign-out must never hang on it. With no token the field is
+    left out, so the request is byte-identical to before on web.
+  - **Deploy order matters once:** `forbidNonWhitelisted` would make an API older than this 400 a `pushToken`,
+    leaving that sign-out's refresh token unrevoked. Render deploys the API on merge, before any app build
+    carrying this ships, so the normal order already holds; just don't point a new build at an old API.
+  - **Deliberately unchanged:** when the server REFUSES a refresh (a suspended or deactivated account), the
+    client clears the session locally without calling logout, because there is no valid session to
+    authenticate with. The phone stays registered until the next account takes it over, and a suspended user
+    should still receive the `account_*` notifications that explain it.
+  - **Verified:** `comms.e2e` **18 → 23** — sign-out unregisters the phone (pushed before, SMS fallback
+    after); it can only unregister the caller's own phone; a build that sends no token still signs out and its
+    refresh token is dead; the next account takes the phone over and only that phone, with the old owner's alert
+    reaching their tablet instead; erasure removes the devices. `store.test` **9 → 15** — token sent; none; no
+    lookup wired; lookup rejects; lookup throws; lookup never answers. **Probes, each failing exactly its own
+    tests:** delete scoped to the token only (1); no takeover (1); erasure keeps devices (1); logout ignores the
+    token (1); no deadline (1); token not sent (1); lookup failure escapes (2). **Real browser** (parent web
+    build against a stub API): Profile → Sign out → confirm lands on `/login` with the session cleared and zero
+    errors, and the API received `{"refreshToken":"r"}`, with no `pushToken` on web, which never registers one.
+    **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api 511, shared 97, admin 46, mobile-core
+    **116**, site 21, scripts 18) · **full e2e 34 suites / 362 tests**.
+  - **Still needs a device:** the native token lookup and the end-to-end effect (sign out, then no banner for
+    that account on that phone) can only be seen in a development or preview build with FCM.

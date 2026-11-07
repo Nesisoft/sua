@@ -1,6 +1,6 @@
 import { ApiError } from '../api/errors';
 import type { AuthSession, SuaApi } from '../api/client';
-import { createAuthStore } from './store';
+import { createAuthStore, PUSH_TOKEN_DEADLINE_MS } from './store';
 import type { PersistedSession, TokenStorage } from './storage';
 
 /**
@@ -176,5 +176,83 @@ describe('createAuthStore — when a token refresh fails', () => {
     await useStore.getState().hydrate();
     expect(await run()).toBeNull();
     expect(useStore.getState().session).toBeNull();
+  });
+});
+
+/**
+ * Sign-out names the phone it is leaving, so the server stops delivering the
+ * account's notifications to it. The token lookup touches a native module, so
+ * it is the one part of sign-out that can fail or stall, and sign-out must
+ * still finish when it does: these pin both halves.
+ */
+describe('createAuthStore — signing out names this phone', () => {
+  function storeWithLogout(pushToken?: () => Promise<string | null>) {
+    const calls: unknown[][] = [];
+    const storage = storageWith(TUTOR_SESSION);
+    const api = {
+      setToken: () => undefined,
+      setUnauthorizedHandler: () => undefined,
+      logout: async (...args: unknown[]) => {
+        calls.push(args);
+      },
+    } as unknown as SuaApi;
+    const useStore = createAuthStore(api, storage, 'teacher', pushToken ? { pushToken } : {});
+    return { useStore, storage, calls };
+  }
+
+  it('sends the push token, so the server stops notifying this phone', async () => {
+    const { useStore, storage, calls } = storeWithLogout(async () => 'fcm_tok');
+    await useStore.getState().hydrate();
+    await useStore.getState().logout();
+    expect(calls).toEqual([['r', 'fcm_tok']]);
+    expect(useStore.getState().session).toBeNull();
+    expect(await storage.load()).toBeNull();
+  });
+
+  it('signs out without a token when the phone has none', async () => {
+    const { useStore, calls } = storeWithLogout(async () => null);
+    await useStore.getState().hydrate();
+    await useStore.getState().logout();
+    expect(calls).toEqual([['r', undefined]]);
+  });
+
+  it('signs out as before when no lookup is wired in', async () => {
+    const { useStore, calls } = storeWithLogout();
+    await useStore.getState().hydrate();
+    await useStore.getState().logout();
+    expect(calls).toEqual([['r', undefined]]);
+  });
+
+  it.each([
+    ['rejects', () => Promise.reject(new Error('native module missing'))],
+    [
+      'throws',
+      () => {
+        throw new Error('boom');
+      },
+    ],
+  ])('still signs out when the token lookup %s', async (_how, lookup) => {
+    const { useStore, storage, calls } = storeWithLogout(lookup as () => Promise<string | null>);
+    await useStore.getState().hydrate();
+    await useStore.getState().logout();
+    expect(calls).toEqual([['r', undefined]]);
+    expect(useStore.getState().session).toBeNull();
+    expect(await storage.load()).toBeNull();
+  });
+
+  it('does not wait forever for a lookup that never answers', async () => {
+    const { useStore, storage, calls } = storeWithLogout(() => new Promise<string | null>(() => undefined));
+    await useStore.getState().hydrate();
+    jest.useFakeTimers();
+    try {
+      const done = useStore.getState().logout();
+      await jest.advanceTimersByTimeAsync(PUSH_TOKEN_DEADLINE_MS);
+      await done;
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(calls).toEqual([['r', undefined]]);
+    expect(useStore.getState().session).toBeNull();
+    expect(await storage.load()).toBeNull();
   });
 });

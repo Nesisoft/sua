@@ -560,19 +560,19 @@ Require a valid JWT. Several are shared by parents **and** teachers (messaging, 
 
 #### `POST` /auth/logout
 
-Revokes the supplied refresh token by deleting its jti from the Redis allowlist (AuthService.logout → TokenService.revoke).
+Ends the caller's session on this phone: revokes the supplied refresh token (deletes its jti from the Redis allowlist) and, when `pushToken` is given, forgets that push token for the caller so the phone stops receiving the account's notifications (AuthService.logout → TokenService.revoke + UsersService.removeDevice).
 
 **Auth:** JWT (any authenticated user)
 
 **Request:**
 
 ```ts
-{ refreshToken: string }
+{ refreshToken: string, pushToken?: string (max 512) }
 ```
 
 **Response:** `204 No Content`
 
-**Notes:** Returns 204 (@HttpCode). Guarded by JwtAuthGuard (valid access token required). Revoking an invalid/expired refresh token is a silent no-op.
+**Notes:** Returns 204 (@HttpCode). Guarded by JwtAuthGuard (valid access token required). Revoking an invalid/expired refresh token is a silent no-op. The device is removed for the AUTHENTICATED caller only, never for whoever the body's refresh token belongs to, so naming another account's token removes nothing. The revoke runs first; a failed device cleanup is logged and does not fail the request. `pushToken` is optional so older builds still sign out; a phone they leave registered is taken over by the next account that registers it (see `PUT /me/devices`).
 
 #### `GET` /auth/me
 
@@ -604,7 +604,7 @@ Registers or refreshes the caller's device push token (FCM) for notification fan
 
 **Response:** `204 No Content`
 
-**Notes:** @UseGuards(JwtAuthGuard); no @Roles so any logged-in user. Idempotent upsert: if a row with the same (userId, pushToken) exists it updates platform/label/lastSeenAt, else inserts a new user_devices row (pushToken/label stored as null when omitted). Returns HTTP 204 (empty body). Powers Phase-6 push (FCM) delivery.
+**Notes:** @UseGuards(JwtAuthGuard); no @Roles so any logged-in user. Idempotent upsert: if a row with the same (userId, pushToken) exists it updates platform/label/lastSeenAt, else inserts a new user_devices row (pushToken/label stored as null when omitted). Registering a token also TAKES THE PHONE OVER: any other account's row with the same token is deleted, since an app install is signed in to one account at a time and a token held elsewhere is stale (a sign-out that never reached the server, or a build that predates `pushToken` on `POST /auth/logout`). Returns HTTP 204 (empty body). Powers Phase-6 push (FCM) delivery.
 
 ### Sessions
 

@@ -143,7 +143,10 @@ export class AuthService {
       });
     }
 
-    await this.users.addDevice(user.id, dto.device);
+    // Through upsertDevice, like PUT /me/devices: a phone already registered to
+    // another account is taken over rather than shared, and signing in again on
+    // the same phone does not add a second row for it.
+    if (dto.device) await this.users.upsertDevice(user.id, dto.device);
 
     const tokens = await this.tokens.issuePair({ id: user.id, role: user.role });
     return { user: toPublicUser(user), created, ...tokens };
@@ -153,8 +156,24 @@ export class AuthService {
     return this.tokens.rotate(refreshToken);
   }
 
-  async logout(refreshToken: string): Promise<void> {
+  /**
+   * End this session, and stop this phone receiving the account's notifications.
+   *
+   * The device is removed for the AUTHENTICATED caller, never for whoever the
+   * refresh token in the body belongs to: this route does not tie that token to
+   * the caller, so trusting it would let anyone unregister another account's
+   * phone by naming its token. The revoke runs first and a failed cleanup cannot
+   * undo it; a phone left registered is taken over by the next account to sign
+   * in on it (UsersService.upsertDevice).
+   */
+  async logout(userId: string, refreshToken: string, pushToken?: string): Promise<void> {
     await this.tokens.revoke(refreshToken);
+    if (!pushToken) return;
+    try {
+      await this.users.removeDevice(userId, pushToken);
+    } catch (err) {
+      this.logger.warn(`Could not unregister a device at sign-out (user ${userId}): ${(err as Error).message}`);
+    }
   }
 
   async me(userId: string): Promise<PublicUser | null> {

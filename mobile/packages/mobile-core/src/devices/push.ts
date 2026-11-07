@@ -20,6 +20,14 @@ import { tapFromResponse, tapIsFor, type PushTap } from './push-tap';
  * import to call-time keeps the module graph clean; the Expo Go guard keeps it
  * silent there.
  */
+/**
+ * The push token this install registered in this launch, kept so sign-out can
+ * name the phone it is leaving. It belongs to the install rather than to the
+ * account, so it is not cleared at sign-out: whoever signs in next re-registers
+ * the same token from Home anyway.
+ */
+let registeredToken: string | null = null;
+
 export async function registerForPush(api: SuaApi): Promise<boolean> {
   // Expo Go (storeClient) has had no remote-push native module since SDK 53.
   if (Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
@@ -41,9 +49,34 @@ export async function registerForPush(api: SuaApi): Promise<boolean> {
       platform: Platform.OS === 'ios' ? 'ios' : 'android',
       pushToken: String(token),
     });
+    registeredToken = String(token);
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * This phone's push token, for sign-out to unregister. The one registered in
+ * this launch when there is one. Otherwise it is asked of the OS, because the
+ * phone may have been registered in an earlier launch that this one has not
+ * repeated yet — but only where registration could have happened at all: not on
+ * web, not in Expo Go, and not without notification permission, since
+ * registerForPush stops at each of those too. Never prompts, never throws.
+ */
+export async function currentPushToken(): Promise<string | null> {
+  if (registeredToken) return registeredToken;
+  if (Platform.OS === 'web' || Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
+    return null;
+  }
+  try {
+    const Notifications = await import('expo-notifications');
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status !== 'granted') return null;
+    const token = (await Notifications.getDevicePushTokenAsync()).data;
+    return token ? String(token) : null;
+  } catch {
+    return null;
   }
 }
 

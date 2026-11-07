@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import type { PublicRegistrationRole } from '@sua/shared';
 import { User, UserDevice } from '../../database/entities';
 
@@ -324,8 +324,19 @@ export class UsersService {
   /**
    * Register or refresh the caller's device push token (Phase 6). FCM tokens
    * rotate on the client; upsert by token so refreshing does not accumulate rows.
+   *
+   * Registering a phone also TAKES IT OVER. A push token identifies one install
+   * of one app, and an install is signed in to one account at a time, so the
+   * same token held by anyone else is stale: that account signed out of this
+   * phone, or its sign-out never reached us (offline, or a build too old to say
+   * which phone it was). Left in place, the phone keeps receiving the other
+   * account's notifications, a child's name and a lesson time among them, on
+   * whoever's lock screen it now is.
    */
   async upsertDevice(userId: string, device: DeviceInput): Promise<void> {
+    if (device.pushToken) {
+      await this.devices.delete({ pushToken: device.pushToken, userId: Not(userId) });
+    }
     const existing = device.pushToken
       ? await this.devices.findOne({ where: { userId, pushToken: device.pushToken } })
       : null;
@@ -337,5 +348,16 @@ export class UsersService {
       return;
     }
     await this.addDevice(userId, device);
+  }
+
+  /**
+   * Forget this push token for the user, at sign-out, so the phone stops
+   * receiving their notifications. Scoped to the user as well as the token:
+   * removing another account's registration is upsertDevice's job, and only
+   * when that account's phone is being signed in to by someone else.
+   */
+  async removeDevice(userId: string, pushToken: string): Promise<number> {
+    const result = await this.devices.delete({ userId, pushToken });
+    return result.affected ?? 0;
   }
 }

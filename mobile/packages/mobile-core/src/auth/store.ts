@@ -40,7 +40,45 @@ export interface AuthState {
  * cases the server cannot cover: an older API that ignores the `app` field, and
  * a session already persisted on-device from before this rule existed.
  */
-export function createAuthStore(api: SuaApi, storage: TokenStorage, app: AuthApp) {
+export interface AuthStoreOptions {
+  /**
+   * This phone's push token, if it registered one. Sent at sign-out so the
+   * server stops delivering the account's notifications to this phone. It must
+   * never hold sign-out up: it is raced against PUSH_TOKEN_DEADLINE_MS, and any
+   * failure reads as "no token". The server then hands the phone over to the
+   * next account that registers it, so a missed token is healed, not lost.
+   */
+  pushToken?: () => Promise<string | null>;
+}
+
+/** How long sign-out waits for this phone's push token before going without it. */
+export const PUSH_TOKEN_DEADLINE_MS = 2_000;
+
+/** The lookup's answer, or null if it fails, throws or is still thinking at the deadline. */
+async function withinDeadline(lookup?: () => Promise<string | null>): Promise<string | null> {
+  if (!lookup) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), PUSH_TOKEN_DEADLINE_MS);
+  });
+  try {
+    // Promise.resolve().then(...) so a lookup that throws synchronously is a
+    // rejection like any other, not an exception out of sign-out.
+    const answer = Promise.resolve()
+      .then(lookup)
+      .catch(() => null);
+    return await Promise.race([answer, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function createAuthStore(
+  api: SuaApi,
+  storage: TokenStorage,
+  app: AuthApp,
+  options: AuthStoreOptions = {},
+) {
   const apply = (session: PersistedSession | null) => {
     api.setToken(session?.accessToken);
   };
@@ -157,8 +195,11 @@ export function createAuthStore(api: SuaApi, storage: TokenStorage, app: AuthApp
       async logout() {
         const current = get().session;
         if (current) {
+          // Which phone is signing out, so the server stops sending this
+          // account's notifications to it.
+          const pushToken = await withinDeadline(options.pushToken);
           try {
-            await api.logout(current.refreshToken);
+            await api.logout(current.refreshToken, pushToken ?? undefined);
           } catch {
             // best-effort server-side revocation
           }

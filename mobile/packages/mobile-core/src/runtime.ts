@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import type { AuthApp } from '@sua/shared';
 import { SuaApi } from './api/client';
 import { createAuthStore, type AuthStore } from './auth/store';
+import { currentPushToken } from './devices/push';
 import type { TokenStorage } from './auth/storage';
 import { applyAppTheme } from './theme';
 
@@ -25,7 +26,9 @@ export function createRuntime(baseUrl: string, storage: TokenStorage, app: AuthA
   // calls createRuntime at module load, so this always precedes the first paint.
   applyAppTheme(app);
   const api = new SuaApi(baseUrl);
-  const useAuth = createAuthStore(api, storage, app);
+  // Sign-out names this phone's push token, so the server stops sending the
+  // account's notifications to it.
+  const useAuth = createAuthStore(api, storage, app, { pushToken: currentPushToken });
   const queryClient = new QueryClient({
     defaultOptions: {
       // refetchOnWindowFocus/Reconnect are driven by the RN bridges in
