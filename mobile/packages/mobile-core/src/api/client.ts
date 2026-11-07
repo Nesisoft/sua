@@ -47,6 +47,7 @@ import type {
   PublicTeacherDto,
   ReconcilePaymentResponse,
   RegisterDeviceRequest,
+  LogoutRequest,
   RequestPayoutRequest,
   SessionDetailDto,
   SessionDto,
@@ -308,8 +309,15 @@ export class SuaApi {
     return this.request('POST', '/auth/refresh', { refreshToken }, false);
   }
 
-  logout(refreshToken: string): Promise<void> {
-    return this.request('POST', '/auth/logout', { refreshToken });
+  /**
+   * End this session. `pushToken` is this phone's push token, when it has one:
+   * the server forgets it for this account, so the phone stops receiving the
+   * account's notifications. Left out of the body when absent, so an API that
+   * predates the field still accepts the request.
+   */
+  logout(refreshToken: string, pushToken?: string): Promise<void> {
+    const body: LogoutRequest = pushToken ? { refreshToken, pushToken } : { refreshToken };
+    return this.request('POST', '/auth/logout', body);
   }
 
   // --- catalog ---
