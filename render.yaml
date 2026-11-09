@@ -268,9 +268,9 @@ services:
         destination: /index.html
 
   # --- Public website (static) -------------------------------------------------
-  # The landing page, the published legal documents and the help page. This is
-  # what a store listing's Privacy URL and Support URL should point at once a
-  # domain exists; until then they point at the API's own /legal and /help.
+  # The landing page, the published legal documents and the help page, live at
+  # https://sua.nesisoft.com. Both store listings' Privacy URL and Support URL
+  # point here (/legal/privacy.html and /help.html).
   #
   # The legal pages are BUILT FROM docs/legal/*.md — the same files the API
   # serves — so the site cannot publish a different version of the privacy policy
@@ -280,6 +280,12 @@ services:
     runtime: static
     buildCommand: corepack enable && pnpm install && pnpm --filter @sua/shared build && pnpm --filter @sua/site build
     staticPublishPath: site/dist
+    # Declared here as well as in the dashboard. Render's Blueprint reference
+    # says what a sync does to many omitted fields, but not to `domains`, and
+    # listing it removes the doubt: add any further domain here too. Its DNS is
+    # a CNAME in Vercel, not Hostinger (docs/SUA-DEPLOYMENT.md §7a).
+    domains:
+      - sua.nesisoft.com
     envVars:
       # Where the help page reads Sua's current contact details from, at VIEW
       # time rather than build time — emptying a SUPPORT_* var on the API then
@@ -288,11 +294,12 @@ services:
         sync: false # e.g. https://api.yourdomain.com
       # The site's own public address, for link previews: WhatsApp requires the
       # preview image to be an ABSOLUTE URL, and a static build has no request
-      # to read a host from. Leave it blank until a custom domain exists — the
-      # build then uses RENDER_EXTERNAL_URL, which Render sets at build time to
-      # this service's onrender.com address. Must be https://.
+      # to read a host from. Set to the custom domain. Left blank, the build
+      # falls back to RENDER_EXTERNAL_URL, which Render sets at build time to
+      # this service's onrender.com address, and every page would name that as
+      # its own. Must be https://.
       - key: SITE_URL
-        sync: false # e.g. https://yourdomain.com
+        sync: false # https://sua.nesisoft.com
     routes:
       - type: rewrite
         source: /404

@@ -2986,8 +2986,8 @@ sua/
     and `SUPPORT_EMAIL` are live — the deployed `GET /support` returns `available: true` with a phone, a
     WhatsApp number and an email, and `/help` renders them. **Do not re-set these.** ⚠️ **Still open, and it
     is a listing task rather than a config one:** give both store listings the support URL
-    `https://<api-host>/help`. *(once the website is deployed, use its `/help.html` instead; the API's `/help` still
-    works — see `docs/SUA-STORE-SUBMISSION.md`)*
+    `https://<api-host>/help`. *(the website is live since: use `https://sua.nesisoft.com/help.html` instead; the
+    API's `/help` still works — see `docs/SUA-STORE-SUBMISSION.md`)*
   - **Also flagged, NOT built (real dead ends the map found, each its own job):** *(✅ all resolved since — the refresh
     loop and the frozen family's exit: "A family whose tutor is suspended can get out"; a wrong-app signup:
     "Registering in the wrong app is recoverable"; the other party's dispute: "A blocked account deletion no longer
@@ -5939,7 +5939,8 @@ sua/
       modules) · unit (api 491, shared 97, admin 46, mobile-core 81, site **21**, scripts 18).
   - **Needed from the user:**
     - **Nothing on Render to start** — the build falls back to the onrender.com address.
-    - **Set `SITE_URL` once a domain exists.**
+    - **Set `SITE_URL` once a domain exists.** *(✅ done: `https://sua.nesisoft.com` — see "The public website is
+      live at `sua.nesisoft.com`")*
     - **Test it** by pasting the link into a WhatsApp chat without sending.
 
 - **Reminders say how and how long, and a tapped push opens its lesson (DONE).** Three asks, all approved
@@ -6064,3 +6065,27 @@ sua/
     **116**, site 21, scripts 18) · **full e2e 34 suites / 362 tests**.
   - **Still needs a device:** the native token lookup and the end-to-end effect (sign out, then no banner for
     that account on that phone) can only be seen in a development or preview build with FCM.
+
+- **The public website is live at `sua.nesisoft.com` (DONE).** The `sua-site` Render service now answers at
+  `https://sua.nesisoft.com`. **No application code changed**: DNS, Render and one env var, plus `render.yaml` and
+  the runbooks (`SUA-DEPLOYMENT.md` §7a, the store-submission doc, the go-live checklist).
+  - **DNS lives in Vercel, not Hostinger.** `nesisoft.com` is registered at Hostinger, but its nameservers are
+    `ns1/ns2.vercel-dns.com`, so a record added in Hostinger's DNS editor is ignored. The record is a `CNAME`
+    `sua` → `sua-site-kxym.onrender.com` in Vercel (Domains → `nesisoft.com`); `sua.nesisoft.com` is deliberately
+    NOT added to a Vercel project. A default wildcard sends every name with no record of its own to Vercel
+    (`404 DEPLOYMENT_NOT_FOUND`); the specific record overrides it for `sua` alone.
+  - **Render** attaches the domain to `sua-site` and issued its certificate (Google Trust Services). The zone's CAA
+    records (Vercel's defaults: `letsencrypt.org`, `pki.goog`, `sectigo.com`) already allow both of Render's
+    authorities, and there are no AAAA records. `SITE_URL=https://sua.nesisoft.com` is set, so canonical and
+    link-preview tags name the domain rather than `onrender.com`. The `onrender.com` address stays enabled so
+    links already shared keep working; `www.sua.nesisoft.com` is not set up.
+  - **`render.yaml` now declares `domains: [sua.nesisoft.com]`.** The Blueprint reference documents what a sync
+    does to many omitted fields (`renderSubdomainPolicy` keeps its value; `buildFilter` is emptied) but is silent
+    on `domains`, so the domain is declared rather than left to a dashboard-only setting a sync might drop.
+  - **"It's not working" right after the change was a cached DNS answer on the user's device**, not the setup.
+    From outside, both public resolvers returned the CNAME, the certificate chain was the genuine Google Trust
+    Services one (checked with `openssl s_client`, because this container's proxy can re-sign TLS), every page
+    and asset returned 200, and a real browser loaded the help page with its contacts. **After a DNS change,
+    check from outside before debugging the setup**, and ask what error the person actually sees.
+  - **Store listings:** Support URL `https://sua.nesisoft.com/help.html`, Privacy URL
+    `https://sua.nesisoft.com/legal/privacy.html` (the API's `/help` and `/legal/privacy` remain the fallback).

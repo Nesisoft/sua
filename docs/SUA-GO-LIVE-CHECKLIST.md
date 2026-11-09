@@ -40,8 +40,8 @@ detailed how-to lives in two runbooks:
 - [ ] `GET /health/ready` → 200 (Redis + storage + migrations OK).
 - [ ] Create the first admin (`admin:create`).
 - [ ] Build + host the admin web (`VITE_API_URL` baked in); log in.
-- [ ] Build + host the **public website** (`site/`, `SITE_API_URL` baked in): landing page, legal documents, help. Check `/legal/privacy.html` renders and names the version `POLICY_VERSION_PRIVACY` is set to.
-- [ ] **Link previews:** set `SITE_URL` to the site's domain once there is one (on Render it otherwise uses the `onrender.com` address). Paste the site's link into a WhatsApp chat **without sending** and confirm the Sua card appears above the message box.
+- [x] Build + host the **public website** (`site/`, `SITE_API_URL` baked in): landing page, legal documents, help. Check `/legal/privacy.html` renders and names the version `POLICY_VERSION_PRIVACY` is set to. — ✅ live at `https://sua.nesisoft.com`; its privacy page names 2026-09-10, the version the API serves.
+- [ ] **Link previews:** set `SITE_URL` to the site's domain once there is one (on Render it otherwise uses the `onrender.com` address). Paste the site's link into a WhatsApp chat **without sending** and confirm the Sua card appears above the message box. (`SITE_URL` ✅ set to `https://sua.nesisoft.com`; only the WhatsApp check remains.)
 
 ## 2. Wire integrations & verify
 
@@ -61,8 +61,8 @@ detailed how-to lives in two runbooks:
 - [ ] **Support contact set** — at least one of `SUPPORT_EMAIL` / `SUPPORT_PHONE_E164` /
       `SUPPORT_WHATSAPP_E164` on the API host, and the **support URL** (`/help`) in both
       listings. Both stores block release without a support URL and email, and the
-      published Privacy Policy tells users they can reach us. Point the listings at the
-      website's `/help.html` and `/legal/privacy.html` once it is deployed.
+      published Privacy Policy tells users they can reach us. Point the listings at
+      `https://sua.nesisoft.com/help.html` and `https://sua.nesisoft.com/legal/privacy.html`.
 - [ ] **Emergency numbers CONFIRMED** — `GET /support` publishes police, DOVVSU and two
       helplines by default, and they are **unverified**. Check each against the publishing
       body and correct or suppress it with `EMERGENCY_*` on the API host (an empty value
