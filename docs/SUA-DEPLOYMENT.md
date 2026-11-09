@@ -231,6 +231,27 @@ SITE_URL=https://yourdomain.com SITE_API_URL=https://api.yourdomain.com pnpm --f
 Serve `site/dist/` from any static host / CDN (Cloudflare Pages, or the
 `sua-site` service in `render.yaml`).
 
+**Where it lives: `https://sua.nesisoft.com`**, served by the `sua-site` Render
+service. The address is wired in three places:
+
+- **DNS, in Vercel, not Hostinger.** `nesisoft.com` is registered at Hostinger,
+  but its nameservers are `ns1.vercel-dns.com` and `ns2.vercel-dns.com`, so Vercel
+  answers for every name under it and a record added in Hostinger's DNS editor is
+  ignored. The record is a `CNAME` named `sua` pointing at
+  `sua-site-kxym.onrender.com` (Vercel → Domains → `nesisoft.com`). Don't also add
+  `sua.nesisoft.com` to a Vercel project; that is for sites Vercel hosts.
+- **Render.** The domain is attached to `sua-site` (Settings → Custom Domains, and
+  `domains:` in `render.yaml`). Render issues and renews its certificate; the
+  domain's CAA records already allow Let's Encrypt and Google Trust Services.
+- **`SITE_URL=https://sua.nesisoft.com`** on `sua-site`, so each page names the
+  domain, not the `onrender.com` address, as its own (see below).
+
+A name under `nesisoft.com` with no record of its own falls to a wildcard that
+sends it to Vercel, which answers `404 DEPLOYMENT_NOT_FOUND`. A device still
+holding the old answer shows exactly that for a while after a DNS change, so
+clear its DNS cache or try another network before debugging the setup.
+`www.sua.nesisoft.com` is not set up.
+
 **Link previews need the site's own address.** A link shared on WhatsApp,
 Facebook, X, LinkedIn or iMessage shows the Sua card (`site/assets/og-card.png`)
 only if the page names it by an **absolute** URL — Meta's WhatsApp spec requires
@@ -239,8 +260,8 @@ it — and a static build has no request to read a host from:
 - **On Render there is nothing to set.** The build falls back to
   `RENDER_EXTERNAL_URL`, which Render sets for a static site, at build time, to
   its `onrender.com` address.
-- **Once a domain exists, set `SITE_URL`** to it, so shared links and canonical
-  URLs name the domain rather than `onrender.com`.
+- **With a domain, set `SITE_URL`** to it (`https://sua.nesisoft.com` today), so
+  shared links and canonical URLs name the domain rather than `onrender.com`.
 - **On any other host, set `SITE_URL`.** With neither variable the build warns,
   and pages preview with a title and description but no picture.
 - A malformed value (not `https://`, or carrying a query) **fails the build**. On
