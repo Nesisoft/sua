@@ -2,11 +2,12 @@ import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { SAFEGUARDING_OUTCOMES, type SafeguardingOutcome } from '@sua/shared';
+import { SAFEGUARDING_OUTCOMES, type DirectoryUserDto, type SafeguardingOutcome } from '@sua/shared';
 import { useApi, useAuth } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { dateTime, humanize, severityVariant, statusVariant } from '@/lib/format';
 import { IdTag, Loading, PageHeader } from '@/components/common';
+import { UserPicker, personLabel } from '@/components/pickers';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,7 +32,7 @@ export function SafeguardingDetail() {
   const [busy, setBusy] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [resolveOpen, setResolveOpen] = useState(false);
-  const [assignee, setAssignee] = useState('');
+  const [assignee, setAssignee] = useState<DirectoryUserDto | null>(null);
   const [outcome, setOutcome] = useState<SafeguardingOutcome>('reinstated');
   const [note, setNote] = useState('');
 
@@ -55,8 +56,12 @@ export function SafeguardingDetail() {
   }
 
   function openAssign() {
-    setAssignee(session?.userId ?? '');
+    setAssignee(null);
     setAssignOpen(true);
+  }
+
+  function assignTo(userId: string, who: string) {
+    return run(() => api.assignCase(caseId, { assignedTo: userId }), `Case assigned to ${who}`);
   }
 
   if (detailQ.isLoading || !detailQ.data) {
@@ -161,19 +166,34 @@ export function SafeguardingDetail() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Assign investigator</DialogTitle>
-            <DialogDescription>Defaults to you. Paste another admin’s user id to assign it to them. Assigning moves an open case to “investigating”.</DialogDescription>
+            <DialogDescription>
+              Take it yourself, or find another admin by name or phone. Assigning moves an open case to
+              “investigating”.
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-1.5">
-            <Label htmlFor="assignee">Admin user id</Label>
-            <Input id="assignee" value={assignee} onChange={(e) => setAssignee(e.target.value)} placeholder="admin UUID" />
-          </div>
-          <DialogFooter>
+          {/* Staff only: a case must never be handed to a parent or a tutor, and
+              a pasted id could be anyone's. */}
+          <UserPicker
+            label="Another admin"
+            placeholder="Search admins by name or phone"
+            roles={['admin', 'super_admin']}
+            value={assignee}
+            onChange={setAssignee}
+            disabled={busy}
+          />
+          <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="outline" onClick={() => setAssignOpen(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button disabled={busy || !assignee.trim()} onClick={() => run(() => api.assignCase(caseId, { assignedTo: assignee.trim() }), 'Case assigned')}>
-              Assign
-            </Button>
+            {assignee ? (
+              <Button disabled={busy} onClick={() => assignTo(assignee.id, personLabel(assignee))}>
+                Assign to {personLabel(assignee)}
+              </Button>
+            ) : (
+              <Button disabled={busy || !session?.userId} onClick={() => session && assignTo(session.userId, 'you')}>
+                Assign to me
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

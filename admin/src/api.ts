@@ -27,6 +27,8 @@ import type {
   UpdateLevelRequest,
   UpdatePricingBandRequest,
   UpdateSubjectRequest,
+  DirectoryContractDto,
+  DirectoryUserDto,
   DisputeDetailDto,
   DisputeDto,
   DisputeStatus,
@@ -64,6 +66,7 @@ import type {
   ResolveWelfareReportRequest,
   RevokeBadgeRequest,
   SchedulerJob,
+  UserRole,
 } from '@sua/shared';
 export type { SchedulerJob };
 
@@ -565,6 +568,22 @@ export class SuaAdminApi {
   // --- scheduler / ops jobs ---
   runSchedulerJob(job: SchedulerJob): Promise<Record<string, number>> {
     return this.request('POST', `/admin/scheduler/${job}`);
+  }
+
+  // --- directory: find a person or an arrangement by name or phone ---
+  /**
+   * So the console never asks an operator to type a UUID. `roles` narrows the
+   * search; an empty query returns nothing server-side, so callers need not
+   * guard it.
+   */
+  searchUsers(q: string, roles?: readonly UserRole[]): Promise<DirectoryUserDto[]> {
+    const qs = new URLSearchParams({ q });
+    if (roles?.length) qs.set('role', roles.join(','));
+    return this.request('GET', `/admin/directory/users?${qs.toString()}`);
+  }
+
+  searchContracts(q: string): Promise<DirectoryContractDto[]> {
+    return this.request('GET', `/admin/directory/contracts?${new URLSearchParams({ q }).toString()}`);
   }
 
   // --- audited conversation read ---

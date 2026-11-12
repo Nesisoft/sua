@@ -142,8 +142,11 @@ describe('admin directory', () => {
   });
 
   it('treats a typed wildcard as a literal, not as "everyone"', async () => {
-    expect(await users('%%')).toEqual([]);
-    expect(await users('__')).toEqual([]);
+    // Inside a NAME, which is the only place a wildcard reaches the LIKE match
+    // (a string with no letter is read as a phone number and loses them). Read
+    // as wildcards, both of these would match "Ama Mensah".
+    expect(await users('%ma')).toEqual([]);
+    expect(await users('A_a')).toEqual([]);
   });
 
   it('finds an arrangement by the family, the tutor or the child', async () => {
