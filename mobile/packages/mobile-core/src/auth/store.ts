@@ -95,6 +95,17 @@ export function createAuthStore(
    */
   let refreshInFlight: Promise<string | null> | null = null;
 
+  // Requests wait for hydrate() to restore the saved session, so a screen that
+  // fetches on a cold start sends the token instead of nothing (see
+  // SuaApi.holdRequestsUntil). Armed HERE, at creation, not inside hydrate():
+  // a child screen's first fetch can run before the root layout even calls it.
+  let releaseRequests: () => void = () => undefined;
+  api.holdRequestsUntil(
+    new Promise<void>((resolve) => {
+      releaseRequests = resolve;
+    }),
+  );
+
   const useStore = create<AuthState>((set, get) => {
     // Refresh handler: rotate tokens on a 401; persist the new pair or log out.
     api.setUnauthorizedHandler(() => {
@@ -158,6 +169,10 @@ export function createAuthStore(
         } catch {
           apply(null);
           set({ session: null, hydrated: true });
+        } finally {
+          // After apply(), so a held request reads the restored token. In a
+          // finally, so a failed read still lets the app's requests go out.
+          releaseRequests();
         }
       },
 

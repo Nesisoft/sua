@@ -88,6 +88,15 @@ import { ApiError, extractError, NO_RESPONSE_STATUS } from './errors';
  */
 const REQUEST_TIMEOUT_MS = 20_000;
 
+/**
+ * The longest a request waits for the stored session to be read (see
+ * `holdRequestsUntil`). Reading it is one secure-store call, normally tens of
+ * milliseconds; this only bounds the case where it never finishes. After it the
+ * request goes out as it always used to — a wrong-but-recoverable 401 is better
+ * than a screen that waits forever.
+ */
+export const REQUEST_HOLD_MAX_MS = 5_000;
+
 export interface AuthSession {
   accessToken: string;
   refreshToken: string;
@@ -173,6 +182,8 @@ interface AuthResponse {
 export class SuaApi {
   private token?: string;
   private onUnauthorized?: () => Promise<string | null>;
+  private held?: Promise<void>;
+  private holdMaxMs = REQUEST_HOLD_MAX_MS;
 
   constructor(
     private readonly baseUrl: string,
@@ -184,12 +195,56 @@ export class SuaApi {
     this.token = token;
   }
 
+  /**
+   * Hold every request until `gate` settles.
+   *
+   * The auth store reads the saved session asynchronously, and on a cold start
+   * a screen can ask for its data before that read finishes — a deep link opens
+   * a stack screen directly, and React runs a child's effects before the root
+   * layout's, which is where the read is started. That first request went out
+   * with no token, 401'd, and the 401 then ROTATED a refresh token that was
+   * perfectly good. Holding until the read is done means it carries the token
+   * it should have had all along.
+   *
+   * Bounded by `maxWaitMs`, and either outcome of `gate` releases it: this must
+   * only ever delay a request, never strand one.
+   */
+  holdRequestsUntil(gate: Promise<unknown>, maxWaitMs: number = REQUEST_HOLD_MAX_MS): void {
+    const held = gate.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.held = held;
+    this.holdMaxMs = maxWaitMs;
+    // Once released, later requests skip the wait entirely.
+    void held.then(() => {
+      if (this.held === held) this.held = undefined;
+    });
+  }
+
+  private async waitForHold(): Promise<void> {
+    const held = this.held;
+    if (!held) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const giveUp = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, this.holdMaxMs);
+    });
+    try {
+      await Promise.race([held, giveUp]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   /** Register a callback that refreshes the access token on a 401 (returns the new token or null). */
   setUnauthorizedHandler(handler?: () => Promise<string | null>): void {
     this.onUnauthorized = handler;
   }
 
   private async request<T>(method: string, path: string, body?: unknown, retry = true): Promise<T> {
+    // Before the token is read below, never after: the hold exists so this
+    // line sees the restored session rather than nothing.
+    if (this.held) await this.waitForHold();
     const headers: Record<string, string> = {};
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (this.token) headers.authorization = `Bearer ${this.token}`;

@@ -132,6 +132,7 @@ export const NOTIFICATION_TEMPLATES = [
   'ops_refund_backlog',
   'ops_treasury_short',
   'ops_payouts_failed',
+  'ops_payment_unmatched',
   'ops_welfare_report',
   'ops_safeguarding_overdue',
   'ops_teacher_photo_pending',
@@ -205,6 +206,9 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'ops_refund_backlog',
   'ops_treasury_short',
   'ops_payouts_failed',
+  // Money is in the gateway balance and nobody has been credited for it. The
+  // ledger cannot surface it — there is no row to reconcile against.
+  'ops_payment_unmatched',
   // A child-welfare concern must reach an on-call admin even with no push token.
   'ops_welfare_report',
   // The child-safety backstop. If push is unavailable this is precisely the

@@ -750,6 +750,24 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
       sms: 'Sua ops: tutor withdrawals failed and need a manual retry. Open the admin payouts queue.',
     };
   },
+  ops_payment_unmatched: (p) => {
+    const amount = money(p) ?? 'a payment';
+    const ref = str(p, 'reference');
+    const at = ref ? ` (reference ${ref})` : '';
+    if (str(p, 'reason') === 'amount_mismatch') {
+      const expected = money(p, 'expectedMinor') ?? 'a different amount';
+      return {
+        title: 'A payment came in at the wrong amount',
+        body: `Paystack reported ${amount} for a payment Sua expected to be ${expected}${at}. It was not applied. Check it in the admin payments list and settle or refund it by hand.`,
+        sms: 'Sua ops: a payment came in at the wrong amount and was not applied. Check the admin payments list.',
+      };
+    }
+    return {
+      title: 'A payment came in that Sua could not match',
+      body: `Paystack reported ${amount}${at} that matches no payment in Sua. The money is in the gateway balance but nobody has been credited for it. Find who paid and settle or refund it by hand.`,
+      sms: 'Sua ops: a payment came in that matches no booking. Find who paid in the Paystack dashboard.',
+    };
+  },
 };
 
 /**

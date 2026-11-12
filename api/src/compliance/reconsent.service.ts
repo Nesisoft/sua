@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import {
+  POLICY_TITLES,
   RECONSENT_POLICY_TYPES,
   type ConsentStatusDto,
   type OutdatedConsentDto,
@@ -11,7 +12,6 @@ import {
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
 import { Consent } from '../database/entities';
-import { PoliciesService } from '../policies/policies.service';
 import { ConsentService } from './consent.service';
 
 /**
@@ -35,7 +35,6 @@ export class ReconsentService {
   constructor(
     @InjectRepository(Consent) private readonly consents: Repository<Consent>,
     private readonly consent: ConsentService,
-    private readonly policies: PoliciesService,
     private readonly config: AppConfigService,
     private readonly audit: AuditService,
   ) {}
@@ -79,7 +78,11 @@ export class ReconsentService {
       if (!mine || mine < current) {
         outdated.push({
           type,
-          title: this.policies.get(type).title,
+          // The static title, not the loaded document's. Reading the file here
+          // meant one that failed to load made this throw a 404 for exactly the
+          // users who are outstanding — and the app's gate fails OPEN on an
+          // error, so the people who had to re-accept were the ones let through.
+          title: POLICY_TITLES[type],
           currentVersion: current,
           acceptedVersion: mine ?? null,
         });

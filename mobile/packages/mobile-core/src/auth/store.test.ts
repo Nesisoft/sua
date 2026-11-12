@@ -1,5 +1,5 @@
 import { ApiError } from '../api/errors';
-import type { AuthSession, SuaApi } from '../api/client';
+import { SuaApi, type AuthSession } from '../api/client';
 import { createAuthStore, PUSH_TOKEN_DEADLINE_MS } from './store';
 import type { PersistedSession, TokenStorage } from './storage';
 
@@ -15,6 +15,7 @@ function fakeApi(session: Partial<AuthSession> & { role: string }) {
   const api = {
     setToken: (t?: string) => tokens.push(t),
     setUnauthorizedHandler: () => undefined,
+    holdRequestsUntil: () => undefined,
     verifyOtp: async () => ({
       accessToken: 'access',
       refreshToken: 'refresh',
@@ -137,6 +138,7 @@ describe('createAuthStore — when a token refresh fails', () => {
       setUnauthorizedHandler: (h: () => Promise<string | null>) => {
         handler = h;
       },
+      holdRequestsUntil: () => undefined,
       refresh: async () => {
         throw err;
       },
@@ -192,6 +194,7 @@ describe('createAuthStore — signing out names this phone', () => {
     const api = {
       setToken: () => undefined,
       setUnauthorizedHandler: () => undefined,
+      holdRequestsUntil: () => undefined,
       logout: async (...args: unknown[]) => {
         calls.push(args);
       },
@@ -255,4 +258,64 @@ describe('createAuthStore — signing out names this phone', () => {
     expect(useStore.getState().session).toBeNull();
     expect(await storage.load()).toBeNull();
   });
+});
+
+/**
+ * A cold start used to send its first requests before the saved session was
+ * read. They went out with no token, 401'd, and the 401 rotated a refresh
+ * token that was perfectly good — a wasted round trip and a needless rotation
+ * on every launch that opened a screen directly. This drives the REAL client,
+ * not a fake, because the bug is in how the two meet.
+ */
+describe('createAuthStore — a request made before the session is restored', () => {
+  function realApi() {
+    const seen: { path: string; auth?: string }[] = [];
+    const api = new SuaApi('http://api', (async (url: string, init: RequestInit) => {
+      seen.push({ path: url.replace('http://api', ''), auth: (init.headers as Record<string, string>).authorization });
+      const ok = (init.headers as Record<string, string>).authorization === 'Bearer a';
+      return { ok, status: ok ? 200 : 401, json: async () => ({ balanceMinor: 0 }) } as Response;
+    }) as unknown as typeof fetch);
+    return { api, seen };
+  }
+
+  it('waits for hydrate and sends the stored token, with no refresh', async () => {
+    const { api, seen } = realApi();
+    const useStore = createAuthStore(api, storageWith(TUTOR_SESSION), 'teacher');
+
+    // The screen asks first; the root layout restores the session after.
+    // Caught at once, so a regression fails the assertions below rather than
+    // crashing the run on an unhandled rejection.
+    const wallet = api.getWallet().catch((e: unknown) => e);
+    await Promise.resolve();
+    expect(seen).toEqual([]); // held, not sent bare
+    await useStore.getState().hydrate();
+    expect(await wallet).toEqual({ balanceMinor: 0 });
+
+    expect(seen).toEqual([{ path: '/wallet/me', auth: 'Bearer a' }]);
+  });
+
+  it('lets requests go once hydrate fails, so a bad read never strands the app', async () => {
+    const { api, seen } = realApi();
+    const broken: TokenStorage = {
+      ...storageWith(null),
+      async load() {
+        throw new Error('secure store unavailable');
+      },
+    };
+    const useStore = createAuthStore(api, broken, 'teacher');
+    const wallet = api.getWallet().catch((e) => e);
+    await useStore.getState().hydrate();
+    expect(await wallet).toBeInstanceOf(ApiError);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('gives up waiting rather than holding a request forever', async () => {
+    const { api, seen } = realApi();
+    createAuthStore(api, storageWith(TUTOR_SESSION), 'teacher');
+    // Re-arm with a gate that never opens and a short bound.
+    api.holdRequestsUntil(new Promise(() => undefined), 20);
+    const wallet = await api.getWallet().catch((e) => e);
+    expect(wallet).toBeInstanceOf(ApiError);
+    expect(seen).toHaveLength(1);
+  }, 2_000);
 });

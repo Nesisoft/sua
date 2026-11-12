@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { AuditLog } from '../database/entities';
 
 export interface AuditInput {
@@ -18,14 +18,16 @@ export class AuditService {
     private readonly repo: Repository<AuditLog>,
   ) {}
 
-  record(input: AuditInput): Promise<AuditLog> {
-    const row = this.repo.create({
+  /** Pass `manager` to write the row inside the caller's transaction. */
+  record(input: AuditInput, manager?: EntityManager): Promise<AuditLog> {
+    const repo = manager ? manager.getRepository(AuditLog) : this.repo;
+    const row = repo.create({
       actorId: input.actorId ?? null,
       action: input.action,
       entityType: input.entityType,
       entityId: input.entityId ?? null,
       changes: input.changes ?? null,
     });
-    return this.repo.save(row);
+    return repo.save(row);
   }
 }

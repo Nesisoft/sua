@@ -399,22 +399,29 @@ export class TeachersService {
 
     profile.ghanaCardNumber = this.crypto.encryptField(normalized);
     profile.ghanaCardBlindIndex = blindIndex;
-    await this.profiles.save(profile);
 
-    // Act 843: capturing the Ghana Card is KYC processing — record consent once.
-    if (!(await this.hasKycConsent(userId))) {
-      await this.consents.record({
-        userId,
-        consentType: 'kyc_processing',
-        policyVersion: this.config.env.POLICY_VERSION_KYC_PROCESSING,
-        sourceIp,
-      });
-    }
-    await this.audit.record({
-      actorId: userId,
-      action: 'teacher.ghana_card_set',
-      entityType: 'teacher_profiles',
-      entityId: userId,
+    // Act 843: capturing the Ghana Card is KYC processing — record consent once,
+    // for the version in force. The card and its consent commit together: saved
+    // separately, a failure in between left a national ID stored with no consent
+    // behind it, which is the state the consent exists to rule out.
+    const needsConsent = !(await this.hasKycConsent(userId));
+    await this.profiles.manager.transaction(async (m) => {
+      await m.getRepository(TeacherProfile).save(profile);
+      if (needsConsent) {
+        await this.consents.record(
+          {
+            userId,
+            consentType: 'kyc_processing',
+            policyVersion: this.config.env.POLICY_VERSION_KYC_PROCESSING,
+            sourceIp,
+          },
+          m,
+        );
+      }
+      await this.audit.record(
+        { actorId: userId, action: 'teacher.ghana_card_set', entityType: 'teacher_profiles', entityId: userId },
+        m,
+      );
     });
     return { hasGhanaCard: true };
   }
