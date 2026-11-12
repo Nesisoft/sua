@@ -119,28 +119,35 @@ export class ParentsService {
     }
     await this.ensureProfile(userId);
 
-    const ward = await this.wards.save(
-      this.wards.create({
-        parentId: userId,
-        fullName: dto.fullName,
-        age: dto.age ?? null,
-        levelId: dto.levelId ?? null,
-        classLabel: dto.classLabel ?? null,
-        schoolName: dto.schoolName ?? null,
-      }),
-    );
-    await this.consents.record({
-      userId,
-      consentType: 'child_data',
-      policyVersion: this.config.env.POLICY_VERSION_CHILD_DATA,
-      onBehalfOfWard: ward.id,
-      sourceIp,
-    });
-    await this.audit.record({
-      actorId: userId,
-      action: 'parent.ward_added',
-      entityType: 'wards',
-      entityId: ward.id,
+    // One transaction: a child's details must never be stored without the
+    // consent that authorises storing them (Act 843). Saved separately, a
+    // failure after the ward row left a minor's data with no consent behind it.
+    const ward = await this.wards.manager.transaction(async (m) => {
+      const saved = await m.getRepository(Ward).save(
+        m.getRepository(Ward).create({
+          parentId: userId,
+          fullName: dto.fullName,
+          age: dto.age ?? null,
+          levelId: dto.levelId ?? null,
+          classLabel: dto.classLabel ?? null,
+          schoolName: dto.schoolName ?? null,
+        }),
+      );
+      await this.consents.record(
+        {
+          userId,
+          consentType: 'child_data',
+          policyVersion: this.config.env.POLICY_VERSION_CHILD_DATA,
+          onBehalfOfWard: saved.id,
+          sourceIp,
+        },
+        m,
+      );
+      await this.audit.record(
+        { actorId: userId, action: 'parent.ward_added', entityType: 'wards', entityId: saved.id },
+        m,
+      );
+      return saved;
     });
 
     const levelCodes = await this.levelCodeMap([ward.levelId]);
