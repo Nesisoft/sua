@@ -3360,7 +3360,8 @@ sua/
     "Safety · Esi — **Reviewed**" and "Welfare · Esi — **Received**" with no outcome and no narrative; Help's
     "Concerns you've reported" navigates there; the inbox alert **"Your report has been reviewed"** (unread
     badge 1) deep-links there; Profile carries the row. **Zero console errors.**
-  - **⚠️ Noticed while verifying, NOT fixed here (pre-existing, app-wide):** a stack route opened on a cold
+  - **⚠️ Noticed while verifying, NOT fixed here (pre-existing, app-wide):** *(✅ fixed since — see "Four
+    loose ends from the open-items list")* a stack route opened on a cold
     load fires its query **before** `hydrate()` installs the token, so the first request goes out with no
     `Authorization` header, 401s, and is recovered by the client's refresh-and-retry. Confirmed identical on
     the untouched `/disputes` route, so it is the app's existing behaviour, not this change — the tab screens
@@ -4194,7 +4195,8 @@ sua/
       no "I withdraw and want my account closed" path. (Related to decision §2.7, still open.)
     - **`marketing` is a fifth `CONSENT_TYPE` nothing ever writes**, yet `POST /me/consents/:type/withdraw`
       accepts it and returns `{withdrawn: 0}`.
-    - **No consent write shares a transaction with the action it authorises** — `createWard` saves the ward
+    - *(✅ this and the next item fixed since — see "Four loose ends from the open-items list")*
+      **No consent write shares a transaction with the action it authorises** — `createWard` saves the ward
       then the consent; `setGhanaCard` saves the encrypted card then the consent. A failure between leaves a
       minor's data or a national ID stored with no consent row, the precise state the check exists to prevent.
     - **A missing policy file silently disables the gate**: `status()` calls `policies.get(type).title` only
@@ -4996,7 +4998,8 @@ sua/
     Paystack **transfer** fees are not booked (only charge fees); a balance swept to a bank has no ledger
     representation, so it surfaces only as unexplained drift; and `handleWebhook` still drops a genuine
     `charge.success` on an unknown reference or an amount mismatch with nothing but a log line — real money
-    in the balance with no ledger row.
+    in the balance with no ledger row. *(✅ that last one now pages ops — see "Four loose ends from the
+    open-items list")*
   - **Operational note, 4th occurrence:** `pkill -f "<pattern>"` killed this shell again (exit 144) when the
     pattern matched its own command string. **Kill a dev server by port (`fuser -k -n tcp 3000`), in its own
     call.**
@@ -5468,7 +5471,8 @@ sua/
       everyone. Pre-existing and unchanged in severity at one instance (it was equally collapsed in memory before), so
       it is not a regression — but the limiter is close to useless until `app.set('trust proxy', 1)` is added, and the
       right hop count depends on whether anything else (Cloudflare, say) ever sits in front.
-    - **Every presigned PUT carries `x-amz-checksum-crc32=AAAAAA==`** — the CRC32 of a zero-byte body,
+    - *(✅ fixed since — `WHEN_REQUIRED` applied; see "Four loose ends from the open-items list")*
+      **Every presigned PUT carries `x-amz-checksum-crc32=AAAAAA==`** — the CRC32 of a zero-byte body,
       because the pinned SDK defaults `requestChecksumCalculation` to `WHEN_SUPPORTED` and a presigned PUT
       has no body at signing time. R2 is reported to reject exactly this. Present on the parent commit too,
       and latent only because object storage has never been exercised against R2 (still unchecked on the
@@ -6089,3 +6093,58 @@ sua/
     check from outside before debugging the setup**, and ask what error the person actually sees.
   - **Store listings:** Support URL `https://sua.nesisoft.com/help.html`, Privacy URL
     `https://sua.nesisoft.com/legal/privacy.html` (the API's `/help` and `/legal/privacy` remain the fallback).
+
+- **Four loose ends from the open-items list (DONE).** The engineering items that needed no decision from the
+  user, fixed together. **No migration.**
+  - **Upload links no longer sign a checksum of an empty file.** The AWS SDK's default
+    (`requestChecksumCalculation: WHEN_SUPPORTED`) computes a CRC32 of the request body when it signs, and a
+    presigned PUT has no body then, so every upload URL carried `x-amz-checksum-crc32=AAAAAA==`. A store that
+    checks it rejects every real upload, and R2 is reported to refuse the parameter. `StorageService` now sets
+    both checksum modes to `WHEN_REQUIRED` (PutObject does not require one), and `content-type;host` is still
+    the signed set. `storage.service.spec` asserts no checksum parameter remains and the binding survives.
+    **Still needs one real upload against R2** on a preview build to confirm.
+  - **A charge Sua cannot apply now pages ops.** `handleWebhook` used to log and drop a `charge.success` it
+    could not match, so real money sat in the Paystack balance with no ledger row and nobody told.
+    - **Covered:** an unknown reference, an amount that disagrees with the payment row (on the webhook path and
+      on reconcile), all through `flagUnmatchedCharge`. New critical template `ops_payment_unmatched` (SMS
+      fallback), an `audit_log` row `payment.unmatched` as the durable record, and a Redis `SET NX` dedupe for
+      30 days on reason + reference, so a webhook replay does not page twice.
+    - **Only Sua's own references count as unknown.** Payment references now carry the exported prefix
+      `SUA_REFERENCE_PREFIX` (`sua_`). A Paystack account can serve more than one integration, and alerting on
+      another one's charges would train ops to ignore the alert. An amount mismatch is always Sua's (the row
+      exists).
+    - **Nothing is settled on a mismatch.** The alert does not decide whose money it is; ops does, from the
+      Paystack dashboard.
+    - `payments-reconcile.e2e` **4 → 8**; each of the three alert paths fails its own test when disabled.
+  - **A consent commits with the record it covers.** `createWard` saved the child and then the child-data
+    consent, and `setGhanaCard` saved the encrypted card and then the KYC consent. A failure between the two
+    left a minor's details or a national ID stored with no consent behind it. Both now run in one transaction;
+    `ConsentService.record`/`recordMany` and `AuditService.record` take an optional `EntityManager` to join it.
+    The KYC "already consented?" check runs before the transaction, as before.
+  - **The re-consent status no longer depends on a policy file loading.** It read each outstanding document's
+    title from the loaded file, so a file that failed to load made `GET /me/consents/status` 404 for exactly
+    the users with something to re-accept, and the app's gate fails open on an error. It now uses the static
+    `POLICY_TITLES`, and `ReconsentService` no longer needs `PoliciesService` at all.
+  - New `consent-atomicity.e2e-spec` (3) forces each failure: the consent write throws, and no ward / no Ghana
+    Card is left behind; the policy lookup throws, and the status still names both documents. **All three fail
+    with the source fixes reverted.**
+  - **Mobile requests wait for the saved session on a cold start.** A screen opened directly (a deep link, a
+    push tap) fetched before the auth store had read the saved session: React runs a child's effects before
+    the root layout's, which is where `hydrate()` starts. The request went out with no token, 401'd, and the
+    401 rotated a refresh token that was valid all along.
+    - **Fixed in the API client, not per screen:** `createAuthStore` arms `SuaApi.holdRequestsUntil(...)` when it
+      is created (not inside `hydrate()`, which can be too late) and releases it in `hydrate()`'s `finally`,
+      after the token is applied. Every query, mutation and screen-level `useQuery` is covered with no per-hook
+      `enabled` flags to keep in step.
+    - **Bounded at `REQUEST_HOLD_MAX_MS` (5s)**, after which the request goes out as before: a read that never
+      finishes can delay a request but never strand it. A failed read also releases it.
+    - **Verified on the Parent web bundle against a logging stub**, before and after. Cold-starting `/disputes`
+      on the old bundle sent `GET /disputes/mine` with **no token**, then `POST /auth/refresh`, then the retry.
+      The fixed bundle sends **one request carrying the token and no refresh**, and a normal launch to `/`
+      still sends every request with the token.
+    - `store.test` **15 → 18**, driving the real `SuaApi` with the store. Each guard was probed: no hold in
+      `request()` → 1 fail; `hydrate()` never releasing → 2; an unbounded wait → 1. The first probe crashed the
+      worker on an unhandled rejection instead of failing an assertion, so the test now catches the request
+      at once.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **516**, shared 97, admin 46, mobile-core
+    **119**, site 21, scripts 18) · **full e2e 35 suites / 369 tests**.
