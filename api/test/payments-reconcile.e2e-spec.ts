@@ -1,7 +1,18 @@
 import { INestApplication } from '@nestjs/common';
+import { createHmac, randomUUID } from 'crypto';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { Booking, Subject, TeacherAvailability, TeacherProfile, TeacherSubject, User } from '../src/database/entities';
+import {
+  AuditLog,
+  Booking,
+  Notification,
+  Payment,
+  Subject,
+  TeacherAvailability,
+  TeacherProfile,
+  TeacherSubject,
+  User,
+} from '../src/database/entities';
 import { UsersService } from '../src/identity/users/users.service';
 import {
   PAYMENT_PROVIDER,
@@ -23,10 +34,14 @@ class FakePaystack implements PaymentProvider {
     this.lastInit = p;
     return { reference: p.reference, authorizationUrl: `https://paystack.test/${p.reference}` };
   }
+  /** What the gateway reports was taken. 0 = "not stated", which skips the amount check. */
+  verifyAmountMinor = 0;
   async verify(reference: string) {
-    return { status: 'success', amountMinor: 0, channel: 'mobile_money', raw: { reference } };
+    return { status: 'success', amountMinor: this.verifyAmountMinor, channel: 'mobile_money', raw: { reference } };
   }
 }
+
+const signWebhook = (body: string) => createHmac('sha512', 'sk_test_dummy').update(body).digest('hex');
 
 describe('payment status + reconcile (webhook-missed recovery)', () => {
   let app: INestApplication;
@@ -202,5 +217,86 @@ describe('payment status + reconcile (webhook-missed recovery)', () => {
     const script = await http.get('/pay/app.js').expect(200);
     expect(script.headers['content-type']).toContain('javascript');
     expect(script.text).toContain('suaparent://pay/');
+  });
+
+  describe('a charge Sua cannot apply pages ops', () => {
+    // Real money in the gateway balance with no ledger row and no credit to anyone.
+    // It used to be a log line, and reconciliation cannot see it: there is
+    // nothing in the books to reconcile against.
+    const deliver = (data: Record<string, unknown>) => {
+      const body = JSON.stringify({ event: 'charge.success', data });
+      return http
+        .post('/payments/paystack/webhook')
+        .set('content-type', 'application/json')
+        .set('x-paystack-signature', signWebhook(body))
+        .send(body)
+        .expect(200);
+    };
+    const alertsFor = (reference: string) =>
+      ds
+        .getRepository(Notification)
+        .createQueryBuilder('n')
+        .where('n.template = :t', { t: 'ops_payment_unmatched' })
+        .andWhere(`n.payload->>'reference' = :reference`, { reference })
+        .getMany();
+
+    it('alerts once for a Sua reference with no payment behind it, and keeps a record', async () => {
+      const reference = `sua_${randomUUID()}`;
+      await deliver({ reference, amount: 12345, currency: 'GHS' });
+      // the gateway retries; ops hears about it once
+      await deliver({ reference, amount: 12345, currency: 'GHS' });
+
+      const alerts = await alertsFor(reference);
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0].payload).toMatchObject({ reason: 'unknown_reference', amountMinor: 12345 });
+
+      const audit = await ds
+        .getRepository(AuditLog)
+        .createQueryBuilder('a')
+        .where('a.action = :a', { a: 'payment.unmatched' })
+        .andWhere(`a.changes->>'reference' = :reference`, { reference })
+        .getMany();
+      expect(audit).toHaveLength(1);
+    });
+
+    it('stays quiet about a charge that is not Sua\'s', async () => {
+      // Another integration on the same gateway account gets the same webhook.
+      const reference = `other_${randomUUID()}`;
+      await deliver({ reference, amount: 500 });
+      expect(await alertsFor(reference)).toHaveLength(0);
+    });
+
+    it('alerts when the webhook amount disagrees, and does not settle it', async () => {
+      const { paymentId } = await bookAndInit('+233271000056');
+      const payment = await ds.getRepository(Payment).findOneByOrFail({ id: paymentId });
+      const reference = payment.providerRef as string;
+
+      await deliver({ reference, amount: payment.amountMinor + 100 });
+
+      expect((await ds.getRepository(Payment).findOneByOrFail({ id: paymentId })).status).not.toBe('success');
+      const alerts = await alertsFor(reference);
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0].payload).toMatchObject({
+        reason: 'amount_mismatch',
+        amountMinor: payment.amountMinor + 100,
+        expectedMinor: payment.amountMinor,
+        paymentId,
+      });
+    });
+
+    it('alerts when a re-check finds the gateway took a different amount', async () => {
+      const { token, paymentId } = await bookAndInit('+233271000057');
+      const payment = await ds.getRepository(Payment).findOneByOrFail({ id: paymentId });
+      gateway.verifyAmountMinor = payment.amountMinor + 1;
+      try {
+        const res = await http.post(`/me/payments/${paymentId}/reconcile`).set(auth(token)).expect(200);
+        expect(res.body.settled).toBe(false);
+      } finally {
+        gateway.verifyAmountMinor = 0;
+      }
+      const alerts = await alertsFor(payment.providerRef as string);
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0].payload).toMatchObject({ reason: 'amount_mismatch', expectedMinor: payment.amountMinor });
+    });
   });
 });

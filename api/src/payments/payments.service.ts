@@ -26,10 +26,30 @@ import { EscrowService } from '../wallet/escrow.service';
 import { PayoutService } from '../wallet/payout.service';
 import { NotificationsService } from '../comms/notifications.service';
 import { LedgerService } from '../wallet/ledger.service';
+import { RedisService } from '../redis/redis.service';
 import { paymentEmail } from './payment-email';
 import { paymentReturnUrl } from './pay-return-page';
 import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider';
 import { mapPaystackChannel, verifyPaystackSignature } from './paystack-signature';
+
+/**
+ * Every charge Sua starts carries this prefix. It is how the webhook tells a
+ * charge Sua lost track of (alarming: money arrived and nobody was credited)
+ * from one that belongs to another integration on the same gateway account.
+ */
+export const SUA_REFERENCE_PREFIX = 'sua_';
+
+/** Once per reference: a gateway can deliver the same event more than once. */
+const UNMATCHED_ALERT_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+interface UnmatchedCharge {
+  reason: 'unknown_reference' | 'amount_mismatch';
+  reference: string;
+  amountMinor: number | null;
+  expectedMinor?: number;
+  currency: string | null;
+  paymentId?: string;
+}
 
 @Injectable()
 export class PaymentsService {
@@ -49,6 +69,7 @@ export class PaymentsService {
     private readonly audit: AuditService,
     private readonly payouts: PayoutService,
     private readonly notifications: NotificationsService,
+    private readonly redis: RedisService,
   ) {}
 
   /** A Paystack-valid customer email (phone-first users get a placeholder). See paymentEmail. */
@@ -157,7 +178,7 @@ export class PaymentsService {
       };
     }
 
-    const reference = `sua_${randomUUID()}`;
+    const reference = `${SUA_REFERENCE_PREFIX}${randomUUID()}`;
     const payment = await this.payments.save(
       this.payments.create({
         parentId: parent.id,
@@ -216,7 +237,7 @@ export class PaymentsService {
       return settledFromCredit;
     }
 
-    const reference = `sua_${randomUUID()}`;
+    const reference = `${SUA_REFERENCE_PREFIX}${randomUUID()}`;
     const email = this.emailFor(parent);
 
     const payment = await this.payments.save(
@@ -321,7 +342,13 @@ export class PaymentsService {
     }
     const event = JSON.parse(rawBody.toString('utf8')) as {
       event?: string;
-      data?: { reference?: string; amount?: number; channel?: string; transfer_code?: string };
+      data?: {
+        reference?: string;
+        amount?: number;
+        currency?: string;
+        channel?: string;
+        transfer_code?: string;
+      };
     };
     // Outbound transfers (teacher payouts) report on their own events. Without
     // these a pending MoMo payout is only ever resolved by the hourly verify
@@ -343,6 +370,17 @@ export class PaymentsService {
     });
     if (!payment) {
       this.logger.warn(`webhook for unknown reference ${event.data.reference}`);
+      // Only a reference Sua minted is Sua's problem. Another integration on the
+      // same gateway account gets the same webhook, and paging ops for its
+      // charges would bury the one alert that matters.
+      if (event.data.reference.startsWith(SUA_REFERENCE_PREFIX)) {
+        await this.flagUnmatchedCharge({
+          reason: 'unknown_reference',
+          reference: event.data.reference,
+          amountMinor: event.data.amount ?? null,
+          currency: event.data.currency ?? null,
+        });
+      }
       return;
     }
     if (payment.status === 'success') {
@@ -352,10 +390,64 @@ export class PaymentsService {
       this.logger.warn(
         `amount mismatch for ${payment.id}: webhook ${event.data.amount} vs ${payment.amountMinor}`,
       );
+      await this.flagUnmatchedCharge({
+        reason: 'amount_mismatch',
+        reference: event.data.reference,
+        amountMinor: event.data.amount,
+        expectedMinor: payment.amountMinor,
+        currency: payment.currency,
+        paymentId: payment.id,
+      });
       return; // do not settle a mismatched amount
     }
 
     await this.settleSucceeded(payment, { channel: event.data.channel, charge: event.data });
+  }
+
+  /**
+   * Money the gateway says it took that Sua could not apply.
+   *
+   * Both cases leave real money in the gateway balance with no ledger row and no
+   * credit to anyone: an unknown reference (the payment row is missing) and an
+   * amount that does not match what Sua asked for (applying it would book the
+   * wrong figure). Neither is settled automatically — guessing who paid, or
+   * which amount is right, is a human's call. What changed is that a human now
+   * hears about it: this used to be a log line, and reconciliation cannot see it
+   * because there is nothing in the books to reconcile.
+   *
+   * The audit row is the durable record (an alert can be missed; the row can be
+   * found later). Once per reference and reason, because the gateway retries.
+   * If the alert cannot be written, the dedupe key is released and the error
+   * rethrown, so the webhook fails and the gateway's retry gets another chance.
+   */
+  private async flagUnmatchedCharge(c: UnmatchedCharge): Promise<void> {
+    const key = `alert:payment-unmatched:${c.reason}:${c.reference}`;
+    const fresh = await this.redis.client.set(key, '1', 'EX', UNMATCHED_ALERT_TTL_SECONDS, 'NX');
+    if (fresh === null) return;
+    try {
+      const payload = {
+        reason: c.reason,
+        reference: c.reference,
+        amountMinor: c.amountMinor,
+        currency: c.currency ?? 'GHS',
+        ...(c.expectedMinor !== undefined ? { expectedMinor: c.expectedMinor } : {}),
+        ...(c.paymentId ? { paymentId: c.paymentId } : {}),
+      };
+      await this.audit.record({
+        actorId: null,
+        action: 'payment.unmatched',
+        entityType: 'payments',
+        entityId: c.paymentId ?? null,
+        changes: payload,
+      });
+      const admins = await this.users.find({ where: [{ role: 'admin' }, { role: 'super_admin' }] });
+      await this.notifications.recordMany(
+        admins.map((a) => ({ userId: a.id, template: 'ops_payment_unmatched' as const, payload })),
+      );
+    } catch (err) {
+      await this.redis.client.del(key);
+      throw err;
+    }
   }
 
   /**
@@ -488,6 +580,14 @@ export class PaymentsService {
         this.logger.warn(
           `reconcile amount mismatch for ${payment.id}: gateway ${result.amountMinor} vs ${payment.amountMinor}`,
         );
+        await this.flagUnmatchedCharge({
+          reason: 'amount_mismatch',
+          reference: payment.providerRef,
+          amountMinor: result.amountMinor,
+          expectedMinor: payment.amountMinor,
+          currency: payment.currency,
+          paymentId: payment.id,
+        });
         return { ...this.toDto(payment), settled: false };
       }
       await this.settleSucceeded(payment, { channel: result.channel, charge: result.raw });
