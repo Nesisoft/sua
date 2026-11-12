@@ -8,6 +8,7 @@ import {
   type UserRole,
 } from '@sua/shared';
 import { useApi } from '@/lib/auth';
+import { IdTag } from '@/components/common';
 import { messageOf } from '@/lib/errors';
 import { humanize, statusVariant } from '@/lib/format';
 import { Badge } from '@/components/ui/badge';
@@ -286,3 +287,42 @@ export function useContractById(contractId: string | null | undefined): Director
   if (!contractId) return null;
   return q.isSuccess ? q.data : q.isError ? null : undefined;
 }
+
+// --- names for ids the API hands back bare ----------------------------------
+
+/**
+ * The person behind an id. `undefined` while it loads, `null` if the directory
+ * cannot name them (the System Sentinel, or an account that has been erased).
+ */
+export function useUserById(userId: string | null | undefined): DirectoryUserDto | null | undefined {
+  const api = useApi();
+  const q = useQuery({
+    queryKey: ['admin', 'directory', 'users', 'by-id', userId],
+    queryFn: async () => (await api.searchUsers(userId as string)).find((u) => u.id === userId) ?? null,
+    enabled: !!userId,
+    staleTime: 60_000,
+  });
+  if (!userId) return null;
+  return q.isSuccess ? q.data : q.isError ? null : undefined;
+}
+
+/** A person's name where the API returned only their id; the short id if they cannot be named. */
+export function UserName({ id }: { id: string | null | undefined }) {
+  const user = useUserById(id);
+  if (!id) return <span className="text-muted-foreground">—</span>;
+  return user ? (
+    <span title={id}>
+      {personLabel(user)} <span className="text-xs capitalize text-muted-foreground">({humanize(user.role)})</span>
+    </span>
+  ) : (
+    <IdTag id={id} />
+  );
+}
+
+/** An arrangement's parties where the API returned only its id. */
+export function ContractName({ id }: { id: string | null | undefined }) {
+  const contract = useContractById(id);
+  if (!id) return <span className="text-muted-foreground">—</span>;
+  return contract ? <span title={id}>{contractLabel(contract)}</span> : <IdTag id={id} />;
+}
+

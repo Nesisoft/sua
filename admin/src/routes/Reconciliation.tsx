@@ -158,9 +158,9 @@ export function Reconciliation() {
           <DialogHeader>
             <DialogTitle>Refund remaining escrow?</DialogTitle>
             <DialogDescription>
-              This posts a ledger refund (escrow holding → refund clearing) for the arrangement between{' '}
+              This posts a ledger refund (escrow holding → refund clearing) for{' '}
               <span className="font-medium text-foreground">{contract ? contractLabel(contract) : ''}</span>
-              {contract?.wardNames.length ? ` (for ${contract.wardNames.join(', ')})` : ''}. The parent MoMo reversal remains a manual
+              {contract?.wardNames.length ? `, teaching ${contract.wardNames.join(', ')}` : ''}. The parent MoMo reversal remains a manual
               step.
             </DialogDescription>
           </DialogHeader>

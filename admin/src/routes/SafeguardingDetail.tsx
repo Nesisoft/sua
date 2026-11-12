@@ -7,7 +7,7 @@ import { useApi, useAuth } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { dateTime, humanize, severityVariant, statusVariant } from '@/lib/format';
 import { IdTag, Loading, PageHeader } from '@/components/common';
-import { UserPicker, personLabel } from '@/components/pickers';
+import { UserName, UserPicker, personLabel } from '@/components/pickers';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -135,10 +135,10 @@ export function SafeguardingDetail() {
               <CardTitle>Case</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 pt-0 text-sm">
-              <Row label="Teacher" value={<IdTag id={c.teacherId} />} />
+              <Row label="Teacher" value={<UserName id={c.teacherId} />} />
               <Row label="Trigger" value={<span className="capitalize">{humanize(c.trigger)}</span>} />
               <Row label="Severity" value={<span className="capitalize">{humanize(c.severity)}</span>} />
-              <Row label="Assigned to" value={c.assignedTo ? <IdTag id={c.assignedTo} /> : '—'} />
+              <Row label="Assigned to" value={c.assignedTo ? <UserName id={c.assignedTo} /> : '—'} />
               {c.outcome && <Row label="Outcome" value={<span className="capitalize">{humanize(c.outcome)}</span>} />}
               {c.resolvedAt && <Row label="Resolved" value={dateTime(c.resolvedAt)} />}
             </CardContent>
