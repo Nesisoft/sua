@@ -50,6 +50,18 @@ export class StorageService {
         accessKeyId: config.env.STORAGE_ACCESS_KEY,
         secretAccessKey: config.env.STORAGE_SECRET_KEY,
       },
+      // Checksums only where an operation requires one. The SDK's default
+      // (WHEN_SUPPORTED) computes a CRC32 of the request body at SIGNING time,
+      // and a presigned PUT has no body then — so every upload URL carried
+      // `x-amz-checksum-crc32=AAAAAA==`, the checksum of an EMPTY file, signed
+      // into the URL. A store that validates it rejects every real upload (the
+      // bytes never hash to that), and Cloudflare R2 is reported to refuse the
+      // parameter outright. PutObject does not require a checksum, so this
+      // drops both params while leaving `content-type` signed (see
+      // getSignedUploadUrl). The response side follows suit so a GET is never
+      // failed over a checksum the store did not send.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
     });
   }
 

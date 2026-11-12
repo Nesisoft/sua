@@ -147,4 +147,17 @@ describe('StorageService — presigned uploads bind the content type', () => {
     await expect(sign('text/html')).rejects.toBeInstanceOf(BadRequestException);
     await expect(sign('image/svg+xml')).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  it('carries no checksum, so the real file is not checked against an empty one', async () => {
+    // A presigned PUT has no body when it is signed. With the SDK's default
+    // checksum mode the URL carried `x-amz-checksum-crc32=AAAAAA==` — the CRC32
+    // of ZERO bytes — so any store that validates it rejects every real upload,
+    // and R2 is reported to refuse the parameter outright. s3rver checks
+    // neither, so only an assertion on the URL itself can catch this.
+    const { url } = await sign('image/jpeg');
+    const params = [...new URL(url).searchParams.keys()];
+    expect(params.filter((k) => /checksum/i.test(k))).toEqual([]);
+    // …and dropping it did not drop the binding this suite exists for.
+    expect(new URL(url).searchParams.get('X-Amz-SignedHeaders')).toBe('content-type;host');
+  });
 });
