@@ -13,7 +13,29 @@
  * page, and it buys a first paint with no second round trip — the right trade
  * for the connection this is actually for.
  */
+import { createRequire } from 'node:module';
 import { OG_CARD } from './og-card.mjs';
+
+// @sua/shared compiles to CommonJS, so it is required rather than imported.
+const { POLICY_SLUGS, PUBLISHED_POLICIES } = createRequire(import.meta.url)('@sua/shared');
+
+/**
+ * The footer's name for each published document. A Record over every type, so
+ * publishing a sixth one throws here (see FOOTER_LEGAL) instead of quietly
+ * leaving it out of the footer — which is how the identity and children's-data
+ * notices were nearly published with no link on any page but the legal index.
+ */
+const FOOTER_LABEL = {
+  terms: 'Terms of service',
+  privacy: 'Privacy policy',
+  child_safety: 'Child-safety policy',
+  kyc_processing: 'Identity checks',
+  child_data: 'Children’s data',
+};
+const FOOTER_LEGAL = PUBLISHED_POLICIES.map((type) => {
+  if (!FOOTER_LABEL[type]) throw new Error(`No footer label for the ${type} document`);
+  return [POLICY_SLUGS[type], FOOTER_LABEL[type]];
+});
 
 const ESCAPES = {
   '&': '&amp;',
@@ -513,9 +535,7 @@ ${bar}
       <li><a href="${section('apps')}">Get the app</a></li>
     </ul></div>
     <div><h4>Legal</h4><ul>
-      <li><a href="${up}legal/terms.html">Terms of service</a></li>
-      <li><a href="${up}legal/privacy.html">Privacy policy</a></li>
-      <li><a href="${up}legal/child-safety.html">Child-safety policy</a></li>
+      ${FOOTER_LEGAL.map(([slug, label]) => `<li><a href="${up}legal/${slug}.html">${esc(label)}</a></li>`).join('\n      ')}
     </ul></div>
     <div><h4>Support</h4><ul>
       <li><a href="${up}help.html">Help and contact</a></li>

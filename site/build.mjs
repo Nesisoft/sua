@@ -39,11 +39,14 @@ const {
   APP_STORE_IDENTITY,
   MOBILE_APPS,
   POLICY_FILES,
+  POLICY_SLUGS,
   PUBLISHED_POLICIES,
   appStoreUrl,
+  archivedPolicyFile,
   parsePolicyFile,
   playStoreUrl,
   renderMarkdown,
+  supersededPolicyVersions,
 } = require('@sua/shared');
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -75,8 +78,19 @@ const SITE = { url: resolveSiteUrl(process.env), imageVersion: ogImageVersion(OG
  */
 const API_URL = (process.env.SITE_API_URL ?? 'https://sua-api-poeu.onrender.com').replace(/\/+$/, '');
 
-/** Filenames are per-type so URLs read like URLs, not like enum values. */
-const SLUG = { terms: 'terms', privacy: 'privacy', child_safety: 'child-safety' };
+/**
+ * Filenames are per-type so URLs read like URLs, not like enum values. The map
+ * is the shared one: a local copy here once knew three documents while the API
+ * published five, and the build wrote `legal/undefined.html`.
+ */
+const SLUG = POLICY_SLUGS;
+
+/**
+ * A replaced version's page, beside the current one: `legal/privacy-2026-01-01.html`.
+ * A consent row records the version someone accepted, so the text of that
+ * version stays readable after it is replaced.
+ */
+const versionFile = (type, version) => `${SLUG[type]}-${version}.html`;
 
 /** One drawn tick, reused down the benefits list. Inline, because it is 180 bytes. */
 const TICK = `<svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" focusable="false"><circle cx="17" cy="17" r="17" fill="#0F6B4F"/><path d="M10 17.4l4.6 4.6L24 12.6" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -399,17 +413,24 @@ function landing() {
 
 function legalIndex(docs) {
   const rows = docs
-    .map(
-      (d) => `<article class="card">
+    .map((d) => {
+      const earlier = d.earlier.length
+        ? `<p class="meta">Earlier: ${d.earlier
+            .map((e) => `<a href="${versionFile(d.type, e.declaredVersion)}">${esc(e.declaredVersion)}</a>`)
+            .join(', ')}</p>`
+        : '';
+      return `<article class="card">
         <h3>${esc(d.title)}</h3>
         <p class="meta">Version ${esc(d.declaredVersion || 'unversioned')}</p>
+        ${earlier}
         <div class="btns"><a class="btn btn-ghost btn-sm" href="${SLUG[d.type]}.html">Read it</a></div>
-      </article>`,
-    )
+      </article>`;
+    })
     .join('');
   return page({
     title: 'Sua — legal documents',
-    description: 'Sua’s terms of service, privacy policy and child-safety policy, in full.',
+    description:
+      'Sua’s terms of service, privacy policy, child-safety policy and the notices behind identity checks and children’s data, in full.',
     depth: 1,
     site: SITE,
     path: 'legal/',
@@ -419,7 +440,8 @@ function legalIndex(docs) {
       `<p class="eyebrow">Legal</p>
        <h1 style="font-size:clamp(2rem,4.6vw,3.2rem)">The documents you are asked to agree to</h1>
        <p class="lede wide">In full, and nowhere else. Each one names the version it is, and that is the
-       version recorded against your consent &mdash; so you can always check what you actually agreed to.</p>
+       version recorded against your consent &mdash; so you can always check what you actually agreed to.
+       When a document is revised, the version it replaced stays here too.</p>
        <div class="grid g3">${rows}</div>`,
     ),
   });
@@ -430,6 +452,11 @@ function legalPage(doc, all) {
     .filter((d) => d.type !== doc.type)
     .map((d) => `<a href="${SLUG[d.type]}.html">${esc(d.title)}</a>`)
     .join(' &middot; ');
+  const earlier = doc.earlier.length
+    ? `<p class="meta">Earlier versions: ${doc.earlier
+        .map((e) => `<a href="${versionFile(doc.type, e.declaredVersion)}">${esc(e.declaredVersion)}</a>`)
+        .join(', ')}</p>`
+    : '';
   return page({
     title: `${doc.title} — Sua`,
     description: `Sua's ${doc.title.toLowerCase()}, version ${doc.declaredVersion}.`,
@@ -444,7 +471,35 @@ function legalPage(doc, all) {
       'cream',
       `<div class="prose">
          <p class="meta">Version ${esc(doc.declaredVersion || 'unversioned')} &middot; also: ${others}</p>
+         ${earlier}
          ${renderMarkdown(doc.body)}
+       </div>`,
+      { narrow: true },
+    ),
+  });
+}
+
+/**
+ * A version that has been replaced. It says so before anything else, because
+ * someone who lands here from an old link must not read superseded text as the
+ * terms in force today.
+ */
+function archivedPage(old, current) {
+  const path = `legal/${versionFile(current.type, old.declaredVersion)}`;
+  return page({
+    title: `${old.title} (version ${old.declaredVersion}) — Sua`,
+    description: `An earlier version of Sua's ${old.title.toLowerCase()}, replaced by version ${current.declaredVersion}.`,
+    depth: 1,
+    site: SITE,
+    path,
+    active: 'Legal',
+    body: band(
+      'cream',
+      `<div class="prose">
+         <p class="note"><strong>This is an earlier version (${esc(old.declaredVersion)}).</strong>
+         It was replaced by version ${esc(current.declaredVersion)}.
+         <a href="${SLUG[current.type]}.html">Read the current version</a></p>
+         ${renderMarkdown(old.body)}
        </div>`,
       { narrow: true },
     ),
@@ -603,7 +658,21 @@ async function main() {
   const docs = [];
   for (const type of PUBLISHED_POLICIES) {
     const raw = await readFile(join(REPO, 'docs/legal', POLICY_FILES[type]), 'utf8');
-    docs.push({ type, ...parsePolicyFile(raw, type) });
+    // The same history the API serves from: every replaced version, oldest first.
+    const earlier = [];
+    for (const version of supersededPolicyVersions(type)) {
+      const old = parsePolicyFile(
+        await readFile(join(REPO, 'docs/legal', archivedPolicyFile(type, version)), 'utf8'),
+        type,
+      );
+      // Publishing the wrong text under an old version's name is worse than not
+      // publishing it, so a mismatch stops the build rather than ships.
+      if (old.declaredVersion !== version) {
+        throw new Error(`${archivedPolicyFile(type, version)} declares ${old.declaredVersion || 'no version'}`);
+      }
+      earlier.push(old);
+    }
+    docs.push({ type, ...parsePolicyFile(raw, type), earlier });
   }
 
   await writeFile(join(OUT, 'index.html'), landing());
@@ -612,6 +681,9 @@ async function main() {
   await writeFile(join(OUT, 'legal/index.html'), legalIndex(docs));
   for (const doc of docs) {
     await writeFile(join(OUT, `legal/${SLUG[doc.type]}.html`), legalPage(doc, docs));
+    for (const old of doc.earlier) {
+      await writeFile(join(OUT, 'legal', versionFile(doc.type, old.declaredVersion)), archivedPage(old, doc));
+    }
   }
 
   // The illustrations are code (site/illustrations.mjs) and become cached

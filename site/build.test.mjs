@@ -15,10 +15,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { APP_STORE_IDENTITY, MOBILE_APPS, POLICY_FILES, PUBLISHED_POLICIES, parsePolicyFile } =
-  require('@sua/shared');
+const {
+  APP_STORE_IDENTITY,
+  MOBILE_APPS,
+  POLICY_FILES,
+  POLICY_SLUGS,
+  PUBLISHED_POLICIES,
+  archivedPolicyFile,
+  parsePolicyFile,
+  supersededPolicyVersions,
+} = require('@sua/shared');
 const { ILLUSTRATIONS } = await import(new URL('./illustrations.mjs', import.meta.url).href);
-const { previewTags, resolveSiteUrl, unbrandedTitle } = await import(
+const { esc, previewTags, resolveSiteUrl, unbrandedTitle } = await import(
   new URL('./template.mjs', import.meta.url).href
 );
 const { OG_CARD, SOURCE_KEYWORD, ogCardSourceHash, ogImageVersion, pngDimensions, pngText } = await import(
@@ -42,7 +50,12 @@ delete buildEnv.RENDER_EXTERNAL_URL;
 execFileSync(process.execPath, [join(HERE, 'build.mjs')], { stdio: 'pipe', env: buildEnv });
 
 const read = (p) => readFileSync(join(DIST, p), 'utf8');
-const SLUG = { terms: 'terms', privacy: 'privacy', child_safety: 'child-safety' };
+const SLUG = POLICY_SLUGS;
+
+/** Every replaced version the site must keep publishing, as `[type, version, page]`. */
+const ARCHIVED = PUBLISHED_POLICIES.flatMap((type) =>
+  supersededPolicyVersions(type).map((version) => [type, version, `legal/${SLUG[type]}-${version}.html`]),
+);
 
 test('publishes every legal document at the version its source declares', () => {
   for (const type of PUBLISHED_POLICIES) {
@@ -52,10 +65,9 @@ test('publishes every legal document at the version its source declares', () => 
     assert.match(html, new RegExp(`Version ${src.declaredVersion}`), `${type} page does not name its version`);
     // The front-matter title is what the browser tab and the legal index show;
     // the document's own `# Sua …` heading is the page's single H1.
-    // Titles are HTML-escaped in the shell ("Child Safety &amp; Code of Conduct"),
-    // so compare against the escaped form rather than the raw front matter.
-    const title = src.title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    assert.ok(html.includes(`<title>${title} — Sua</title>`), `${type} page title is wrong`);
+    // Titles are HTML-escaped in the shell ("Child Safety &amp; Code of Conduct",
+    // "Children&#39;s Data Notice"), so compare against the shell's own escaping.
+    assert.ok(html.includes(`<title>${esc(src.title)} — Sua</title>`), `${type} page title is wrong`);
     assert.equal((html.match(/<h1>/g) ?? []).length, 1, `${type} page has more than one H1`);
   }
 });
@@ -106,6 +118,41 @@ test('legal pages need no JavaScript', () => {
   // the privacy policy. These pages carry no script at all.
   for (const type of PUBLISHED_POLICIES) {
     assert.ok(!read(`legal/${SLUG[type]}.html`).includes('<script'), `${type} page pulls in a script`);
+  }
+  for (const [, , file] of ARCHIVED) assert.ok(!read(file).includes('<script'), `${file} pulls in a script`);
+});
+
+test('writes exactly one page per document and per replaced version', () => {
+  // A slug map that is missing a document does not fail loudly: it writes
+  // `legal/undefined.html`, and the document is simply not published.
+  const expected = new Set([
+    'index.html',
+    ...PUBLISHED_POLICIES.map((t) => `${SLUG[t]}.html`),
+    ...ARCHIVED.map(([, , file]) => file.slice('legal/'.length)),
+  ]);
+  assert.deepEqual(new Set(readdirSync(join(DIST, 'legal'))), expected);
+});
+
+test('keeps every replaced version readable, and says it has been replaced', () => {
+  assert.ok(ARCHIVED.length > 0, 'nothing has ever been replaced — this test is checking nothing');
+  for (const [type, version, file] of ARCHIVED) {
+    const src = parsePolicyFile(readFileSync(join(REPO, 'docs/legal', archivedPolicyFile(type, version)), 'utf8'), type);
+    const current = parsePolicyFile(readFileSync(join(REPO, 'docs/legal', POLICY_FILES[type]), 'utf8'), type);
+    const html = read(file);
+    const body = html.slice(html.indexOf('<main'));
+    // The notice comes before the document, so nobody reads old terms as current ones.
+    const notice = body.indexOf('This is an earlier version');
+    assert.ok(notice >= 0 && notice < body.indexOf('<h1>'), `${file} does not open by saying it was replaced`);
+    assert.ok(body.includes(`replaced by version ${current.declaredVersion}`), `${file} does not name its replacement`);
+    assert.ok(body.includes(`href="${SLUG[type]}.html"`), `${file} does not link the current version`);
+    assert.match(body, new RegExp(`Version ${version}`), `${file} is not the text of version ${version}`);
+    // The archived text, not the current text under an old name.
+    const firstHeading = /^## (.+)$/m.exec(src.body)?.[1];
+    if (firstHeading) assert.ok(html.includes(firstHeading.replace(/&/g, '&amp;')), `${file} lost its text`);
+    // And the pages that point here.
+    const link = `href="${SLUG[type]}-${version}.html"`;
+    assert.ok(read(`legal/${SLUG[type]}.html`).includes(link), `the current ${type} page does not link ${version}`);
+    assert.ok(read('legal/index.html').includes(link), `the legal index does not link ${type} ${version}`);
   }
 });
 
@@ -158,6 +205,7 @@ test('links every page it promises', () => {
 
 const pageFiles = ['index.html', 'help.html', '404.html', 'legal/index.html'].concat(
   PUBLISHED_POLICIES.map((t) => `legal/${SLUG[t]}.html`),
+  ARCHIVED.map(([, , file]) => file),
 );
 
 /** Every href and src in a built page, with the page it came from. */
@@ -346,6 +394,7 @@ const ADDRESS = {
   'help.html': 'help.html',
   'legal/index.html': 'legal/',
   ...Object.fromEntries(PUBLISHED_POLICIES.map((t) => [`legal/${SLUG[t]}.html`, `legal/${SLUG[t]}.html`])),
+  ...Object.fromEntries(ARCHIVED.map(([, , file]) => [file, file])),
   '404.html': null,
 };
 
