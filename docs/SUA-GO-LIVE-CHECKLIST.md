@@ -27,7 +27,7 @@ detailed how-to lives in two runbooks:
 - [ ] **Object storage** — S3-compatible **private** bucket (e.g. Cloudflare R2) + keys.
 - [ ] **Host + domain + TLS** — public HTTPS (needed for the Paystack webhook + USSD callback).
 - [ ] **Apple Developer** (organization, **D-U-N-S**) + **Google Play Console** (organization) — *both have multi-day lead time.*
-- [ ] **Legal reviewed** — drafts of both documents live in `docs/legal/` and are already served at `/legal/privacy` and `/legal/terms` (and in-app). **A Ghanaian lawyer must review them before the pilot** — see the checklist at the foot of each. Also: **Act 843 data-controller registration**; financial/payment-handling compliance reviewed (in particular whether holding escrow requires Bank of Ghana authorisation).
+- [ ] **Legal reviewed** — drafts of all five documents live in `docs/legal/` and are already published (API `/legal/:type`, the website's `/legal/`, and in-app): the Terms, the Privacy Policy, the Child Safety & Code of Conduct, the **Identity Verification Notice** and the **Children's Data Notice**. **A Ghanaian lawyer must review them before the pilot** — see the checklist at the foot of each. The two notices were published under version `2026-01-01`, the version existing consents already carry; each checklist says why and what the remedy is if the reviewer disagrees. Also: **Act 843 data-controller registration**; financial/payment-handling compliance reviewed (in particular whether holding escrow requires Bank of Ghana authorisation).
 - [x] **[iOS blocker] in-app account-deletion path** — ✅ shipped (Profile → Privacy → Delete my account).
 
 ## 1. Deploy the backend  → [Deployment Runbook](SUA-DEPLOYMENT.md)
