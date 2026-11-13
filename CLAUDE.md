@@ -6377,7 +6377,10 @@ sua/
     failed with a syntax error. I had run those assertions locally — but as a hand-rewritten copy, not the step
     itself. New **`ci-workflow.spec.ts`** runs `bash -n` over every multi-line `run:` block in
     `.github/workflows/`, and reproduces CI's exact error against the broken version. **Test a CI step by
-    extracting the real block, never a paraphrase of it.**
+    extracting the real block, never a paraphrase of it.** Doing exactly that from the repo root wrote
+    `image-lock.yaml` (the step's `docker cp` target) into the working tree, and `git add -A` committed it —
+    16,472 lines, caught only because the PR's line count was 10× the change. It is now in `.gitignore`.
+    **Read the PR's line count before merging; a number that does not match the work is a stray file.**
   - **⚠️ Sandbox note for the next person building the image here:** the build container can't verify this
     environment's TLS-intercepting proxy, so corepack fails before pnpm starts. Build a local `node:22-slim` with the
     proxy CA (`COPY /root/.ccr/ca-bundle.crt` + `ENV NODE_EXTRA_CA_CERTS=…`) and re-`docker pull node:22-slim`
