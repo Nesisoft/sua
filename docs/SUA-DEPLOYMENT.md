@@ -147,6 +147,14 @@ exposes `:3000`).
   if you added a workspace package, also add its `package.json` to the manifest
   COPYs in `api/Dockerfile`. CI builds this image on every PR (`docker-image`), so
   a drift is caught before it reaches a release.
+- **The runtime image carries only the API.** The build stage's install holds every
+  workspace's dependencies (with `node-linker=hoisted`, `--filter` does not narrow it),
+  so the runtime stage copies out just the API's production dependency closure
+  (`api/scripts/prod-closure.cjs`) plus `api/dist`, `api/db`, `packages/shared/dist`
+  and `docs/`. Same files and versions CI tested, at the same paths — about 590 MB in
+  all, of which 327 MB is the `node:22-slim` base. There is no `pnpm` and no source in
+  the runtime image. If a deploy ever fails with `Cannot find module`, a dependency is
+  being loaded that no package's manifest declares: add it to `api/package.json`.
 
 - **Health probes** (use for orchestration):
   - `GET /health` — liveness.
@@ -165,7 +173,7 @@ exposes `:3000`).
   don't strip the raw request body at a proxy for `POST /payments/paystack/webhook`.
 
 ### One-off admin commands (Render)
-`api/Dockerfile`'s runtime stage copies the whole build, so the compiled CLIs ship
+`api/Dockerfile`'s runtime stage ships `api/dist`, so the compiled CLIs are
 inside the running image. On Render, open the **`sua-api` service → Shell** tab
 (available on every paid instance type; the Blueprint uses `plan: starter`). The
 shell runs *in the live container*, with `WORKDIR /repo` and the service's env

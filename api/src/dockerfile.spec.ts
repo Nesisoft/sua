@@ -62,6 +62,28 @@ describe('api/Dockerfile', () => {
   });
 });
 
+describe('api/Dockerfile runtime stage', () => {
+  const runtime = dockerfile.slice(dockerfile.indexOf('AS runtime'));
+
+  it('ships the API dependency closure, not the whole workspace install', () => {
+    // The build stage's node_modules holds every workspace's dependencies (Expo,
+    // React Native, the admin's UI kit): with node-linker=hoisted, --filter does
+    // not narrow an install. Copying /repo wholesale made the image 1.51 GB.
+    expect(dockerfile).toMatch(/node api\/scripts\/prod-closure\.cjs \/repo \/prod api packages\/shared/);
+    expect(runtime).toMatch(/COPY --from=build \/prod \.\//);
+    expect(runtime).not.toMatch(/COPY --from=build \/repo\b/);
+  });
+
+  it('ships what the API reads from disk at runtime', () => {
+    // docs/ holds migration 0001 and the published (and archived) policy texts;
+    // api/db holds every later migration.
+    for (const path of ['api/dist', 'api/db', 'packages/shared/dist', 'docs']) {
+      expect(dockerfile).toContain(path);
+    }
+    expect(dockerfile).toMatch(/cp -r docs \/prod\/docs/);
+  });
+});
+
 describe('.dockerignore', () => {
   // Docker reads .dockerignore from the build CONTEXT root, and render.yaml sets
   // `dockerContext: .`. An api/.dockerignore is never consulted — it existed, and
