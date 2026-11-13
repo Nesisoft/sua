@@ -35,3 +35,44 @@ describe('privacy policy processor disclosure', () => {
     expect(section.slice(0, section.indexOf('## 5.'))).toContain('Hubtel');
   });
 });
+
+/**
+ * The boot warning itself. Turning Sentry on is a config change that sends
+ * exception messages and stack traces to a processor the policy does not name
+ * — the same shape as swapping the SMS gateway — so it gets the same warning.
+ */
+describe('undisclosed-processor boot warning', () => {
+  const versions = {
+    POLICY_VERSION_TERMS: '2026-09-10',
+    POLICY_VERSION_PRIVACY: '2026-09-10',
+    POLICY_VERSION_CHILD_SAFETY: '2026-01-01',
+  };
+
+  const warningsFor = (env: Record<string, unknown>): string[] => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { Logger } = require('@nestjs/common');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { PoliciesService } = require('./policies.service');
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      new PoliciesService({ env: { ...versions, ...env } }).onModuleInit();
+      return warn.mock.calls.map((c: unknown[]) => String(c[0]));
+    } finally {
+      warn.mockRestore();
+    }
+  };
+
+  it('warns when Sentry is switched on, because the policy does not name it', () => {
+    const warnings = warningsFor({ SMS_SENDER: 'hubtel', SENTRY_DSN: 'http://k@sentry.test/1' });
+    expect(warnings.filter((w) => w.includes('Sentry'))).toHaveLength(1);
+  });
+
+  it('stays quiet while Sentry is off', () => {
+    expect(warningsFor({ SMS_SENDER: 'hubtel', SENTRY_DSN: '' })).toEqual([]);
+  });
+
+  it('still warns about an undisclosed SMS gateway', () => {
+    const warnings = warningsFor({ SMS_SENDER: 'arkesel', SENTRY_DSN: '' });
+    expect(warnings.filter((w) => w.includes('Arkesel'))).toHaveLength(1);
+  });
+});

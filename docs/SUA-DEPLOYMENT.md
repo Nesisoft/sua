@@ -442,8 +442,15 @@ suppress a default.
   retention,advance-contracts}`.
 - **Backups:** automate Postgres backups. **Keep `FIELD_ENCRYPTION_KEY` /
   `BLIND_INDEX_KEY` backed up separately** — a DB restore is useless without them.
-- **Monitoring:** set `SENTRY_DSN`; alert on `/health/ready` failing, stuck-session
-  and failed-payout counters from `/admin/metrics`.
+- **Monitoring:** alert on `/health/ready` failing, stuck-session and failed-payout
+  counters from `/admin/metrics`. **Before setting `SENTRY_DSN`**, add Sentry to the
+  "Who we share data with" table in `docs/legal/privacy-policy.md` and bump
+  `POLICY_VERSION_PRIVACY` — error reports carry exception messages and stack traces,
+  and the policy does not name Sentry today (the API warns about this at boot).
+  Request headers, cookies, query strings and IP addresses are stripped before
+  anything is sent (`api/src/observability/sentry.ts`). Keep
+  `SENTRY_TRACES_SAMPLE_RATE=0` unless you need traces: anything above 0 also
+  traces Render's health check, every 5 seconds.
 
 ### Troubleshooting: nobody can log in / no OTP arrives
 

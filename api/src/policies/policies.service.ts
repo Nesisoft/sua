@@ -79,16 +79,28 @@ export class PoliciesService implements OnModuleInit {
    * deliberate legal step, not something to force at 3am.
    */
   private warnOnUndisclosedProcessor(): void {
-    const gateway = this.config.env.SMS_SENDER;
-    const name = SMS_PROCESSOR_NAME[gateway];
-    if (!name) return;
     const privacy = this.cache.get('privacy');
     if (!privacy) return;
-    if (!privacy.body.includes(name)) {
+    const amend =
+      'amend the "Who we share data with" table and bump POLICY_VERSION_PRIVACY before ' +
+      'running this in production';
+
+    const gateway = this.config.env.SMS_SENDER;
+    const name = SMS_PROCESSOR_NAME[gateway];
+    if (name && !privacy.body.includes(name)) {
       this.logger.warn(
         `SMS_SENDER=${gateway} sends phone numbers to ${name}, which the published privacy ` +
-          'policy does not name as a processor — amend the "Who we share data with" table and ' +
-          'bump POLICY_VERSION_PRIVACY before running this in production',
+          `policy does not name as a processor — ${amend}`,
+      );
+    }
+
+    // Error reports are scrubbed of request headers, cookies, query strings and
+    // IPs (observability/sentry.ts), but an exception message and stack trace
+    // still leave the platform — and the policy does not name Sentry.
+    if (this.config.env.SENTRY_DSN && !privacy.body.includes('Sentry')) {
+      this.logger.warn(
+        `SENTRY_DSN is set, so error reports go to Sentry, which the published privacy policy ` +
+          `does not name as a processor — ${amend}`,
       );
     }
   }
