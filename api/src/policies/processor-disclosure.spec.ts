@@ -42,11 +42,13 @@ describe('privacy policy processor disclosure', () => {
  * — the same shape as swapping the SMS gateway — so it gets the same warning.
  */
 describe('undisclosed-processor boot warning', () => {
-  const versions = {
-    POLICY_VERSION_TERMS: '2026-09-10',
-    POLICY_VERSION_PRIVACY: '2026-09-10',
-    POLICY_VERSION_CHILD_SAFETY: '2026-01-01',
-  };
+  // Every published document at the version it declares, so the only warning
+  // left to fire is the one under test.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const shared = require('@sua/shared');
+  const versions = Object.fromEntries(
+    shared.POLICY_TYPES.map((t: string) => [shared.POLICY_VERSION_ENV[t], shared.latestPolicyVersion(t)]),
+  );
 
   const warningsFor = (env: Record<string, unknown>): string[] => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports

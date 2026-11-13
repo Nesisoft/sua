@@ -192,9 +192,18 @@ export default function Wards() {
         <Field label="School (optional)" value={school} onChangeText={setSchool} placeholder="School name" />
         <CheckCard
           title="Child-data consent (Act 843)"
-          description="I consent, on my child’s behalf, to Sua processing the minimal data needed to match and deliver tutoring."
+          description="I consent, on my child’s behalf, to Sua processing the minimal data needed to match and deliver tutoring, as set out in the Children’s Data Notice."
           value={consent}
           onToggle={() => setConsent((v) => !v)}
+        />
+        {/* Consent given on a child's behalf, to processing the parent cannot
+            read about, is not informed consent under Act 843. */}
+        <Button
+          title="Read the Children’s Data Notice"
+          tone="ghost"
+          compact
+          icon="account-child-outline"
+          onPress={() => router.push('/legal/child_data')}
         />
         <AlertNote tone="info" icon="shield-lock">We store only what’s needed — never more of a minor’s data than the service requires.</AlertNote>
         {error ? <AlertNote tone="danger">{error}</AlertNote> : null}

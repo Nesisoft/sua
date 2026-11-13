@@ -51,7 +51,8 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
   const api = useApi();
   const qc = useQueryClient();
   const [accepted, setAccepted] = useState<Record<string, boolean>>({});
-  const [reading, setReading] = useState<PolicyType | null>(null);
+  // `version` set = the earlier text this person accepted, not the new one.
+  const [reading, setReading] = useState<{ type: PolicyType; version?: string } | null>(null);
   const [helping, setHelping] = useState(false);
 
   const accept = useMutation({
@@ -83,8 +84,12 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
   if (reading) {
     return (
       <Screen>
-        <H1>{outdated.find((o) => o.type === reading)?.title ?? 'Document'}</H1>
-        <PolicyDocument type={reading} />
+        <H1>{outdated.find((o) => o.type === reading.type)?.title ?? 'Document'}</H1>
+        <PolicyDocument
+          type={reading.type}
+          version={reading.version}
+          onOpenCurrent={() => setReading({ type: reading.type })}
+        />
         <Button title="Back" onPress={() => setReading(null)} />
       </Screen>
     );
@@ -124,8 +129,16 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
             <Button
               title={`Read the ${doc.title}`}
               icon="file-document-outline"
-              onPress={() => setReading(doc.type)}
+              onPress={() => setReading({ type: doc.type })}
             />
+            {/* What changed is only answerable by putting the two side by side. */}
+            {doc.acceptedVersion && doc.acceptedVersion !== doc.currentVersion ? (
+              <Button
+                title={`Read the version you agreed to (${doc.acceptedVersion})`}
+                icon="history"
+                onPress={() => setReading({ type: doc.type, version: doc.acceptedVersion ?? undefined })}
+              />
+            ) : null}
           </View>
         ))}
 

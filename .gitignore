@@ -54,3 +54,6 @@ mobile/dist/
 # Redis writes its snapshot to the server's working directory, which is the repo
 # root when e2e/dev Redis is started from here. It is a binary runtime artifact.
 dump.rdb
+
+# Written by running the CI docker-image lockfile check locally (docker cp …/pnpm-lock.yaml image-lock.yaml).
+image-lock.yaml

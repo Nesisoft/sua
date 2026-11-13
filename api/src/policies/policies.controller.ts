@@ -1,4 +1,4 @@
-import { Controller, Get, Header, NotFoundException, Param } from '@nestjs/common';
+import { Controller, Get, Header, NotFoundException, Param, Query } from '@nestjs/common';
 import { POLICY_TYPES, type PolicyType } from '@sua/shared';
 import { PoliciesService } from './policies.service';
 import { renderPolicyPage } from './policy-page';
@@ -25,9 +25,10 @@ export class PoliciesController {
     return this.policies.list();
   }
 
+  /** `?version=YYYY-MM-DD` reads a superseded version — the text someone actually agreed to. */
   @Get(':type')
-  get(@Param('type') type: string) {
-    return this.policies.get(assertPolicyType(type));
+  get(@Param('type') type: string, @Query('version') version?: string) {
+    return this.policies.get(assertPolicyType(type), version || undefined);
   }
 }
 
@@ -47,7 +48,10 @@ export class LegalPageController {
 
   @Get(':type')
   @Header('content-type', 'text/html; charset=utf-8')
-  page(@Param('type') type: string): string {
-    return renderPolicyPage(this.policies.get(assertPolicyType(type)), this.policies.list());
+  page(@Param('type') type: string, @Query('version') version?: string): string {
+    return renderPolicyPage(
+      this.policies.get(assertPolicyType(type), version || undefined),
+      this.policies.list(),
+    );
   }
 }

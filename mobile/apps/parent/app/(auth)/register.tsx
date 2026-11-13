@@ -131,7 +131,8 @@ export default function Register() {
             onPress={() => router.push('/legal/privacy')}
           />
           <AlertNote tone="info" icon="lock">
-            Ghana Card numbers and documents are encrypted. We store only a coarse area — never your home address.
+            Search only ever sees a coarse area. The exact spot you pin for lessons goes only to the tutor you’re
+            matched with, and only while the arrangement lasts.
           </AlertNote>
           {error ? <AlertNote tone="danger">{error}</AlertNote> : null}
           <Button

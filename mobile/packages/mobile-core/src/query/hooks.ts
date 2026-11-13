@@ -216,12 +216,15 @@ export function useContractEscrow(contractId: string | undefined) {
   });
 }
 
-/** A published legal document. Public — works before sign-in. */
-export function usePolicy(type: PolicyType | undefined) {
+/**
+ * A published legal document — the current one, or an earlier `version`.
+ * Public — works before sign-in.
+ */
+export function usePolicy(type: PolicyType | undefined, version?: string) {
   const api = useApi();
   return useQuery({
-    queryKey: qk.policy(type ?? ''),
-    queryFn: () => api.getPolicy(type as PolicyType),
+    queryKey: qk.policy(type ?? '', version),
+    queryFn: () => api.getPolicy(type as PolicyType, version),
     enabled: !!type,
     staleTime: 60 * 60 * 1000, // legal text doesn't change mid-session
   });

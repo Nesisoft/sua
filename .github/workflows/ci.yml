@@ -121,4 +121,25 @@ jobs:
             # The root .dockerignore keeps history and secrets out of the image.
             test ! -e /repo/.git
             test ! -e /repo/api/.env
+            # Only the API dependency closure ships (api/scripts/prod-closure.cjs);
+            # the hoisted install holds every workspace dependency, and shipping
+            # them made the image 1.51 GB. No apostrophes in here: this whole
+            # block is one single-quoted string, and one would end it early.
+            test ! -e /repo/node_modules/react-native
+            test ! -e /repo/node_modules/expo
+            test ! -e /repo/node_modules/vite
+            test ! -e /repo/mobile && test ! -e /repo/admin && test ! -e /repo/site
+          '
+
+      - name: The image can load everything the API imports
+        # Importing AppModule walks the whole module graph, so a package the closure
+        # left out fails here rather than at the first request in production. The
+        # committed template satisfies the env check; nothing is connected to.
+        run: |
+          docker run --rm --env-file .env.example --entrypoint node sua-api:ci -e '
+            require("/repo/api/dist/app.module");
+            for (const cli of ["database/migrate.cli", "identity/admin.cli", "identity/admin-phone.cli", "identity/user-role.cli"]) {
+              require.resolve("/repo/api/dist/" + cli + ".js");
+            }
+            console.log("loaded " + Object.keys(require.cache).length + " modules");
           '

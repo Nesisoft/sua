@@ -354,10 +354,10 @@ Lists the published legal documents and the version stamped onto consent records
 **Response:**
 
 ```ts
-PolicySummaryDto[]  // [{ type: 'terms'|'privacy'|'child_safety', title: string, version: string }]
+PolicySummaryDto[]  // [{ type: PolicyType, title: string, version: string, previousVersions: string[] /* oldest first */ }]
 ```
 
-**Notes:** Unauthenticated by design — someone deciding whether to sign up must be able to read the terms first, and both app stores require a privacy policy reachable without an account. The documents live in `docs/legal/*.md` and are loaded at boot; `version` is the env var (`POLICY_VERSION_TERMS` / `_PRIVACY` / `_CHILD_SAFETY`), and the service warns at boot if the text's own front matter disagrees with it, or if `SMS_SENDER` names a gateway the privacy policy does not disclose as a processor.
+**Notes:** Unauthenticated by design — someone deciding whether to sign up must be able to read the terms first, and both app stores require a privacy policy reachable without an account. Five documents: the Terms, the Privacy Policy, the Child Safety & Code of Conduct a tutor signs, and the two notices behind purpose-specific consents — the **Identity Verification Notice** (`kyc_processing`, given when a tutor saves their Ghana Card) and the **Children's Data Notice** (`child_data`, given when a parent adds a child). They live in `docs/legal/*.md` and are loaded at boot; `version` is the env var (`POLICY_VERSION_TERMS` / `_PRIVACY` / `_CHILD_SAFETY` / `_KYC_PROCESSING` / `_CHILD_DATA`), and the service warns at boot if the text's own front matter disagrees with it, or if `SMS_SENDER` names a gateway the privacy policy does not disclose as a processor. `previousVersions` lists the replaced versions that can still be read (below).
 
 #### `GET` /policies/:type
 
@@ -365,15 +365,20 @@ Returns one document's Markdown body plus its title and version (PoliciesService
 
 **Auth:** Public — no auth
 
-**Request:** _none_ — `:type` is `terms` | `privacy` | `child_safety`
+**Request:** `:type` is `terms` | `privacy` | `child_safety` | `kyc_processing` | `child_data`; optional query `?version=YYYY-MM-DD` for an earlier version
 
 **Response:**
 
 ```ts
-PolicyDocumentDto { type: PolicyType, title: string, version: string, body: string /* Markdown */ }
+PolicyDocumentDto {
+  type: PolicyType, title: string, version: string, body: string /* Markdown */,
+  current: boolean,           // false = this is a replaced version
+  currentVersion: string,     // the version in force today
+  previousVersions: string[], // readable replaced versions, oldest first
+}
 ```
 
-**Notes:** An unknown type is **404** (an unrecognised policy simply does not exist), not 400. Both apps fetch rather than bundle the text, so what a user reads can never drift from the version stamped on their consent; the teacher onboarding signs `version` from here rather than a compiled-in constant.
+**Notes:** An unknown type is **404** (an unrecognised policy simply does not exist), not 400. Both apps fetch rather than bundle the text, so what a user reads can never drift from the version stamped on their consent; the teacher onboarding signs `version` from here rather than a compiled-in constant. **`?version=`** returns the text of a replaced version — the one a consent row says someone accepted — from `docs/legal/archive/<slug>/<version>.md`; naming the current version (or omitting it) returns the current document. A version that is not an ISO date is refused before it reaches a file path, and an unknown one is **404** "That version of this document is not available". The archive is guarded by `policy-archive.spec`: bumping a document without archiving the outgoing text fails the build.
 
 #### `GET` /legal
 
@@ -385,7 +390,7 @@ The same documents as a plain HTML index page (renderPolicyPage).
 
 **Response:** `text/html` — a list linking to each document.
 
-**Notes:** App-store listings need a URL, not an API response, and there is no marketing site. Rendered server-side with no inline script (helmet's CSP is `script-src 'self'`).
+**Notes:** App-store listings need a URL, not an API response. The public website (`sua.nesisoft.com/legal/`) now builds the same pages from the same files; these remain the fallback. Rendered server-side with no inline script (helmet's CSP is `script-src 'self'`).
 
 #### `GET` /legal/:type
 
@@ -393,11 +398,11 @@ One document as an HTML page.
 
 **Auth:** Public — no auth
 
-**Request:** _none_ — `:type` is `terms` | `privacy` | `child_safety`
+**Request:** `:type` is `terms` | `privacy` | `child_safety` | `kyc_processing` | `child_data`; optional query `?version=YYYY-MM-DD`
 
 **Response:** `text/html`
 
-**Notes:** Unknown type → 404. These are the Terms and Privacy URLs given to the app-store listings.
+**Notes:** Unknown type → 404, and the same `?version=` rules as `GET /policies/:type`. A replaced version opens with a notice naming the version that replaced it and a link to it; the current page links every replaced version.
 
 ### Support
 

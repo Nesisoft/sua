@@ -37,7 +37,9 @@ describe('legal policies', () => {
     // A person deciding whether to sign up must be able to read the terms first.
     const list = await http.get('/policies').expect(200);
     expect(list.body.map((p: { type: string }) => p.type).sort()).toEqual([
+      'child_data',
       'child_safety',
+      'kyc_processing',
       'privacy',
       'terms',
     ]);
@@ -94,6 +96,138 @@ describe('legal policies', () => {
       .set({ Authorization: `Bearer ${token}` })
       .send({ types: ['child_safety'] })
       .expect(400);
+  });
+
+  /** A fresh account of the given role, signed up through the real OTP flow. */
+  const signUp = async (role: 'parent' | 'teacher', phone: string) => {
+    await http.post('/auth/otp/request').send({ phoneE164: phone }).expect(202);
+    const res = await http
+      .post('/auth/otp/verify')
+      .send({
+        phoneE164: phone,
+        code: otp.lastCodeFor(phone) as string,
+        role,
+        fullName: role === 'parent' ? 'Ama Parent' : 'Kofi Tutor',
+        acceptTerms: true,
+        acceptPrivacy: true,
+      })
+      .expect(200);
+    return { id: res.body.user.id as string, auth: { Authorization: `Bearer ${res.body.accessToken}` } };
+  };
+
+  it('publishes the text behind the Ghana Card consent, at the version it is stamped with', async () => {
+    // A tutor saving their card consents to "kyc_processing" at some version.
+    // Until this notice existed that version named no text at all.
+    const notice = await http.get('/policies/kyc_processing').expect(200);
+    expect(notice.body.title).toBe('Identity Verification Notice');
+    expect(notice.body.body).toMatch(/Ghana Card/);
+    expect(notice.body.body).toMatch(/encrypted/);
+
+    const tutor = await signUp('teacher', '+233255000201');
+    await http
+      .put('/teachers/me/ghana-card')
+      .set(tutor.auth)
+      .send({ number: 'GHA-200300400-5' })
+      .expect(200);
+    const consent = await ds
+      .getRepository(Consent)
+      .findOne({ where: { userId: tutor.id, consentType: 'kyc_processing' } });
+    expect(consent?.policyVersion).toBe(notice.body.version);
+  });
+
+  it('publishes the text behind a parent\'s consent for their child, at the version it is stamped with', async () => {
+    const notice = await http.get('/policies/child_data').expect(200);
+    expect(notice.body.title).toBe("Children's Data Notice");
+    expect(notice.body.body).toMatch(/first name/);
+
+    const parent = await signUp('parent', '+233255000202');
+    const ward = await http
+      .post('/parents/me/wards')
+      .set(parent.auth)
+      .send({ fullName: 'Esi Mensah', levelId: 1, acceptChildDataConsent: true })
+      .expect(201);
+    const consent = await ds
+      .getRepository(Consent)
+      .findOne({ where: { userId: parent.id, consentType: 'child_data' } });
+    expect(consent?.onBehalfOfWard).toBe(ward.body.id);
+    expect(consent?.policyVersion).toBe(notice.body.version);
+  });
+
+  it('keeps the two consent notices out of the re-consent gate', async () => {
+    // Like child_safety, each is agreed to in its own place, by its own people.
+    const parent = await signUp('parent', '+233255000203');
+    await http
+      .post('/me/consents/reaccept')
+      .set(parent.auth)
+      .send({ types: ['child_data'] })
+      .expect(400);
+    await http
+      .post('/me/consents/reaccept')
+      .set(parent.auth)
+      .send({ types: ['kyc_processing'] })
+      .expect(400);
+  });
+
+  describe('a version that has been replaced', () => {
+    it('can still be read, and says it has been replaced', async () => {
+      // Privacy consents stamped 2026-01-01 are real rows. The text they name
+      // must stay readable after the 2026-09-10 revision replaced it.
+      const current = await http.get('/policies/privacy').expect(200);
+      expect(current.body.current).toBe(true);
+      expect(current.body.previousVersions).toEqual(['2026-01-01']);
+
+      const old = await http.get('/policies/privacy').query({ version: '2026-01-01' }).expect(200);
+      expect(old.body).toMatchObject({
+        type: 'privacy',
+        version: '2026-01-01',
+        current: false,
+        currentVersion: current.body.version,
+      });
+      // The old text, not today's under an old label: 2026-01-01 promised the
+      // opposite of the lesson-location rule the 2026-09-10 revision added.
+      expect(old.body.body).toMatch(/precise coordinates/);
+      expect(old.body.body).not.toBe(current.body.body);
+    });
+
+    it('lists the earlier versions of every document', async () => {
+      const list = await http.get('/policies').expect(200);
+      const previous = Object.fromEntries(
+        list.body.map((p: { type: string; previousVersions: string[] }) => [p.type, p.previousVersions]),
+      );
+      expect(previous).toEqual({
+        terms: ['2026-01-01'],
+        privacy: ['2026-01-01'],
+        child_safety: [],
+        kyc_processing: [],
+        child_data: [],
+      });
+    });
+
+    it('serves the current text when asked for the current version by name', async () => {
+      const current = await http.get('/policies/terms').expect(200);
+      const named = await http.get('/policies/terms').query({ version: current.body.version }).expect(200);
+      expect(named.body).toEqual(current.body);
+    });
+
+    it('404s a version that never existed, and anything that is not a date', async () => {
+      await http.get('/policies/privacy').query({ version: '1999-01-01' }).expect(404);
+      await http.get('/policies/child_data').query({ version: '2026-01-02' }).expect(404);
+      // The version becomes part of a file path; it must never get that far.
+      for (const version of ['../../api/.env', '..%2F..%2Fapi%2F.env', 'terms-of-service', '2026-01-01/..']) {
+        await http.get('/policies/privacy').query({ version }).expect(404);
+        await http.get('/legal/privacy').query({ version }).expect(404);
+      }
+    });
+
+    it('is a web page that says it was replaced and links to the current one', async () => {
+      const old = await http.get('/legal/privacy').query({ version: '2026-01-01' }).expect(200);
+      expect(old.text).toMatch(/This is an earlier version \(2026-01-01\)/);
+      expect(old.text).toContain('href="/legal/privacy"');
+
+      const current = await http.get('/legal/privacy').expect(200);
+      expect(current.text).toContain('href="/legal/privacy?version=2026-01-01"');
+      expect(current.text).not.toMatch(/This is an earlier version/);
+    });
   });
 
   it('404s an unknown document', async () => {

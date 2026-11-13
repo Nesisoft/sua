@@ -2,7 +2,15 @@ import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/com
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import type { PolicyDocumentDto, PolicySummaryDto, PolicyType } from '@sua/shared';
-import { POLICY_FILES, POLICY_TYPES, parsePolicyFile } from '@sua/shared';
+import {
+  POLICY_FILES,
+  POLICY_TYPES,
+  POLICY_VERSION_ENV,
+  archivedPolicyFile,
+  isPolicyVersion,
+  parsePolicyFile,
+  supersededPolicyVersions,
+} from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 
 interface LoadedPolicy {
@@ -11,13 +19,6 @@ interface LoadedPolicy {
   declaredVersion: string;
   body: string;
 }
-
-/** The env var that sets each document's published version (named in the drift warning). */
-const ENV_VAR: Record<PolicyType, string> = {
-  terms: 'POLICY_VERSION_TERMS',
-  privacy: 'POLICY_VERSION_PRIVACY',
-  child_safety: 'POLICY_VERSION_CHILD_SAFETY',
-};
 
 /**
  * The name the privacy policy's processor table must use for each SMS gateway.
@@ -49,6 +50,8 @@ const SMS_PROCESSOR_NAME: Record<string, string | null> = {
 export class PoliciesService implements OnModuleInit {
   private readonly logger = new Logger('Policies');
   private readonly cache = new Map<PolicyType, LoadedPolicy>();
+  /** Superseded versions, keyed `type@version`. */
+  private readonly archive = new Map<string, LoadedPolicy>();
 
   constructor(private readonly config: AppConfigService) {}
 
@@ -65,8 +68,37 @@ export class PoliciesService implements OnModuleInit {
         );
       }
     }
+    this.loadArchive();
     this.warnOnVersionDrift();
     this.warnOnUndisclosedProcessor();
+  }
+
+  /**
+   * Every superseded version named in the shared history, so a consent stamped
+   * with an old version can still be read back. A file that is missing, or that
+   * declares a different version than its name, is reported and NOT served:
+   * showing someone the wrong text as "the version you agreed to" is worse than
+   * telling them it is unavailable.
+   */
+  private loadArchive(): void {
+    for (const type of POLICY_TYPES) {
+      for (const version of supersededPolicyVersions(type)) {
+        try {
+          const doc = this.read(archivedPolicyFile(type, version), type);
+          if (doc.declaredVersion !== version) {
+            this.logger.error(
+              `archived ${type} ${version} declares version ${doc.declaredVersion || '(none)'} — not serving it`,
+            );
+            continue;
+          }
+          this.archive.set(`${type}@${version}`, doc);
+        } catch (err) {
+          this.logger.error(
+            `could not load archived ${type} ${version}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
   }
 
   /**
@@ -118,7 +150,7 @@ export class PoliciesService implements OnModuleInit {
       const stamped = this.versionFor(type);
       if (doc.declaredVersion && doc.declaredVersion !== stamped) {
         this.logger.warn(
-          `${type} policy text declares version ${doc.declaredVersion} but records are stamped ${stamped} — bump ${ENV_VAR[type]} or fix the front matter`,
+          `${type} policy text declares version ${doc.declaredVersion} but records are stamped ${stamped} — bump ${POLICY_VERSION_ENV[type]} or fix the front matter`,
         );
       }
     }
@@ -132,15 +164,32 @@ export class PoliciesService implements OnModuleInit {
         return this.config.env.POLICY_VERSION_PRIVACY;
       case 'child_safety':
         return this.config.env.POLICY_VERSION_CHILD_SAFETY;
+      case 'kyc_processing':
+        return this.config.env.POLICY_VERSION_KYC_PROCESSING;
+      case 'child_data':
+        return this.config.env.POLICY_VERSION_CHILD_DATA;
     }
   }
 
   private load(type: PolicyType): LoadedPolicy {
-    // __dirname: <repo>/api/src/policies (ts-node) or <repo>/api/dist/policies (built)
-    const path = resolve(__dirname, '../../../docs/legal', POLICY_FILES[type]);
     // Same filename map and same front-matter parser the site builds from, so
     // the two can never publish different titles or versions of one document.
+    return this.read(POLICY_FILES[type], type);
+  }
+
+  /** `file` is relative to `docs/legal/`. */
+  private read(file: string, type: PolicyType): LoadedPolicy {
+    // __dirname: <repo>/api/src/policies (ts-node) or <repo>/api/dist/policies (built)
+    const path = resolve(__dirname, '../../../docs/legal', file);
     return parsePolicyFile(readFileSync(path, 'utf8'), type);
+  }
+
+  /** Readable earlier versions, oldest first — never the one being served now. */
+  private previousVersions(type: PolicyType): string[] {
+    const current = this.versionFor(type);
+    return supersededPolicyVersions(type).filter(
+      (v) => v !== current && this.archive.has(`${type}@${v}`),
+    );
   }
 
   list(): PolicySummaryDto[] {
@@ -148,12 +197,41 @@ export class PoliciesService implements OnModuleInit {
       type,
       title: (this.cache.get(type) as LoadedPolicy).title,
       version: this.versionFor(type),
+      previousVersions: this.previousVersions(type),
     }));
   }
 
-  get(type: PolicyType): PolicyDocumentDto {
+  /**
+   * The document in force, or — when `version` names an earlier one — the text
+   * that was in force under that version. Anything that is not an ISO date is
+   * refused before it gets near a file path; an unknown version is a 404.
+   */
+  get(type: PolicyType, version?: string): PolicyDocumentDto {
     const doc = this.cache.get(type);
     if (!doc) throw new NotFoundException('Policy not available');
-    return { type, title: doc.title, version: this.versionFor(type), body: doc.body };
+    const currentVersion = this.versionFor(type);
+    const previousVersions = this.previousVersions(type);
+    if (version === undefined || version === currentVersion) {
+      return {
+        type,
+        title: doc.title,
+        version: currentVersion,
+        body: doc.body,
+        current: true,
+        currentVersion,
+        previousVersions,
+      };
+    }
+    const old = isPolicyVersion(version) ? this.archive.get(`${type}@${version}`) : undefined;
+    if (!old) throw new NotFoundException('That version of this document is not available');
+    return {
+      type,
+      title: old.title,
+      version,
+      body: old.body,
+      current: false,
+      currentVersion,
+      previousVersions,
+    };
   }
 }

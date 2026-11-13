@@ -36,13 +36,34 @@ RUN pnpm install --frozen-lockfile --filter "@sua/api..." --filter "@sua/shared.
 COPY . .
 RUN pnpm --filter @sua/shared build && pnpm --filter @sua/api build
 
+# Assemble exactly what the API runs from, under /prod, at the same paths.
+#
+# With node-linker=hoisted, `--filter` does not narrow the install above: it holds
+# every workspace's dependencies, Expo and React Native included, and shipping it
+# made the image 1.51 GB of which the API loads about a sixth. The two shortcuts
+# both re-introduce drift (see api/scripts/prod-closure.cjs), so instead this
+# copies the API's production dependency closure OUT of the lockfile-exact tree —
+# same files, same versions, same hoisted paths CI ran against, just fewer of them.
+#
+# Then only what the API reads at runtime: its build output and migrations,
+# @sua/shared's build output, and docs/ (sua_engine_init.sql IS migration 0001;
+# docs/legal/ backs the published policy pages and their archived versions). The
+# lockfile and manifests ride along so the image records what it was built from.
+RUN node api/scripts/prod-closure.cjs /repo /prod api packages/shared \
+ && mkdir -p /prod/api /prod/packages/shared \
+ && cp -r api/dist api/db api/package.json /prod/api/ \
+ && cp -r packages/shared/dist packages/shared/package.json /prod/packages/shared/ \
+ && cp -r docs /prod/docs \
+ && cp package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc /prod/
+
 # ---- runtime stage ----
+# Plain node: the runtime never runs pnpm (the CLIs are called as
+# `node api/dist/...cli.js`), so it carries no package manager and no source.
 FROM node:22-slim AS runtime
 WORKDIR /repo
-RUN corepack enable
 ENV NODE_ENV=production
 
-COPY --from=build /repo ./
+COPY --from=build /prod ./
 
 EXPOSE 3000
 # Apply migrations then start. (Run `node api/dist/database/migrate.cli.js`
