@@ -148,16 +148,27 @@ export interface AccountDeletionCheckDto {
 
 // --- published legal documents ----------------------------------------------
 
-/** The documents a user is asked to agree to at registration. */
 /**
  * Every document Sua publishes at `GET /policies/:type` and `/legal/:type`.
  *
- * `child_safety` is published but is deliberately NOT in the re-consent set
- * below: it is signed once per version through the tutor verification flow
- * (`safety_declarations`), not ticked at registration, so pulling it into the
- * re-consent gate would put it in front of every parent as well.
+ * Only `terms` and `privacy` are in the re-consent set below. The other three
+ * are published so the person agreeing can read them, but each is agreed to in
+ * its own place, by its own people:
+ *  - `child_safety` is signed once per version through the tutor verification
+ *    flow (`safety_declarations`), not ticked at registration;
+ *  - `kyc_processing` is the consent a tutor gives when they save their Ghana
+ *    Card;
+ *  - `child_data` is the consent a parent gives, on a child's behalf, when they
+ *    add that child.
+ * Pulling any of them into the re-consent gate would put it in front of people
+ * it does not concern.
+ *
+ * The last two are named after the consent types they back, so the version a
+ * consent row is stamped with names a document anyone can read. Before they
+ * were published, both consents were stamped with a version that had no text
+ * behind it at all.
  */
-export const POLICY_TYPES = ['terms', 'privacy', 'child_safety'] as const;
+export const POLICY_TYPES = ['terms', 'privacy', 'child_safety', 'kyc_processing', 'child_data'] as const;
 export type PolicyType = (typeof POLICY_TYPES)[number];
 
 /**
@@ -182,6 +193,8 @@ export const POLICY_TITLES: Record<PolicyType, string> = {
   terms: 'Terms of Service',
   privacy: 'Privacy Policy',
   child_safety: 'Child Safety & Code of Conduct',
+  kyc_processing: 'Identity Verification Notice',
+  child_data: "Children's Data Notice",
 };
 
 export interface PolicySummaryDto {
@@ -189,11 +202,24 @@ export interface PolicySummaryDto {
   title: string;
   /** The version stamped onto consent records for this document. */
   version: string;
+  /**
+   * Earlier versions that can still be read, oldest first. A consent row is
+   * stamped with the version a person agreed to, so that exact text has to stay
+   * readable after it is replaced — otherwise "you agreed to version 2026-01-01"
+   * points at nothing.
+   */
+  previousVersions: string[];
 }
 
 export interface PolicyDocumentDto extends PolicySummaryDto {
   /** Markdown. */
   body: string;
+  /**
+   * False when this is a superseded version, read by asking for it. `version`
+   * is then the version shown, and `currentVersion` the one now in force.
+   */
+  current: boolean;
+  currentVersion: string;
 }
 
 // --- re-consent (Act 843) ----------------------------------------------------
