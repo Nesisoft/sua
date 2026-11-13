@@ -598,7 +598,8 @@ sua/
   verification-console pattern (TanStack Query, `PageHeader`/`Stat`/`Loading`/`EmptyState`/`ErrorState`,
   status-`Badge` via `statusVariant`). **Decision (this batch):** person entities the API returns by UUID
   only are shown via a reusable **`IdTag`** (compact monospace, full value on hover) — names would need a
-  backend DTO change, deferred. Delivered **one PR per slice, each test/lint/typecheck/build-green + CI-green
+  backend DTO change, deferred. *(an operator no longer types an id anywhere, and the case and dispute pages name
+  people — see "The console picks people and arrangements instead of asking for ids")* Delivered **one PR per slice, each test/lint/typecheck/build-green + CI-green
   before merge** (PRs #19–#24):
   - **Booking match** (#19, `/bookings` + `/bookings/:id`): queue (status filter, pipeline-value stat,
     parent/teacher names — resolved server-side in `AdminBookingQueueItemDto`) → detail (lines, multi-ward
@@ -610,7 +611,7 @@ sua/
     ledger effect applied server-side by `settleDispute`). `listDisputes`/`getDispute`/`resolveDispute`.
   - **Safeguarding** (#21, `/safeguarding` + `/safeguarding/:id`): queue (severity badge; open + escalation
     stats) → detail with complaints list, **Assign** (defaults to the signed-in admin's `userId`, editable
-    UUID) and **Resolve** (outcome + note; reinstate-vs-cancel semantics spelled out) dialogs.
+    UUID *(now "Assign to me" or an admin found by name — see "The console picks people and arrangements")*) and **Resolve** (outcome + note; reinstate-vs-cancel semantics spelled out) dialogs.
     `listSafeguardingCases`/`getSafeguardingCase`/`assignCase`/`resolveCase`; `severityVariant` helper.
   - **Payouts** (#22, `/payouts`): the manual **failed-payout fallback queue** (single screen — the admin
     surface is only the queue + retry) with per-row **Retry** (`adminRetry` resets attempts; row leaves on
@@ -1915,6 +1916,7 @@ sua/
     **"Log a concern"** dialog on the admin Safeguarding queue: category picker that spells out which categories
     suspend immediately, a destructive-styled confirm for welfare/safety, and a free-text record of what was
     reported (becomes case evidence). Takes a tutor UUID for now — user lookup is the tier-2 roadmap item.
+    *(superseded: a searchable picker since "Child-safety work an operator could not see or do safely")*
   - **⚠️ STILL OPEN — the tutor's reporting path needs a schema decision.** *(✅ resolved since — `welfare_reports`,
     migration `0010`; see "Pre-pilot roadmap — #5 part 3")* Every verified tutor signs a declaration promising to
     report concerns "immediately through the app", and there is no button, form, number or email anywhere in the
@@ -6148,3 +6150,64 @@ sua/
       at once.
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **516**, shared 97, admin 46, mobile-core
     **119**, site 21, scripts 18) · **full e2e 35 suites / 369 tests**.
+
+- **The console picks people and arrangements instead of asking for ids (DONE).** The user's report: several admin
+  screens made an operator type a UUID, which nobody can remember and the console shows nowhere to copy from.
+  Five did: **Conversations** (contract id), **Reconciliation** escrow refund (contract id), **Compliance** erasure
+  (user id), **safeguarding case assign** (admin user id) and the **goodwill refund** (session id). Two of those
+  are irreversible, so a mistyped or mis-pasted id was also the most dangerous way to get them wrong. **No
+  migration.**
+  - **Nothing could have done better before, because the API had no lookup.** New read-only
+    `GET /admin/directory/users?q=&role=` and `GET /admin/directory/contracts?q=` (`AdminDirectoryService`, admin
+    module). The query is read by content, not a mode the operator picks: a pasted UUID is an exact id; anything
+    with a letter is a name, matched word by word in any order and case-insensitively; otherwise it is a phone
+    number, matched on its digits with a leading `0` dropped, so `024 455 6677` finds `+233244556677`. Fewer than
+    2 characters, or fewer than 3 digits, returns nothing. Max 20 results.
+  - **Contracts are found by the people on them** — the parent, the tutor, or a child's name, because a family
+    describes an arrangement by its child. Names are resolved in batched lookups, never per row; `wardNames` are
+    first names only, the rule every other surface follows.
+  - **Typed `%` and `_` are escaped.** Unescaped, `A_a` would have matched "Ama Mensah" and `%ma` half the
+    directory. **⚠️ My first test for this was vacuous:** it used `%%` and `__`, which contain no letter, so they
+    take the phone path, lose every non-digit and never reach the name match. The probe (escaping removed) passed
+    it. Rewritten with the wildcards inside a name; the same probe now fails it. **A wildcard test has to reach the
+    LIKE it claims to test.**
+  - **Not audited, deliberately:** it returns what the console already shows in the verification queue and the
+    refunds worklist (full names and phone numbers), so it discloses nothing new to its audience.
+  - **One reusable `SearchPicker`** (`admin/src/components/pickers.tsx`) with `UserPicker` and `ContractPicker` on
+    top. **The value is settable only by choosing a result:** typing changes the search, never the selection, so a
+    half-typed name can never be submitted as a choice. The chosen row stays on screen, with a **Change** button.
+  - **Each screen:**
+    - **Conversations:** pick the arrangement, then **Open thread** as a separate step, because opening writes the
+      `conversation.read` audit row and that record should mean someone chose THIS family. Messages now say
+      "Ama Mensah (parent)" / "Kofi Boateng (tutor)" instead of a sender id. A `?contractId=` link (from a
+      dispute) resolves to the names (`useContractById`).
+    - **Escrow refund:** the confirm dialog names who the refund is for and which child.
+    - **Erasure offers parents and tutors only.** The API accepts any role, but staff are created out of band
+      (`admin:create`), and listing colleagues in an irreversible picker only invites erasing the wrong one. The
+      confirm dialog shows the person's name, role and number.
+    - **Assigning a case:** "Assign to me", or a picker limited to `admin`/`super_admin`. A case must never be
+      handed to a parent or tutor, and a pasted id could have been anyone's.
+    - **Goodwill refund:** pick the arrangement, then the **settled lesson** from a list (date, child, level,
+      amount) via the existing `GET /admin/sessions?contractId=&status=settled`. "Copy it from the Sessions list"
+      is gone.
+  - **Names where ids were shown, on the two pages next to these:** `UserName`/`ContractName` resolve an id through
+    the directory, falling back to the short `IdTag` when it cannot be named (the System Sentinel, an erased
+    account). The safeguarding case shows its teacher and assignee by name; the dispute page names who raised it,
+    the arrangement and who resolved it. Without this, assigning Kwame by name would have shown "Assigned to
+    aaaaaaaa…" on the same screen.
+  - **⚠️ `nest build` resolves `@sua/shared` from its compiled `dist/`**, so a new shared export fails the API
+    build until shared is rebuilt (`pnpm --filter @sua/shared build`). Typecheck reads the source and passes, which
+    hides it. CI's recursive `pnpm build` builds shared first, so this is a local trap only.
+  - **Verified in a real browser against a running API** with seeded people. Conversations by a child's name, with
+    senders named. A `?contractId=` link resolves to the names. Escrow refund found by a local-format phone number.
+    Erasure never offers an admin and its dialog names the parent. Assigning to "Kwame Second", with a parent
+    never offered; the database then holds `assigned_to` = Kwame and status `investigating`. A goodwill refund
+    raised through arrangement → lesson; the database holds a `pending` refund of 6000. Zero console errors.
+  - **Tests:** `admin-directory.query.spec` (7, the query parsing), new `admin-directory.e2e-spec` (8, against real
+    Postgres: name in either order, local phone, role narrowing, literal wildcards, a contract by parent, tutor,
+    child and phone, a pasted id, staff-only) and admin `api.test` +2 (the query is URL-encoded, so a `+` or a
+    space in a phone number arrives intact). **Probed:** dropping the leading-zero rule fails exactly 2 e2e
+    cases; dropping the LIKE escaping fails exactly 1.
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **523**, shared 97, admin **48**, mobile-core
+    119, site 21, scripts 18) · **full e2e 36 suites / 377 tests**.
+

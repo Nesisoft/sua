@@ -200,6 +200,27 @@ describe('SuaAdminApi', () => {
     expect(calls[1]).toMatchObject({ url: 'http://api/admin/payouts/held', method: 'GET' });
   });
 
+  it('searches people by name or phone, narrowed to the roles asked for', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls));
+    api.setToken('tok');
+    await api.searchUsers('024 455 6677', ['admin', 'super_admin']);
+    await api.searchUsers('Ama Mensah');
+    // The query is encoded, not concatenated: a space or a '+' in a phone number
+    // must reach the server intact.
+    expect(calls[0].url).toBe('http://api/admin/directory/users?q=024+455+6677&role=admin%2Csuper_admin');
+    expect(calls[1].url).toBe('http://api/admin/directory/users?q=Ama+Mensah');
+  });
+
+  it('searches arrangements by the people on them', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls));
+    api.setToken('tok');
+    await api.searchContracts('+233 24 455 6677');
+    expect(calls[0].url).toBe('http://api/admin/directory/contracts?q=%2B233+24+455+6677');
+    expect(calls[0].method).toBe('GET');
+  });
+
   it('refunds remaining escrow for a contract', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { refundedMinor: 5000 } }, calls), 'tok');

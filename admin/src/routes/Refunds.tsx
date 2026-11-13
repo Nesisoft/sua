@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Phone } from 'lucide-react';
-import type { RefundDto } from '@sua/shared';
+import type { DirectoryContractDto, RefundDto, SessionDto } from '@sua/shared';
 import { refundReasonLabel } from '@sua/shared';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { dateTime, money } from '@/lib/format';
 import { EmptyState, ErrorState, IdTag, Loading, PageHeader, Stat } from '@/components/common';
+import { ContractPicker } from '@/components/pickers';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -40,7 +41,14 @@ export function Refunds() {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [goodwillOpen, setGoodwillOpen] = useState(false);
-  const [gwSessionId, setGwSessionId] = useState('');
+  const [gwContract, setGwContract] = useState<DirectoryContractDto | null>(null);
+  const [gwSession, setGwSession] = useState<SessionDto | null>(null);
+  // Only settled lessons qualify: anything earlier is still the dispute route's job.
+  const gwSessions = useQuery({
+    queryKey: ['admin', 'sessions', 'settled', gwContract?.id],
+    queryFn: () => api.listSessions({ contractId: gwContract!.id, status: 'settled' }),
+    enabled: !!gwContract,
+  });
   const [gwAmountGhs, setGwAmountGhs] = useState('');
   const [gwReason, setGwReason] = useState('');
 
@@ -105,6 +113,10 @@ export function Refunds() {
       toast.error('Enter the amount as a plain figure, e.g. 60.00');
       return;
     }
+    if (!gwSession) {
+      toast.error('Choose the lesson this is about.');
+      return;
+    }
     if (gwReason.trim().length < 10) {
       toast.error('Say why Sua is paying this — it goes on the audit record.');
       return;
@@ -112,14 +124,15 @@ export function Refunds() {
     setBusy(true);
     try {
       await api.goodwillRefund({
-        sessionId: gwSessionId.trim(),
+        sessionId: gwSession!.id,
         amountMinor,
         reason: gwReason.trim(),
       });
       await qc.invalidateQueries({ queryKey: key });
       toast.success('Goodwill refund raised — it is now in the queue below');
       setGoodwillOpen(false);
-      setGwSessionId('');
+      setGwContract(null);
+      setGwSession(null);
       setGwAmountGhs('');
       setGwReason('');
     } catch (err) {
@@ -390,18 +403,53 @@ export function Refunds() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="gw-session">Session ID</Label>
-              <Input
-                id="gw-session"
-                placeholder="The settled lesson this is about"
-                value={gwSessionId}
-                onChange={(e) => setGwSessionId(e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                Copy it from the Sessions list. The lesson must already be settled.
-              </p>
-            </div>
+            <ContractPicker
+              label="Arrangement"
+              value={gwContract}
+              onChange={(c) => {
+                setGwContract(c);
+                setGwSession(null);
+              }}
+              disabled={busy}
+            />
+            {gwContract && (
+              <div className="space-y-1.5">
+                <Label>Lesson</Label>
+                {gwSessions.isLoading ? (
+                  <p className="text-xs text-muted-foreground">Loading its settled lessons…</p>
+                ) : gwSessions.isError ? (
+                  <p className="text-xs text-destructive">Could not load its lessons — {messageOf(gwSessions.error)}</p>
+                ) : (gwSessions.data ?? []).length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No settled lessons on this arrangement. A lesson that has not settled yet goes through a dispute
+                    instead.
+                  </p>
+                ) : (
+                  <div className="max-h-48 overflow-y-auto rounded-md border border-input">
+                    {(gwSessions.data ?? []).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setGwSession(s)}
+                        aria-pressed={gwSession?.id === s.id}
+                        className={`flex w-full items-center justify-between gap-2 border-b border-input px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted ${
+                          gwSession?.id === s.id ? 'bg-primary/10 font-medium' : ''
+                        }`}
+                      >
+                        <span>
+                          {dateTime(s.scheduledStart)}
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            {[s.wardName, s.levelCode, (s.subjectNames ?? []).join(', ')].filter(Boolean).join(' · ') ||
+                              'Lesson'}
+                          </span>
+                        </span>
+                        <span className="text-xs">{money(s.amountMinor, s.currency)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="gw-amount">Amount (GHS)</Label>
               <Input
@@ -432,7 +480,7 @@ export function Refunds() {
             </Button>
             <Button
               onClick={confirmGoodwill}
-              disabled={busy || !gwSessionId.trim() || !gwAmountGhs.trim() || gwReason.trim().length < 10}
+              disabled={busy || !gwSession || !gwAmountGhs.trim() || gwReason.trim().length < 10}
             >
               Raise refund
             </Button>

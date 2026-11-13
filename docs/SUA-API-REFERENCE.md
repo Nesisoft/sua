@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **204 endpoints across 54 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **206 endpoints across 55 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 29 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 80 endpoints
+- [Admin & operations](#admin-operations) — 82 endpoints
 
 ---
 
@@ -3356,6 +3356,38 @@ MeetingPointAuditDto {
 
 **Notes:** **Metadata ONLY — no coordinates and no phone number, deliberately.** Privacy Policy §3a says the lesson location goes to "the matched tutor only", so putting it on a console screen would make the published text untrue. What §3a *does* promise is that Sua can name who looked and when, which is exactly this and nothing more. It is a **separate controller with its own guard**, so an admin route can never be reached by relaxing the party-scoped one. Reading it is not itself audited (nothing personal is disclosed), and the trail deliberately **outlives the contract** — a concern is raised after an arrangement goes wrong. An e2e asserts no coordinate ever appears in this response; adding a `location` field fails that one test and no other.
 
+#### `GET` /admin/directory/users
+
+Find a person by what an operator knows about them — a name or a phone number — so no console action needs a typed UUID (AdminDirectoryService.searchUsers).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `?q=<text>` (required; ≥2 characters) and optionally `?role=<UserRole>[,<UserRole>…]`
+
+**Response:**
+
+```ts
+DirectoryUserDto[]  // { id, fullName, phoneE164, role, status } — max 20, by name
+```
+
+**Notes:** `q` is read by content. A pasted UUID matches that id exactly. Anything containing a letter is a name, matched word by word in any order and case-insensitively. Otherwise it is a phone number, matched on its digits with a leading `0` dropped, so `024 455 6677` finds `+233244556677`; fewer than three digits returns nothing. A typed `%` or `_` is matched literally. Unknown roles in `role` are ignored, and the System Sentinel is never returned. Read-only and not audited: it returns what the console already shows in the verification queue and the refunds worklist.
+
+#### `GET` /admin/directory/contracts
+
+Find an arrangement by the people on it — the family, the tutor or the child (AdminDirectoryService.searchContracts).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `?q=<text>` (required; ≥2 characters)
+
+**Response:**
+
+```ts
+DirectoryContractDto[]  // { id, status, parentId, parentName, teacherId, teacherName, wardNames, startDate, confirmed } — max 20, newest first
+```
+
+**Notes:** `q` is read as for `GET /admin/directory/users`, matched against the parent and the tutor, and a name also against the children on the contract. A pasted UUID matches the contract's own id or either party's. `wardNames` are first names only. `confirmed` is false for a booking scaffold nobody has agreed to yet.
+
 #### `GET` /admin/sessions
 
 Every session, filterable — the operator's session list (SessionLifecycleService.listForAdmin).
@@ -3768,4 +3800,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**204 endpoints across 54 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**206 endpoints across 55 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

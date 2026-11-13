@@ -1,3 +1,5 @@
+import type { ContractStatus, UserRole, UserStatus } from './enums';
+
 /**
  * Admin KPI & live-ops dashboard contracts (Phase 5). KPIs are computed
  * aggregations over the transactional/event tables (architecture §9); each is
@@ -122,3 +124,46 @@ export const SCHEDULER_JOBS = [
 ] as const;
 
 export type SchedulerJob = (typeof SCHEDULER_JOBS)[number];
+
+// --- Directory lookups -------------------------------------------------------
+//
+// So an operator picks a person or an arrangement by name or phone instead of
+// typing a UUID. Several console actions are irreversible (erasing an account,
+// refunding escrow) or consequential (assigning a safeguarding case), and the
+// id they need is shown nowhere an operator can copy it from — so a typed id was
+// both hard to get and easy to get wrong.
+
+/** Shortest search the directory will run. One character matches most of it. */
+export const DIRECTORY_MIN_QUERY = 2;
+
+/** Most rows a directory search returns. A picker, not a report. */
+export const DIRECTORY_MAX_RESULTS = 20;
+
+/** A person, as the console needs to tell them apart before acting on them. */
+export interface DirectoryUserDto {
+  id: string;
+  fullName: string | null;
+  phoneE164: string | null;
+  role: UserRole;
+  status: UserStatus;
+}
+
+/**
+ * An arrangement between a family and a tutor, named by the people on it — a
+ * contract has no name of its own, and its id means nothing to the person who
+ * has to choose it.
+ */
+export interface DirectoryContractDto {
+  id: string;
+  status: ContractStatus;
+  parentId: string;
+  parentName: string | null;
+  teacherId: string;
+  teacherName: string | null;
+  /** First names only, the same privacy-minimal rule every other surface follows. */
+  wardNames: string[];
+  startDate: string | null;
+  /** False for a booking scaffold nobody has agreed to yet. */
+  confirmed: boolean;
+}
+

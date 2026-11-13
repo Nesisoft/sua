@@ -13,6 +13,7 @@ import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { dateTime, humanize, money, statusVariant } from '@/lib/format';
 import { IdTag, Loading, PageHeader } from '@/components/common';
+import { ContractName, UserName } from '@/components/pickers';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -136,12 +137,12 @@ export function DisputeDetail() {
               <CardTitle>Details</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 pt-0 text-sm">
-              <Row label="Raised by" value={<><span className="capitalize">{d.raisedRole}</span> <IdTag id={d.raisedBy} /></>} />
-              <Row label="Contract" value={<IdTag id={d.contractId} />} />
+              <Row label="Raised by" value={<UserName id={d.raisedBy} />} />
+              <Row label="Contract" value={<ContractName id={d.contractId} />} />
               <Row label="Session" value={<IdTag id={d.sessionId} />} />
               <Row label="Resolution" value={<span className="capitalize">{humanize(d.resolution)}</span>} />
               {d.refundMinor > 0 && <Row label="Refund" value={money(d.refundMinor)} />}
-              {d.resolvedBy && <Row label="Resolved by" value={<IdTag id={d.resolvedBy} />} />}
+              {d.resolvedBy && <Row label="Resolved by" value={<UserName id={d.resolvedBy} />} />}
               {d.resolvedAt && <Row label="Resolved" value={dateTime(d.resolvedAt)} />}
               {d.rulingNote && (
                 <div className="pt-1">

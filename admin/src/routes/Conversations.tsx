@@ -1,31 +1,30 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Eye, Search } from 'lucide-react';
+import { Eye } from 'lucide-react';
+import type { DirectoryContractDto } from '@sua/shared';
 import { useApi } from '@/lib/auth';
 import { dateTime } from '@/lib/format';
 import { EmptyState, ErrorState, IdTag, Loading, PageHeader } from '@/components/common';
+import { ContractPicker, useContractById } from '@/components/pickers';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 
 export function Conversations() {
   const api = useApi();
   const [params, setParams] = useSearchParams();
-  const initial = params.get('contractId') ?? '';
-  const [input, setInput] = useState(initial);
-  const [loadedId, setLoadedId] = useState(initial);
+  const loadedId = params.get('contractId') ?? '';
+  const [selected, setSelected] = useState<DirectoryContractDto | null>(null);
 
-  // Keep in sync when navigated to with a ?contractId (e.g. from a dispute).
+  // Arrived with ?contractId= (e.g. from a dispute): show who the arrangement is
+  // between rather than the UUID the link carried.
+  const fromLink = useContractById(loadedId || null);
   useEffect(() => {
-    const q = params.get('contractId') ?? '';
-    if (q) {
-      setInput(q);
-      setLoadedId(q);
-    }
-  }, [params]);
+    if (fromLink && fromLink.id !== selected?.id) setSelected(fromLink);
+    // Keyed on the link resolving only: a later pick by the operator must not be
+    // undone by it, so `selected` is deliberately not a dependency.
+  }, [fromLink]);
 
   const thread = useQuery({
     queryKey: ['admin', 'conversation', loadedId],
@@ -33,11 +32,16 @@ export function Conversations() {
     enabled: !!loadedId,
   });
 
-  function load() {
-    const id = input.trim();
-    if (!id) return;
-    setLoadedId(id);
-    setParams(id ? { contractId: id } : {});
+  // Opening is a separate, deliberate step: it writes a conversation.read audit
+  // row, and that record should mean someone chose to read THIS family's thread
+  // rather than that they clicked the wrong search result.
+  function open() {
+    if (selected) setParams({ contractId: selected.id });
+  }
+
+  function choose(next: DirectoryContractDto | null) {
+    setSelected(next);
+    if (!next) setParams({});
   }
 
   return (
@@ -48,29 +52,25 @@ export function Conversations() {
       />
 
       <Card className="mb-6">
-        <CardContent className="flex flex-wrap items-end gap-2 p-5">
-          <div className="flex-1 space-y-1.5" style={{ minWidth: 280 }}>
-            <Label htmlFor="contractId">Contract id (UUID)</Label>
-            <Input
-              id="contractId"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && load()}
-              placeholder="00000000-0000-0000-0000-000000000000"
-            />
-          </div>
-          <Button disabled={!input.trim()} onClick={load}>
-            <Search className="size-4" /> Load thread
+        <CardContent className="space-y-3 p-5">
+          <ContractPicker value={selected} onChange={choose} />
+          <Button disabled={!selected || selected.id === loadedId} onClick={open}>
+            <Eye className="size-4" /> Open thread
           </Button>
+          {loadedId && fromLink === null && !selected && (
+            <p className="text-xs text-muted-foreground">
+              Opened from a link to an arrangement the directory could not name.
+            </p>
+          )}
         </CardContent>
       </Card>
 
       {!loadedId ? (
-        <EmptyState>Enter a contract id to review its conversation.</EmptyState>
+        <EmptyState>Find the arrangement by the parent, the tutor or the child, then open its thread.</EmptyState>
       ) : thread.isLoading ? (
         <Loading label="Loading thread…" />
       ) : thread.isError ? (
-        <ErrorState>Couldn’t load this conversation (check the contract id).</ErrorState>
+        <ErrorState>Couldn’t load this conversation.</ErrorState>
       ) : !thread.data || thread.data.messages.length === 0 ? (
         <EmptyState>No messages in this conversation yet.</EmptyState>
       ) : (
@@ -88,7 +88,17 @@ export function Conversations() {
                 <li key={m.id} className="rounded-md border p-3">
                   <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
                     <span>
-                      from <IdTag id={m.senderId} />
+                      from{' '}
+                      {/* Named from the arrangement on screen — it is between exactly
+                          these two people. Anyone else (an older party, staff) keeps
+                          the short id rather than a guess. */}
+                      {selected?.id === loadedId && m.senderId === selected.parentId ? (
+                        <span className="font-medium text-foreground">{selected.parentName ?? 'Parent'} (parent)</span>
+                      ) : selected?.id === loadedId && m.senderId === selected.teacherId ? (
+                        <span className="font-medium text-foreground">{selected.teacherName ?? 'Tutor'} (tutor)</span>
+                      ) : (
+                        <IdTag id={m.senderId} />
+                      )}
                     </span>
                     <span>{dateTime(m.createdAt)}</span>
                   </div>

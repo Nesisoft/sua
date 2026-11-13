@@ -4,6 +4,7 @@ import { BookingModule } from '../booking/booking.module';
 import {
   Booking,
   Contract,
+  ContractSubject,
   Dispute,
   FeeRule,
   LedgerAccount,
@@ -19,11 +20,14 @@ import {
   TeacherSubject,
   User,
   VerificationReview,
+  Ward,
 } from '../database/entities';
 import { ObservabilityModule } from '../observability/observability.module';
 import { TeachersModule } from '../teachers/teachers.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminDashboardsController } from './admin-dashboards.controller';
+import { AdminDirectoryController } from './admin-directory.controller';
+import { AdminDirectoryService } from './admin-directory.service';
 import { AdminKpiService } from './admin-kpi.service';
 import { AdminTeacherPhotoController } from './admin-teacher-photo.controller';
 import { AdminVerificationController } from './admin-verification.controller';
@@ -46,6 +50,8 @@ import { BookingMatchService } from './booking-match.service';
       User,
       Booking,
       Contract,
+      ContractSubject,
+      Ward,
       Payment,
       FeeRule,
       Session,
@@ -64,7 +70,8 @@ import { BookingMatchService } from './booking-match.service';
     AdminTeacherPhotoController,
     BookingMatchController,
     AdminDashboardsController,
+    AdminDirectoryController,
   ],
-  providers: [AdminVerificationService, BookingMatchService, AdminKpiService],
+  providers: [AdminVerificationService, BookingMatchService, AdminKpiService, AdminDirectoryService],
 })
 export class AdminModule {}

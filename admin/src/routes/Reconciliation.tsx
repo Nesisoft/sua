@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import type { TreasuryPositionDto } from '@sua/shared';
+import type { DirectoryContractDto, TreasuryPositionDto } from '@sua/shared';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, RefreshCw, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { dateTime, humanize, money } from '@/lib/format';
 import { EmptyState, ErrorState, IdTag, Loading, PageHeader, Stat } from '@/components/common';
+import { ContractPicker, contractLabel } from '@/components/pickers';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,8 +19,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
@@ -34,18 +33,19 @@ export function Reconciliation() {
   const drifting = accounts.filter((a) => a.driftMinor !== 0).length;
 
   // Escrow refund tool (money-ops corrective action).
-  const [contractId, setContractId] = useState('');
+  const [contract, setContract] = useState<DirectoryContractDto | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [refunding, setRefunding] = useState(false);
-  const [lastRefund, setLastRefund] = useState<{ contractId: string; refundedMinor: number } | null>(null);
+  const [lastRefund, setLastRefund] = useState<{ label: string; refundedMinor: number } | null>(null);
 
   async function refund() {
     setRefunding(true);
     try {
-      const res = await api.escrowRefund(contractId.trim());
-      setLastRefund({ contractId: contractId.trim(), refundedMinor: res.refundedMinor });
+      if (!contract) return;
+      const res = await api.escrowRefund(contract.id);
+      setLastRefund({ label: contractLabel(contract), refundedMinor: res.refundedMinor });
       setConfirmOpen(false);
-      setContractId('');
+      setContract(null);
       await q.refetch();
       toast.success(`Refunded ${money(res.refundedMinor)} to refund clearing`);
     } catch (err) {
@@ -139,24 +139,15 @@ export function Reconciliation() {
             Releases a contract’s un-released escrow back to <span className="font-medium text-foreground">refund
             clearing</span> (e.g. after a cancellation). The MoMo reversal to the parent is a separate manual ops step.
           </p>
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="flex-1 space-y-1.5" style={{ minWidth: 280 }}>
-              <Label htmlFor="refundContractId">Contract id (UUID)</Label>
-              <Input
-                id="refundContractId"
-                value={contractId}
-                onChange={(e) => setContractId(e.target.value)}
-                placeholder="00000000-0000-0000-0000-000000000000"
-              />
-            </div>
-            <Button variant="outline" disabled={refunding || !contractId.trim()} onClick={() => setConfirmOpen(true)}>
-              <RotateCcw className="size-4" /> Refund escrow
-            </Button>
-          </div>
+          <ContractPicker value={contract} onChange={setContract} disabled={refunding} />
+          <Button variant="outline" disabled={refunding || !contract} onClick={() => setConfirmOpen(true)}>
+            <RotateCcw className="size-4" /> Refund escrow
+          </Button>
           {lastRefund && (
             <div className="rounded-md bg-muted p-3 text-xs">
-              Refunded <span className="font-semibold">{money(lastRefund.refundedMinor)}</span> for contract{' '}
-              <IdTag id={lastRefund.contractId} /> <Badge variant="secondary" className="ml-1">refund_clearing</Badge>
+              Refunded <span className="font-semibold">{money(lastRefund.refundedMinor)}</span> for{' '}
+              <span className="font-medium">{lastRefund.label}</span>{' '}
+              <Badge variant="secondary" className="ml-1">refund_clearing</Badge>
             </div>
           )}
         </CardContent>
@@ -167,8 +158,9 @@ export function Reconciliation() {
           <DialogHeader>
             <DialogTitle>Refund remaining escrow?</DialogTitle>
             <DialogDescription>
-              This posts a ledger refund (escrow holding → refund clearing) for contract{' '}
-              <span className="font-mono text-xs">{contractId.trim()}</span>. The parent MoMo reversal remains a manual
+              This posts a ledger refund (escrow holding → refund clearing) for{' '}
+              <span className="font-medium text-foreground">{contract ? contractLabel(contract) : ''}</span>
+              {contract?.wardNames.length ? `, teaching ${contract.wardNames.join(', ')}` : ''}. The parent MoMo reversal remains a manual
               step.
             </DialogDescription>
           </DialogHeader>

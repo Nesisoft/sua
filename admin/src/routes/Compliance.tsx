@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
-import type { EraseUserResponse } from '@sua/shared';
+import type { DirectoryUserDto, EraseUserResponse } from '@sua/shared';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { dateTime, humanize } from '@/lib/format';
 import { EmptyState, ErrorState, IdTag, Loading, PageHeader, Stat } from '@/components/common';
+import { PersonRow, UserPicker, personLabel } from '@/components/pickers';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,8 +19,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
@@ -27,18 +26,19 @@ export function Compliance() {
   const api = useApi();
   const coverage = useQuery({ queryKey: ['admin', 'consent-coverage'], queryFn: () => api.getConsentCoverage() });
 
-  const [eraseId, setEraseId] = useState('');
+  const [eraseTarget, setEraseTarget] = useState<DirectoryUserDto | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [lastErase, setLastErase] = useState<EraseUserResponse | null>(null);
+  const [lastErase, setLastErase] = useState<(EraseUserResponse & { label: string }) | null>(null);
 
   async function erase() {
     setBusy(true);
     try {
-      const res = await api.eraseUser(eraseId.trim());
-      setLastErase(res);
+      if (!eraseTarget) return;
+      const res = await api.eraseUser(eraseTarget.id);
+      setLastErase({ ...res, label: personLabel(eraseTarget) });
       setConfirmOpen(false);
-      setEraseId('');
+      setEraseTarget(null);
       await coverage.refetch();
       toast.success(`User anonymized — ${res.anonymized.length} record group(s) scrubbed`);
     } catch (err) {
@@ -175,19 +175,23 @@ export function Compliance() {
             deactivates the account. <span className="font-medium text-foreground">Ledger, session and payment rows
             are preserved</span> so the books still reconcile. This cannot be undone.
           </p>
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="flex-1 space-y-1.5" style={{ minWidth: 260 }}>
-              <Label htmlFor="eraseId">User id (UUID)</Label>
-              <Input id="eraseId" value={eraseId} onChange={(e) => setEraseId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" />
-            </div>
-            <Button variant="destructive" disabled={busy || !eraseId.trim()} onClick={() => setConfirmOpen(true)}>
-              Erase user
-            </Button>
-          </div>
+          {/* Parents and tutors only. Staff accounts are provisioned out of band
+              (admin:create), and listing colleagues in an irreversible picker only
+              invites erasing the wrong one. */}
+          <UserPicker
+            label="Account to erase"
+            roles={['parent', 'teacher']}
+            value={eraseTarget}
+            onChange={setEraseTarget}
+            disabled={busy}
+          />
+          <Button variant="destructive" disabled={busy || !eraseTarget} onClick={() => setConfirmOpen(true)}>
+            Erase user
+          </Button>
           {lastErase && (
             <div className="rounded-md bg-muted p-3 text-xs">
               <div className="font-medium">
-                Anonymized <IdTag id={lastErase.userId} /> · {dateTime(lastErase.anonymizedAt)}
+                Anonymized {lastErase.label} <IdTag id={lastErase.userId} /> · {dateTime(lastErase.anonymizedAt)}
               </div>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {lastErase.anonymized.map((a) => (
@@ -206,11 +210,16 @@ export function Compliance() {
           <DialogHeader>
             <DialogTitle>Erase this user?</DialogTitle>
             <DialogDescription>
-              You are about to permanently anonymize <span className="font-mono text-xs">{eraseId.trim()}</span>. PII is
+              You are about to permanently anonymize this account. PII is
               scrubbed and the account is deactivated; ledger/session/payment records are kept for reconciliation. This
               is irreversible.
             </DialogDescription>
           </DialogHeader>
+          {eraseTarget && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+              <PersonRow user={eraseTarget} />
+            </div>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
               Cancel
