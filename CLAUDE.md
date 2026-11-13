@@ -5520,6 +5520,8 @@ sua/
     `package.json` through `JSON.parse`/`stringify` silently rewrote `"Sua — …"` to a literal em-dash,
     and the obvious fix double-escaped it; the output now re-escapes non-ASCII so the file is byte-identical
     outside the overrides block. **Check `git diff` for collateral damage after any JSON round-trip.**
+  - *(the second triage cleared `tinypool`, `vitest`, `@opentelemetry/*`, `react-router`,
+    `postcss-selector-parser` and `node-forge` from this list — see "Dependabot triage — 62 advisories down to 13")*
   - **The 25 survivors are all deliberate**, and none is user-facing: **4 have no patch at all** (`braces`,
     `dicer`, `node-forge`, `sprintf-js`), and every other needs a **cross-major jump under a pinned parent**
     — `tinypool` 1→2 and `vitest`/`@vitest/mocker` 3→4 (admin dev), `image-size` 1→2 and `uuid` 7→11 (Expo
@@ -6211,3 +6213,69 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **523**, shared 97, admin **48**, mobile-core
     119, site 21, scripts 18) · **full e2e 36 suites / 377 tests**.
 
+
+- **Dependabot triage — 62 advisories down to 13, zero critical (DONE).** GitHub reported 50 open alerts on
+  `main` (2 critical, 15 high). The Dependabot API is 403 for this session's credential, so the triage ran off
+  `pnpm audit` (62 advisories), which gives the dependency PATH, and the path is what decides reachability. Same
+  rule as the first triage: a transitive is overridden only within its parent's expected major, with scoped keys
+  where majors coexist. **No migration, no runtime code change outside Sentry's setup.**
+  - **Reachable and fixed: `body-parser` 2.3.0 → 2.4.0 (HIGH).** Express 5 parses every JSON and urlencoded
+    body on the API with it, raw webhook bodies included (`express ^2.2.1`, so in range). New override
+    `body-parser@2`; it brings `content-type` 2.1.0 as a new dependency.
+  - **In-major patches:** `qs` 6.16.1, `multer` 2.5.0 (still unreachable, no multipart), `fast-uri` 3.1.9,
+    `joi` 17.13.9 (the RN CLI), and new scoped `node-forge@1` 1.4.3 (Expo CLI) and `postcss-selector-parser@6`
+    6.1.6 (tailwind, which needed a major last time; 6.1.5+ now carries the fix). The admin's `vite` floor rose to
+    `^6.4.4` (resolves 6.4.6).
+  - **Three direct-dependency majors, each small in surface and each checked against the real thing:**
+    - **`vitest` 3 → 4** (admin dev) clears **both CRITICAL `tinypool` advisories**: vitest 4 no longer uses
+      tinypool at all. All 48 admin tests pass, and a planted failing test still fails the run (exit 1). Checked
+      because a runner that silently runs nothing reads like a pass.
+    - **`react-router-dom` 6 → 7** (the admin ships to browsers). The v7 behaviour changes are relative-splat
+      resolution and `startTransition` wrapping. The admin uses only absolute paths, so none applied. Checked in
+      a real browser on the PRODUCTION build (`vite preview`) against a running API: index and catch-all
+      redirects, the active NavLink, a deep link to a case (`useParams`), back navigation, `?contractId=`
+      (`useSearchParams`) and a row click (`useNavigate`). Zero console errors.
+    - **`@sentry/node` 8 → 10** moves OpenTelemetry to 2.x and clears its 7 advisories. One of them was reachable
+      whenever Sentry is on: an incoming `baggage` header is parsed by the HTTP instrumentation.
+  - **⚠️ The Sentry upgrade would have shipped a credential leak, and only a real-process check found it.** The
+    API was pointed at a local fake ingest endpoint (`SENTRY_DSN=http://k@127.0.0.1:9411/1`) and sent requests
+    carrying a planted bearer token, cookie, `X-Forwarded-For`, phone number and `near=` geohash.
+    - **On Sentry 8** an error event carried no request data at all.
+    - **On Sentry 10** every error event carried the caller's `Authorization` header, cookies and full query
+      string. Every trace also carried the client IP, the query and the request headers.
+    - typecheck, lint, the unit tests and the full e2e were all green, because e2e never sets a DSN.
+  - **The fix lives in `api/src/observability/sentry.ts`, in two layers.**
+    - **Not collected:** `requestDataIntegration({include:{cookies,data,headers,ip,query_string: false}})`, plus
+      `sendDefaultPii: false` stated explicitly.
+    - **Scrubbed before sending:** `scrubEvent` runs on `beforeSend` AND `beforeSendTransaction`, and
+      `scrubBreadcrumb` on `beforeBreadcrumb`. It is the guarantee if a future SDK collects something new. It
+      keeps the method and the route; it drops headers, cookies, IPs, user agents and every query string,
+      including inside URLs and outgoing-span descriptions.
+    - **Re-run end to end on the real API: 0 of the 5 planted values reached the fake endpoint**, and errors and
+      traces are still delivered. A trace rate of 0 (the default) sends errors only.
+  - **The privacy policy does not name Sentry**, so once `SENTRY_DSN` is set an exception message and stack
+    trace go to an undisclosed processor. Pre-existing, and production has no DSN in `render.yaml`.
+    - `PoliciesService.warnOnUndisclosedProcessor` now warns at boot when a DSN is set (the same shape as the SMS
+      gateway check). The runbook's "set `SENTRY_DSN`" line now says to amend the policy and bump its version first.
+    - **Not edited unilaterally:** adding a processor to the policy is a version bump and a forced re-consent.
+  - **Tests:** `sentry.spec` (6). Its fixture is the event Sentry 10 actually sent, with every secret planted,
+    and the wiring is asserted through a `jest.mock` that spies on `requestDataIntegration`.
+    `processor-disclosure.spec` +3 covers the boot warning. **Probed:** a no-op scrubber fails 3; collecting
+    headers fails 1; dropping the warning fails 1.
+  - **The 13 left, all deliberate:**
+    - **No patch:** `dicer` (via `s3rver`, a dev test mock) and `deepmerge` (`@nestjs/cli`).
+    - **Cross-major under a pinned parent, build or dev tooling:** `image-size` 1→2 (metro), `uuid` 7→11
+      (Expo config plugins), `glob` 13/10→14 and `minimatch` 10/9→11 (`@nestjs/cli`, typeorm,
+      typescript-eslint; they need attacker-controlled patterns).
+    - **`zod` 3→4:** used only for the env schema, which is trusted input. A boot-critical rewrite for an
+      unreachable memory-exhaustion advisory is not worth it.
+    - **`fast-xml-parser`:** 3.x (`s3rver`) and 4.x (the RN CLI doctor) are dev-only. 5.7.3 is
+      `@aws-sdk/xml-builder`'s **exact** pin, parsing our own object storage's responses. The latest AWS SDK
+      drops it entirely, but bumping the SDK that signs KYC upload URLs is its own change, and it can't be
+      tested against real R2 here.
+    - **`decode-uri-component` 0.2→0.5:** under `expo-router`'s `query-string`. It does ship in the app bundle,
+      but the worst case is a self-inflicted hang from tapping a crafted link, and the fix needs an Expo SDK move
+      (the `expo-*` family moves together).
+  - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **532**, shared 97, admin 48, mobile-core
+    119, site 21, scripts 18) · `pnpm build` · `pnpm install --frozen-lockfile` · **full e2e 36 suites / 377
+    tests**.
