@@ -1,8 +1,10 @@
 import { Fragment } from 'react';
 import { Text, View } from 'react-native';
 import type { PolicyType } from '@sua/shared';
+import { ApiError } from '../api/errors';
+import { useAppKind } from '../provider';
 import { usePolicy } from '../query/hooks';
-import { AlertNote, Card, ListRow, Loading, SectionTitle } from '../ui';
+import { AlertNote, Button, Card, ListRow, Loading, SectionTitle } from '../ui';
 import { colors, fonts } from '../theme';
 
 /**
@@ -163,27 +165,58 @@ function PolicyBody({ markdown }: { markdown: string }) {
   return <View style={{ gap: 10 }}>{out}</View>;
 }
 
-/** Full document, for a dedicated screen. */
-export function PolicyDocument({ type }: { type: PolicyType }) {
-  const policy = usePolicy(type);
+/**
+ * Full document, for a dedicated screen.
+ *
+ * With `version`, the text of an earlier version — the one a consent record
+ * says someone accepted. It says it has been replaced before anything else, so
+ * nobody reads superseded terms as the ones in force.
+ */
+export function PolicyDocument({
+  type,
+  version,
+  onOpenCurrent,
+}: {
+  type: PolicyType;
+  version?: string;
+  /** Shown on an earlier version; the screen decides how to get there. */
+  onOpenCurrent?: () => void;
+}) {
+  const policy = usePolicy(type, version);
   if (policy.isLoading) return <Loading />;
   if (policy.isError || !policy.data) {
+    // A version the server does not hold is a real answer, not a network
+    // problem — telling someone to check their connection would send them
+    // retrying something that will never load.
+    const missing = policy.error instanceof ApiError && policy.error.status === 404;
     return (
-      <AlertNote tone="warn" icon="cloud-off-outline">
-        Couldn’t load this document. Check your connection and try again.
+      <AlertNote tone="warn" icon={missing ? 'file-question-outline' : 'cloud-off-outline'}>
+        {missing && version
+          ? `Version ${version} of this document isn’t available.`
+          : 'Couldn’t load this document. Check your connection and try again.'}
       </AlertNote>
     );
   }
+  const doc = policy.data;
   return (
     <View style={{ gap: 10 }}>
-      <Text style={{ color: colors.muted, fontSize: 13 }}>Version {policy.data.version}</Text>
-      <PolicyBody markdown={policy.data.body} />
+      {doc.current ? null : (
+        <>
+          <AlertNote tone="info" icon="history">
+            {`This is an earlier version (${doc.version}). It was replaced by version ${doc.currentVersion}.`}
+          </AlertNote>
+          {onOpenCurrent ? <Button title="Read the current version" onPress={onOpenCurrent} /> : null}
+        </>
+      )}
+      <Text style={{ color: colors.muted, fontSize: 13 }}>Version {doc.version}</Text>
+      <PolicyBody markdown={doc.body} />
     </View>
   );
 }
 
-/** The "Legal" card for a Profile screen. */
+/** The "Legal" card for a Profile screen — the documents this app's users agreed to. */
 export function LegalLinks({ onOpen }: { onOpen: (type: PolicyType) => void }) {
+  const app = useAppKind();
   return (
     <>
       <SectionTitle>Legal</SectionTitle>
@@ -202,6 +235,32 @@ export function LegalLinks({ onOpen }: { onOpen: (type: PolicyType) => void }) {
           subtitle="What we collect and your rights under Act 843"
           onPress={() => onOpen('privacy')}
         />
+        {app === 'teacher' ? (
+          <>
+            <ListRow
+              icon="card-account-details-outline"
+              iconTone="brandSoft"
+              title="Identity Verification Notice"
+              subtitle="What we do with your Ghana Card and documents"
+              onPress={() => onOpen('kyc_processing')}
+            />
+            <ListRow
+              icon="shield-account-outline"
+              iconTone="brandSoft"
+              title="Child Safety & Code of Conduct"
+              subtitle="The declaration you signed"
+              onPress={() => onOpen('child_safety')}
+            />
+          </>
+        ) : (
+          <ListRow
+            icon="account-child-outline"
+            iconTone="brandSoft"
+            title="Children’s Data Notice"
+            subtitle="What we hold about your children, and who sees it"
+            onPress={() => onOpen('child_data')}
+          />
+        )}
       </Card>
     </>
   );

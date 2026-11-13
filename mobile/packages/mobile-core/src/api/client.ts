@@ -304,8 +304,13 @@ export class SuaApi {
     return this.request('GET', '/policies');
   }
 
-  getPolicy(type: PolicyType): Promise<PolicyDocumentDto> {
-    return this.request('GET', `/policies/${type}`);
+  /**
+   * A published document — the one in force, or, given `version`, the text of
+   * an earlier version (the one a consent record says someone accepted).
+   */
+  getPolicy(type: PolicyType, version?: string): Promise<PolicyDocumentDto> {
+    const query = version ? `?version=${encodeURIComponent(version)}` : '';
+    return this.request('GET', `/policies/${type}${query}`);
   }
 
   /**

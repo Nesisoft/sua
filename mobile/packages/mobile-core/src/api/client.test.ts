@@ -28,6 +28,26 @@ describe('SuaApi', () => {
     expect((wallet as { balanceMinor: number }).balanceMinor).toBe(8500);
   });
 
+  it('asks for an earlier policy version by query, and for the current one without', async () => {
+    const urls: string[] = [];
+    const api = new SuaApi(
+      'http://api',
+      fakeFetch((url) => {
+        urls.push(url);
+        return { status: 200, body: {} };
+      }),
+    );
+    await api.getPolicy('privacy');
+    await api.getPolicy('privacy', '2026-01-01');
+    // Encoded, because the server is what decides a version is valid.
+    await api.getPolicy('terms', '2026-01-01&x=1');
+    expect(urls).toEqual([
+      'http://api/policies/privacy',
+      'http://api/policies/privacy?version=2026-01-01',
+      'http://api/policies/terms?version=2026-01-01%26x%3D1',
+    ]);
+  });
+
   it('throws ApiError with the server message on failure', async () => {
     const api = new SuaApi(
       'http://api',

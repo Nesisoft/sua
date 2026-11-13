@@ -592,9 +592,21 @@ export default function Onboarding() {
             autoCapitalize="characters"
             placeholder="GHA-123456789-0"
           />
+          {/* Consent to processing you cannot read about is not informed consent
+              under Act 843. The old line here also said the card is "never
+              shared", which the notice itself cannot promise (it is held by
+              our storage provider, and a court can compel it). */}
           <AlertNote tone="info" icon="shield-lock">
-            By saving, you consent to Sua processing your Ghana Card for KYC (Act 843). It is encrypted and never shared.
+            By saving, you consent to Sua using your Ghana Card and documents to check who you are (Act 843). They
+            are encrypted, families never see them, and only Sua’s verification staff can open them.
           </AlertNote>
+          <Button
+            title="Read the Identity Verification Notice"
+            tone="ghost"
+            compact
+            icon="card-account-details-outline"
+            onPress={() => router.push('/legal/kyc_processing')}
+          />
           <Button
             title="Save & consent"
             primary
