@@ -6372,11 +6372,17 @@ sua/
     migrations applied on a fresh database. CI's `docker-image` job now also asserts no client stack ships and
     imports `AppModule` (2,816 modules) with the committed `.env.example`, which fails on any missing package.
     `prod-closure.spec` (4) pins the rules; probes fail 3, 2 and 1 of them.
+  - **⚠️ The first push broke CI's `docker-image` job, and the cause is worth keeping.** Comments with an
+    apostrophe ("API's") inside the single-quoted `sh -c '…'` assertion block ended the string early, so bash
+    failed with a syntax error. I had run those assertions locally — but as a hand-rewritten copy, not the step
+    itself. New **`ci-workflow.spec.ts`** runs `bash -n` over every multi-line `run:` block in
+    `.github/workflows/`, and reproduces CI's exact error against the broken version. **Test a CI step by
+    extracting the real block, never a paraphrase of it.**
   - **⚠️ Sandbox note for the next person building the image here:** the build container can't verify this
     environment's TLS-intercepting proxy, so corepack fails before pnpm starts. Build a local `node:22-slim` with the
     proxy CA (`COPY /root/.ccr/ca-bundle.crt` + `ENV NODE_EXTRA_CA_CERTS=…`) and re-`docker pull node:22-slim`
     afterwards. Never put that in the repo's Dockerfile.
 
-- **Sweep for the three above:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **563**, shared 97, admin 48,
+- **Sweep for the three above:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **565**, shared 97, admin 48,
   mobile-core **120**, site **23**, scripts 18) · `pnpm build` · `pnpm install --frozen-lockfile` · **full e2e 36
   suites / 385 tests** · image built, migrated and driven as above.
