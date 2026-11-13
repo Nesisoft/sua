@@ -3983,7 +3983,8 @@ sua/
     the OLD image and fail there.
   - **Probed adversarially:** restoring the old Dockerfile and emptying `.dockerignore` fails **4 of the 5**
     `dockerfile.spec` cases (the fifth — "does not ignore `docs/`" — correctly passes either way).
-  - **⚠️ Known cost, deliberately NOT chased here: the image grew 994 MB → 1.45 GB**, because it now installs
+  - **⚠️ Known cost, deliberately NOT chased here** *(✅ fixed since — 1.51 GB → 592 MB; see "The API image ships
+    only what the API loads")*: **the image grew 994 MB → 1.45 GB**, because it now installs
     the *correct* tree (847 MB `node_modules`) instead of a smaller isolated one. `pnpm prune --prod` as
     invoked recovered **nothing**, so trimming devDependencies is a real piece of work, not a one-liner — and
     it risks a runtime break (TypeORM and the provider senders load dynamically) in the PR whose whole job is
@@ -4183,7 +4184,8 @@ sua/
     own title. Sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api **143**, shared 69, admin 42,
     mobile-core 71) · **full e2e 30 suites / 256 tests**.
   - **⚠️ FLAGGED, NOT FIXED — found by the same map, each its own job or decision:**
-    - **`kyc_processing` and `child_data` name a version with NO published document.** `POLICY_TYPES` is
+    - *(✅ resolved since — both notices are published; see "The identity and children's-data notices are
+      published")* **`kyc_processing` and `child_data` name a version with NO published document.** `POLICY_TYPES` is
       terms/privacy/child_safety, so `GET /policies/child_data` 404s. A parent ticking child-data consent and
       a tutor saving a Ghana Card are both consenting to a version string with nothing behind it — the same
       informed-consent gap the Terms/Privacy publication was written to close. Needs the documents written.
@@ -4205,7 +4207,8 @@ sua/
       inside the outdated branch, so an unreadable `privacy-policy.md` 404s for exactly the users who are
       outstanding, and `ReconsentGate` fails open — the population that must re-consent sails through and the
       failure is invisible from outside.
-    - **No versioned retrieval anywhere** — `get(type)` always serves the current file, so a row stamped
+    - *(✅ resolved since — `?version=`; see "A consent row points at text that still exists")* **No versioned
+      retrieval anywhere** — `get(type)` always serves the current file, so a row stamped
       `privacy @ 2026-01-01` cannot be read back. The re-consent screen shows an `acceptedVersion` it is
       structurally incapable of rendering.
   - **⚠️ Method note:** the mapping workflow lost 3 of its 7 agents to a usage limit, including the
@@ -6279,3 +6282,101 @@ sua/
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **532**, shared 97, admin 48, mobile-core
     119, site 21, scripts 18) · `pnpm build` · `pnpm install --frozen-lockfile` · **full e2e 36 suites / 377
     tests**.
+
+- **The identity and children's-data notices are published (DONE).** `kyc_processing` (a tutor saving a Ghana
+  Card) and `child_data` (a parent adding a child) were consents stamped with a version that had **no document
+  behind it** — the informed-consent gap the Terms/Privacy publication closed for those two. **No migration.**
+  - **`docs/legal/identity-verification-notice.md`** and **`docs/legal/childrens-data-notice.md`**, written from
+    what the code does (verified against it, not assumed): the card number is encrypted and **never decrypted
+    anywhere**, uniqueness is an HMAC blind index, documents sit in private storage behind minutes-long signed
+    links, erasure deletes the documents and nulls the card + index; a tutor sees a child's **first name and class
+    level only**; a child can be removed only before they are booked; erasure clears the child's name, age and
+    school but leaves lesson notes (which can mention the first name). Two drafted claims were wrong ("erased from
+    every record", "remove before any lessons") and were rewritten before they shipped. Each ends with the
+    **NOT YET LEGALLY REVIEWED** checklist.
+  - **Published under `2026-01-01`, the version existing consents already carry** — so no consent is invalidated
+    and nobody is asked again. Each notice's checklist says so in terms, quotes the one-line statement those
+    consents were actually given against, and names the remedy (a new version plus a renewal flow, which
+    `child_data` does not have) if a reviewer holds that a consent given before the full notice existed is not
+    informed. **This is a legal call recorded for the reviewer, not one made silently.**
+  - `POLICY_TYPES` now has five members; `RECONSENT_POLICY_TYPES` is still `terms | privacy`, so neither notice
+    joins the re-consent gate. `POLICY_TITLES`, `POLICY_FILES`, `POLICY_SLUGS` (`identity-verification`,
+    `childrens-data`) and `POLICY_VERSION_ENV` are the single source the API, the site and both apps read.
+  - **Clients:** the tutor's Ghana Card step links the notice, and its line no longer claims the card is "never
+    shared" (it is held by a storage provider and a court can compel it — the notice cannot promise that). The
+    parent's add-a-child consent names and links the Children's Data Notice. `LegalLinks` is now per app: the
+    tutor gets the identity notice and the child-safety declaration, the parent the children's-data notice.
+  - **Fixed while there:** the parent sign-up screen said *"We store only a coarse area — never your home
+    address"* directly above the consent boxes, untrue since lesson locations and the profile address; it now
+    says search sees a coarse area and the pinned spot goes only to the matched tutor. (It also talked about Ghana
+    Cards to parents.)
+  - **⚠️ Flagged, NOT edited — the Privacy Policy understates two things the Children's Data Notice states:** its
+    §2 lists a child's name and class but not the optional **age** and **school**, and its §2 "Children" paragraph
+    still describes device pairing, which was withdrawn from the Parent app. Either fix is a Privacy Policy
+    wording change (a version bump and a forced re-consent), so it is on the notice's checklist instead.
+
+- **A consent row points at text that still exists (DONE).** Revising a document overwrote the only copy of the
+  text people had agreed to: every consent stamped `privacy @ 2026-01-01` pointed at wording that survived only
+  in git history. **No migration.**
+  - **`docs/legal/archive/<slug>/<version>.md`** holds each replaced version (terms and privacy `2026-01-01`, taken
+    from git and verified identical to the text in force before the 2026-09-10 revision).
+    **`POLICY_VERSION_HISTORY`** in `@sua/shared` lists every version ever published, last = current;
+    **`policy-archive.spec`** fails the build if a document is bumped without the history entry, if a replaced
+    version is not archived, if an archived file is the *new* text saved under the old name (the likeliest
+    mistake), if a stray archive file exists, or if either env template names a stale version.
+  - **API:** `GET /policies/:type?version=` and `GET /legal/:type?version=` serve a replaced version
+    (`current: false`, `currentVersion`, `previousVersions` on the DTO; the HTML page opens with a "replaced by
+    version X" notice and links the current one). **`isPolicyVersion` admits only `YYYY-MM-DD`, because the
+    version becomes part of a file path** — traversal strings are refused before any disk access, and an unknown
+    version is a 404. An archive file that declares a different version than its name is logged and **not
+    served**: the wrong text labelled "the version you agreed to" is worse than "not available".
+  - **Site:** a page per replaced version (`legal/privacy-2026-01-01.html`), linked from the current page and the
+    legal index. The site's local three-entry slug map was deleted for the shared one — with five documents it
+    would have written **`legal/undefined.html`** and silently not published two of them; a new test pins the
+    exact set of files under `legal/`. The footer's legal links are derived from the shared list too (they were
+    a third hand-copied list).
+  - **Apps:** `getPolicy`/`usePolicy` take an optional version; `PolicyDocument` marks a replaced version and
+    offers the current one; the re-consent gate gains **"Read the version you agreed to (X)"**, which is the only
+    way to answer "what changed?"; an unavailable version says so instead of "check your connection"; the
+    `/legal/[type]` route ignores a `version` param that is not a date rather than sending it.
+  - **Verified in a real browser against a running API** (parent web bundle): the gate shows both versions side by
+    side, the junk param is never sent, an unknown version reads "isn't available", the children's consent link
+    opens the notice, Profile shows the parent rows and not the tutor ones. The tutor Ghana Card link was verified
+    by typecheck/lint only. Probes: the site's old slug map fails 9 tests, dropping archive pages fails 8.
+
+- **The API image ships only what the API loads (DONE): 1.51 GB → 592 MB.** Our own layer went **957 MB →
+  237 MB**; the remaining 327 MB is the `node:22-slim` base. **No runtime code change.**
+  - **The cause was not devDependencies.** With `node-linker=hoisted`, pnpm's `--filter` does not narrow an
+    install, so the image's `node_modules` held every workspace's dependencies — `@expo`, `react-native`,
+    `hermes-compiler`, `lucide-react`, `expo-camera`. That is also why `pnpm prune --prod` recovered nothing: Expo
+    is a *production* dependency of the apps.
+  - **Both obvious fixes reintroduce drift, measured:** `pnpm deploy --legacy` re-resolves rather than following
+    the lockfile — **71 of 316 packages** came out at different versions, including `@aws-sdk/client-s3` 3.1069 →
+    3.1168 (the client that signs KYC upload URLs). A frozen install of a workspace listing only api + shared still
+    installs every importer the lockfile names, Expo included. (Non-legacy `pnpm deploy` needs
+    `inject-workspace-packages=true`, which would change how every workspace links in development.)
+  - **`api/scripts/prod-closure.cjs`** keeps the full, lockfile-exact, hoisted install CI tests and copies out
+    only the **production dependency closure** of `@sua/api` + `@sua/shared` — `dependencies`,
+    `optionalDependencies` and installed peers, resolved the way Node resolves (from the requiring package's real
+    path, up through parent `node_modules`). Same files, same versions, same paths, fewer of them: 350 packages,
+    220 MB. A required dependency that is not installed **fails the build** rather than shipping. The workspace
+    symlink `api/node_modules/@sua/shared` is kept even though its target is already in the closure — without it
+    nothing could resolve `@sua/shared`. The runtime stage is plain `node:22-slim` + `COPY --from=build /prod`: no
+    pnpm, no source, no client workspaces.
+  - **`typescript` stays in the image (~25 MB)**, via TypeORM's optional `ts-node` peer. Kept on purpose: the rule
+    is "everything CI's tree lets the API resolve stays resolvable", and a special case to save 25 MB would break it.
+  - **Verified empirically, not argued.** Both images were booted against fresh databases and driven through the
+    same script (migrations, OTP sign-up for both roles, authenticated reads, a presigned upload, the policy pages,
+    `admin.cli`), with a `--require` hook recording every module each process loaded. **The old image loaded 3,019
+    modules (2,734 from `node_modules`); the new one loaded the identical set, and none is absent.** All 18
+    migrations applied on a fresh database. CI's `docker-image` job now also asserts no client stack ships and
+    imports `AppModule` (2,816 modules) with the committed `.env.example`, which fails on any missing package.
+    `prod-closure.spec` (4) pins the rules; probes fail 3, 2 and 1 of them.
+  - **⚠️ Sandbox note for the next person building the image here:** the build container can't verify this
+    environment's TLS-intercepting proxy, so corepack fails before pnpm starts. Build a local `node:22-slim` with the
+    proxy CA (`COPY /root/.ccr/ca-bundle.crt` + `ENV NODE_EXTRA_CA_CERTS=…`) and re-`docker pull node:22-slim`
+    afterwards. Never put that in the repo's Dockerfile.
+
+- **Sweep for the three above:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **563**, shared 97, admin 48,
+  mobile-core **120**, site **23**, scripts 18) · `pnpm build` · `pnpm install --frozen-lockfile` · **full e2e 36
+  suites / 385 tests** · image built, migrated and driven as above.

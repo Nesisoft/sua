@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* eslint-disable @typescript-eslint/no-require-imports -- CommonJS on purpose: run by plain node in the image build, before anything is compiled. */
 /**
  * Copies the API's production dependency tree out of a full workspace install.
  *
