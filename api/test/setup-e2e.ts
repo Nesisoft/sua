@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { POLICY_FILES, POLICY_TYPES, POLICY_VERSION_ENV } from '@sua/shared';
 
 /**
  * Test environment defaults. Only sets a variable if it is not already provided,
@@ -56,8 +57,9 @@ setDefault('STORAGE_SIGNED_URL_TTL_SECONDS', '300');
 // matter; pinning a date here (or in CI) is a third copy that silently drifts
 // the moment a document is revised — which is exactly what happened when the
 // 2026-09-10 revision landed and CI was still serving 2026-01-01.
-setDefault('POLICY_VERSION_TERMS', declaredPolicyVersion('terms-of-service.md'));
-setDefault('POLICY_VERSION_PRIVACY', declaredPolicyVersion('privacy-policy.md'));
+for (const type of POLICY_TYPES) {
+  setDefault(POLICY_VERSION_ENV[type], declaredPolicyVersion(POLICY_FILES[type]));
+}
 
 // The support suite asserts that an UNCONFIGURED deployment publishes no contact
 // and never fakes one. Force them empty rather than inheriting the developer's
@@ -77,9 +79,6 @@ delete process.env.EMERGENCY_POLICE_NUMBERS;
 delete process.env.EMERGENCY_DOVVSU_NUMBERS;
 delete process.env.EMERGENCY_CHILD_HELPLINE_NUMBERS;
 delete process.env.EMERGENCY_DOMESTIC_VIOLENCE_NUMBERS;
-setDefault('POLICY_VERSION_CHILD_SAFETY', '2026-01-01');
-setDefault('POLICY_VERSION_CHILD_DATA', '2026-01-01');
-setDefault('POLICY_VERSION_KYC_PROCESSING', '2026-01-01');
 
 // Paystack test-mode key (HTTP is mocked in tests; this just satisfies config).
 setDefault('PAYSTACK_SECRET_KEY', 'sk_test_dummy');

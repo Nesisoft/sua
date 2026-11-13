@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { POLICY_TITLES, POLICY_TYPES, type PolicyType } from '@sua/shared';
+import { POLICY_FILES, POLICY_TITLES, POLICY_TYPES } from '@sua/shared';
 
 /**
  * `POLICY_TITLES` labels the header of `/legal/:type` in both apps before the
@@ -13,11 +13,9 @@ import { POLICY_TITLES, POLICY_TYPES, type PolicyType } from '@sua/shared';
  * exhaustive `Record` stops a new type shipping without a title; this stops a
  * title drifting from the text it names.
  */
-const FILES: Record<PolicyType, string> = {
-  terms: 'terms-of-service.md',
-  privacy: 'privacy-policy.md',
-  child_safety: 'child-safety-policy.md',
-};
+// The shared map, not a copy: a hand-kept list here is how a new document got
+// past this check without one.
+const FILES = POLICY_FILES;
 
 const frontMatterTitle = (file: string): string => {
   const raw = readFileSync(resolve(__dirname, '../../../docs/legal', file), 'utf8');

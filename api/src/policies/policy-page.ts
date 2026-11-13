@@ -1,6 +1,34 @@
 import type { PolicyDocumentDto, PolicySummaryDto } from '@sua/shared';
 import { escapeHtml, renderMarkdown } from '@sua/shared';
 
+/** A version from the DTO is an ISO date, but it is still escaped and encoded. */
+function versionHref(type: string, version?: string): string {
+  const base = `/legal/${encodeURIComponent(type)}`;
+  return version ? `${base}?version=${encodeURIComponent(version)}` : base;
+}
+
+/**
+ * The line above the document. A superseded version says so plainly and links
+ * to the one in force: someone who follows a link to the text they agreed to
+ * must not mistake it for today's terms.
+ */
+function versionNotice(doc: PolicyDocumentDto): string {
+  if (doc.current) return `<p class="version">Version ${escapeHtml(doc.version)}</p>`;
+  return `<p class="superseded" role="note"><strong>This is an earlier version (${escapeHtml(doc.version)}).</strong>
+It was replaced by version ${escapeHtml(doc.currentVersion)}.
+<a href="${versionHref(doc.type)}">Read the current version</a>.</p>`;
+}
+
+function earlierVersions(doc: PolicyDocumentDto): string {
+  const others = doc.previousVersions.filter((v) => v !== doc.version);
+  const links = [
+    ...others.map((v) => `<a href="${versionHref(doc.type, v)}">${escapeHtml(v)}</a>`),
+    ...(doc.current ? [] : [`<a href="${versionHref(doc.type)}">${escapeHtml(doc.currentVersion)} (current)</a>`]),
+  ];
+  if (!links.length) return '';
+  return `<hr><p class="version">Other versions of this document: ${links.join(' &middot; ')}</p>`;
+}
+
 /** Sua brand-aligned, self-contained, readable on a phone, light + dark. */
 export function renderPolicyPage(
   doc: PolicyDocumentDto | null,
@@ -14,7 +42,7 @@ export function renderPolicyPage(
     .join('');
 
   const main = doc
-    ? `<p class="version">Version ${escapeHtml(doc.version)}</p>${renderMarkdown(doc.body)}`
+    ? `${versionNotice(doc)}${renderMarkdown(doc.body)}${earlierVersions(doc)}`
     : `<h1>Sua legal</h1><p>Choose a document above.</p>`;
 
   return `<!doctype html>
@@ -45,6 +73,8 @@ export function renderPolicyPage(
   h3 { font-size:1.05rem; margin:1.6rem 0 .4rem; }
   p, li { color:var(--ink); }
   .version { color:var(--muted); font-size:.88rem; margin:0 0 2rem; }
+  .superseded { background:var(--surface); border-left:4px solid #C2410C; padding:.8rem 1rem;
+                margin:0 0 2rem; font-size:.95rem; }
   ul { padding-left:1.2rem; }
   li { margin:.3rem 0; }
   blockquote { border-left:3px solid var(--brand); margin:1.5rem 0; padding:.6rem 0 .6rem 1rem;
