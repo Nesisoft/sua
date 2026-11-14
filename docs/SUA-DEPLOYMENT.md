@@ -132,6 +132,12 @@ already-applied migrations are immutable.
   `node api/dist/main.js`. **Run migrations from exactly one place** — don't let
   every replica migrate concurrently.
 - `db:migrate` **auto-creates the database** if absent (no manual `CREATE DATABASE`).
+- **`0019` merges duplicate platform ledger accounts** (a second `momo_clearing` or
+  `escrow_holding` with no owner) before adding the index that forbids them: every
+  entry moves to the oldest row and the balances are added together, so no entry or
+  pesewa is lost and the books read the same. None are expected — the app never
+  makes one — but to look before deploying:
+  `SELECT account_type, currency, COUNT(*) FROM ledger_accounts WHERE owner_id IS NULL GROUP BY 1, 2 HAVING COUNT(*) > 1;`
 
 ---
 

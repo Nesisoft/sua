@@ -19,7 +19,6 @@ import {
 } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
 import {
-  LedgerAccount,
   TeacherBadge,
   TeacherDocument,
   TeacherProfile,
@@ -34,6 +33,7 @@ import {
   toTeacherReferenceDto,
 } from '../teachers/teacher-view';
 import { TeachersService } from '../teachers/teachers.service';
+import { LedgerService } from '../wallet/ledger.service';
 import { GrantBadgeDto } from './dto/grant-badge.dto';
 import { LogReferenceContactDto } from './dto/log-reference-contact.dto';
 import { ReviewDocumentDto } from './dto/review-document.dto';
@@ -59,10 +59,10 @@ export class AdminVerificationService {
     @InjectRepository(TeacherBadge) private readonly badges: Repository<TeacherBadge>,
     @InjectRepository(VerificationReview)
     private readonly reviews: Repository<VerificationReview>,
-    @InjectRepository(LedgerAccount) private readonly ledgerAccounts: Repository<LedgerAccount>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly teachers: TeachersService,
     private readonly audit: AuditService,
+    private readonly ledger: LedgerService,
     private readonly notifications: NotificationsService,
   ) {}
 
@@ -452,20 +452,13 @@ export class AdminVerificationService {
     );
   }
 
+  /**
+   * The tutor's zero-balance wallet, made at approval. Through the ledger's own
+   * insert-or-ignore, so an approval racing a first settlement cannot fail on the
+   * unique constraint — one path, not a second find-then-save.
+   */
   private async provisionWallet(teacherId: string): Promise<void> {
-    const existing = await this.ledgerAccounts.findOne({
-      where: { accountType: 'teacher_wallet', ownerId: teacherId, currency: DEFAULT_CURRENCY },
-    });
-    if (!existing) {
-      await this.ledgerAccounts.save(
-        this.ledgerAccounts.create({
-          accountType: 'teacher_wallet',
-          ownerId: teacherId,
-          currency: DEFAULT_CURRENCY,
-          balanceMinor: 0,
-        }),
-      );
-    }
+    await this.ledger.ensureAccount('teacher_wallet', teacherId, DEFAULT_CURRENCY);
   }
 
   private async grantBadgeInternal(
