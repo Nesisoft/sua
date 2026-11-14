@@ -78,6 +78,16 @@ class FakePayout implements PayoutProvider {
     this.outcomes.set(reference, status);
   }
 
+  /**
+   * The fee the gateway reports on a transfer (`fee_charged`), as it would appear
+   * in every transfer object it returns. `undefined` = the field is absent, which
+   * is what every test that does not care about fees gets.
+   */
+  feeCharged: unknown = undefined;
+  private transferObject(): Record<string, unknown> {
+    return this.feeCharged === undefined ? {} : { fee_charged: this.feeCharged };
+  }
+
   /** The gateway's own float. `null` = "cannot say", which must never block a payout. */
   balanceMinor: number | null = null;
   balanceError: string | null = null;
@@ -98,16 +108,16 @@ class FakePayout implements PayoutProvider {
     if (p.momoNumber === 'PENDING') {
       // The normal Ghana MoMo case: accepted, resolved minutes later.
       this.outcomes.set(p.reference, 'pending');
-      return { status: 'pending' as const, providerRef: `tr_${p.reference}`, raw: {} };
+      return { status: 'pending' as const, providerRef: `tr_${p.reference}`, raw: this.transferObject() };
     }
     this.outcomes.set(p.reference, 'success');
-    return { status: 'success' as const, providerRef: `tr_${p.reference}`, raw: {} };
+    return { status: 'success' as const, providerRef: `tr_${p.reference}`, raw: this.transferObject() };
   }
 
   async verifyTransfer(reference: string) {
     const status = this.outcomes.get(reference);
     if (!status) return null; // never reached the gateway
-    return { status, providerRef: `tr_${reference}`, raw: {} };
+    return { status, providerRef: `tr_${reference}`, raw: this.transferObject() };
   }
 }
 
@@ -1225,4 +1235,151 @@ describe('money engine (Phase 4)', () => {
     });
   });
 
+  describe("the gateway's fee on a payout", () => {
+    let feeTutor: string;
+    let feeToken: string;
+    let feesAtStart: number;
+
+    const feeRows = (payoutId: string) =>
+      ds.getRepository(LedgerTransaction).count({ where: { reference: `gateway:transfer-fee:${payoutId}` } });
+    const revenue = () => balanceOf('platform_revenue', null);
+    const clearing = () => balanceOf('momo_clearing', null);
+    const withdraw = (amountMinor: number, momoNumber = '0244000777') =>
+      http.post('/wallet/me/payouts').set(auth(feeToken)).send({ amountMinor, momoNumber }).expect(200);
+    const transferWebhook = async (reference: string, extra: Record<string, unknown>) => {
+      const body = JSON.stringify({
+        event: 'transfer.success',
+        data: { reference, transfer_code: `tr_${reference}`, ...extra },
+      });
+      await http
+        .post('/payments/paystack/webhook')
+        .set('content-type', 'application/json')
+        .set('x-paystack-signature', signWebhook(body))
+        .send(body)
+        .expect(200);
+    };
+
+    beforeAll(async () => {
+      payoutProvider.balanceMinor = null;
+      app.get(TreasuryService).forget();
+      const u = await ds.getRepository(User).save(
+        ds.getRepository(User).create({
+          role: 'teacher',
+          phoneE164: '+233291000079',
+          fullName: 'Fee Tutor',
+          status: 'active',
+          phoneVerifiedAt: new Date(),
+        }),
+      );
+      feeTutor = u.id;
+      await ds.getRepository(TeacherProfile).save(
+        ds.getRepository(TeacherProfile).create({
+          userId: feeTutor,
+          capability: 'virtual',
+          verificationStatus: 'approved',
+          ratingAvg: 0,
+          completedSessions: 0,
+          serviceRadiusKm: 10,
+          languages: ['English'],
+        }),
+      );
+      feeToken = (await app.get(TokenService).issuePair({ id: feeTutor, role: 'teacher' })).accessToken;
+      await app.get(LedgerService).post(
+        `test:fund:fee:${feeTutor}`,
+        [
+          { account: { type: 'escrow_holding' }, amountMinor: -60000 },
+          { account: { type: 'teacher_wallet', ownerId: feeTutor }, amountMinor: 60000 },
+        ],
+        { description: 'test', currency: 'GHS' },
+      );
+      const t = await http.get('/admin/treasury').set(auth(adminToken)).expect(200);
+      feesAtStart = t.body.payoutFeesBookedMinor;
+    });
+
+    afterEach(() => {
+      payoutProvider.feeCharged = undefined;
+    });
+
+    it('books the fee once, as an expense, however many times success is reported', async () => {
+      payoutProvider.feeCharged = 100;
+      const req = await withdraw(5000, 'PENDING');
+      const ref = payoutProvider.lastRefFor(req.body.id);
+      // Still pending: no success yet, so no fee either.
+      expect(await feeRows(req.body.id)).toBe(0);
+
+      const [revBefore, clearingBefore] = [await revenue(), await clearing()];
+      payoutProvider.resolve(ref, 'success');
+      await http.post('/admin/scheduler/auto-payouts').set(auth(adminToken)).expect(200);
+      expect((await ds.getRepository(Payout).findOneByOrFail({ id: req.body.id })).status).toBe('paid');
+      expect(await feeRows(req.body.id)).toBe(1);
+      // The fee is Sua's cost, and the books now expect amount + fee less cash at
+      // the gateway (expected cash is −momo_clearing, so the account rises).
+      expect(await revenue()).toBe(revBefore - 100);
+      expect(await clearing()).toBe(clearingBefore + 5000 + 100);
+
+      // The gateway's webhook for the same transfer, twice: nothing more.
+      await transferWebhook(ref, { fee_charged: 100 });
+      await transferWebhook(ref, { fee_charged: 100 });
+      expect(await feeRows(req.body.id)).toBe(1);
+      expect(await revenue()).toBe(revBefore - 100);
+
+      const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+      expect(rec.body.ok).toBe(true);
+    });
+
+    it('books a fee that only arrives after the success was recorded without one', async () => {
+      const req = await withdraw(4000, 'PENDING');
+      const ref = payoutProvider.lastRefFor(req.body.id);
+      payoutProvider.resolve(ref, 'success');
+      await http.post('/admin/scheduler/auto-payouts').set(auth(adminToken)).expect(200);
+      expect((await ds.getRepository(Payout).findOneByOrFail({ id: req.body.id })).status).toBe('paid');
+      expect(await feeRows(req.body.id)).toBe(0); // the verify carried no fee
+
+      const revBefore = await revenue();
+      await transferWebhook(ref, { fee_charged: 150 });
+      expect(await feeRows(req.body.id)).toBe(1);
+      expect(await revenue()).toBe(revBefore - 150);
+    });
+
+    it('books a fee reported with an immediate success, and nothing it cannot trust', async () => {
+      payoutProvider.feeCharged = 120;
+      const ok = await withdraw(3000);
+      expect(ok.body.status).toBe('paid');
+      expect(await feeRows(ok.body.id)).toBe(1);
+
+      const revBefore = await revenue();
+      for (const junk of ['120', 1.5, -10, 3000, 9000]) {
+        payoutProvider.feeCharged = junk;
+        const res = await withdraw(3000);
+        expect(res.body.status).toBe('paid');
+        expect(await feeRows(res.body.id)).toBe(0);
+      }
+      expect(await revenue()).toBe(revBefore);
+    });
+
+    it('books no gateway fee on a payout sent by hand', async () => {
+      payoutProvider.feeCharged = 100;
+      await http.post('/admin/payouts/pause').set(auth(adminToken)).send({ reason: 'checking a fee question' }).expect(200);
+      try {
+        const req = await withdraw(2500);
+        expect(req.body.status).toBe('requested');
+        await http.post(`/admin/payouts/${req.body.id}/claim-manual`).set(auth(adminToken)).expect(200);
+        await http
+          .post(`/admin/payouts/${req.body.id}/mark-paid`)
+          .set(auth(adminToken))
+          .send({ providerRef: 'MP261114.0009.F1' })
+          .expect(200);
+        expect(payoutProvider.sentFor(req.body.id)).toBe(0);
+        expect(await feeRows(req.body.id)).toBe(0);
+      } finally {
+        await http.post('/admin/payouts/resume').set(auth(adminToken)).send({}).expect(200);
+      }
+    });
+
+    it('shows ops the fees booked so far, to check against the gateway', async () => {
+      const t = await http.get('/admin/treasury').set(auth(adminToken)).expect(200);
+      expect(t.body.payoutFeesBookedMinor).toBe(feesAtStart + 100 + 150 + 120);
+      expect(typeof t.body.chargeFeesBookedMinor).toBe('number');
+    });
+  });
 });

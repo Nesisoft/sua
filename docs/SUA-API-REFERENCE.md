@@ -1293,14 +1293,14 @@ DataExportDto = { generatedAt: string, user: { id: string, role: UserRole, phone
 
 #### `POST` /me/consents/:type/withdraw
 
-Withdraws the caller's currently-active consent of the given type by stamping withdrawnAt on all matching non-withdrawn consent rows, after validating :type against the CONSENT_TYPES vocabulary.
+Withdraws the caller's currently-active consent of the given type by stamping withdrawnAt on all matching non-withdrawn consent rows. Only a type Sua actually collects (`COLLECTED_CONSENT_TYPES`) can be withdrawn.
 
 **Auth:** JWT (any authenticated user)
 
 **Request:**
 
 ```ts
-path: { type: 'terms'|'privacy'|'kyc_processing'|'child_data'|'marketing' }; no body
+path: { type: 'terms'|'privacy'|'kyc_processing'|'child_data' }; no body
 ```
 
 **Response:**
@@ -1309,7 +1309,7 @@ path: { type: 'terms'|'privacy'|'kyc_processing'|'child_data'|'marketing' }; no 
 { withdrawn: number }
 ```
 
-**Notes:** Returns HTTP 200 (explicit @HttpCode). 400 BadRequest if :type is not a known consent type. `withdrawn` = number of consent rows updated. Writes a `compliance.consent_withdrawn` audit_log row (actor = the caller).
+**Notes:** Returns HTTP 200 (explicit @HttpCode). 400 BadRequest if :type is not a known consent type, and 400 for `marketing` — a value the schema permits but Sua never asks for, so there is nothing to withdraw. `withdrawn` = number of consent rows updated; a type the caller never consented to, or a second tap, returns `{ withdrawn: 0 }`. A `compliance.consent_withdrawn` audit_log row (actor = the caller) is written only when at least one row was actually withdrawn.
 
 ### Storage
 
@@ -1988,7 +1988,7 @@ path :id = ward UUID (ParseUUIDPipe); body { fullName?: string(<=160), age?: int
 WardDto { id: string, fullName: string, age: number|null, levelId: number|null, levelCode: string|null, classLabel: string|null, schoolName: string|null, deviceStrategy: 'parent_device'|'own_device_with_parent_notify'|'own_device', createdAt: string (ISO) }
 ```
 
-**Notes:** Only provided (!== undefined) fields are written. 404 if the ward doesn't exist or isn't owned by the caller. No consent re-capture (unlike create). Does not accept acceptChildDataConsent.
+**Notes:** Only provided (!== undefined) fields are written. 404 if the ward doesn't exist or isn't owned by the caller. No consent re-capture (unlike create). Does not accept acceptChildDataConsent. A change is recorded in `audit_log` (`parent.ward_updated`, in the same transaction as the save) naming WHICH fields changed — never their values, so a child's name or school is not copied out of `wards` where erasure would not reach it; a class-level change also records `levelFrom`/`levelTo`. Re-sending unchanged values writes nothing.
 
 #### `DELETE` /parents/me/wards/:id
 
@@ -2619,10 +2619,13 @@ Sua's cash position at the payment gateway (TreasuryService.position).
   owedToOthersMinor: number;      // escrow + tutor wallets + refunds owed
   withdrawableNowMinor: number;   // what every tutor could withdraw today
   escrowHeldMinor: number; refundsOwedMinor: number; platformRevenueMinor: number;
+  paidByHandMinor: number;        // tutor payouts sent by hand from the company MoMo number, to date
+  chargeFeesBookedMinor: number;  // gateway fees on incoming charges booked so far
+  payoutFeesBookedMinor: number;  // gateway fees on outgoing transfers booked so far
 }
 ```
 
-**Notes:** Teacher payouts are gateway transfers issued with `source: 'balance'`, so this balance is the hard ceiling on everything the platform can pay out — `GET /admin/reconciliation` only ever compares the books to themselves and reads `ok` whether or not the money exists. Because every ledger transaction balances, `expectedMinor` (`−momo_clearing`) equals escrow + tutor wallets + refunds owed + Sua's own revenue, so the identity is free. `balanceMinor: null` means the gateway could not be asked (no credential, a currency it does not list, or a failed call — `readError` says which) and **must not be rendered as an empty balance**. An unexplained `driftMinor` usually means the balance was swept to a bank account, or a charge the webhook never recorded. Gateway fees are posted to the ledger (`gateway:fee:<paymentId>`) from the moment that shipped, so charges settled before it are not fee-adjusted.
+**Notes:** Teacher payouts are gateway transfers issued with `source: 'balance'`, so this balance is the hard ceiling on everything the platform can pay out — `GET /admin/reconciliation` only ever compares the books to themselves and reads `ok` whether or not the money exists. Because every ledger transaction balances, `expectedMinor` (`−momo_clearing`) equals escrow + tutor wallets + refunds owed + Sua's own revenue, so the identity is free. `balanceMinor: null` means the gateway could not be asked (no credential, a currency it does not list, or a failed call — `readError` says which) and **must not be rendered as an empty balance**. An unexplained `driftMinor` usually means the balance was swept to a bank account, or a charge the webhook never recorded. Gateway fees are posted to the ledger as an expense — on each charge (`gateway:fee:<paymentId>`) and on each payout transfer (`gateway:transfer-fee:<payoutId>`, read from the transfer's `fee_charged`) — from the moment each shipped, so money moved before that is not fee-adjusted. A fee that cannot be read with confidence is not booked rather than guessed; `chargeFeesBookedMinor`/`payoutFeesBookedMinor` are there to be checked against the gateway's own dashboard.
 
 
 #### `GET` /admin/payouts/held

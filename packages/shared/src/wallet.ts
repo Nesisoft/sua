@@ -313,4 +313,12 @@ export interface TreasuryPositionDto {
    * is not itself a problem.
    */
   paidByHandMinor: number;
+  /**
+   * The gateway's fees booked so far as an expense, on incoming charges and on
+   * outgoing payouts. Compare them with the gateway's own dashboard: a total that
+   * stays at zero after real money has moved means the fee could not be read
+   * (nothing is booked rather than a guess), and the drift will show it.
+   */
+  chargeFeesBookedMinor: number;
+  payoutFeesBookedMinor: number;
 }

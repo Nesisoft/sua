@@ -121,6 +121,28 @@ export class LedgerService {
     return Number(row?.sum ?? 0);
   }
 
+  /**
+   * The net of every entry posted to one account type under transactions whose
+   * reference starts with `prefix`. How the treasury card totals the gateway fees
+   * booked so far — a figure an operator can hold up against the gateway's own
+   * dashboard, which is what confirms the fee parsers on the first live money.
+   *
+   * `prefix` is matched literally: LIKE's own wildcards in it are escaped.
+   */
+  async totalPostedUnder(prefix: string, type: LedgerAccountType, currency = 'GHS'): Promise<number> {
+    const literal = prefix.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const row = await this.entries
+      .createQueryBuilder('e')
+      .innerJoin(LedgerTransaction, 't', 't.id = e.transaction_id')
+      .innerJoin(LedgerAccount, 'a', 'a.id = e.account_id')
+      .select('COALESCE(SUM(e.amount_minor), 0)', 'sum')
+      .where('t.reference LIKE :pattern', { pattern: `${literal}%` })
+      .andWhere('a.account_type = :type', { type })
+      .andWhere('e.currency = :currency', { currency })
+      .getRawOne<{ sum: string }>();
+    return Number(row?.sum ?? 0);
+  }
+
   async balanceOf(type: LedgerAccountType, ownerId: string | null, currency = 'GHS'): Promise<number> {
     const acct = await this.accounts.findOne({
       where: { accountType: type, ownerId: ownerId ?? IsNull(), currency },

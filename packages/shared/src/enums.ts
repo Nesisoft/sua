@@ -224,6 +224,21 @@ export const CONSENT_TYPES = [
 ] as const;
 export type ConsentType = (typeof CONSENT_TYPES)[number];
 
+/**
+ * The consent types Sua actually asks for. `marketing` is a permitted value in
+ * the schema (`consents.consent_type`) but nothing ever records it — Sua sends
+ * no marketing — so offering to withdraw it would be offering to withdraw
+ * something nobody gave. Add a type here only together with the screen that
+ * collects it.
+ */
+export const COLLECTED_CONSENT_TYPES = [
+  'terms',
+  'privacy',
+  'kyc_processing',
+  'child_data',
+] as const satisfies readonly ConsentType[];
+export type CollectedConsentType = (typeof COLLECTED_CONSENT_TYPES)[number];
+
 /** Categories for a welfare concern raised BY a tutor/parent ABOUT a child or household. */
 export const WELFARE_REPORT_CATEGORIES = ['welfare', 'safety', 'neglect', 'other'] as const;
 export type WelfareReportCategory = (typeof WELFARE_REPORT_CATEGORIES)[number];

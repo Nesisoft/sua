@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource, In } from 'typeorm';
 import {
+  AuditLog,
   Booking,
   Contract,
   ContractSubject,
@@ -513,6 +514,27 @@ describe('monthly escrow billing (roadmap #2)', () => {
       .expect(200);
     expect(edited.body.fullName).toBe('Adwoa Mensah-Boateng');
     expect(edited.body.levelId).toBe(4);
+
+    // The edit is recorded: which fields changed, and the class move — but never
+    // the child's name or school, which would be a second copy of a minor's data
+    // that erasing the child does not reach.
+    const edits = () =>
+      ds.getRepository(AuditLog).find({ where: { action: 'parent.ward_updated', entityId: created.body.id } });
+    const [audit] = await edits();
+    expect(audit).toBeTruthy();
+    expect(audit.actorId).toBeTruthy();
+    const changes = audit.changes as { fields: string[]; levelFrom?: number; levelTo?: number };
+    expect([...changes.fields].sort()).toEqual(['fullName', 'levelId', 'schoolName']);
+    expect(changes).toMatchObject({ levelFrom: 3, levelTo: 4 });
+    expect(JSON.stringify(audit.changes)).not.toMatch(/Adwoa|Mensah|Ridge/);
+
+    // Re-sending the same details is not an edit, and leaves no record of one.
+    await http
+      .put(`/parents/me/wards/${created.body.id}`)
+      .set(auth(parentToken))
+      .send({ fullName: 'Adwoa Mensah-Boateng', levelId: 4 })
+      .expect(200);
+    expect(await edits()).toHaveLength(1);
 
     // A child with no history can be removed.
     await http.delete(`/parents/me/wards/${created.body.id}`).set(auth(parentToken)).expect(204);
