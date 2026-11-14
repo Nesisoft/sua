@@ -6524,9 +6524,10 @@ sua/
     reference + note, nothing personal) share one transaction. The list reads the money from the ledger (direction =
     the sign of the `momo_clearing` leg) and who/why from the audit row.
   - **"Out" is capped at Sua's share** (409 above it) — everything else is families' and tutors' money that withdrawals
-    draw on. Read with **`totalByType`, not `balanceOf`**: system accounts have a NULL owner and the dev database
-    really does hold two `escrow_holding` and two `momo_clearing` rows (the `ensureAccount` find-then-save race), so one
-    account's balance would understate the share. The check runs under **`pg_advisory_xact_lock(0x53554153, 2)`** —
+    draw on. Read with **`totalByType`**, the platform-wide figure. *(Corrected: this entry first said the dev database's
+    two extra `escrow_holding`/`momo_clearing` rows came from the `ensureAccount` race. They came from a raw seed script I
+    wrote for a browser check. Migration `0019` merges them and makes a second platform account impossible — see the
+    next entry.)* The check runs under **`pg_advisory_xact_lock(0x53554153, 2)`** —
     object 2 in the scheduler's "SUAS" namespace, now listed in `scheduler-lock.ts` — so concurrent requests serialise;
     transaction-scoped, so nothing can be left locked.
   - **`legacyHandPaidMinor`** (renamed from `paidByHandMinor`) is read from the LEDGER: the `momo_clearing` leg of
@@ -6551,7 +6552,40 @@ sua/
     source is picked and the row then reads "Company MoMo". Zero console errors.
   - **Deliberately not done:** Paystack's fee on a refund sent from its dashboard is not booked (Sua never sees it — it
     shows as a small drift), and an automatic sweep to the bank stays unrecorded until someone records it (unrecorded it
-    reads as a shortfall, which is the right alarm). **Flagged, not fixed:** `LedgerService.ensureAccount` is
-    find-then-save, which is how dev got duplicate system accounts; every reader that totals by type is unaffected, but
-    `balanceOf` on a system account is not.
+    reads as a shortfall, which is the right alarm). *(The duplicate-system-account item first flagged here is fixed —
+    see the next entry.)*
+
+- **One platform ledger account per type, enforced (DONE).** 0001's `UNIQUE (account_type, owner_id, currency)` treats
+  NULL owners as distinct, so nothing stopped a second `momo_clearing`/`escrow_holding`. Once one exists, `findOne`
+  (`ensureAccount`, `balanceOf`) returns either row, postings can split, and a single-account read understates the
+  balance — while reconciliation, which compares each account with its own entries, reports nothing. **The app never
+  made one** (0001 seeds the four GHS rows, so the lookup always finds them); the two in the dev database came from **a
+  raw seed script I wrote**, which I had first blamed on the app. Migration **`0019`**.
+  - **`0019` merges, then indexes.** For each `(account_type, currency)` with more than one NULL-owner row it keeps the
+    oldest (`created_at`, then `id`), re-points every `ledger_entries.account_id` to it, adds the others' balances,
+    deletes them, then creates `idx_ledger_accounts_system` (`UNIQUE (account_type, currency) WHERE owner_id IS NULL`,
+    partial like 0011's). Merging rather than refusing: the rows are indistinguishable, so which one an entry pointed at
+    meant nothing, and a refusal would block the deploy over a fact whose only remedy is this same merge by hand.
+    `ledger_entries` is the only table referencing `ledger_accounts`. On a database with none it only adds the index.
+  - **`ensureAccount` is insert-or-ignore, then read** (`.orIgnore()` + `findOneOrFail`, the `ensureProfile`
+    pattern), keeping the `findOne` fast path. Two transactions opening a brand-new tutor wallet at once used to make the
+    second fail on the unique constraint and roll its whole posting back (a settlement, say); now it waits on the index
+    and reads the winner's row. `AdminVerificationService.provisionWallet` calls it instead of its own find-then-save.
+  - **⚠️ The first race test was vacuous, twice.** Eight parallel postings passed against the broken code: first because
+    the escrow leg came first and its row lock serialised every posting before the wallet lookup, then — legs swapped —
+    because opening each new SCRAM-authenticated connection took long enough that the postings never overlapped. The
+    test now **builds the state a race creates**: a second connection inserts the wallet and holds the transaction open,
+    the test waits until `pg_stat_activity` shows the posting blocked on the unique index (proof it already missed the
+    lookup), then commits. That fails against find-then-save and passes against the fix. Same lesson as `ensureProfile`:
+    reproduce the state, not the timing.
+  - **Verified:** new `ledger-accounts.e2e-spec` (4 — a second platform account is refused; the 0019 body, run on a
+    database with seeded duplicates and money on them, keeps the oldest row, every entry, the per-type totals, zero
+    drift and balanced transactions; the blocked-wallet race; `ensureAccount` returns the seeded row). Probes, each
+    failing its own test: find-then-save (1); no merge step (the merge test, plus the race test as a cascade of the
+    index the failed migration left dropped); no index (2). **Dev database migrated for real:** 6 platform rows → 4,
+    `escrow_holding` −90000 and `momo_clearing` −114705 unchanged, all 18 entries kept, zero drift, zero unbalanced
+    transactions.
+  - **Production:** merging the PR runs `0019` there through Render's `preDeployCommand`. Expected to be index-only; if it
+    failed for any reason the deploy would stop and the running version keep serving. `SUA-DEPLOYMENT.md` §5 carries the
+    query to look first.
 
