@@ -1,9 +1,20 @@
 # =============================================================================
 # Sua — Render Blueprint (Infrastructure as Code)
 # =============================================================================
-# Provisions the API (Docker) + PostgreSQL 16 + Redis (Key Value), and optionally
-# the admin static site — one `render.yaml` for the whole backend. Wire it to your
-# repo in the Render dashboard (Blueprints → New) and it creates everything.
+# Provisions the API (Docker), the public website and optionally the admin static
+# site. Wire it to your repo in the Render dashboard (Blueprints → New).
+#
+# The DATABASE and REDIS are NOT Render resources and must NOT be declared here.
+# Postgres runs on Supabase and Redis on Upstash, and their URLs are set by hand
+# on the API (`sync: false` below). Render's sync rules make this load-bearing:
+#  - a sync OVERWRITES any dashboard value that conflicts with this file, so a
+#    `fromDatabase`/`fromService` wiring put the Render connection strings back
+#    over the Supabase and Upstash ones on every push to main;
+#  - a sync RECREATES any resource this file declares that was deleted, so the
+#    Render Postgres and Key Value kept coming back, empty and billed.
+# A `sync: false` variable is ignored by every sync after the first, so the
+# values set in the dashboard stay. `api/src/render-blueprint.spec.ts` fails the
+# build if a managed database or Key Value is declared here again.
 #
 # Env is grounded in api/src/config/env.schema.ts. The app validates config at
 # boot and fails fast, so the deploy will not go live until every REQUIRED secret
@@ -15,25 +26,7 @@
 # docs/SUA-DEPLOYMENT.md for the submarine-cable rationale).
 # =============================================================================
 
-databases:
-  - name: sua-postgres
-    databaseName: sua
-    postgresMajorVersion: "16"
-    plan: basic-1gb # size up as the pilot grows; enable PITR/backups in the dashboard
-    region: frankfurt
-    ipAllowList: [] # only reachable from Render services (no public access)
-
 services:
-  # --- Redis / Key Value (OTP challenges, refresh-token allowlist, rate limits) -
-  - type: keyvalue
-    name: sua-redis
-    plan: starter
-    region: frankfurt
-    ipAllowList: []
-    # MUST NOT evict — the refresh-token allowlist, OTP challenges, the HTTP rate
-    # limiter and the alert-dedupe keys are all correctness-bearing.
-    maxmemoryPolicy: noeviction
-
   # --- API (NestJS container) --------------------------------------------------
   - type: web
     name: sua-api
@@ -65,16 +58,21 @@ services:
       - key: SCHEDULER_ENABLED
         value: "true"
 
-      # Data stores — wired automatically from the managed services above.
+      # Data stores — hosted OUTSIDE Render and set in the dashboard. Never wire
+      # these back to a Render database or Key Value (see the header).
+      #
+      # Supabase: the SESSION pooler, port 5432 —
+      #   postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=no-verify
+      # Keep port 5432: 6543 is the TRANSACTION pooler, where the scheduler's
+      # session-level advisory lock leaks and scheduled jobs silently stop. Keep an
+      # sslmode: without one node-postgres does not encrypt at all. The API logs a
+      # warning at boot (and in the pre-deploy log) if either is wrong.
       - key: DATABASE_URL
-        fromDatabase:
-          name: sua-postgres
-          property: connectionString
+        sync: false
+      # Upstash: the rediss:// (TLS) URL. Upstash must not evict keys — the
+      # refresh-token allowlist, OTP challenges and rate limits live there.
       - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: sua-redis
-          property: connectionString
+        sync: false
 
       # Rotatable secrets — Render generates a stable value once (safe to rotate:
       # rotating just logs users out / invalidates in-flight check-in tokens).
@@ -254,7 +252,7 @@ services:
   # --- Admin web (static Vite build) — OPTIONAL --------------------------------
   # One-platform option. Prefer Cloudflare Pages if you want a separate CDN.
   # NOTE: static sites are served from Render's global CDN and must NOT declare a
-  # `region` (Render rejects the blueprint if they do — unlike the DB/Redis/web).
+  # `region` (Render rejects the blueprint if they do — unlike the web service).
   - type: web
     name: sua-admin
     runtime: static

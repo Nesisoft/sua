@@ -6,6 +6,7 @@ import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { AppConfigService } from './config/app-config.service';
 import { applyProxyTrust, logProxyTrust } from './common/trust-proxy';
+import { logDatabaseUrlWarnings } from './database/database-url-warnings';
 import { initSentry } from './observability/sentry';
 
 async function bootstrap(): Promise<void> {
@@ -20,6 +21,9 @@ async function bootstrap(): Promise<void> {
   // Before anything reads `req.ip` — the rate limiter and every consent record do.
   applyProxyTrust(app, config.env.TRUST_PROXY_HOPS);
   logProxyTrust(config.env.TRUST_PROXY_HOPS, config.env.NODE_ENV === 'production');
+  // An unencrypted connection to a hosted database, or Supabase's transaction
+  // pooler, both connect fine and fail silently — say so where someone will see it.
+  logDatabaseUrlWarnings(config.env.DATABASE_URL, config.env.SCHEDULER_ENABLED);
 
   app.use(helmet());
   // Restrict CORS to configured origins in production; permissive (all) when unset

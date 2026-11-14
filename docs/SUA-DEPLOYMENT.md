@@ -6,9 +6,11 @@ already containerized (`api/Dockerfile`) and validates its whole configuration a
 boot, so a misconfigured deploy fails fast instead of running half-broken.
 
 > **Render (recommended host):** a ready **[`render.yaml`](../render.yaml)** Blueprint
-> provisions the API + Postgres 16 + Redis (+ optional admin static site) in one go —
-> wire it in the Render dashboard (Blueprints → New from repo), then set the secrets
-> marked `sync: false` (encryption keys, storage, policy versions, integrations). It
+> provisions the API and the website (+ optional admin static site) — wire it in the
+> Render dashboard (Blueprints → New from repo), then set the values marked
+> `sync: false` (the **database and Redis URLs**, encryption keys, storage, policy
+> versions, integrations). The database (Supabase) and Redis (Upstash) are hosted
+> outside Render and are deliberately **not** declared in the Blueprint — see §3. It
 > pins one API instance (so the scheduler runs once), runs migrations as a pre-deploy
 > step, and health-checks `/health/ready`. Want a different host? Ask and I'll add the
 > equivalent (`fly.toml` / Railway / k8s / `docker-compose.prod.yml`).
@@ -20,8 +22,8 @@ boot, so a misconfigured deploy fails fast instead of running half-broken.
 | Component | What it is | Notes |
 |---|---|---|
 | **API** | NestJS container (`api/Dockerfile`), listens on `:3000` | Also runs the in-process **scheduler** (see §6) |
-| **PostgreSQL 16** | Primary datastore | Managed instance; TLS |
-| **Redis 7** | OTP challenges, refresh-token allowlist, HTTP rate limits, transient session state | Managed instance; TLS |
+| **PostgreSQL** | Primary datastore | **Supabase**, session pooler (port 5432), TLS via `sslmode` — §3 |
+| **Redis** | OTP challenges, refresh-token allowlist, HTTP rate limits, transient session state | **Upstash**, `rediss://` (TLS) — §3 |
 | **Object storage** | S3-compatible **private** bucket for KYC docs | R2 / B2 / S3 |
 | **Admin web** | Static Vite build (`admin/`) | Any static host / CDN |
 | **Mobile apps** | Expo (Parent + Teacher) via **EAS** | Point at the prod API |
@@ -66,9 +68,25 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
 
 ## 3. Provision infrastructure
 
-1. **Postgres 16** and **Redis 7** (managed; enable TLS → `sslmode=require` / `rediss://`).
-2. A **private** storage bucket + access keys.
-3. Note the connection strings/keys for the env config below.
+1. **Postgres — Supabase.** Use the **session pooler** connection string
+   (Project → Connect → Session pooler), which is **port 5432**:
+   `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=no-verify`
+   - **Keep port 5432.** Port 6543 is the *transaction* pooler. The scheduler holds a
+     session-level advisory lock, which leaks behind a transaction pooler, and then
+     every scheduled job (settlement, payouts, billing) is silently skipped.
+   - **Keep an `sslmode`.** node-postgres only encrypts when the URL asks it to, and
+     the API sets no TLS options of its own; with no `sslmode`, the password and every
+     query cross the internet in clear text. `no-verify` encrypts. `verify-full` also
+     checks the server, but pg 8.x needs Supabase's CA (`sslrootcert=`) for it — and
+     it treats `sslmode=require` as `verify-full`, so `require` alone fails to connect.
+   - The API logs a **warning at boot, and in the pre-deploy log**, if either is wrong.
+   - Use a long random database password: the pooler is reachable from the internet.
+2. **Redis — Upstash.** The `rediss://` (TLS) URL. Leave **eviction off**: the
+   refresh-token allowlist, OTP challenges and rate limits are correctness-bearing.
+3. A **private** storage bucket + access keys.
+4. On Render, set `DATABASE_URL` and `REDIS_URL` on `sua-api` **by hand** (they are
+   `sync: false` in the Blueprint). **Never wire them to a Render database or Key
+   Value in `render.yaml`** — see "Render keeps changing `DATABASE_URL`" in §11.
 
 ---
 
@@ -180,7 +198,9 @@ exposes `:3000`).
   - **Multiple replicas → set `SCHEDULER_ENABLED=true` on EXACTLY ONE instance**
     (or a dedicated worker) and `false` on the rest. A Postgres advisory lock
     means a second scheduler is refused rather than double-running, but it would
-    still spend a connection per tick being told so.
+    still spend a connection per tick being told so. The lock is session-level, so
+    the database must be reached through Supabase's **session** pooler (port 5432),
+    never the transaction pooler (6543).
 - **Webhook body:** the app boots with `rawBody:true` for HMAC verification —
   don't strip the raw request body at a proxy for `POST /payments/paystack/webhook`.
 
@@ -544,6 +564,26 @@ Notes:
 - **Swapping gateway is config-only:** `SMS_SENDER=arkesel` + `ARKESEL_API_KEY`
   (self-serve signup). `OTP_SENDER=sms` follows whichever gateway is selected.
   USSD stays Hubtel-shaped regardless.
+
+### Troubleshooting: Render keeps changing `DATABASE_URL` / `REDIS_URL`
+
+Symptom: you set the Supabase and Upstash URLs on `sua-api`, and after a later push
+they are back to a Render Postgres (`postgresql://…@dpg-…-a/sua`) and a Render Key
+Value — and the deploy fails with `getaddrinfo ENOTFOUND dpg-…-a`.
+
+Cause: the Blueprint declared those resources. Render's documented sync rules:
+- a sync **overwrites** any dashboard value that conflicts with `render.yaml`;
+- a sync **recreates** any declared resource that was deleted (empty, and billed);
+- a variable marked **`sync: false` is ignored** by every sync after the first.
+
+`render.yaml` no longer declares them, and `api/src/render-blueprint.spec.ts` fails
+the build if anyone adds them back. If it happens anyway (an old Blueprint, a fork):
+1. Blueprint → Settings → **Auto Sync: No**, so the next push can't re-apply it.
+2. Set `DATABASE_URL` and `REDIS_URL` on `sua-api` again and deploy.
+3. Remove the definitions from `render.yaml`, merge, then **Manual Sync**.
+4. Only then delete the recreated Render database / Key Value in the dashboard.
+   Deleting first is undone by the next sync — Render's own rule for removing a
+   Blueprint-managed resource is "remove it from the file, sync, then delete it".
 
 ---
 
