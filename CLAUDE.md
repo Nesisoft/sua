@@ -27,6 +27,9 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
 - Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: an **in-process
   scheduler** (decision 2026-10, replacing BullMQ — it was costing ~1.06M Redis commands/month while idle;
   see the changelog entry). Redis is still required for OTP, the refresh allowlist, rate limiting and dedupe.
+  **Hosted outside Render (decision 2026-11):** Postgres on **Supabase** (session pooler, port **5432** — never the
+  6543 transaction pooler — with an `sslmode`) and Redis on **Upstash** (`rediss://`), both set by hand on the API
+  (`sync: false`) and **never declared in `render.yaml`** — see "Render's Blueprint kept overwriting the database URL".
 - Mobile: **React Native (Expo)** — **two apps** (**Sua Parent** + **Sua Tutor**) over a shared core (decision 2026-07). Build in the deferred UI phase.
   The tutor app is **"Sua Tutor"** everywhere a user or a store can see it: slug `sua-tutor`, scheme `suatutor`,
   Android package + iOS bundle id `com.nesisoftinc.suatutor`. Only the pnpm workspace `@sua/teacher`, its directory
@@ -5764,7 +5767,10 @@ sua/
     behavioural probe rather than assumption — `/health` returns **no** `x-ratelimit-*` headers (the
     `@SkipThrottle()` from this batch) while `/support` returns `x-ratelimit-limit: 30`, so the throttler is
     bypassed exactly where intended and still counting everywhere else.
-  - **`DATABASE_URL` is Render's own Postgres** (`dpg-…-a`, no port, no pooler parameter), i.e. a direct
+  - *(superseded: the database is on **Supabase's session pooler** now — port 5432, where the session-level lock is
+    safe; the transaction pooler on 6543 is the one to avoid, and the API warns at boot if it is used — see "Render's
+    Blueprint kept overwriting the database URL")* **`DATABASE_URL` is Render's own Postgres** (`dpg-…-a`, no port,
+    no pooler parameter), i.e. a direct
     internal connection in session mode — **not** a transaction-mode pooler. That settles the one real risk the
     in-process scheduler carried: `pg_try_advisory_lock` is session-scoped, so behind a transaction pooler the
     unlock could land on a different backend, leak the lock and leave every later job **silently skipped**.
@@ -6588,4 +6594,43 @@ sua/
   - **Production:** merging the PR runs `0019` there through Render's `preDeployCommand`. Expected to be index-only; if it
     failed for any reason the deploy would stop and the running version keep serving. `SUA-DEPLOYMENT.md` §5 carries the
     query to look first.
+
+- **Render's Blueprint kept overwriting the database URL, and recreating the database it pointed at (DONE).**
+  Production went down (502) and the PR #194 deploy failed with `getaddrinfo ENOTFOUND dpg-…-a`. The user had moved
+  Postgres to **Supabase** and Redis to **Upstash**, and `DATABASE_URL`/`REDIS_URL` kept reverting to a Render Postgres
+  and Key Value they had deleted. **No migration; no runtime behaviour change beyond two boot warnings.**
+  - **The cause was `render.yaml`.** It declared `sua-postgres` + `sua-redis` and wired the two URLs with
+    `fromDatabase`/`fromService`. Render's docs (read this session): a sync **overwrites** dashboard values that
+    conflict with the file, and **recreates** any declared resource that was deleted. So every push put the Render
+    connection strings back, and the deleted database most likely came back empty and billed. The deploy then pointed
+    at a database still being provisioned. Its public DNS name resolved again, the internal one did not yet.
+  - **The fix is `sync: false`.** Render ignores such a variable on every sync after the first, so the dashboard value
+    stays. Both resources are gone from the file. **Removing a definition does not delete the resource**: Render's rule
+    is "remove it from the file, sync, then delete it". `api/src/render-blueprint.spec.ts` fails the build if a
+    database, a Key Value, `fromDatabase` or `fromService` is declared again. Probed: re-adding the `fromDatabase`
+    wiring fails exactly 2 of its 4 tests.
+  - **Found on the way: the database connection was unencrypted.** The API sets no TLS options and the Supabase URL had
+    no `sslmode`; node-postgres encrypts only when the URL asks. On Render's private network that was harmless; over
+    the internet to Supabase it is the password and every row in clear text. **pg 8.21 (pg-connection-string 2.13)
+    treats `sslmode=require` as `verify-full`** (read in the installed source), which needs Supabase's CA, so
+    `require` alone fails to connect. `.env.production.example` recommended exactly that, and is corrected.
+    `sslmode=no-verify` encrypts today; `verify-full` with the CA is the follow-up (it needs the certificate from
+    Supabase → Database Settings → SSL Configuration).
+  - **`databaseUrlWarnings`** (`api/src/database/database-url-warnings.ts`) warns, at API boot **and** in the
+    pre-deploy migrate log (the log an operator actually reads after a failed deploy), when:
+    - a non-private host is reached with no TLS. Private means loopback, RFC 1918 or a dotless name such as Render's
+      `dpg-…-a`;
+    - the host is `*.pooler.supabase.com` on port **6543** while the scheduler runs. The transaction pooler leaks the
+      scheduler's session-level advisory lock, and every scheduled job would then be silently skipped.
+    Warnings, not refusals, like the proxy-trust and processor-disclosure checks. The URL is **never** put in a message
+    (it carries the password), and a test pins that. Probed: disabling the 6543 check fails 3 tests; treating
+    `sslmode=disable` as TLS fails 1.
+  - **Docs:** `SUA-DEPLOYMENT.md` §1/§3/§6 now describe Supabase + Upstash, plus a new §11 troubleshooting entry. The go-live
+    checklist gains the by-hand setup step.
+  - **⚠️ The user pasted both production credentials into chat**; they are written nowhere in the repo. Rotate both,
+    and give Supabase a long random password: the pooler is reachable from the internet.
+  - **User steps:**
+    - **Before merge:** Blueprint → Settings → **Auto Sync: No**; set both URLs on `sua-api` (Supabase on port 5432 with
+      `?sslmode=no-verify`, Upstash `rediss://`); deploy.
+    - **After merge:** **Manual Sync**, then delete the recreated `sua-postgres`/`sua-redis` if present.
 
