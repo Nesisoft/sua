@@ -383,6 +383,10 @@ export function Payouts() {
                   {hand.payout.teacherName ? `, ${hand.payout.teacherName}` : ''}). Then enter the transaction ID
                   from the confirmation message. You can close this and come back — it stays taken over.
                 </DialogDescription>
+                <p className="text-xs text-muted-foreground">
+                  It is booked as Sua’s own money: the tutor’s share at the gateway becomes Sua’s. When you move that
+                  cash back from the gateway to the company account, record it on Reconciliation as “Took money out”.
+                </p>
               </DialogHeader>
               <div className="space-y-3">
                 <div className="space-y-2">

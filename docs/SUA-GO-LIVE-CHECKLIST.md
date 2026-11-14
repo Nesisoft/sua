@@ -52,8 +52,10 @@ detailed how-to lives in two runbooks:
 - [ ] Seed baseline catalog if needed (levels/subjects/pricing bands/fee rules via the admin Catalog).
 - [ ] **Rehearse the payout fallback** before real money moves: in admin → Payouts, switch automatic payouts
       off, have a test tutor withdraw, pay it **by hand** from the company MoMo number and record the
-      transaction ID, then switch payouts back on. It is the lever for a Paystack incident or a suspicious
-      withdrawal, and the time to learn it is not during one. See SUA-DEPLOYMENT §11.
+      transaction ID, then switch payouts back on. Then move that much from Paystack back to the company
+      number and record it on Reconciliation as **Took money out** — *Unexplained* should not move. It is the
+      lever for a Paystack incident or a suspicious withdrawal, and the time to learn it is not during one.
+      See SUA-DEPLOYMENT §11.
 - [ ] **Check the gateway fees Sua booked** against the Paystack dashboard after the first live charge and
       the first live payout (admin → Reconciliation → "Gateway fees booked to date"). Both parsers were
       written without being able to read Paystack's docs from the build environment, so they book nothing
@@ -88,6 +90,9 @@ detailed how-to lives in two runbooks:
 - [ ] Recruit a small cohort (a handful of teachers + parents).
 - [ ] Run a **full billing cycle**: real booking → escrow funding → sessions → settlement → **teacher payout to MoMo**.
 - [ ] Watch `GET /admin/metrics` (KPIs, stuck sessions, failed payouts) + `GET /admin/reconciliation` daily.
+- [ ] **Record every move in or out of Paystack** — each settlement of Sua's earnings to the bank and each
+      top-up — on Reconciliation → *Money moved in and out*, with Paystack's reference. *Unexplained* should
+      stay at zero; anything left there is money nobody can account for.
 - [ ] Confirm the failed-payout fallback queue and dispute/safeguarding flows work with real data.
 - [ ] Gather feedback; iterate before a wider launch.
 

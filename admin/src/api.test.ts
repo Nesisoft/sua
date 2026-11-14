@@ -268,12 +268,29 @@ describe('SuaAdminApi', () => {
       fakeFetch({ json: { id: 'r1', status: 'success', paidRef: 'MOMO-1' } }, calls),
       'tok',
     );
-    await api.markRefundPaid('r1', { providerRef: 'MOMO-1', note: 'sent by ops' });
+    await api.markRefundPaid('r1', { providerRef: 'MOMO-1', sentFrom: 'company_momo', note: 'sent by ops' });
     expect(calls[0]).toMatchObject({
       url: 'http://api/admin/refunds/r1/mark-paid',
       method: 'POST',
-      body: { providerRef: 'MOMO-1', note: 'sent by ops' },
+      // Where it came from decides the books, so it must reach the server.
+      body: { providerRef: 'MOMO-1', sentFrom: 'company_momo', note: 'sent by ops' },
     });
+  });
+
+  it('records money moved in or out of the gateway, and lists it', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    const move = {
+      requestId: '7f1c2a9e-0000-4000-8000-000000000001',
+      direction: 'out' as const,
+      amountMinor: 50000,
+      externalRef: 'PSTK-SETTLE-1',
+      note: 'Monthly earnings to the bank',
+    };
+    await api.recordTreasuryMovement(move);
+    await api.treasuryMovements();
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/treasury/movements', method: 'POST', body: move });
+    expect(calls[1]).toMatchObject({ url: 'http://api/admin/treasury/movements', method: 'GET' });
   });
 
   it('reads the refunds queue and its ledger agreement', async () => {

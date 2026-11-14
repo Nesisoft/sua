@@ -6397,7 +6397,8 @@ sua/
 - **Automatic payouts can be switched off, and any withdrawal paid by hand (DONE).** Ops could watch the Paystack
   balance but had no lever: nothing could stop money leaving while something was investigated, and nothing could pay
   a tutor any other way. User decisions (2026-11): a hand payment is **booked exactly like a Paystack payout** (no
-  schema change), and while automatic payouts are off tutor requests are **accepted and queued for review**. **No
+  schema change) *(superseded 2026-11-14 for new hand payments: booked as Sua's own money — see "Money Sua moves in
+  and out of Paystack is recorded")*, and while automatic payouts are off tutor requests are **accepted and queued for review**. **No
   migration.**
   - **The switch lives in `audit_log`, not a column.** `PayoutControlService` reads the newest `payouts.paused` /
     `payouts.resumed` row (`entity_type='payout_control'`, `entity_id=<System Sentinel>`, found through the existing
@@ -6432,7 +6433,8 @@ sua/
     (dedupe key carries the day count); `ops_payouts_resumed` in-app only; tutors get `payout_paid` worded for a hand
     payment and `payout_cancelled`. The SMS-segment test caught the first cancellation SMS at two UCS-2 segments.
   - **Treasury:** `paidByHandMinor` totals hand payments, because each leaves Paystack holding that much more than the
-    books expect until money is moved across. Shown beside the drift, deliberately not subtracted from it.
+    books expect until money is moved across. Shown beside the drift, deliberately not subtracted from it. *(renamed
+    `legacyHandPaidMinor` and narrowed to hand payouts booked this old way — see the entry below)*
   - **Admin `Payouts` page:** status card with the switch (reason ≥10 chars), a "Waiting to be paid" queue and the
     "Needs attention" list, both naming the tutor (new `AdminPayoutDto`), and a pay-by-hand dialog that names the
     network properly ("MTN MoMo", not "mtn momo"). Metrics gains an "Automatic payouts" tile, Reconciliation the
@@ -6496,3 +6498,60 @@ sua/
     suites / 403 tests** · `pnpm build`.
   - **⚠️ My first fee test had the ledger sign backwards** (expected `momo_clearing` to FALL by the payout). It
     rises: expected cash is `−momo_clearing`. The code was right; the test now says why.
+
+- **Money Sua moves in and out of Paystack is recorded (DONE).** The Reconciliation treasury card compares what
+  Paystack holds with what the books expect (`−momo_clearing`) and shows the difference as **Unexplained**. Three
+  ordinary post-launch events had nowhere to be recorded, so each would have landed there until the figure meant
+  nothing and a real shortfall could not be seen: Sua's earnings taken out to the bank (settlement is MANUAL, so this
+  happens by hand), top-ups put in, and hand payments from the company MoMo number (booked as if they left Paystack).
+  User decisions (2026-11-14): **hand-sent money is Sua's own money**, **no taking out more than Sua's share**, and
+  **refunds ask where they were sent from, every time**. **No migration** — the five ledger account types suffice.
+  - **The bookings.** In every row the expectation moves exactly as much as the real balance, so Unexplained stays put:
+    | Event | Legs | Reference |
+    |---|---|---|
+    | Hand payout (company MoMo) — *changed* | `teacher_wallet −X / platform_revenue +X` | `payout:<id>` (unchanged) |
+    | Refund from company MoMo — *new* | `refund_clearing −X / platform_revenue +X` | `refund:paid:<id>` |
+    | Refund through Paystack — as before | `refund_clearing −X / momo_clearing +X` | `refund:paid:<id>` |
+    | Took money out — *new* | `platform_revenue −X / momo_clearing +X` | `treasury:move:<requestId>` |
+    | Put money in — *new* | `momo_clearing −X / platform_revenue +X` | `treasury:move:<requestId>` |
+  - **Hand payouts keep the `payout:<id>` reference**, so a payout can still post only once whichever way it is paid;
+    only the credit account changed (`recordPaid(…, paidFrom)`). They get no source choice: a hand payout is from the
+    company number by definition. Refunds do, because they have no automatic path and genuinely go either way.
+  - **`POST`/`GET /admin/treasury/movements`** (`TreasuryMovementsService`). `requestId` (UUID, minted when the
+    console's dialog opens) is the idempotency key: the same id again returns the original movement and records
+    nothing. `externalRef` and a ≥10-char `note` are required — a move nobody can trace or explain is exactly what
+    this removes. The ledger post and an `audit_log` row (`treasury.money_moved`, entity `treasury_movement`, amounts +
+    reference + note, nothing personal) share one transaction. The list reads the money from the ledger (direction =
+    the sign of the `momo_clearing` leg) and who/why from the audit row.
+  - **"Out" is capped at Sua's share** (409 above it) — everything else is families' and tutors' money that withdrawals
+    draw on. Read with **`totalByType`, not `balanceOf`**: system accounts have a NULL owner and the dev database
+    really does hold two `escrow_holding` and two `momo_clearing` rows (the `ensureAccount` find-then-save race), so one
+    account's balance would understate the share. The check runs under **`pg_advisory_xact_lock(0x53554153, 2)`** —
+    object 2 in the scheduler's "SUAS" namespace, now listed in `scheduler-lock.ts` — so concurrent requests serialise;
+    transaction-scoped, so nothing can be left locked.
+  - **`legacyHandPaidMinor`** (renamed from `paidByHandMinor`) is read from the LEDGER: the `momo_clearing` leg of
+    `payout:<id>` for paid `provider='manual'` payouts. Hand payouts booked the new way have no such leg, so they drop
+    out by construction — no date cutoff to keep in step. The card shows it only when non-zero, telling ops to move
+    that much across **without** recording it (the books already think it left). Production almost certainly has none.
+  - **Admin:** Reconciliation gains a **Money moved in and out** card (record dialog + table: when, what, amount,
+    reference, why, who). The dialog shows Sua's share and blocks an over-share or malformed amount before sending, via
+    a new strict **`ghsToMinor`** (`parseFloat` reads "12abc" as 12; a money field must refuse instead). Refunds' mark-paid
+    gains a **Sent from** choice with **no default** — `ChoiceButtons` (`components/choice-buttons.tsx`) starts empty on
+    purpose, since a pre-selected answer on a money question is one the operator never gave. `newRequestId()` falls back
+    to `getRandomValues` where `crypto.randomUUID` is missing (a console opened over plain http on a LAN address).
+  - **Verified:** `wallet.e2e` **39 → 46** (out and in each leave the drift unchanged as the fake balance moves; over
+    the share → 409 with nothing posted; same `requestId` twice → one transaction, one audit row; **five parallel
+    half-share withdrawals → exactly two succeed**; validation/403; the legacy figure), the hand-pay test now asserts
+    `platform_revenue +X` with `momo_clearing` untouched, and `refunds.e2e` covers a missing/invalid `sentFrom` (400)
+    and both sources. **Five probes, each failing its own tests:** hand payout to `momo_clearing` (2 — the hand-pay test
+    and the legacy figure, which counts it); no share guard (2); no advisory lock (1, the parallel test); a fresh
+    reference per call (1); ignoring `sentFrom` (1). **Browser**, against a local API with seeded revenue and a refund:
+    the legacy line renders; Record stays disabled with nothing chosen, over the GH₵797.05 share, and on "12abc"; an
+    out of GH₵500 and an in of GH₵1,000 post and list with the operator's name; the refund's Record is disabled until a
+    source is picked and the row then reads "Company MoMo". Zero console errors.
+  - **Deliberately not done:** Paystack's fee on a refund sent from its dashboard is not booked (Sua never sees it — it
+    shows as a small drift), and an automatic sweep to the bank stays unrecorded until someone records it (unrecorded it
+    reads as a shortfall, which is the right alarm). **Flagged, not fixed:** `LedgerService.ensureAccount` is
+    find-then-save, which is how dev got duplicate system accounts; every reader that totals by type is unaffected, but
+    `balanceOf` on a system account is not.
+

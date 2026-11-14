@@ -17,6 +17,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { CancelPayoutDto, MarkPayoutPaidDto, PausePayoutsDto, ResumePayoutsDto } from './dto/payout-control.dto';
 import { RequestPayoutDto } from './dto/request-payout.dto';
+import { RecordTreasuryMovementDto } from './dto/treasury-movement.dto';
 import { UpdatePayoutPreferenceDto } from './dto/update-payout-preference.dto';
 import { EarningsService } from './earnings.service';
 import { EscrowLifecycleService } from './escrow-lifecycle.service';
@@ -25,6 +26,7 @@ import { LedgerService } from './ledger.service';
 import { PayoutControlService } from './payout-control.service';
 import { PayoutService } from './payout.service';
 import { ReconciliationService } from './reconciliation.service';
+import { TreasuryMovementsService } from './treasury-movements.service';
 import { TreasuryService } from './treasury.service';
 
 /** Teacher wallet: balance/statement, payout preferences, withdrawals. */
@@ -101,6 +103,7 @@ export class AdminMoneyController {
     private readonly escrowLifecycle: EscrowLifecycleService,
     private readonly treasury: TreasuryService,
     private readonly control: PayoutControlService,
+    private readonly movements: TreasuryMovementsService,
   ) {}
 
   /** Live contracts whose current month has not been paid for — the chase list. */
@@ -125,6 +128,23 @@ export class AdminMoneyController {
   @Get('treasury')
   treasuryPosition() {
     return this.treasury.position();
+  }
+
+  /**
+   * Record money Sua itself moved in or out of the gateway balance — its own
+   * earnings taken out, or a top-up put in — so the treasury's unexplained figure
+   * keeps meaning something. Taking out is capped at Sua's own share.
+   */
+  @Post('treasury/movements')
+  @HttpCode(HttpStatus.OK)
+  recordTreasuryMovement(@CurrentUser() user: AuthUser, @Body() dto: RecordTreasuryMovementDto) {
+    return this.movements.record(user.userId, dto);
+  }
+
+  /** The most recent money moves, newest first, with who recorded each and why. */
+  @Get('treasury/movements')
+  treasuryMovements() {
+    return this.movements.list();
   }
 
   /** Withdrawals parked because the gateway balance was short — nothing was sent. */

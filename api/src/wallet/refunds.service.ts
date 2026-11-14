@@ -1,11 +1,13 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
-import type {
-  MarkRefundPaidRequest,
-  RefundDto,
-  RefundReason,
-  RefundsSummaryDto,
+import {
+  REFUND_SENT_FROM,
+  type MarkRefundPaidRequest,
+  type RefundDto,
+  type RefundReason,
+  type RefundSentFrom,
+  type RefundsSummaryDto,
 } from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AppConfigService } from '../config/app-config.service';
@@ -203,10 +205,16 @@ export class RefundsService {
   }
 
   /**
-   * Record that ops actually sent the money. This is what discharges the debt:
-   * `refund_clearing −X / momo_clearing +X`, mirroring a teacher payout exactly
-   * (money leaving through the gateway makes `momo_clearing` positive, the same
-   * convention `PayoutService` uses).
+   * Record that ops actually sent the money. This is what discharges the debt,
+   * and the credit leg follows where the money came from (`dto.sentFrom`):
+   *
+   *  - `paystack` — `refund_clearing −X / momo_clearing +X`: it left the gateway
+   *    balance (money leaving makes `momo_clearing` positive, the convention
+   *    `PayoutService` uses);
+   *  - `company_momo` — `refund_clearing −X / platform_revenue +X`: it left Sua's
+   *    own number, so the family's money still at the gateway is now Sua's. Booking
+   *    it as leaving the gateway — the only option until 2026-11-14 — left the
+   *    gateway holding more than the books expected, buried in the drift.
    *
    * Idempotent on the ledger reference, so a double-click cannot post twice.
    */
@@ -224,22 +232,27 @@ export class RefundsService {
     // Once ops has a working number they send it and record it here; the ledger
     // reference keeps that single-posting either way.
 
+    const fromGateway = dto.sentFrom === 'paystack';
     await this.ledger.post(
       `refund:paid:${payment.id}`,
       [
         { account: { type: 'refund_clearing' }, amountMinor: -payment.amountMinor },
-        { account: { type: 'momo_clearing' }, amountMinor: payment.amountMinor },
+        { account: { type: fromGateway ? 'momo_clearing' : 'platform_revenue' }, amountMinor: payment.amountMinor },
       ],
-      { description: `Refund paid to parent (${dto.providerRef})`, currency: payment.currency },
+      {
+        description: `Refund paid to parent ${fromGateway ? 'through the gateway' : 'from Sua’s own number'} (${dto.providerRef})`,
+        currency: payment.currency,
+      },
     );
 
     payment.status = 'success';
     payment.channel = dto.channel ?? payment.channel;
-    payment.provider = dto.provider ?? 'manual';
+    payment.provider = dto.provider ?? (fromGateway ? 'paystack' : 'manual');
     payment.rawResponse = {
       ...(payment.rawResponse ?? {}),
       paidBy: adminId,
       paidRef: dto.providerRef,
+      sentFrom: dto.sentFrom,
       note: dto.note ?? null,
     };
     await this.payments.save(payment);
@@ -311,6 +324,9 @@ export class RefundsService {
         paidRef: (raw.paidRef as string) ?? null,
         note: (raw.note as string) ?? null,
         failReason: (raw.failReason as string) ?? null,
+        sentFrom: (REFUND_SENT_FROM as readonly string[]).includes(raw.sentFrom as string)
+          ? (raw.sentFrom as RefundSentFrom)
+          : null,
         createdAt: r.createdAt.toISOString(),
         updatedAt: r.updatedAt.toISOString(),
       };

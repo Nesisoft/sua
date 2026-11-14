@@ -1082,8 +1082,10 @@ describe('money engine (Phase 4)', () => {
       expect(payoutProvider.sentFor(pendingB)).toBe(1);
     });
 
-    it('pays a withdrawal by hand: claimed, then recorded once, booked like any payout', async () => {
+    it('pays a withdrawal by hand: claimed, then recorded once, booked as Sua’s own money', async () => {
       const walletBefore = await balanceOf('teacher_wallet', handTutor);
+      const clearingBefore = await balanceOf('momo_clearing', null);
+      const revenueBefore = await balanceOf('platform_revenue', null);
       // Recording before claiming is refused: nothing would stop the gateway also sending it.
       await http.post(`/admin/payouts/${queued}/mark-paid`).set(auth(adminToken)).send({ providerRef: 'MP261114.0001.A1' }).expect(409);
 
@@ -1101,6 +1103,10 @@ describe('money engine (Phase 4)', () => {
       expect(paid.body).toMatchObject({ status: 'paid', providerRef: 'MP261114.0001.A1', paidByHand: true });
       expect(payoutProvider.sentFor(queued)).toBe(0); // the gateway never touched it
       expect(await balanceOf('teacher_wallet', handTutor)).toBe(walletBefore - 10000);
+      // Sent from Sua's own number: nothing left the gateway, so the books must not
+      // say it did — the tutor's money still sitting there is now Sua's.
+      expect(await balanceOf('momo_clearing', null)).toBe(clearingBefore);
+      expect(await balanceOf('platform_revenue', null)).toBe(revenueBefore + 10000);
 
       // A second click posts nothing.
       await http.post(`/admin/payouts/${queued}/mark-paid`).set(auth(adminToken)).send({ providerRef: 'MP261114.0001.A1' }).expect(409);
@@ -1111,7 +1117,8 @@ describe('money engine (Phase 4)', () => {
       expect(told.payload).toMatchObject({ payoutId: queued, byHand: true });
 
       const treasury = await http.get('/admin/treasury').set(auth(adminToken)).expect(200);
-      expect(treasury.body.paidByHandMinor).toBe(10000);
+      // Nothing booked the old way, so nothing is left for an operator to explain.
+      expect(treasury.body.legacyHandPaidMinor).toBe(0);
       const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
       expect(rec.body.ok).toBe(true);
     });
@@ -1380,6 +1387,186 @@ describe('money engine (Phase 4)', () => {
       const t = await http.get('/admin/treasury').set(auth(adminToken)).expect(200);
       expect(t.body.payoutFeesBookedMinor).toBe(feesAtStart + 100 + 150 + 120);
       expect(typeof t.body.chargeFeesBookedMinor).toBe('number');
+    });
+  });
+  describe('money Sua moves in and out of the gateway itself', () => {
+    const move = (body: Record<string, unknown>, token = adminToken) =>
+      http.post('/admin/treasury/movements').set(auth(token)).send(body);
+    const treasury = async () => (await http.get('/admin/treasury').set(auth(adminToken)).expect(200)).body;
+    let id = 0;
+    /** A fresh idempotency key per intended move, as the console mints one per dialog. */
+    const rid = () => `7f1c2a9e-0000-4000-8000-${String(++id).padStart(12, '0')}`;
+    const share = () => balanceOf('platform_revenue', null);
+
+    beforeAll(() => {
+      payoutProvider.balanceMinor = 10_000_000;
+      app.get(TreasuryService).forget();
+    });
+
+    afterAll(() => {
+      payoutProvider.balanceMinor = null;
+      app.get(TreasuryService).forget();
+    });
+
+    /** Give Sua some earnings to take out, as a commission would. */
+    const earn = (amountMinor: number) =>
+      app.get(LedgerService).post(
+        `test:earn:${rid()}`,
+        [
+          { account: { type: 'escrow_holding' }, amountMinor: -amountMinor },
+          { account: { type: 'platform_revenue' }, amountMinor },
+        ],
+        { description: 'test', currency: 'GHS' },
+      );
+
+    it('records Sua’s own earnings taken out, and the unexplained figure does not move', async () => {
+      await earn(80000);
+      const before = await treasury();
+      const clearingBefore = await balanceOf('momo_clearing', null);
+      const revenueBefore = await share();
+
+      const res = await move({
+        requestId: rid(),
+        direction: 'out',
+        amountMinor: 50000,
+        externalRef: 'PSTK-SETTLE-001',
+        note: 'October earnings to the company account',
+      }).expect(200);
+      expect(res.body).toMatchObject({
+        direction: 'out',
+        amountMinor: 50000,
+        currency: 'GHS',
+        externalRef: 'PSTK-SETTLE-001',
+        note: 'October earnings to the company account',
+        recordedBy: adminId,
+      });
+      expect(res.body.recordedByName).toEqual(expect.any(String));
+      expect(await balanceOf('momo_clearing', null)).toBe(clearingBefore + 50000);
+      expect(await share()).toBe(revenueBefore - 50000);
+
+      // The money really left the gateway: the expectation fell by exactly as much.
+      payoutProvider.balanceMinor! -= 50000;
+      app.get(TreasuryService).forget();
+      const after = await treasury();
+      expect(after.driftMinor).toBe(before.driftMinor);
+      expect(after.expectedMinor).toBe(before.expectedMinor - 50000);
+
+      const audit = await ds.getRepository(AuditLog).findOneOrFail({
+        where: { action: 'treasury.money_moved', entityId: res.body.id },
+      });
+      expect(audit).toMatchObject({ actorId: adminId, entityType: 'treasury_movement' });
+      const listed = await http.get('/admin/treasury/movements').set(auth(adminToken)).expect(200);
+      expect(listed.body[0]).toMatchObject({ id: res.body.id, direction: 'out', amountMinor: 50000 });
+    });
+
+    it('refuses to take out more than Sua’s own share, and posts nothing', async () => {
+      const mine = await share();
+      const clearingBefore = await balanceOf('momo_clearing', null);
+      const res = await move({
+        requestId: rid(),
+        direction: 'out',
+        amountMinor: mine + 1,
+        externalRef: 'PSTK-SETTLE-002',
+        note: 'Trying to take out client money',
+      }).expect(409);
+      expect(res.body.message).toMatch(/families and tutors/);
+      expect(await balanceOf('momo_clearing', null)).toBe(clearingBefore);
+      expect(await share()).toBe(mine);
+    });
+
+    it('records a top-up put in, and the unexplained figure does not move', async () => {
+      const before = await treasury();
+      const revenueBefore = await share();
+      await move({
+        requestId: rid(),
+        direction: 'in',
+        amountMinor: 25000,
+        externalRef: 'PSTK-TOPUP-001',
+        note: 'Top-up so withdrawals do not fail',
+      }).expect(200);
+      expect(await share()).toBe(revenueBefore + 25000);
+      payoutProvider.balanceMinor! += 25000;
+      app.get(TreasuryService).forget();
+      const after = await treasury();
+      expect(after.expectedMinor).toBe(before.expectedMinor + 25000);
+      expect(after.driftMinor).toBe(before.driftMinor);
+    });
+
+    it('records the same move once, however many times it is sent', async () => {
+      const requestId = rid();
+      const body = {
+        requestId,
+        direction: 'in',
+        amountMinor: 1000,
+        externalRef: 'PSTK-TOPUP-002',
+        note: 'Double-clicked the record button',
+      };
+      const first = await move(body).expect(200);
+      const second = await move(body).expect(200);
+      expect(second.body).toEqual(first.body);
+      expect(
+        await ds.getRepository(LedgerTransaction).count({ where: { reference: `treasury:move:${requestId}` } }),
+      ).toBe(1);
+      expect(await ds.getRepository(AuditLog).count({ where: { entityId: first.body.id } })).toBe(1);
+    });
+
+    it('lets only one of several simultaneous withdrawals through when together they exceed the share', async () => {
+      const mine = await share();
+      const half = Math.floor(mine / 2);
+      expect(half).toBeGreaterThan(0);
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          move({
+            requestId: rid(),
+            direction: 'out',
+            amountMinor: half,
+            externalRef: 'PSTK-SETTLE-RACE',
+            note: 'Two operators at once',
+          }),
+        ),
+      );
+      expect(results.filter((r) => r.status === 200)).toHaveLength(2);
+      expect(results.filter((r) => r.status === 409)).toHaveLength(3);
+      expect(await share()).toBe(mine - 2 * half);
+    });
+
+    it('needs a real amount, reference and reason, and only staff can record one', async () => {
+      const ok = { requestId: rid(), direction: 'in', amountMinor: 100, externalRef: 'REF-1', note: 'A proper reason' };
+      await move({ ...ok, note: 'short' }).expect(400);
+      await move({ ...ok, amountMinor: 0 }).expect(400);
+      await move({ ...ok, amountMinor: 12.5 }).expect(400);
+      await move({ ...ok, direction: 'sideways' }).expect(400);
+      await move({ ...ok, externalRef: 'x' }).expect(400);
+      await move({ ...ok, requestId: 'not-a-uuid' }).expect(400);
+      await move(ok, teacherToken).expect(403);
+      await http.get('/admin/treasury/movements').set(auth(teacherToken)).expect(403);
+      const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+      expect(rec.body.ok).toBe(true);
+    });
+
+    it('still names hand payouts booked the old way, so they can be explained', async () => {
+      // One recorded before hand payments were booked as Sua's own money.
+      const old = await ds.getRepository(Payout).save(
+        ds.getRepository(Payout).create({
+          teacherId,
+          amountMinor: 700,
+          currency: 'GHS',
+          channel: 'mtn_momo',
+          momoNumber: '0244000999',
+          status: 'paid',
+          provider: 'manual',
+          attemptCount: 0,
+        }),
+      );
+      await app.get(LedgerService).post(
+        `payout:${old.id}`,
+        [
+          { account: { type: 'teacher_wallet', ownerId: teacherId }, amountMinor: -700 },
+          { account: { type: 'momo_clearing' }, amountMinor: 700 },
+        ],
+        { description: 'Teacher payout sent by hand (old booking)', currency: 'GHS' },
+      );
+      expect((await treasury()).legacyHandPaidMinor).toBe(700);
     });
   });
 });

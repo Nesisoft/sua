@@ -204,8 +204,12 @@ Contract: SHS Maths, GHS 100/hr, 1 session = GHS 100, commission 15%.
 | Teacher withdraws GHS 85 to MoMo | `teacher_wallet −8500`, `momo_clearing +8500` (then payout to MoMo) |
 | No-access event (30% fee) | `escrow_holding −3000`, `teacher_wallet +3000` |
 | Dispute → full refund | `escrow_holding −10000`, `refund_clearing +10000` |
+| Teacher paid **by hand** from Sua's own MoMo number (GHS 85) | `teacher_wallet −8500`, `platform_revenue +8500` — nothing left the gateway, so the tutor's share there is now Sua's |
+| Refund sent from Sua's own MoMo number (GHS 100) | `refund_clearing −10000`, `platform_revenue +10000` (sent through Paystack instead: `momo_clearing +10000`) |
+| Sua takes its own earnings out of the gateway (GHS 500) | `platform_revenue −50000`, `momo_clearing +50000` — capped at Sua's own share |
+| Sua tops the gateway up (GHS 1,000) | `momo_clearing −100000`, `platform_revenue +100000` |
 
-Amounts are integer pesewas. `ledger_accounts.balance_minor` is denormalised for speed and reconciled against the sum of entries by a periodic check job.
+Amounts are integer pesewas. `ledger_accounts.balance_minor` is denormalised for speed and reconciled against the sum of entries by a periodic check job. `−momo_clearing` is what the books say the gateway should hold; the treasury check compares it with the real balance, and the last four rows exist so that money Sua moves itself never shows up as an unexplained difference.
 
 ---
 

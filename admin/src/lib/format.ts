@@ -41,6 +41,20 @@ export function bpsToPct(bps: number): string {
   return String(bps / 100);
 }
 
+/**
+ * A cedi amount as typed ("1,250.50", "60", "0.5") → pesewas, or `null` when it is
+ * not a plain amount. Strict on purpose: `parseFloat` reads "12abc" as 12 and
+ * "1.2.3" as 1.2, and on a money field a misread is worse than a refusal.
+ * Separators must be in the right places, and at most two decimals.
+ */
+export function ghsToMinor(text: string): number | null {
+  const t = text.trim();
+  if (!/^(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?$/.test(t)) return null;
+  const [whole, frac = ''] = t.replace(/,/g, '').split('.');
+  const minor = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+  return Number.isSafeInteger(minor) ? minor : null;
+}
+
 type BadgeVariant = 'default' | 'secondary' | 'success' | 'warning' | 'destructive' | 'gold' | 'outline';
 
 const VERIF_VARIANT: Record<TeacherVerifStatus, BadgeVariant> = {
