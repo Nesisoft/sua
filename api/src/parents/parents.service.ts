@@ -159,12 +159,56 @@ export class ParentsService {
     if (!ward) {
       throw new NotFoundException('Ward not found');
     }
-    if (dto.fullName !== undefined) ward.fullName = dto.fullName;
-    if (dto.age !== undefined) ward.age = dto.age;
-    if (dto.levelId !== undefined) ward.levelId = dto.levelId;
-    if (dto.classLabel !== undefined) ward.classLabel = dto.classLabel;
-    if (dto.schoolName !== undefined) ward.schoolName = dto.schoolName;
-    await this.wards.save(ward);
+    // Which fields actually change — an edit that re-sends the same values is not
+    // an edit, and must not leave a record claiming one.
+    const changed: Array<keyof UpdateWardDto> = [];
+    const levelFrom = ward.levelId;
+    if (dto.fullName !== undefined && dto.fullName !== ward.fullName) {
+      ward.fullName = dto.fullName;
+      changed.push('fullName');
+    }
+    if (dto.age !== undefined && dto.age !== ward.age) {
+      ward.age = dto.age;
+      changed.push('age');
+    }
+    if (dto.levelId !== undefined && dto.levelId !== ward.levelId) {
+      ward.levelId = dto.levelId;
+      changed.push('levelId');
+    }
+    if (dto.classLabel !== undefined && dto.classLabel !== ward.classLabel) {
+      ward.classLabel = dto.classLabel;
+      changed.push('classLabel');
+    }
+    if (dto.schoolName !== undefined && dto.schoolName !== ward.schoolName) {
+      ward.schoolName = dto.schoolName;
+      changed.push('schoolName');
+    }
+
+    if (changed.length) {
+      // One transaction, so a child's details never change without the record of
+      // it. The record names WHICH fields changed, never their values: copying a
+      // child's name or school into audit_log would make a second copy of a
+      // minor's personal data — one the erasure of `wards` does not reach. The
+      // class level is the exception: it is a catalogue id, not personal data, and
+      // a level change re-prices the child's future bookings, which ops may have
+      // to explain.
+      await this.wards.manager.transaction(async (m) => {
+        await m.getRepository(Ward).save(ward);
+        await this.audit.record(
+          {
+            actorId: userId,
+            action: 'parent.ward_updated',
+            entityType: 'wards',
+            entityId: ward.id,
+            changes: {
+              fields: changed,
+              ...(changed.includes('levelId') ? { levelFrom, levelTo: ward.levelId } : {}),
+            },
+          },
+          m,
+        );
+      });
+    }
 
     const levelCodes = await this.levelCodeMap([ward.levelId]);
     return this.toWardDto(ward, levelCodes);

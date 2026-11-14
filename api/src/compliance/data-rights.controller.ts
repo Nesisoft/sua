@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Ip, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
-import { CONSENT_TYPES, type ConsentType } from '@sua/shared';
+import { COLLECTED_CONSENT_TYPES, CONSENT_TYPES, type ConsentType } from '@sua/shared';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -51,6 +51,11 @@ export class DataRightsController {
   withdraw(@CurrentUser() user: AuthUser, @Param('type') type: string) {
     if (!(CONSENT_TYPES as readonly string[]).includes(type)) {
       throw new BadRequestException('Unknown consent type');
+    }
+    if (!(COLLECTED_CONSENT_TYPES as readonly string[]).includes(type)) {
+      // A permitted value Sua never asks for (today: marketing). Answering 200
+      // {withdrawn: 0} read as "done" for something that was never given.
+      throw new BadRequestException(`Sua doesn't ask for ${type} consent, so there is nothing to withdraw.`);
     }
     return this.dataRights.withdrawConsent(user.userId, type as ConsentType);
   }

@@ -541,14 +541,20 @@ export class DataRightsService {
       { userId, consentType: type, withdrawnAt: IsNull() },
       { withdrawnAt: new Date() },
     );
-    await this.audit.record({
-      actorId: userId,
-      action: 'compliance.consent_withdrawn',
-      entityType: 'consents',
-      entityId: userId,
-      changes: { consentType: type },
-    });
-    return { withdrawn: res.affected ?? 0 };
+    const withdrawn = res.affected ?? 0;
+    // Only a withdrawal that happened is recorded. A second tap, or a type this
+    // user never consented to, changes nothing — and an audit row saying it was
+    // withdrawn would be a record of something that did not occur.
+    if (withdrawn > 0) {
+      await this.audit.record({
+        actorId: userId,
+        action: 'compliance.consent_withdrawn',
+        entityType: 'consents',
+        entityId: userId,
+        changes: { consentType: type, rows: withdrawn },
+      });
+    }
+    return { withdrawn };
   }
 
   private safeTeacherProfile(tp: TeacherProfile): Record<string, unknown> {

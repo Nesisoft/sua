@@ -262,6 +262,15 @@ function TreasuryCard({ q }: { q: { data?: TreasuryPositionDto; isLoading: boole
             is moved across to cover them.
           </p>
         ) : null}
+        <p className="text-xs text-muted-foreground">
+          <strong>
+            Gateway fees booked to date: payments {money(t.chargeFeesBookedMinor)} · payouts{' '}
+            {money(t.payoutFeesBookedMinor)}
+          </strong>
+          . These should match the fees on the gateway’s own dashboard. A fee that could not be read is not booked
+          rather than guessed, so a total that stays at zero after real money has moved shows up here, and in the
+          difference above.
+        </p>
       </CardContent>
     </Card>
   );

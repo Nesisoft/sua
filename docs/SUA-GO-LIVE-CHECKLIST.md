@@ -54,6 +54,11 @@ detailed how-to lives in two runbooks:
       off, have a test tutor withdraw, pay it **by hand** from the company MoMo number and record the
       transaction ID, then switch payouts back on. It is the lever for a Paystack incident or a suspicious
       withdrawal, and the time to learn it is not during one. See SUA-DEPLOYMENT §11.
+- [ ] **Check the gateway fees Sua booked** against the Paystack dashboard after the first live charge and
+      the first live payout (admin → Reconciliation → "Gateway fees booked to date"). Both parsers were
+      written without being able to read Paystack's docs from the build environment, so they book nothing
+      rather than guess: a total still at zero after real money has moved means a fee field was not read,
+      and the treasury drift will be off by every fee since.
 
 ## 3. Ship the mobile apps  → [Store Submission Runbook](SUA-STORE-SUBMISSION.md)
 

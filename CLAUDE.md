@@ -4193,12 +4193,14 @@ sua/
       per (user, type) taking the max — so a parent who added ward A before a bump and ward B after reads as
       fully covered while ward A has no current consent behind it.
     - **`updateWard` can change a child's name, age, level and school with no fresh consent** and no audit
-      against the original grant.
+      against the original grant. *(the audit half is fixed — see "Payout fees booked, child edits recorded";
+      whether an edit needs fresh consent is still the open consent-renewal decision)*
     - **Withdrawing `terms` or `privacy` is a lockout, not a withdrawal** — `status` treats a withdrawn row
       as never accepted, so the gate closes over the whole app and the only exit is to accept again. There is
       no "I withdraw and want my account closed" path. (Related to decision §2.7, still open.)
     - **`marketing` is a fifth `CONSENT_TYPE` nothing ever writes**, yet `POST /me/consents/:type/withdraw`
-      accepts it and returns `{withdrawn: 0}`.
+      accepts it and returns `{withdrawn: 0}`. *(✅ fixed — refused with a 400 now; see "Payout fees booked, child
+      edits recorded")*
     - *(✅ this and the next item fixed since — see "Four loose ends from the open-items list")*
       **No consent write shares a transaction with the action it authorises** — `createWard` saves the ward
       then the consent; `setGhanaCard` saves the encrypted card then the consent. A failure between leaves a
@@ -4998,7 +5000,9 @@ sua/
   - **⚠️ NEEDED FROM THE USER:** set Paystack settlement to **MANUAL** (auto-settlement sweeps the balance
     to the bank and every payout then fails), keep the balance above what tutors could withdraw, and check
     the treasury card against the Paystack dashboard on day one — that is what confirms the two parsers.
-  - **⚠️ Flagged, NOT built (each its own job):** there is **no way to pause payouts** platform-wide, one of
+  - **⚠️ Flagged, NOT built (each its own job):** *(✅ pausing payouts and booking transfer fees are both done
+    since — see "Automatic payouts can be switched off" and "Payout fees booked, child edits recorded")* there is
+    **no way to pause payouts** platform-wide, one of
     the three levers an alarm would want; `platform_revenue` is not withdrawable through any code path;
     Paystack **transfer** fees are not booked (only charge fees); a balance swept to a bank has no ledger
     representation, so it surfaces only as unexplained drift; and `handleWebhook` still drops a genuine
@@ -6443,3 +6447,52 @@ sua/
     storage, migrations 1–18, `/health/ready`, HTTPS, support contacts) and gains a "rehearse the payout fallback" step.
   - **Local e2e needs a password now:** the restarted container's Postgres uses SCRAM, so the runner passes
     `DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/sua_test` (a local-only password set with `ALTER USER`).
+
+- **Payout fees booked, child edits recorded, marketing consent refused (DONE).** Three small items from the
+  open-items list. **No migration.**
+  - **Paystack's fee on each payout is now booked.** Paystack takes it from the balance on top of the amount (it
+    checks for "amount plus transfer fee" before sending), and the ledger only recorded the amount. So every payout
+    left the treasury drift one fee further from zero, until it could no longer show a real shortfall. Charge fees
+    already had this treatment; transfer fees did not.
+    - **The field is `fee_charged`** on the transfer object, which is what Paystack's Single Transfers docs show in
+      their verify sample. The page itself is refused by the egress proxy here, so `transferFeeMinor` (beside
+      `readBalance` in `paystack-transfer.client.ts`) **refuses rather than guesses**, exactly like
+      `gatewayFeeMinor`: only a safe non-negative integer strictly below the amount sent counts. Anything else
+      books nothing and logs.
+    - **Booked in `PayoutService.applyResult` on success**, in the same transaction as the payout leg, as
+      `platform_revenue −fee / momo_clearing +fee` under **`gateway:transfer-fee:<payoutId>`**. Keyed by payout,
+      not attempt (only one attempt can succeed), so a replayed webhook, a second verify or a late webhook all land
+      on one row. It runs **even when the payout is already paid**: a success can be recorded from a response that
+      carried no fee, and a later webhook that does carry one must still be booked.
+    - **All four success sources now pass the transfer object:** the send itself, the verify sweep, retry/claim
+      checks, and the webhook (`handleWebhook` passes the signature-checked `event.data`). `applyResult` takes an
+      `outcome` object rather than a bare status.
+    - **Not booked, deliberately:** a hand payment (it left the company MoMo number, not Paystack), and a reversal
+      does not unbook the fee (whether Paystack refunds it could not be checked; the drift will show it).
+    - **The treasury card now names the fees booked.** The charge-fee comment claimed it did, and nothing did.
+      `TreasuryPositionDto` gains `chargeFeesBookedMinor`/`payoutFeesBookedMinor`, from a new
+      `LedgerService.totalPostedUnder(prefix, type)`; the prefixes live in `wallet/gateway-fees.ts` so booking and
+      totalling cannot disagree. Reconciliation shows "Gateway fees booked to date: payments … · payouts …" —
+      **compare it with the Paystack dashboard after the first live charge and the first live payout**; that is
+      what confirms both parsers.
+  - **Editing a child is recorded.** `updateWard` writes `parent.ward_updated` (matching `parent.ward_added`) in
+    the same transaction as the save, naming **which fields changed, never their values**: a child's name or
+    school in `audit_log` would be a second copy of a minor's data that erasing the child does not reach. A level
+    change also records `levelFrom`/`levelTo` (catalogue ids; it re-prices bookings). Re-sending unchanged values
+    writes nothing.
+  - **Withdrawing marketing consent is refused.** New shared `COLLECTED_CONSENT_TYPES` (terms, privacy,
+    kyc_processing, child_data); `marketing` stays in `CONSENT_TYPES` because the schema comment permits it, but
+    the withdraw route answers it with a 400 saying Sua never asks for it. `withdrawConsent` writes its audit row
+    **only when something was withdrawn** — a second tap, or a type never held, no longer records a withdrawal
+    that never happened. The mobile client's `withdrawConsent` is typed to the collected types.
+  - **Verified:** `transfer-fee.spec` (6) · `wallet.e2e` **34 → 39** (booked once across verify + two webhook
+    replays; a late webhook books a fee the verify lacked; an inline success books it and five junk values book
+    nothing; a hand payment books none; the treasury total) · the ward-edit test asserts the audit row and its
+    absence on a no-op · `act843.e2e` +2. **Probes, each failing its own test:** no fee post (4 — three plus the
+    total that sums them); fee only on first success (the late-fee test + the total); a child's name in the audit
+    row (1); auditing a zero withdrawal (1). Browser: the Reconciliation card shows the line against a local API
+    with two seeded fees (GH₵1.95 · GH₵1.00) and the ledger still at zero drift. Sweep: `pnpm -r typecheck` (6) ·
+    `pnpm lint` · unit (api **586**, shared 97, admin 50, mobile-core 120, site 23, scripts 18) · **full e2e 36
+    suites / 403 tests** · `pnpm build`.
+  - **⚠️ My first fee test had the ledger sign backwards** (expected `momo_clearing` to FALL by the payout). It
+    rises: expected cash is `−momo_clearing`. The code was right; the test now says why.

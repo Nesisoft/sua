@@ -31,6 +31,7 @@ import { paymentEmail } from './payment-email';
 import { paymentReturnUrl } from './pay-return-page';
 import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider';
 import { mapPaystackChannel, verifyPaystackSignature } from './paystack-signature';
+import { chargeFeeReference } from '../wallet/gateway-fees';
 
 /**
  * Every charge Sua starts carries this prefix. It is how the webhook tells a
@@ -358,6 +359,8 @@ export class PaymentsService {
         event.event,
         event.data.reference,
         event.data.transfer_code,
+        // The whole transfer object: it carries the gateway's fee on a success.
+        event.data as Record<string, unknown>,
       );
       return;
     }
@@ -470,7 +473,8 @@ export class PaymentsService {
    * than the charge, and anything else posts nothing and logs once. A fee read
    * from the wrong field would silently move real money on every single charge,
    * so "record nothing" is the only safe failure. The admin treasury card names
-   * the total booked so far, which is how the first live charge confirms it.
+   * the total booked so far (`chargeFeesBookedMinor`), which is how the first live
+   * charge confirms it.
    */
   private async postGatewayFee(payment: Payment): Promise<void> {
     const fee = gatewayFeeMinor(payment.rawResponse, payment.amountMinor);
@@ -482,7 +486,7 @@ export class PaymentsService {
     }
     if (fee === 0) return;
     await this.ledger.post(
-      `gateway:fee:${payment.id}`,
+      chargeFeeReference(payment.id),
       [
         { account: { type: 'platform_revenue' }, amountMinor: -fee },
         { account: { type: 'momo_clearing' }, amountMinor: fee },

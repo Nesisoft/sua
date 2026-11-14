@@ -74,7 +74,7 @@ import type {
   WalletDto,
   WardDto,
 } from '@sua/shared';
-import type { AuthApp } from '@sua/shared';
+import type { AuthApp, CollectedConsentType } from '@sua/shared';
 import { ApiError, extractError, NO_RESPONSE_STATUS } from './errors';
 
 /**
@@ -774,7 +774,8 @@ export class SuaApi {
   exportMyData(): Promise<DataExportDto> {
     return this.request('GET', '/me/data-export');
   }
-  withdrawConsent(type: string): Promise<{ withdrawn: number }> {
+  /** Only a type Sua actually collects — the server refuses the rest (e.g. marketing). */
+  withdrawConsent(type: CollectedConsentType): Promise<{ withdrawn: number }> {
     return this.request('POST', `/me/consents/${type}/withdraw`);
   }
   /** Pre-flight: is self-serve deletion currently allowed, and if not, why? */

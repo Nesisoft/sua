@@ -166,3 +166,30 @@ export function readBalance(data: unknown, currency: string): GatewayBalance | n
   }
   return null;
 }
+
+/**
+ * Paystack's fee on a transfer, in minor units — or `null` when none can be
+ * trusted.
+ *
+ * Paystack takes this from the balance ON TOP of the amount sent (it checks for
+ * "amount plus transfer fee" before sending), and the ledger only ever recorded
+ * the amount — so without booking it the treasury drift grows by one fee per
+ * payout until it means nothing.
+ *
+ * ⚠️ `fee_charged` is the field Paystack's transfer docs show in their verify
+ * sample, but the docs themselves are refused by the egress proxy here, so it
+ * could not be read in full. Hence the same rule as `gatewayFeeMinor` on the
+ * charge side: REFUSE rather than guess. Only a safe, non-negative integer
+ * strictly below the amount sent is a fee; anything else is a different field or
+ * a unit mix-up, and booking it would take real money off Sua's revenue on every
+ * payout. The treasury card names the total booked, which is how the first live
+ * payout confirms this.
+ */
+export function transferFeeMinor(raw: unknown, amountMinor: number): number | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const fee = (raw as { fee_charged?: unknown }).fee_charged;
+  if (fee === null || fee === undefined) return null;
+  if (typeof fee !== 'number' || !Number.isSafeInteger(fee) || fee < 0) return null;
+  if (fee >= amountMinor) return null;
+  return fee;
+}

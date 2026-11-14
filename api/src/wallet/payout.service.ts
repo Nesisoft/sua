@@ -15,7 +15,9 @@ import { Payout, PayoutPreference, User } from '../database/entities';
 import { NotificationsService } from '../comms/notifications.service';
 import { LedgerService } from './ledger.service';
 import { PayoutControlService } from './payout-control.service';
-import { PAYOUT_PROVIDER, type PayoutProvider } from './payout-provider';
+import { PAYOUT_PROVIDER, type PayoutProvider, type TransferResult } from './payout-provider';
+import { transferFeeMinor } from './paystack-transfer.client';
+import { transferFeeReference } from './gateway-fees';
 import { TreasuryService } from './treasury.service';
 import { RequestPayoutDto } from './dto/request-payout.dto';
 import { UpdatePayoutPreferenceDto } from './dto/update-payout-preference.dto';
@@ -243,7 +245,7 @@ export class PayoutService {
         momoNumber: payout.momoNumber,
         channel: payout.channel,
       });
-      await this.applyResult(payout, result.status, result.providerRef ?? null);
+      await this.applyResult(payout, result);
     } catch (err) {
       // AMBIGUOUS: the gateway may or may not have created the transfer before
       // this threw. Never treat it as a clean failure — leave it in flight and
@@ -257,19 +259,27 @@ export class PayoutService {
   /**
    * Apply a known gateway outcome to a payout. Idempotent on the ledger reference.
    * Pass `repo`/`manager` to write inside a caller's locked transaction.
+   *
+   * `outcome.raw` is the gateway's transfer object, wherever this success came
+   * from (the send itself, a verify, or a signed webhook) — it is what carries the
+   * gateway's fee.
    */
   private async applyResult(
     payout: Payout,
-    status: 'success' | 'pending' | 'failed',
-    providerRef: string | null,
+    outcome: Pick<TransferResult, 'status' | 'providerRef'> & { raw?: unknown },
     repo: Repository<Payout> = this.payouts,
     manager?: EntityManager,
   ): Promise<void> {
-    if (providerRef) payout.providerRef = providerRef;
+    const { status } = outcome;
+    if (outcome.providerRef) payout.providerRef = outcome.providerRef;
     if (status === 'success') {
       // A replayed webhook or a second verify must not tell the tutor twice.
       const wasPaid = payout.status === 'paid';
       await this.recordPaid(payout, 'Teacher payout', repo, manager);
+      // Deliberately runs even when the payout was already paid: a success can be
+      // recorded from a response that carried no fee, and a later webhook that
+      // does carry one must still be booked. The reference makes a repeat a no-op.
+      await this.recordTransferFee(payout, outcome.raw, manager);
       if (!wasPaid) await this.notifyPaid(payout, false);
       return;
     }
@@ -306,6 +316,42 @@ export class PayoutService {
     payout.completedAt = new Date();
     payout.lastError = null;
     await repo.save(payout);
+  }
+
+  /**
+   * Book the gateway's fee on a transfer as a real expense:
+   * `platform_revenue −fee / momo_clearing +fee`, the same shape as the fee on a
+   * charge (`PaymentsService.postGatewayFee`).
+   *
+   * WHY. The gateway takes this from Sua's balance on top of the amount sent, and
+   * the ledger only recorded the amount — so every payout left the books
+   * expecting one fee more than the gateway holds, and the treasury drift would
+   * have grown with volume until a real shortfall could no longer stand out.
+   *
+   * ONE REFERENCE PER PAYOUT, not per attempt: only one attempt can ever succeed,
+   * and keying it by payout is what makes a replayed webhook, a second verify or a
+   * late webhook carrying the fee all land on the same row.
+   *
+   * Only the GATEWAY's path calls this. A hand payment left the company MoMo
+   * number, not the gateway, so there is no gateway fee to book.
+   */
+  private async recordTransferFee(payout: Payout, raw: unknown, manager?: EntityManager): Promise<void> {
+    const fee = transferFeeMinor(raw, payout.amountMinor);
+    if (fee === null) {
+      this.logger.warn(
+        `no usable transfer fee on payout ${payout.id} — the gateway balance will read low by the real fee`,
+      );
+      return;
+    }
+    if (fee === 0) return;
+    await this.ledger.post(
+      transferFeeReference(payout.id),
+      [
+        { account: { type: 'platform_revenue' }, amountMinor: -fee },
+        { account: { type: 'momo_clearing' }, amountMinor: fee },
+      ],
+      { description: `${this.provider.name} transfer fee`, currency: payout.currency, manager },
+    );
   }
 
   private notifyPaid(payout: Payout, byHand: boolean): Promise<unknown> {
@@ -366,7 +412,7 @@ export class PayoutService {
         if (result?.status === 'success') {
           // Money that already moved is recorded whether or not payouts are on.
           await this.whileUnchanged(p, (row, repo, m) =>
-            this.applyResult(row, 'success', result.providerRef ?? null, repo, m),
+            this.applyResult(row, result, repo, m),
           );
           resolved++;
           continue;
@@ -442,8 +488,16 @@ export class PayoutService {
   /**
    * Apply a Paystack `transfer.*` webhook. The cheap path — without it a pending
    * MoMo transfer is only resolved by the hourly verify sweep.
+   *
+   * `data` is the webhook's transfer object (signature-checked by the caller); it
+   * is what carries the gateway's fee on a success.
    */
-  async applyTransferWebhook(event: string, reference: string, providerRef?: string): Promise<void> {
+  async applyTransferWebhook(
+    event: string,
+    reference: string,
+    providerRef?: string,
+    data?: Record<string, unknown>,
+  ): Promise<void> {
     const payoutId = /^payout:([0-9a-f-]{36}):/i.exec(reference)?.[1];
     if (!payoutId) return; // not one of ours
     const payout = await this.payouts.findOne({ where: { id: payoutId } });
@@ -465,11 +519,11 @@ export class PayoutService {
           `alert.payout_double_risk payout ${payout.id} went through the gateway while claimed for a hand payment`,
         );
       }
-      await this.applyResult(payout, 'success', providerRef ?? null);
+      await this.applyResult(payout, { status: 'success', providerRef, raw: data });
       return;
     }
     if (event === 'transfer.failed') {
-      await this.applyResult(payout, 'failed', providerRef ?? null);
+      await this.applyResult(payout, { status: 'failed', providerRef });
       return;
     }
     if (event === 'transfer.reversed') {
@@ -618,7 +672,7 @@ export class PayoutService {
     const existing = await this.provider.verifyTransfer(this.referenceFor(payout));
     if (existing?.status === 'success') {
       // It actually went through — record it rather than sending again.
-      await this.applyResult(payout, 'success', existing.providerRef ?? null);
+      await this.applyResult(payout, existing);
       return this.toDto(await this.payouts.findOneByOrFail({ id: payoutId }));
     }
     if (existing?.status === 'pending') {
@@ -684,7 +738,7 @@ export class PayoutService {
     }
     if (existing?.status === 'success') {
       await this.whileUnchanged(payout, (row, repo, m) =>
-        this.applyResult(row, 'success', existing?.providerRef ?? null, repo, m),
+        this.applyResult(row, { status: 'success', providerRef: existing?.providerRef, raw: existing?.raw }, repo, m),
       );
       throw new ConflictException(
         'This payout already went through the payment gateway and is now recorded as paid — do not send money by hand',

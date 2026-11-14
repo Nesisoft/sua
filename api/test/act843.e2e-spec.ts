@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import {
+  AuditLog,
   Booking,
   Consent,
   Contract,
@@ -451,6 +452,53 @@ describe('Act 843 — retention, erasure and consent currency', () => {
       const after = await contracts.findOneByOrFail({ id: contractId });
       expect(after.meetingLink).toBeNull();
       expect(after.meetingLinkSetAt).toBeNull();
+    });
+  });
+
+  describe('withdrawing a consent', () => {
+    let userId: string;
+    let token: string;
+    const withdrawals = () =>
+      ds.getRepository(AuditLog).count({ where: { action: 'compliance.consent_withdrawn', actorId: userId } });
+
+    beforeAll(async () => {
+      const u = await ds.getRepository(User).save(
+        ds.getRepository(User).create({
+          role: 'parent',
+          phoneE164: '+233291000843',
+          fullName: 'Withdrawing Parent',
+          status: 'active',
+          phoneVerifiedAt: new Date(),
+        }),
+      );
+      userId = u.id;
+      token = (await app.get(TokenService).issuePair({ id: userId, role: 'parent' })).accessToken;
+      await ds.getRepository(Consent).save(
+        ds.getRepository(Consent).create({ userId, consentType: 'privacy', policyVersion: '2026-09-10', granted: true }),
+      );
+    });
+
+    it('refuses to "withdraw" marketing consent, which Sua never asks for', async () => {
+      const res = await http.post('/me/consents/marketing/withdraw').set(auth(token)).expect(400);
+      expect(res.body.message).toMatch(/doesn't ask for marketing/);
+      await http.post('/me/consents/nonsense/withdraw').set(auth(token)).expect(400);
+      expect(await withdrawals()).toBe(0);
+    });
+
+    it('records a withdrawal only when one happened', async () => {
+      // Never consented to KYC processing: nothing to withdraw, and no record claiming otherwise.
+      const none = await http.post('/me/consents/kyc_processing/withdraw').set(auth(token)).expect(200);
+      expect(none.body).toEqual({ withdrawn: 0 });
+      expect(await withdrawals()).toBe(0);
+
+      const real = await http.post('/me/consents/privacy/withdraw').set(auth(token)).expect(200);
+      expect(real.body).toEqual({ withdrawn: 1 });
+      expect(await withdrawals()).toBe(1);
+
+      // A second tap changes nothing, and is not recorded as a second withdrawal.
+      const again = await http.post('/me/consents/privacy/withdraw').set(auth(token)).expect(200);
+      expect(again.body).toEqual({ withdrawn: 0 });
+      expect(await withdrawals()).toBe(1);
     });
   });
 });

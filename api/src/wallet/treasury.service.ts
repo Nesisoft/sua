@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import type { TreasuryPositionDto } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 import { Payout } from '../database/entities';
+import { CHARGE_FEE_PREFIX, TRANSFER_FEE_PREFIX } from './gateway-fees';
 import { LedgerService } from './ledger.service';
 import { PAYOUT_PROVIDER, type PayoutProvider } from './payout-provider';
 
@@ -105,16 +106,19 @@ export class TreasuryService {
    *    debits at creation or at settlement could NOT be verified from this
    *    environment — see `inFlightMinor` in the DTO, which names the amount so an
    *    operator can read the drift either way.
-   *  - GATEWAY FEES. Now posted to the ledger as a real expense, so they need no
-   *    correction term — but only from the moment that shipped. Charges settled
-   *    before it stay un-feed, so an early drift of roughly 2% of historic volume
-   *    is expected and is NOT a missing-money signal.
+   *  - GATEWAY FEES. The fee on each incoming charge AND on each outgoing
+   *    transfer is posted to the ledger as a real expense, so neither needs a
+   *    correction term — but only from the moment each shipped. Money moved
+   *    before that stays un-feed, so a small early drift is expected and is NOT a
+   *    missing-money signal. The totals booked so far are reported
+   *    (`chargeFeesBookedMinor`, `payoutFeesBookedMinor`) so they can be checked
+   *    against the gateway's own dashboard — that is what confirms both parsers.
    *
    * Anything else — a sweep to a bank account, a charge the webhook dropped — is
    * left in `driftMinor` on purpose. That residue is the number worth watching.
    */
   async position(currency = 'GHS', now: Date = new Date()): Promise<TreasuryPositionDto> {
-    const [balance, momo, escrow, wallets, revenue, refunds, byHand] = await Promise.all([
+    const [balance, momo, escrow, wallets, revenue, refunds, byHand, chargeFees, payoutFees] = await Promise.all([
       this.gatewayBalance(currency, now),
       this.ledger.totalByType('momo_clearing', currency),
       this.ledger.totalByType('escrow_holding', currency),
@@ -122,6 +126,8 @@ export class TreasuryService {
       this.ledger.totalByType('platform_revenue', currency),
       this.ledger.totalByType('refund_clearing', currency),
       this.paidByHandMinor(currency),
+      this.ledger.totalPostedUnder(CHARGE_FEE_PREFIX, 'momo_clearing', currency),
+      this.ledger.totalPostedUnder(TRANSFER_FEE_PREFIX, 'momo_clearing', currency),
     ]);
     const expectedMinor = -momo;
     // What people outside Sua can ask for. platform_revenue is Sua's own money
@@ -140,6 +146,8 @@ export class TreasuryService {
       refundsOwedMinor: refunds,
       platformRevenueMinor: revenue,
       paidByHandMinor: byHand,
+      chargeFeesBookedMinor: chargeFees,
+      payoutFeesBookedMinor: payoutFees,
     };
   }
 
