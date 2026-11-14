@@ -37,6 +37,12 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
     they are paid out of the Paystack balance. With automatic settlement Paystack sweeps that balance to
     your bank on a schedule, and every payout then fails for want of funds — with nothing in the ledger
     to say where the money went. Manual settlement keeps the float where payouts can reach it.
+  - **Record every move you make yourself.** With manual settlement, Sua's own earnings stay in the
+    Paystack balance until you move them out. Each time you settle to the bank — or top the balance up —
+    record it on Reconciliation → *Money moved in and out* (`POST /admin/treasury/movements`) with
+    Paystack's reference. Unrecorded, every move lands in *Unexplained*, until that figure means nothing
+    and a real shortfall cannot be seen. Taking out is capped at Sua's own share: the rest belongs to
+    families and tutors.
   - **Keep the balance funded.** `GET /admin/treasury` (admin console → Reconciliation → *Money at the
     gateway*) shows what Paystack holds against what tutors could withdraw today; the `monitor` job pages
     admins (`ops_treasury_short`) when it runs short. A withdrawal that cannot be funded is **held, not
@@ -477,17 +483,24 @@ batch you want to check before it goes out. Nothing needs configuring.
   transfer was attempted in the last ten minutes. Once taken over, nothing automatic
   can send it. Then send the amount shown to the number shown **from the company
   mobile money number**, and enter the transaction ID from the confirmation message.
-  It is booked exactly like a Paystack payout, and the tutor is told it was sent.
+  It is booked as **Sua's own money** (`teacher_wallet −X / platform_revenue +X`): nothing
+  left Paystack, so the tutor's share still sitting there is now Sua's. The tutor is told
+  it was sent.
   **Give back** undoes a take-over nobody acted on.
 - **Cancel** is the outcome of an investigation that says don't pay: the money goes
   back to the tutor's available balance and they are told it was cancelled. The
   reason is kept in the audit log, never shown to the tutor.
 - **Switch back on:** queued withdrawals go out on the next hourly sweep, or at once
   if you run **Auto-payouts** on the Scheduler page.
-- **Treasury:** every hand payment leaves Paystack holding that much *more* than the
-  books expect, until money is moved from Paystack to the company number to cover it.
-  Reconciliation → *Money at the gateway* shows the running total ("Paid by hand from
-  the company MoMo number") so that difference is never a mystery.
+- **Moving the cash back:** when you move the money from Paystack to the company number
+  to cover hand payments, record it on Reconciliation → *Money moved in and out* as
+  **Took money out**. That keeps *Unexplained* at zero.
+- **Refunds sent by hand** ask the same question every time: **Sent from** the company
+  MoMo number or Paystack. The books follow the answer.
+- **Hand payments recorded before 14 Nov 2026** were booked as if they left Paystack, so
+  Paystack holds that much more than the books expect. Reconciliation names the total
+  ("Paid by hand before 14 Nov 2026"). Move that much from Paystack to the company number
+  to close it, and **don't** record that move — the books already think it left.
 
 The setting is not a column anywhere: it is the newest `payouts.paused` /
 `payouts.resumed` row in `audit_log`, so who switched it, when and why is always on

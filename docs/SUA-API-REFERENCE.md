@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **214 endpoints across 55 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **216 endpoints across 55 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 29 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 90 endpoints
+- [Admin & operations](#admin-operations) — 92 endpoints
 
 ---
 
@@ -2389,7 +2389,7 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `POST` | `/admin/payouts/resume` | Switches automatic payouts back on; queued withdrawals go out on the next hourly sweep. |
 | `GET` | `/admin/payouts/awaiting` | Withdrawals waiting for a person: queued while payouts are off, or claimed to be paid by hand. |
 | `POST` | `/admin/payouts/:id/claim-manual` | Step 1 of a hand payment: takes the payout out of automatic sending after checking the gateway has nothing live for it. |
-| `POST` | `/admin/payouts/:id/mark-paid` | Step 3 of a hand payment: records the MoMo transaction id of money sent from Sua's own number and books it like any payout. |
+| `POST` | `/admin/payouts/:id/mark-paid` | Step 3 of a hand payment: records the MoMo transaction id of money sent from Sua's own number, booked as Sua's own money (`teacher_wallet −X / platform_revenue +X`). |
 | `POST` | `/admin/payouts/:id/release-manual` | Undoes a hand-payment claim nobody acted on, handing the payout back to automatic sending. |
 | `POST` | `/admin/payouts/:id/cancel` | Cancels a withdrawal after an investigation; the money returns to the tutor's available balance. The reason stays internal. |
 | `POST` | `/admin/contracts/:id/escrow-refund` | Refunds all unreleased escrow for a contract into refund_clearing (e.g |
@@ -2560,12 +2560,12 @@ Records the manual transfer, discharging the debt in the ledger (RefundsService.
 **Request:**
 
 ```ts
-{ providerRef: string /* 3–120 chars, REQUIRED */, channel?: PaymentChannel, provider?: string, note?: string /* ≤500 */ }
+{ providerRef: string /* 3–120 chars, REQUIRED */, sentFrom: 'company_momo' | 'paystack' /* REQUIRED */, channel?: PaymentChannel, provider?: string, note?: string /* ≤500 */ }
 ```
 
-**Response:** `RefundDto`
+**Response:** `RefundDto` (now carrying `sentFrom`, `null` on a refund paid before it was asked)
 
-**Notes:** Returns 200 (@HttpCode). Posts `refund_clearing −X / momo_clearing +X` under `refund:paid:<id>`. **`providerRef` is required** — an untraceable "paid" is worse than none. A **`failed` row is deliberately still payable**: `markFailed` moves no money and nothing in the product can raise a replacement (`recordOwed` is idempotent on `sourceRef` and only settlement paths call it), so refusing here stranded the family's money in `refund_clearing` forever.
+**Notes:** Returns 200 (@HttpCode). **`sentFrom` is required and decides the books** (a decision, 2026-11-14), so it is never defaulted: `paystack` posts `refund_clearing −X / momo_clearing +X` (the money left the gateway balance); `company_momo` posts `refund_clearing −X / platform_revenue +X` (it left Sua's own number, so the family's money still at the gateway is now Sua's). Either way under `refund:paid:<id>`, so it can post only once. **`providerRef` is required** — an untraceable "paid" is worse than none. A **`failed` row is deliberately still payable**: `markFailed` moves no money and nothing in the product can raise a replacement (`recordOwed` is idempotent on `sourceRef` and only settlement paths call it), so refusing here stranded the family's money in `refund_clearing` forever.
 
 #### `POST` /admin/refunds/:id/mark-failed
 
@@ -2619,13 +2619,46 @@ Sua's cash position at the payment gateway (TreasuryService.position).
   owedToOthersMinor: number;      // escrow + tutor wallets + refunds owed
   withdrawableNowMinor: number;   // what every tutor could withdraw today
   escrowHeldMinor: number; refundsOwedMinor: number; platformRevenueMinor: number;
-  paidByHandMinor: number;        // tutor payouts sent by hand from the company MoMo number, to date
+  legacyHandPaidMinor: number;    // hand payouts booked the OLD way (as leaving the gateway), before 2026-11-14
   chargeFeesBookedMinor: number;  // gateway fees on incoming charges booked so far
   payoutFeesBookedMinor: number;  // gateway fees on outgoing transfers booked so far
 }
 ```
 
-**Notes:** Teacher payouts are gateway transfers issued with `source: 'balance'`, so this balance is the hard ceiling on everything the platform can pay out — `GET /admin/reconciliation` only ever compares the books to themselves and reads `ok` whether or not the money exists. Because every ledger transaction balances, `expectedMinor` (`−momo_clearing`) equals escrow + tutor wallets + refunds owed + Sua's own revenue, so the identity is free. `balanceMinor: null` means the gateway could not be asked (no credential, a currency it does not list, or a failed call — `readError` says which) and **must not be rendered as an empty balance**. An unexplained `driftMinor` usually means the balance was swept to a bank account, or a charge the webhook never recorded. Gateway fees are posted to the ledger as an expense — on each charge (`gateway:fee:<paymentId>`) and on each payout transfer (`gateway:transfer-fee:<payoutId>`, read from the transfer's `fee_charged`) — from the moment each shipped, so money moved before that is not fee-adjusted. A fee that cannot be read with confidence is not booked rather than guessed; `chargeFeesBookedMinor`/`payoutFeesBookedMinor` are there to be checked against the gateway's own dashboard.
+**Notes:** Teacher payouts are gateway transfers issued with `source: 'balance'`, so this balance is the hard ceiling on everything the platform can pay out — `GET /admin/reconciliation` only ever compares the books to themselves and reads `ok` whether or not the money exists. Because every ledger transaction balances, `expectedMinor` (`−momo_clearing`) equals escrow + tutor wallets + refunds owed + Sua's own revenue, so the identity is free. `balanceMinor: null` means the gateway could not be asked (no credential, a currency it does not list, or a failed call — `readError` says which) and **must not be rendered as an empty balance**. Money Sua moves itself — earnings taken out, a top-up put in — is recorded with `POST /admin/treasury/movements`, and hand payments from the company number are booked as Sua's own money, so neither shows in the drift; an unexplained `driftMinor` usually means a move nobody recorded (an automatic sweep to a bank), or a charge the webhook never recorded. `legacyHandPaidMinor` names hand payouts recorded before 2026-11-14, which were booked as leaving the gateway: moving that much from the gateway to the company number closes it, and that move must **not** be recorded as a movement. Gateway fees are posted to the ledger as an expense — on each charge (`gateway:fee:<paymentId>`) and on each payout transfer (`gateway:transfer-fee:<payoutId>`, read from the transfer's `fee_charged`) — from the moment each shipped, so money moved before that is not fee-adjusted. A fee that cannot be read with confidence is not booked rather than guessed; `chargeFeesBookedMinor`/`payoutFeesBookedMinor` are there to be checked against the gateway's own dashboard.
+
+
+#### `POST` /admin/treasury/movements
+
+Records money Sua itself moved in or out of the gateway balance (TreasuryMovementsService.record).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `RecordTreasuryMovementRequest`
+
+```ts
+{
+  requestId: string;             // UUID, minted once per intended move — the idempotency key
+  direction: 'out' | 'in';
+  amountMinor: number;           // integer, 1 … 10^10
+  externalRef: string;           // 3–120 chars: the gateway's or bank's reference for the move
+  note: string;                  // 10–500 chars: why it moved
+}
+```
+
+**Response:** `TreasuryMovementDto` — `{ id, direction, amountMinor, currency, externalRef, note, recordedBy, recordedByName, recordedAt }`
+
+**Notes:** Returns 200. `out` posts `platform_revenue −X / momo_clearing +X` (Sua's own earnings taken out to the bank or the company number); `in` posts `momo_clearing −X / platform_revenue +X` (a top-up). Either way the expectation moves exactly as much as the real balance, so `GET /admin/treasury` → `driftMinor` stays put. **`out` is capped at Sua's own share** (every `platform_revenue` account, summed) and refused with **409** above it: the rest belongs to families and tutors, and withdrawals draw on it. Posted under `treasury:move:<requestId>` in one transaction with an `audit_log` row (`treasury.money_moved`, entity `treasury_movement`, carrying the amount, reference and note — nothing personal), behind a transaction-scoped advisory lock so two operators cannot together take out more than the share. Sending the same `requestId` again returns the original movement and records nothing. Records only — it moves no money.
+
+#### `GET` /admin/treasury/movements
+
+The most recent money moves, newest first (TreasuryMovementsService.list).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Response:** `TreasuryMovementDto[]` (up to 50)
+
+**Notes:** The ledger transactions under `treasury:move:` are the money truth (the direction is the sign of the `momo_clearing` leg); the audit row supplies who recorded each, the reference and the note.
 
 
 #### `GET` /admin/payouts/held
@@ -2761,7 +2794,7 @@ Step 3: records the money an operator sent by hand.
 
 **Response:** `AdminPayoutDto` (`paid`)
 
-**Notes:** Returns HTTP 200; 409 unless the payout is claimed for a hand payment, or if it is already paid. Posts the same ledger entries as a gateway payout under the same reference (`payout:<id>`: `teacher_wallet −X / momo_clearing +X`), so it can never post twice. The tutor gets `payout_paid` worded for a hand payment. Hand payments are totalled in `GET /admin/treasury` → `paidByHandMinor`, because each one leaves the gateway holding that much more than the books expect until money is moved across. Audited (`payout.hand_paid`).
+**Notes:** Returns HTTP 200; 409 unless the payout is claimed for a hand payment, or if it is already paid. Posts `teacher_wallet −X / platform_revenue +X` under the same reference as a gateway payout (`payout:<id>`), so it can never post twice: the money left Sua's own number, so the tutor's share still at the gateway is now Sua's (a decision, 2026-11-14 — until then it was booked as leaving the gateway, which left the gateway holding more than the books expected). Moving that cash back across is then recorded with `POST /admin/treasury/movements` (`out`). The tutor gets `payout_paid` worded for a hand payment. Audited (`payout.hand_paid`).
 
 #### `POST` /admin/payouts/:id/release-manual
 
@@ -3916,4 +3949,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**214 endpoints across 55 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**216 endpoints across 55 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
