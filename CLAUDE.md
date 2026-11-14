@@ -6389,3 +6389,57 @@ sua/
 - **Sweep for the three above:** `pnpm -r typecheck` (6) · `pnpm lint` (7) · unit (api **565**, shared 97, admin 48,
   mobile-core **120**, site **23**, scripts 18) · `pnpm build` · `pnpm install --frozen-lockfile` · **full e2e 36
   suites / 385 tests** · image built, migrated and driven as above.
+
+- **Automatic payouts can be switched off, and any withdrawal paid by hand (DONE).** Ops could watch the Paystack
+  balance but had no lever: nothing could stop money leaving while something was investigated, and nothing could pay
+  a tutor any other way. User decisions (2026-11): a hand payment is **booked exactly like a Paystack payout** (no
+  schema change), and while automatic payouts are off tutor requests are **accepted and queued for review**. **No
+  migration.**
+  - **The switch lives in `audit_log`, not a column.** `PayoutControlService` reads the newest `payouts.paused` /
+    `payouts.resumed` row (`entity_type='payout_control'`, `entity_id=<System Sentinel>`, found through the existing
+    `idx_audit_entity`). The schema has no settings table, but the better reason is that every switch must be audited
+    anyway, so the setting and its history can never disagree, and it survives a restart or a Redis loss. Repeating the
+    current state adds no row.
+  - **Off stops SENDING, never recording.** `process()` is the only caller of `provider.transfer()`, so the gate is
+    there. Requests and auto-withdrawals are accepted and stay **`requested`** (already reserved by
+    `availableBalance`); the hourly sweep still verifies transfers already sent and webhooks still apply. `failed` /
+    not-found results are left untouched while off — acting on them means re-sending, and re-running `fail()` every
+    hour would also nest `lastError` deeper each time.
+  - **Back on: the sweep sends queued `requested` rows older than `QUEUE_PICKUP_AFTER_MS` (5 min)**, so it cannot race
+    a request still inside `request()`. Bonus: a `requested` row stranded by a crash between insert and send used to be
+    picked up by nothing; now it is.
+  - **Paying by hand is claim → send → record**, because the danger is paying twice. `claim-manual` sets
+    `provider='manual'` (the existing free-text column), after asking Paystack about the current attempt: `success` is
+    recorded and refused ("do not send money"), `pending` and "unreachable" are refused, and not-found is refused if
+    the row was touched in the last `CLAIM_QUIET_MS` (10 min — a timed-out transfer can still land). A claimed payout is
+    invisible to the sweep, retries, `process()` and the funding list. `mark-paid` posts the same `payout:<id>` ledger
+    leg as a gateway payout, so it can never post twice. `release-manual` undoes a claim; `cancel` releases the
+    reservation and tells the tutor without the reason (it may be about fraud — the reason is audit-only).
+  - **Race safety: `whileUnchanged`.** Every write that follows a gateway answer (the attempt in `process()`, the
+    sweep's fail/record, claim, record, release, cancel) re-reads the row `FOR UPDATE` and does nothing if its status,
+    attempt number or provider moved since the caller read it. The attempt is committed before the transfer is sent.
+    This also closes a pre-existing gap: the manual scheduler trigger can overlap the timed sweep.
+  - **Two pre-existing holes closed on the way.** (1) `adminRetry` revived a `failed` payout without checking the
+    tutor's balance — a failed payout stops reserving the money, so the tutor may have withdrawn it again and the retry
+    paid it twice. Retry and claim now require the balance to still cover it. (2) A replayed `transfer.success` webhook
+    re-sent `payout_paid` every time; it now notifies only on the first success.
+  - **Tutors' `lastError` is visible to them**, so its wording never names an admin ("Being paid by hand by Sua").
+  - **Who is told:** admins on switch-off (`ops_payouts_paused`, critical) and once a day after 24h by the monitor
+    (dedupe key carries the day count); `ops_payouts_resumed` in-app only; tutors get `payout_paid` worded for a hand
+    payment and `payout_cancelled`. The SMS-segment test caught the first cancellation SMS at two UCS-2 segments.
+  - **Treasury:** `paidByHandMinor` totals hand payments, because each leaves Paystack holding that much more than the
+    books expect until money is moved across. Shown beside the drift, deliberately not subtracted from it.
+  - **Admin `Payouts` page:** status card with the switch (reason ≥10 chars), a "Waiting to be paid" queue and the
+    "Needs attention" list, both naming the tutor (new `AdminPayoutDto`), and a pay-by-hand dialog that names the
+    network properly ("MTN MoMo", not "mtn momo"). Metrics gains an "Automatic payouts" tile, Reconciliation the
+    hand-paid line. Tutor wallet: "Being checked by Sua" and a neutral note while off.
+  - **Verified:** `wallet.e2e` **23 → 34**. Probes, each failing its own test: no gate in `process()`; automatic paths
+    allowed to touch a claimed payout (the sweep filter and `process()`'s check are layered, so both were removed
+    together); no re-check under the lock; no gateway check before a claim. Driven in real browsers against a local API:
+    switch off (blocked on a short reason), two tutor requests queued, one taken over and recorded with a transaction ID
+    (blocked until entered), one cancelled (blocked until a reason), the treasury line and metrics tile, switch back on;
+    the tutor web app shows the note and "Being checked by Sua". Zero console errors.
+  - **Go-live checklist** now ticks what a read-only check of the live API proved on 2026-11-14 (database, Redis,
+    storage, migrations 1–18, `/health/ready`, HTTPS, support contacts) and gains a "rehearse the payout fallback" step.
+  - **Local e2e needs a password now:** the restarted container's Postgres uses SCRAM, so the runner passes
+    `DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/sua_test` (a local-only password set with `ALTER USER`).

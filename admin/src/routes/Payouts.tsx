@@ -23,6 +23,19 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
+/**
+ * The network the money goes out on. An operator sends a hand payment on this
+ * network, so it has to read the way the networks name themselves.
+ */
+const CHANNEL_LABEL: Record<AdminPayoutDto['channel'], string> = {
+  mtn_momo: 'MTN MoMo',
+  telecel_cash: 'Telecel Cash',
+  airteltigo_money: 'AirtelTigo Money',
+  card: 'Card',
+  bank: 'Bank',
+  wallet: 'Wallet',
+};
+
 /** A payout claimed for a hand payment: nothing automatic will touch it. */
 const isClaimed = (p: AdminPayoutDto) => p.status === 'processing' && p.paidByHand === true;
 
@@ -172,7 +185,7 @@ export function Payouts() {
             <TableCell className="text-right font-medium">{money(p.amountMinor, p.currency)}</TableCell>
             <TableCell>
               <div>{p.momoNumber}</div>
-              <div className="text-xs text-muted-foreground capitalize">{humanize(p.channel)}</div>
+              <div className="text-xs text-muted-foreground">{CHANNEL_LABEL[p.channel]}</div>
             </TableCell>
             <TableCell className="max-w-[16rem]">
               {isClaimed(p) ? (
@@ -366,7 +379,7 @@ export function Payouts() {
                 <DialogDescription>
                   From the company mobile money number, send{' '}
                   <strong>{money(hand.payout.amountMinor, hand.payout.currency)}</strong> to{' '}
-                  <strong>{hand.payout.momoNumber}</strong> ({humanize(hand.payout.channel)}
+                  <strong>{hand.payout.momoNumber}</strong> ({CHANNEL_LABEL[hand.payout.channel]}
                   {hand.payout.teacherName ? `, ${hand.payout.teacherName}` : ''}). Then enter the transaction ID
                   from the confirmation message. You can close this and come back — it stays taken over.
                 </DialogDescription>

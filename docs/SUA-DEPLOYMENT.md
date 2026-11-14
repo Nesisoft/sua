@@ -444,10 +444,11 @@ suppress a default.
 - **Dashboards:** `GET /admin/metrics` (KPIs + live-ops + alert counters),
   `GET /admin/reconciliation` (ledger integrity), `GET /admin/dashboards/live-ops`.
 - **Manual queues:** failed payouts (`GET /admin/payouts/failed` → retry),
-  verification queue, booking match, disputes, safeguarding cases.
+  withdrawals waiting for a person (`GET /admin/payouts/awaiting`), verification
+  queue, booking match, disputes, safeguarding cases.
 - **Scheduler triggers** (also run automatically): `POST /admin/scheduler/{generate,
   reminders,timeouts,settle,auto-payouts,dispatch-notifications,progress,monitor,
-  retention,advance-contracts}`.
+  retention,advance-contracts,escrow-billing}`.
 - **Backups:** automate Postgres backups. **Keep `FIELD_ENCRYPTION_KEY` /
   `BLIND_INDEX_KEY` backed up separately** — a DB restore is useless without them.
 - **Monitoring:** alert on `/health/ready` failing, stuck-session and failed-payout
@@ -459,6 +460,38 @@ suppress a default.
   anything is sent (`api/src/observability/sentry.ts`). Keep
   `SENTRY_TRACES_SAMPLE_RATE=0` unless you need traces: anything above 0 also
   traces Render's health check, every 5 seconds.
+
+### Switching payouts off, and paying a tutor by hand
+
+Admin → **Payouts**. Use it for a Paystack incident, a suspicious withdrawal, or a
+batch you want to check before it goes out. Nothing needs configuring.
+
+- **Switch off** (a reason of at least 10 characters is required). Nothing is
+  *sent* automatically from then on, but tutors can still ask to withdraw: the money
+  is set aside and each request waits under **Waiting to be paid**, and the tutor's
+  wallet says Sua is checking withdrawals (never why). Transfers already on their way
+  are still recorded. Every admin is paged when it is switched off, and again once a
+  day after the first 24 hours, so a forgotten switch cannot stop tutors' pay quietly.
+- **Pay by hand:** click **Pay by hand** → **Take it over**. Sua first asks Paystack
+  whether anything is on its way for that withdrawal, and refuses if it is, or if a
+  transfer was attempted in the last ten minutes. Once taken over, nothing automatic
+  can send it. Then send the amount shown to the number shown **from the company
+  mobile money number**, and enter the transaction ID from the confirmation message.
+  It is booked exactly like a Paystack payout, and the tutor is told it was sent.
+  **Give back** undoes a take-over nobody acted on.
+- **Cancel** is the outcome of an investigation that says don't pay: the money goes
+  back to the tutor's available balance and they are told it was cancelled. The
+  reason is kept in the audit log, never shown to the tutor.
+- **Switch back on:** queued withdrawals go out on the next hourly sweep, or at once
+  if you run **Auto-payouts** on the Scheduler page.
+- **Treasury:** every hand payment leaves Paystack holding that much *more* than the
+  books expect, until money is moved from Paystack to the company number to cover it.
+  Reconciliation → *Money at the gateway* shows the running total ("Paid by hand from
+  the company MoMo number") so that difference is never a mystery.
+
+The setting is not a column anywhere: it is the newest `payouts.paused` /
+`payouts.resumed` row in `audit_log`, so who switched it, when and why is always on
+record, and survives a restart or a Redis loss.
 
 ### Troubleshooting: nobody can log in / no OTP arrives
 
