@@ -68,8 +68,7 @@ export class TreasuryMovementsService {
       if (existing) return existing.id;
 
       if (dto.direction === 'out') {
-        // A total, not one account's balance: system accounts have no owner and
-        // can exist twice, and the share is all of them.
+        // Sua's share is a platform-wide figure, so it is read as one.
         const share = await this.ledger.totalByType('platform_revenue', currency, m);
         if (dto.amountMinor > share) {
           throw new ConflictException(

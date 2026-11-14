@@ -86,6 +86,17 @@ export class LedgerService {
     return opts.manager ? run(opts.manager) : this.dataSource.transaction(run);
   }
 
+  /**
+   * The account for (type, owner, currency), created on first use.
+   *
+   * Insert-or-ignore, then read — not find-then-save. Two transactions posting to
+   * a brand-new account at once both missed the find, and the second insert hit
+   * the unique constraint, rolling back its whole posting (a settlement, say)
+   * until the next sweep. Now the second waits on the unique index and reads the
+   * row the first one made. That needs an index to wait on, which a platform
+   * account (NULL owner) only has since migration 0019: 0001's constraint treats
+   * NULLs as distinct, so a find-then-save could have made a second one.
+   */
   async ensureAccount(
     type: LedgerAccountType,
     ownerId: string | null,
@@ -93,15 +104,18 @@ export class LedgerService {
     manager?: EntityManager,
   ): Promise<LedgerAccount> {
     const repo = manager ? manager.getRepository(LedgerAccount) : this.accounts;
-    const existing = await repo.findOne({
-      where: { accountType: type, ownerId: ownerId ?? IsNull(), currency },
-    });
+    const where = { accountType: type, ownerId: ownerId ?? IsNull(), currency };
+    const existing = await repo.findOne({ where });
     if (existing) {
       return existing;
     }
-    return repo.save(
-      repo.create({ accountType: type, ownerId: ownerId ?? null, currency, balanceMinor: 0 }),
-    );
+    await repo
+      .createQueryBuilder()
+      .insert()
+      .values({ accountType: type, ownerId: ownerId ?? null, currency, balanceMinor: 0 })
+      .orIgnore()
+      .execute();
+    return repo.findOneOrFail({ where });
   }
 
   /**
@@ -109,9 +123,8 @@ export class LedgerService {
    *
    * `balanceOf` answers for ONE account, which is right for a single tutor's
    * wallet but cannot answer "what do we owe all tutors" — and that platform-wide
-   * figure is what a treasury check needs. Nothing computed it before. It is also
-   * the right read for a system account (NULL owner): those can exist twice, and
-   * a total counts both. Pass `manager` to read inside the caller's transaction.
+   * figure is what a treasury check needs. Nothing computed it before. Pass
+   * `manager` to read inside the caller's transaction.
    */
   async totalByType(type: LedgerAccountType, currency = 'GHS', manager?: EntityManager): Promise<number> {
     const repo = manager ? manager.getRepository(LedgerAccount) : this.accounts;
