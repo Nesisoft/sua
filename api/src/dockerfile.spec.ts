@@ -82,6 +82,13 @@ describe('api/Dockerfile runtime stage', () => {
     }
     expect(dockerfile).toMatch(/cp -r docs \/prod\/docs/);
   });
+
+  it('ships the database root CA that DATABASE_URL points sslrootcert= at', () => {
+    // pg reads the file named by sslrootcert= from disk when it connects. Leave it
+    // out of the image and the pre-deploy migration fails with ENOENT — after the
+    // operator has already put the path in DATABASE_URL.
+    expect(dockerfile).toMatch(/cp -r [^\n]*\bapi\/certs\b[^\n]*\/prod\/api\//);
+  });
 });
 
 describe('.dockerignore', () => {

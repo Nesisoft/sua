@@ -1,4 +1,4 @@
-import { databaseUrlWarnings, logDatabaseUrlWarnings } from './database-url-warnings';
+import { SUPABASE_ROOT_CA_IN_IMAGE, databaseUrlWarnings, logDatabaseUrlWarnings } from './database-url-warnings';
 
 const PASSWORD = 'pw-must-never-be-logged';
 const supabase = (port: number, query = '') =>
@@ -13,13 +13,26 @@ describe('databaseUrlWarnings', () => {
   });
 
   it.each([
-    ['?sslmode=no-verify'],
     ['?sslmode=verify-full&sslrootcert=/certs/ca.crt'],
+    ['?uselibpqcompat=true&sslmode=verify-ca&sslrootcert=/certs/ca.crt'],
     ['?sslmode=require'],
     ['?ssl=true'],
     ['?sslrootcert=/certs/ca.crt'],
   ])('is satisfied by %s', (query) => {
     expect(databaseUrlWarnings(supabase(5432, query), true)).toEqual([]);
+  });
+
+  it('names the shipped Supabase CA when the server is encrypted but not verified', () => {
+    const warnings = databaseUrlWarnings(supabase(5432, '?sslmode=no-verify'), true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/not verified/);
+    expect(warnings[0]).toContain(`sslrootcert=${SUPABASE_ROOT_CA_IN_IMAGE}`);
+  });
+
+  it('asks another provider for its own CA rather than naming Supabase', () => {
+    const [warning] = databaseUrlWarnings('postgres://u:p@db.example.com:5432/sua?sslmode=no-verify', true);
+    expect(warning).toMatch(/not verified/);
+    expect(warning).not.toContain('supabase');
   });
 
   it('still warns when TLS is explicitly disabled', () => {
@@ -44,14 +57,14 @@ describe('databaseUrlWarnings', () => {
   });
 
   it("warns about Supabase's transaction pooler when the scheduler runs", () => {
-    const warnings = databaseUrlWarnings(supabase(6543, '?sslmode=no-verify'), true);
+    const warnings = databaseUrlWarnings(supabase(6543, '?sslmode=verify-full&sslrootcert=/c.crt'), true);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(/TRANSACTION pooler/);
     expect(warnings[0]).toMatch(/5432/);
   });
 
   it('does not raise the pooler warning when this instance runs no scheduler', () => {
-    expect(databaseUrlWarnings(supabase(6543, '?sslmode=no-verify'), false)).toEqual([]);
+    expect(databaseUrlWarnings(supabase(6543, '?sslmode=verify-full&sslrootcert=/c.crt'), false)).toEqual([]);
   });
 
   it('raises both when both are wrong, and never repeats the password', () => {

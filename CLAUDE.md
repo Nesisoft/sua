@@ -6615,7 +6615,8 @@ sua/
     treats `sslmode=require` as `verify-full`** (read in the installed source), which needs Supabase's CA, so
     `require` alone fails to connect. `.env.production.example` recommended exactly that, and is corrected.
     `sslmode=no-verify` encrypts today; `verify-full` with the CA is the follow-up (it needs the certificate from
-    Supabase → Database Settings → SSL Configuration).
+    Supabase → Database Settings → SSL Configuration). *(✅ done since — the CA ships in the image; see "The database
+    connection verifies it is talking to Supabase")*
   - **`databaseUrlWarnings`** (`api/src/database/database-url-warnings.ts`) warns, at API boot **and** in the
     pre-deploy migrate log (the log an operator actually reads after a failed deploy), when:
     - a non-private host is reached with no TLS. Private means loopback, RFC 1918 or a dotless name such as Render's
@@ -6633,4 +6634,28 @@ sua/
     - **Before merge:** Blueprint → Settings → **Auto Sync: No**; set both URLs on `sua-api` (Supabase on port 5432 with
       `?sslmode=no-verify`, Upstash `rediss://`); deploy.
     - **After merge:** **Manual Sync**, then delete the recreated `sua-postgres`/`sua-redis` if present.
+
+- **The database connection verifies it is talking to Supabase (DONE).** The follow-up to the Blueprint fix: the user
+  supplied Supabase's root CA (`prod-ca-2021.crt`, Supabase Root 2021 CA, valid to **2031-04-26**). **No migration, no
+  change to how the API connects** — node-postgres already does the verification when the URL asks for it, so the work
+  is shipping the certificate and saying how to name it.
+  - **`api/certs/supabase-root-2021.crt`**, committed (a root CA is a public certificate, no private key) and copied
+    into the image by the Dockerfile (`cp -r api/dist api/db api/certs …`), so it is at
+    **`/repo/api/certs/supabase-root-2021.crt`** at runtime. The URL is
+    `…:5432/postgres?sslmode=verify-full&sslrootcert=/repo/api/certs/supabase-root-2021.crt`.
+  - **What the installed pg does with it, read in the source:** `sslrootcert` loads the file as `ssl.ca`;
+    `verify-full` leaves Node's defaults (chain AND hostname checked); `uselibpqcompat=true&sslmode=verify-ca` checks
+    the chain and skips only the hostname (the fallback if the pooler's certificate does not name its host);
+    `no-verify` checks nothing; and a bare `require` is verify-full against the PUBLIC CAs, which fails against
+    Supabase. The runbook §3 has a log-line → cause → fix table for the first deploy.
+  - **⚠️ Not verified against the real pooler.** This sandbox cannot reach port 5432 (the egress proxy hangs on it), so
+    the handshake is proven on the first deploy that uses the URL. Trying it is safe: a refused pre-deploy leaves the
+    running version serving.
+  - **The boot warning now names the fix** when the connection is encrypted but unverified (`sslmode=no-verify` on a
+    non-private host), pointing at the shipped CA for a Supabase host and at "the provider's CA" otherwise.
+  - **`supabase-ca.spec`** (6) pins the certificate's subject, CA flag and **SHA-256 fingerprint** (so a swapped or
+    corrupted file cannot pass), fails CI **90 days before expiry**, pins the in-image path, and parses the documented
+    URLs through the exact `pg-connection-string` copy pg loads. `dockerfile.spec` asserts the file is shipped.
+    **Probed:** dropping it from the image fails exactly 1; removing the nudge fails exactly 2; a swapped certificate
+    fails exactly 1.
 
