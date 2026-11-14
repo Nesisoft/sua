@@ -8,7 +8,9 @@ import type {
   MarkRefundPaidRequest,
   RefundDto,
   RefundsSummaryDto,
+  TreasuryMovementDto,
   TreasuryPositionDto,
+  RecordTreasuryMovementRequest,
   MeetingPointAuditDto,
   AdminBookingQueueItemDto,
   AdminCancelContractRequest,
@@ -526,6 +528,15 @@ export class SuaAdminApi {
    */
   treasury(): Promise<TreasuryPositionDto> {
     return this.request('GET', '/admin/treasury');
+  }
+
+  /** Money Sua itself moved in or out of the gateway — its earnings out, a top-up in. */
+  recordTreasuryMovement(body: RecordTreasuryMovementRequest): Promise<TreasuryMovementDto> {
+    return this.request('POST', '/admin/treasury/movements', body);
+  }
+
+  treasuryMovements(): Promise<TreasuryMovementDto[]> {
+    return this.request('GET', '/admin/treasury/movements');
   }
   /** Withdrawals parked because the balance was short. Nothing was sent. */
   listHeldPayouts(): Promise<AdminPayoutDto[]> {

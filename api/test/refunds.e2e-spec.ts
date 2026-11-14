@@ -209,15 +209,29 @@ describe('refunds owed to parents', () => {
   it('discharges the debt when ops records the transfer, and stays idempotent', async () => {
     const owed = (await http.get('/admin/refunds').set(auth(adminToken)).expect(200)).body[0];
 
+    // Where it was sent from decides the books, so it is never assumed.
+    await http
+      .post(`/admin/refunds/${owed.id}/mark-paid`)
+      .set(auth(adminToken))
+      .send({ providerRef: 'MOMO-REF-001', note: 'Sent by ops' })
+      .expect(400);
+    await http
+      .post(`/admin/refunds/${owed.id}/mark-paid`)
+      .set(auth(adminToken))
+      .send({ providerRef: 'MOMO-REF-001', sentFrom: 'the bank' })
+      .expect(400);
+    expect(await balanceOf('refund_clearing')).toBe(40_000);
+
     const paid = await http
       .post(`/admin/refunds/${owed.id}/mark-paid`)
       .set(auth(adminToken))
-      .send({ providerRef: 'MOMO-REF-001', channel: 'mtn_momo', note: 'Sent by ops' })
+      .send({ providerRef: 'MOMO-REF-001', sentFrom: 'paystack', channel: 'mtn_momo', note: 'Sent by ops' })
       .expect(200);
     expect(paid.body.status).toBe('success');
     expect(paid.body.paidRef).toBe('MOMO-REF-001');
+    expect(paid.body.sentFrom).toBe('paystack');
 
-    // refund_clearing → momo_clearing, mirroring a teacher payout exactly.
+    // Sent through the gateway: refund_clearing → momo_clearing, as a payout is.
     expect(await balanceOf('refund_clearing')).toBe(0);
     expect(await balanceOf('momo_clearing')).toBe(40_000);
 
@@ -225,7 +239,7 @@ describe('refunds owed to parents', () => {
     await http
       .post(`/admin/refunds/${owed.id}/mark-paid`)
       .set(auth(adminToken))
-      .send({ providerRef: 'MOMO-REF-001' })
+      .send({ providerRef: 'MOMO-REF-001', sentFrom: 'paystack' })
       .expect(200);
     expect(await balanceOf('refund_clearing')).toBe(0);
     expect(await balanceOf('momo_clearing')).toBe(40_000);
@@ -343,15 +357,26 @@ describe('refunds owed to parents', () => {
     // number stranded the family's money in refund_clearing permanently.
     const stuck = (await http.get('/admin/refunds/stuck').set(auth(adminToken)).expect(200)).body[0];
     const clearingBefore = await balanceOf('refund_clearing');
+    const gatewayBefore = await balanceOf('momo_clearing');
+    const revenueBefore = await balanceOf('platform_revenue');
 
     const paid = await http
       .post(`/admin/refunds/${stuck.id}/mark-paid`)
       .set(auth(adminToken))
-      .send({ providerRef: 'MOMO-REF-RETRY', note: 'Sent after the family gave a working number' })
+      .send({
+        providerRef: 'MOMO-REF-RETRY',
+        sentFrom: 'company_momo',
+        note: 'Sent after the family gave a working number',
+      })
       .expect(200);
     expect(paid.body.status).toBe('success');
+    expect(paid.body.sentFrom).toBe('company_momo');
 
     expect(await balanceOf('refund_clearing')).toBe(clearingBefore - 12_500);
+    // Sent from Sua's own number: nothing left the gateway, so the books must not
+    // say it did — the family's money still there is now Sua's.
+    expect(await balanceOf('momo_clearing')).toBe(gatewayBefore);
+    expect(await balanceOf('platform_revenue')).toBe(revenueBefore + 12_500);
     const summary = await http.get('/admin/refunds/summary').set(auth(adminToken)).expect(200);
     expect(summary.body.stuckCount).toBe(0);
     expect(summary.body.driftMinor).toBe(0);

@@ -28,6 +28,7 @@ import { EscrowLifecycleService } from './escrow-lifecycle.service';
 import { EscrowService } from './escrow.service';
 import { LedgerService } from './ledger.service';
 import { PAYOUT_PROVIDER } from './payout-provider';
+import { TreasuryMovementsService } from './treasury-movements.service';
 import { TreasuryService } from './treasury.service';
 import { PaystackTransferClient } from './paystack-transfer.client';
 import { PayoutService } from './payout.service';
@@ -66,6 +67,7 @@ import { SettlementService } from './settlement.service';
     EscrowLifecycleService,
     EarningsService,
     TreasuryService,
+    TreasuryMovementsService,
     SettlementService,
     PayoutService,
     PayoutControlService,

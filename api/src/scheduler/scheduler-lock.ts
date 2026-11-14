@@ -10,6 +10,12 @@ import { DataSource } from 'typeorm';
 export const LOCK_NAMESPACE = 0x53554153;
 /** Object 1 in that namespace: "the scheduler is running somewhere". */
 export const SCHEDULER_LOCK_ID = 1;
+/**
+ * Object 2: "someone is recording money moved in or out of the gateway". Taken
+ * per transaction (`pg_advisory_xact_lock`) by `TreasuryMovementsService`. Listed
+ * here so every object in the namespace is in one place.
+ */
+export const TREASURY_MOVEMENT_LOCK_ID = 2;
 
 /**
  * Only one process runs scheduled jobs, even if two have the scheduler enabled.

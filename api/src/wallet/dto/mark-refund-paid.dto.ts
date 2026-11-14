@@ -1,5 +1,5 @@
 import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
-import { PAYMENT_CHANNELS, type PaymentChannel } from '@sua/shared';
+import { PAYMENT_CHANNELS, REFUND_SENT_FROM, type PaymentChannel, type RefundSentFrom } from '@sua/shared';
 
 export class MarkRefundPaidDto {
   /**
@@ -11,6 +11,14 @@ export class MarkRefundPaidDto {
   @MinLength(3)
   @MaxLength(120)
   providerRef!: string;
+
+  /**
+   * Where the money came from. Required — the books follow the answer, so the
+   * operator says so every time (a decision, 2026-11-14) rather than inheriting
+   * a default that is right only some of the time.
+   */
+  @IsIn(REFUND_SENT_FROM as unknown as string[])
+  sentFrom!: RefundSentFrom;
 
   @IsOptional()
   @IsIn(PAYMENT_CHANNELS as unknown as string[])

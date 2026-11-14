@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import type { DirectoryContractDto, TreasuryPositionDto } from '@sua/shared';
-import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, RefreshCw, RotateCcw, TriangleAlert } from 'lucide-react';
+import type { DirectoryContractDto, TreasuryMovementDirection, TreasuryPositionDto } from '@sua/shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowDownToLine, ArrowUpFromLine, CheckCircle2, RefreshCw, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
-import { dateTime, humanize, money } from '@/lib/format';
+import { dateTime, ghsToMinor, humanize, money } from '@/lib/format';
 import { EmptyState, ErrorState, IdTag, Loading, PageHeader, Stat } from '@/components/common';
+import { ChoiceButtons } from '@/components/choice-buttons';
 import { ContractPicker, contractLabel } from '@/components/pickers';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
@@ -19,7 +20,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { cn } from '@/lib/utils';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { cn, newRequestId } from '@/lib/utils';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 export function Reconciliation() {
@@ -68,6 +71,7 @@ export function Reconciliation() {
       />
 
       <TreasuryCard q={treasuryQ} />
+      <TreasuryMovements treasury={treasuryQ.data} />
 
       {report && (
         <div className={cn('mb-6 flex items-center gap-3 rounded-lg border p-4', report.ok ? 'border-success/30 bg-success/10' : 'border-destructive/30 bg-destructive/10')}>
@@ -252,14 +256,18 @@ function TreasuryCard({ q }: { q: { data?: TreasuryPositionDto; isLoading: boole
         <p className="text-xs text-muted-foreground">
           Of the books’ {money(t.expectedMinor)}: {money(t.escrowHeldMinor)} escrow held for families,{' '}
           {money(t.withdrawableNowMinor)} in tutors’ wallets, {money(t.refundsOwedMinor)} owed back as
-          refunds, {money(t.platformRevenueMinor)} Sua’s own. An unexplained difference usually means the
-          balance was swept to a bank account, or a charge the webhook never recorded.
+          refunds, {money(t.platformRevenueMinor)} Sua’s own. An unexplained difference usually means money
+          moved in or out of the gateway that nobody recorded below (an automatic sweep to the bank, say), or a
+          charge the webhook never recorded.
         </p>
-        {t.paidByHandMinor > 0 ? (
+        {t.legacyHandPaidMinor > 0 ? (
           <p className="text-xs text-muted-foreground">
-            <strong>Paid by hand from the company MoMo number: {money(t.paidByHandMinor)}</strong> to date. These
-            are booked like gateway payouts, so the gateway holds this much more than the books expect until money
-            is moved across to cover them.
+            <strong>
+              Paid by hand before 14 Nov 2026, booked as if it left the gateway: {money(t.legacyHandPaidMinor)}
+            </strong>
+            . The gateway holds this much more than the books expect. Move this much from the gateway to the company
+            MoMo number to close it, and <strong>don’t</strong> record that move below — the books already think the
+            money left. Hand payments since then are booked as Sua’s own money and don’t show here.
           </p>
         ) : null}
         <p className="text-xs text-muted-foreground">
@@ -272,6 +280,215 @@ function TreasuryCard({ q }: { q: { data?: TreasuryPositionDto; isLoading: boole
           difference above.
         </p>
       </CardContent>
+    </Card>
+  );
+}
+
+const DIRECTION_LABEL: Record<TreasuryMovementDirection, string> = {
+  out: 'Took money out',
+  in: 'Put money in',
+};
+
+/**
+ * Money Sua itself moved in or out of the gateway balance. Without a record each
+ * one lands in "Unexplained" above, until that figure means nothing and a real
+ * shortfall can no longer be seen.
+ */
+function TreasuryMovements({ treasury }: { treasury: TreasuryPositionDto | undefined }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const movements = useQuery({ queryKey: ['admin', 'treasury', 'movements'], queryFn: () => api.treasuryMovements() });
+  const [open, setOpen] = useState(false);
+  // Minted when the dialog opens: a retry or a double-click of the same move is
+  // recorded once, while a genuinely second move gets a fresh one.
+  const [requestId, setRequestId] = useState('');
+  const [direction, setDirection] = useState<TreasuryMovementDirection | null>(null);
+  const [amount, setAmount] = useState('');
+  const [externalRef, setExternalRef] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const share = treasury?.platformRevenueMinor ?? null;
+  const amountMinor = ghsToMinor(amount);
+  const overShare = direction === 'out' && amountMinor !== null && share !== null && amountMinor > share;
+
+  function start() {
+    setRequestId(newRequestId());
+    setDirection(null);
+    setAmount('');
+    setExternalRef('');
+    setNote('');
+    setOpen(true);
+  }
+
+  async function save() {
+    if (!direction) return toast.error('Say whether money went out of the gateway or into it.');
+    if (amountMinor === null || amountMinor <= 0) return toast.error('Enter the amount as a plain figure, e.g. 1,250.00');
+    if (overShare) return toast.error('That is more than Sua’s own money at the gateway.');
+    if (externalRef.trim().length < 3) return toast.error('Enter the reference the gateway or bank gave the move.');
+    if (note.trim().length < 10) return toast.error('Say why the money moved — it goes on the record.');
+    setBusy(true);
+    try {
+      await api.recordTreasuryMovement({
+        requestId,
+        direction,
+        amountMinor,
+        externalRef: externalRef.trim(),
+        note: note.trim(),
+      });
+      await qc.invalidateQueries({ queryKey: ['admin', 'treasury'] });
+      toast.success(`${DIRECTION_LABEL[direction]}: ${money(amountMinor)} recorded`);
+      setOpen(false);
+    } catch (err) {
+      toast.error(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const rows = movements.data ?? [];
+  return (
+    <Card className="mb-6">
+      <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
+        <div>
+          <CardTitle className="text-base">Money moved in and out</CardTitle>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Record every time Sua takes its own earnings out of the gateway or tops it up, so “Unexplained” stays
+            at zero and a real gap stands out.
+          </p>
+        </div>
+        <Button size="sm" onClick={start}>
+          Record money moved
+        </Button>
+      </CardHeader>
+      <CardContent className="p-0">
+        {movements.isLoading ? (
+          <Loading />
+        ) : movements.isError ? (
+          <ErrorState>Couldn’t load the money moved.</ErrorState>
+        ) : rows.length === 0 ? (
+          <EmptyState>Nothing recorded yet.</EmptyState>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>When</TableHead>
+                <TableHead>What</TableHead>
+                <TableHead className="text-right">Amount</TableHead>
+                <TableHead>Reference</TableHead>
+                <TableHead>Why</TableHead>
+                <TableHead>Recorded by</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((m) => (
+                <TableRow key={m.id}>
+                  <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{dateTime(m.recordedAt)}</TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1.5">
+                      {m.direction === 'out' ? (
+                        <ArrowUpFromLine className="h-3.5 w-3.5" />
+                      ) : (
+                        <ArrowDownToLine className="h-3.5 w-3.5" />
+                      )}
+                      {DIRECTION_LABEL[m.direction]}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right font-medium">{money(m.amountMinor, m.currency)}</TableCell>
+                  <TableCell className="font-mono text-sm">{m.externalRef ?? '—'}</TableCell>
+                  <TableCell className="text-sm">{m.note ?? '—'}</TableCell>
+                  <TableCell className="text-sm">
+                    {m.recordedByName ?? (m.recordedBy ? <IdTag id={m.recordedBy} /> : '—')}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+
+      <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Record money moved</DialogTitle>
+            <DialogDescription>
+              Move the money first, then record it here. This changes the books only — it does not send anything.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <ChoiceButtons<TreasuryMovementDirection>
+              label="Which way the money moved"
+              value={direction}
+              onChange={setDirection}
+              disabled={busy}
+              choices={[
+                {
+                  value: 'out',
+                  label: 'Took money out of the gateway',
+                  hint: 'Sua’s own earnings to the bank, or to cover hand payments.',
+                },
+                { value: 'in', label: 'Put money into the gateway', hint: 'A top-up from Sua’s own funds.' },
+              ]}
+            />
+            <div className="space-y-1.5">
+              <Label htmlFor="moveAmount">Amount (GH₵)</Label>
+              <Input
+                id="moveAmount"
+                inputMode="decimal"
+                placeholder="e.g. 1,250.00"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+              />
+              {direction === 'out' && share !== null ? (
+                <p className={cn('text-xs', overShare ? 'text-destructive' : 'text-muted-foreground')}>
+                  Sua’s own money at the gateway: {money(Math.max(0, share))}. Anything more belongs to families and
+                  tutors, and their withdrawals need it there.
+                </p>
+              ) : null}
+              {amount.trim() && amountMinor === null ? (
+                <p className="text-xs text-destructive">Enter a plain amount, e.g. 1,250.00</p>
+              ) : null}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="moveRef">Reference</Label>
+              <Input
+                id="moveRef"
+                placeholder="From the gateway’s dashboard or the bank"
+                value={externalRef}
+                onChange={(e) => setExternalRef(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="moveNote">Why</Label>
+              <Input
+                id="moveNote"
+                placeholder="e.g. October earnings to the company account"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button
+              onClick={save}
+              disabled={
+                busy ||
+                !direction ||
+                amountMinor === null ||
+                amountMinor <= 0 ||
+                overShare ||
+                externalRef.trim().length < 3 ||
+                note.trim().length < 10
+              }
+            >
+              Record
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import type { TreasuryPositionDto } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
-import { Payout } from '../database/entities';
+import { LedgerAccount, LedgerEntry, LedgerTransaction, Payout } from '../database/entities';
 import { CHARGE_FEE_PREFIX, TRANSFER_FEE_PREFIX } from './gateway-fees';
 import { LedgerService } from './ledger.service';
 import { PAYOUT_PROVIDER, type PayoutProvider } from './payout-provider';
@@ -114,18 +114,25 @@ export class TreasuryService {
    *    (`chargeFeesBookedMinor`, `payoutFeesBookedMinor`) so they can be checked
    *    against the gateway's own dashboard — that is what confirms both parsers.
    *
-   * Anything else — a sweep to a bank account, a charge the webhook dropped — is
-   * left in `driftMinor` on purpose. That residue is the number worth watching.
+   * Money Sua moves itself — its earnings taken out to the bank, a top-up put
+   * in — is recorded as a treasury movement (`TreasuryMovementsService`), and a
+   * hand payment from the company number is booked as Sua's own money rather than
+   * as leaving the gateway. Each moves the expectation exactly as much as the
+   * real balance, so none of them shows up here.
+   *
+   * Anything else — an automatic sweep to a bank account nobody recorded, a charge
+   * the webhook dropped — is left in `driftMinor` on purpose. That residue is the
+   * number worth watching.
    */
   async position(currency = 'GHS', now: Date = new Date()): Promise<TreasuryPositionDto> {
-    const [balance, momo, escrow, wallets, revenue, refunds, byHand, chargeFees, payoutFees] = await Promise.all([
+    const [balance, momo, escrow, wallets, revenue, refunds, legacyByHand, chargeFees, payoutFees] = await Promise.all([
       this.gatewayBalance(currency, now),
       this.ledger.totalByType('momo_clearing', currency),
       this.ledger.totalByType('escrow_holding', currency),
       this.ledger.totalByType('teacher_wallet', currency),
       this.ledger.totalByType('platform_revenue', currency),
       this.ledger.totalByType('refund_clearing', currency),
-      this.paidByHandMinor(currency),
+      this.legacyHandPaidMinor(currency),
       this.ledger.totalPostedUnder(CHARGE_FEE_PREFIX, 'momo_clearing', currency),
       this.ledger.totalPostedUnder(TRANSFER_FEE_PREFIX, 'momo_clearing', currency),
     ]);
@@ -145,25 +152,36 @@ export class TreasuryService {
       escrowHeldMinor: escrow,
       refundsOwedMinor: refunds,
       platformRevenueMinor: revenue,
-      paidByHandMinor: byHand,
+      legacyHandPaidMinor: legacyByHand,
       chargeFeesBookedMinor: chargeFees,
       payoutFeesBookedMinor: payoutFees,
     };
   }
 
   /**
-   * Tutor payouts sent by hand from Sua's own mobile money number, to date.
+   * Hand payouts booked the OLD way: as if the money left the gateway.
    *
-   * They are booked exactly like gateway payouts (a decision, 2026-11), so each
-   * one leaves the gateway holding that much MORE than the books expect — until
-   * money is moved across. Reported beside the drift so an operator can read it,
-   * not subtracted from it: once money moves the correction would be wrong, and
-   * a drift that silently corrects itself is how a real gap goes unnoticed.
+   * Until 2026-11-14 a payout sent by hand from Sua's own number was posted
+   * `teacher_wallet −X / momo_clearing +X`, exactly like a gateway transfer, so
+   * each one left the gateway holding X more than the books expect. Since then
+   * they are booked `teacher_wallet −X / platform_revenue +X` and cause no gap.
+   *
+   * Read from the LEDGER rather than the payouts table, because the ledger is what
+   * says how each one was booked: the `momo_clearing` leg of `payout:<id>` for a
+   * hand payout. A hand payout booked the new way has no such leg, so it drops
+   * out by construction — no date cutoff to keep in step.
+   *
+   * Reported beside the drift, not subtracted from it: once someone moves the
+   * money across the correction would be wrong, and a drift that silently
+   * corrects itself is how a real gap goes unnoticed.
    */
-  private async paidByHandMinor(currency: string): Promise<number> {
+  private async legacyHandPaidMinor(currency: string): Promise<number> {
     const row = await this.payouts
       .createQueryBuilder('p')
-      .select('COALESCE(SUM(p.amount_minor), 0)', 'sum')
+      .innerJoin(LedgerTransaction, 't', "t.reference = 'payout:' || p.id::text")
+      .innerJoin(LedgerEntry, 'e', 'e.transaction_id = t.id')
+      .innerJoin(LedgerAccount, 'a', "a.id = e.account_id AND a.account_type = 'momo_clearing'")
+      .select('COALESCE(SUM(e.amount_minor), 0)', 'sum')
       .where("p.status = 'paid'")
       .andWhere("p.provider = 'manual'")
       .andWhere('p.currency = :currency', { currency })

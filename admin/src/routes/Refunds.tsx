@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Phone } from 'lucide-react';
-import type { DirectoryContractDto, RefundDto, SessionDto } from '@sua/shared';
+import type { DirectoryContractDto, RefundDto, RefundSentFrom, SessionDto } from '@sua/shared';
 import { refundReasonLabel } from '@sua/shared';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { dateTime, money } from '@/lib/format';
 import { EmptyState, ErrorState, IdTag, Loading, PageHeader, Stat } from '@/components/common';
+import { ChoiceButtons } from '@/components/choice-buttons';
 import { ContractPicker } from '@/components/pickers';
 import { toast } from '@/components/ui/sonner';
 import { Badge } from '@/components/ui/badge';
@@ -37,6 +38,9 @@ export function Refunds() {
   const [target, setTarget] = useState<RefundDto | null>(null);
   const [failing, setFailing] = useState<RefundDto | null>(null);
   const [providerRef, setProviderRef] = useState('');
+  // No default: where the money came from decides the books, so it is always
+  // the operator's answer, never one they forgot to change.
+  const [sentFrom, setSentFrom] = useState<RefundSentFrom | null>(null);
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,17 +69,25 @@ export function Refunds() {
 
   async function confirmPaid() {
     if (!target) return;
+    if (!sentFrom) {
+      toast.error('Say where the money was sent from.');
+      return;
+    }
     if (providerRef.trim().length < 3) {
       toast.error('Enter the mobile-money reference for the transfer you sent.');
       return;
     }
     setBusy(true);
     try {
-      await api.markRefundPaid(target.id, { providerRef: providerRef.trim(), note: note.trim() || undefined });
+      await api.markRefundPaid(target.id, { providerRef: providerRef.trim(), sentFrom, note: note.trim() || undefined });
       await qc.invalidateQueries({ queryKey: key });
+      // Booked from the company number, the money at the gateway is now Sua's —
+      // the treasury figures move with it.
+      await qc.invalidateQueries({ queryKey: ['admin', 'treasury'] });
       toast.success('Refund recorded as paid');
       setTarget(null);
       setProviderRef('');
+      setSentFrom(null);
       setNote('');
     } catch (err) {
       toast.error(messageOf(err));
@@ -348,6 +360,7 @@ export function Refunds() {
                 <TableRow>
                   <TableHead>Parent</TableHead>
                   <TableHead>Reference</TableHead>
+                  <TableHead>From</TableHead>
                   <TableHead className="text-right">Amount</TableHead>
                   <TableHead>Sent</TableHead>
                 </TableRow>
@@ -360,6 +373,13 @@ export function Refunds() {
                     </TableCell>
                     <TableCell className="font-mono text-sm">
                       {r.paidRef ?? <span className="italic text-muted-foreground">none recorded</span>}
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {r.sentFrom === 'company_momo'
+                        ? 'Company MoMo'
+                        : r.sentFrom === 'paystack'
+                          ? 'Paystack'
+                          : 'Not recorded'}
                     </TableCell>
                     <TableCell className="text-right font-medium">
                       {money(r.amountMinor, r.currency)}
@@ -488,7 +508,15 @@ export function Refunds() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!!target} onOpenChange={(o) => !o && setTarget(null)}>
+      <Dialog
+        open={!!target}
+        onOpenChange={(o) => {
+          if (!o) {
+            setTarget(null);
+            setSentFrom(null);
+          }
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Record the transfer</DialogTitle>
@@ -499,6 +527,23 @@ export function Refunds() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>Sent from</Label>
+              <ChoiceButtons<RefundSentFrom>
+                label="Where the money was sent from"
+                value={sentFrom}
+                onChange={setSentFrom}
+                disabled={busy}
+                choices={[
+                  {
+                    value: 'company_momo',
+                    label: 'The company MoMo number',
+                    hint: 'Sua paid it — the family’s money at Paystack becomes Sua’s own.',
+                  },
+                  { value: 'paystack', label: 'Paystack', hint: 'A transfer out of the Paystack balance.' },
+                ]}
+              />
+            </div>
             <div className="space-y-1.5">
               <Label htmlFor="providerRef">Mobile-money reference</Label>
               <Input
@@ -520,7 +565,7 @@ export function Refunds() {
             <Button variant="outline" onClick={() => setTarget(null)} disabled={busy}>
               Cancel
             </Button>
-            <Button onClick={confirmPaid} disabled={busy}>
+            <Button onClick={confirmPaid} disabled={busy || !sentFrom}>
               Record as paid
             </Button>
           </DialogFooter>

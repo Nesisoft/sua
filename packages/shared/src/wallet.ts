@@ -307,12 +307,15 @@ export interface TreasuryPositionDto {
   /** Sua's own earnings sitting in the same balance — headroom, not an obligation. */
   platformRevenueMinor: number;
   /**
-   * Tutor payouts sent by hand from Sua's own mobile money number, to date.
-   * They are booked like gateway payouts, so the gateway then holds this much
-   * more than the books expect until money is moved across. Explains drift; it
-   * is not itself a problem.
+   * Tutor payouts sent by hand from Sua's own mobile money number BEFORE such
+   * payments were booked as Sua's own money (2026-11-14). Those were booked as if
+   * they left the gateway, so it still holds this much more than the books
+   * expect. Moving that much from the gateway to the company number closes it —
+   * and that move must NOT be recorded as a movement, since the books already
+   * think the money left. Hand payouts since then are booked
+   * `teacher_wallet −X / platform_revenue +X` and never show here.
    */
-  paidByHandMinor: number;
+  legacyHandPaidMinor: number;
   /**
    * The gateway's fees booked so far as an expense, on incoming charges and on
    * outgoing payouts. Compare them with the gateway's own dashboard: a total that
@@ -321,4 +324,41 @@ export interface TreasuryPositionDto {
    */
   chargeFeesBookedMinor: number;
   payoutFeesBookedMinor: number;
+}
+
+/**
+ * Money Sua itself moves in or out of the gateway balance — its earnings taken
+ * out to the company bank account or mobile money number, or a top-up put in so
+ * withdrawals don't fail. Recorded so the treasury's unexplained figure keeps
+ * meaning something: unrecorded, every such move looks like money gone missing
+ * (or money nobody can account for).
+ */
+export const TREASURY_MOVEMENT_DIRECTIONS = ['out', 'in'] as const;
+export type TreasuryMovementDirection = (typeof TREASURY_MOVEMENT_DIRECTIONS)[number];
+
+export interface RecordTreasuryMovementRequest {
+  /**
+   * Minted by the client once per intended move (when the dialog opens). A
+   * retry or a double-click with the same id records the move once.
+   */
+  requestId: string;
+  direction: TreasuryMovementDirection;
+  amountMinor: number;
+  /** The gateway's (or bank's) reference for the move, so it can be found again. */
+  externalRef: string;
+  /** Why the money moved. */
+  note: string;
+}
+
+export interface TreasuryMovementDto {
+  /** The ledger transaction that recorded it. */
+  id: string;
+  direction: TreasuryMovementDirection;
+  amountMinor: number;
+  currency: string;
+  externalRef: string | null;
+  note: string | null;
+  recordedBy: string | null;
+  recordedByName: string | null;
+  recordedAt: string;
 }

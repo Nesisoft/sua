@@ -291,23 +291,33 @@ export class PayoutService {
   }
 
   /**
-   * Book a payout as paid. The ledger leg is the same whether the money left
-   * through the gateway or by hand from Sua's own MoMo number (a decision, 2026-11:
-   * a hand payment is booked like any other payout) — and the `payout:<id>`
-   * reference makes it impossible to post twice, whichever way it arrives.
+   * Book a payout as paid. The tutor's wallet is debited either way; what is
+   * credited depends on where the money came from:
+   *
+   *  - `momo_clearing` — it left the gateway balance (an automatic transfer);
+   *  - `platform_revenue` — it was sent by hand from Sua's own mobile money
+   *    number. The tutor's money is still sitting at the gateway, and since Sua
+   *    has now paid the tutor from its own pocket, that money is Sua's (a
+   *    decision, 2026-11-14). Booking it as leaving the gateway — as this did
+   *    until then — left the gateway holding more than the books expected until
+   *    someone moved money across, which buried every real gap in the drift.
+   *
+   * The `payout:<id>` reference is the same for both, so a payout can be posted
+   * only once whichever way it is paid.
    */
   private async recordPaid(
     payout: Payout,
     description: string,
     repo: Repository<Payout>,
     manager?: EntityManager,
+    paidFrom: 'momo_clearing' | 'platform_revenue' = 'momo_clearing',
   ): Promise<void> {
     if (payout.status !== 'paid') {
       await this.ledger.post(
         `payout:${payout.id}`,
         [
           { account: { type: 'teacher_wallet', ownerId: payout.teacherId }, amountMinor: -payout.amountMinor },
-          { account: { type: 'momo_clearing' }, amountMinor: payout.amountMinor },
+          { account: { type: paidFrom }, amountMinor: payout.amountMinor },
         ],
         { description, currency: payout.currency, manager },
       );
@@ -793,7 +803,11 @@ export class PayoutService {
     return this.toAdminDto(payout);
   }
 
-  /** Step 3 — record the money an operator sent by hand. Books it like any payout. */
+  /**
+   * Step 3 — record the money an operator sent by hand from Sua's own mobile
+   * money number. Booked as Sua's own money (see `recordPaid`); moving the cash
+   * back from the gateway afterwards is recorded as a treasury movement.
+   */
   async markPaidByHand(
     payoutId: string,
     actorId: string,
@@ -808,7 +822,8 @@ export class PayoutService {
     const ref = providerRef.trim();
     const done = await this.whileUnchanged(payout, async (row, repo, m) => {
       row.providerRef = ref;
-      await this.recordPaid(row, `Teacher payout sent by hand (${ref})`, repo, m);
+      // Sent from Sua's own number: the matching money at the gateway is now Sua's.
+      await this.recordPaid(row, `Teacher payout sent by hand (${ref})`, repo, m, 'platform_revenue');
       return true;
     });
     if (!done) throw new ConflictException('This payout changed while you were looking at it — reload and try again');

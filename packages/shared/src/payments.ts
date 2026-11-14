@@ -95,13 +95,31 @@ export interface RefundDto {
    * what went wrong — which is the one thing they need before trying again.
    */
   failReason: string | null;
+  /**
+   * Where ops sent the money from, when they recorded it. `null` on a refund not
+   * yet paid, and on one paid before the question was asked.
+   */
+  sentFrom: RefundSentFrom | null;
   createdAt: string;
   updatedAt: string;
 }
 
+/**
+ * Where a refund was sent from. It decides the books, so the operator says so
+ * every time (a decision, 2026-11):
+ *
+ *  - `company_momo` — Sua's own mobile money number. The family's money is still
+ *    sitting at the gateway, and it is now Sua's: Sua fronted the cash.
+ *  - `paystack` — a transfer out of the gateway balance itself.
+ */
+export const REFUND_SENT_FROM = ['company_momo', 'paystack'] as const;
+export type RefundSentFrom = (typeof REFUND_SENT_FROM)[number];
+
 export interface MarkRefundPaidRequest {
   /** The MoMo/bank reference for the transfer that was actually sent. */
   providerRef: string;
+  /** Required: the books follow where the money came from. */
+  sentFrom: RefundSentFrom;
   channel?: PaymentChannel;
   provider?: string;
   note?: string;

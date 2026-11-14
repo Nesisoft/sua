@@ -109,10 +109,13 @@ export class LedgerService {
    *
    * `balanceOf` answers for ONE account, which is right for a single tutor's
    * wallet but cannot answer "what do we owe all tutors" — and that platform-wide
-   * figure is what a treasury check needs. Nothing computed it before.
+   * figure is what a treasury check needs. Nothing computed it before. It is also
+   * the right read for a system account (NULL owner): those can exist twice, and
+   * a total counts both. Pass `manager` to read inside the caller's transaction.
    */
-  async totalByType(type: LedgerAccountType, currency = 'GHS'): Promise<number> {
-    const row = await this.accounts
+  async totalByType(type: LedgerAccountType, currency = 'GHS', manager?: EntityManager): Promise<number> {
+    const repo = manager ? manager.getRepository(LedgerAccount) : this.accounts;
+    const row = await repo
       .createQueryBuilder('a')
       .select('COALESCE(SUM(a.balance_minor), 0)', 'sum')
       .where('a.account_type = :type', { type })
