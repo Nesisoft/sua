@@ -32,6 +32,7 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   session_earned: { title: 'Lesson paid', icon: 'cash-plus' },
   payout_paid: { title: 'Withdrawal sent', icon: 'bank-transfer-out' },
   payout_failed: { title: 'Withdrawal failed', icon: 'bank-remove' },
+  payout_cancelled: { title: 'Withdrawal cancelled', icon: 'bank-remove' },
   refund_owed: { title: 'A refund is on its way', icon: 'cash-refund' },
   refund_paid: { title: 'Refund sent', icon: 'cash-check' },
   escrow_funding_due: { title: 'Payment due for next month', icon: 'calendar-clock' },
@@ -61,6 +62,8 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   ops_refund_backlog: { title: 'Refunds need attention', icon: 'cash-refund' },
   ops_treasury_short: { title: 'Gateway balance is short', icon: 'cash-refund' },
   ops_payouts_failed: { title: 'Withdrawals need a human', icon: 'cash-refund' },
+  ops_payouts_paused: { title: 'Tutor payouts switched off', icon: 'pause-circle-outline' },
+  ops_payouts_resumed: { title: 'Tutor payouts back on', icon: 'play-circle-outline' },
   ops_payment_unmatched: { title: 'A payment could not be matched', icon: 'cash-refund' },
   // Lessons.
   lesson_location_needed: { title: 'Add your lesson location', icon: 'map-marker-alert-outline' },

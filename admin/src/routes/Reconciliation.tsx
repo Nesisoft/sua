@@ -255,6 +255,13 @@ function TreasuryCard({ q }: { q: { data?: TreasuryPositionDto; isLoading: boole
           refunds, {money(t.platformRevenueMinor)} Sua’s own. An unexplained difference usually means the
           balance was swept to a bank account, or a charge the webhook never recorded.
         </p>
+        {t.paidByHandMinor > 0 ? (
+          <p className="text-xs text-muted-foreground">
+            <strong>Paid by hand from the company MoMo number: {money(t.paidByHandMinor)}</strong> to date. These
+            are booked like gateway payouts, so the gateway holds this much more than the books expect until money
+            is moved across to cover them.
+          </p>
+        ) : null}
       </CardContent>
     </Card>
   );

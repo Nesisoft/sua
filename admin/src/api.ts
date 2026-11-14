@@ -1,4 +1,10 @@
 import type {
+  AdminPayoutDto,
+  CancelPayoutRequest,
+  MarkPayoutPaidRequest,
+  PausePayoutsRequest,
+  PayoutControlDto,
+  ResumePayoutsRequest,
   MarkRefundPaidRequest,
   RefundDto,
   RefundsSummaryDto,
@@ -438,12 +444,44 @@ export class SuaAdminApi {
   }
 
   // --- payouts (failed-payout fallback queue) ---
-  listFailedPayouts(): Promise<PayoutDto[]> {
+  listFailedPayouts(): Promise<AdminPayoutDto[]> {
     return this.request('GET', '/admin/payouts/failed');
   }
 
   retryPayout(payoutId: string): Promise<PayoutDto> {
     return this.request('POST', `/admin/payouts/${payoutId}/retry`);
+  }
+
+  // --- automatic payouts on/off, and paying by hand ---
+  /** Whether withdrawals are sent automatically, and who last changed that. */
+  payoutControl(): Promise<PayoutControlDto> {
+    return this.request('GET', '/admin/payouts/control');
+  }
+  /** Stop sending automatically. Requests still queue; money already moving is still recorded. */
+  pausePayouts(body: PausePayoutsRequest): Promise<PayoutControlDto> {
+    return this.request('POST', '/admin/payouts/pause', body);
+  }
+  resumePayouts(body: ResumePayoutsRequest = {}): Promise<PayoutControlDto> {
+    return this.request('POST', '/admin/payouts/resume', body);
+  }
+  /** Withdrawals waiting for a person: queued while off, or claimed to pay by hand. */
+  listAwaitingPayouts(): Promise<AdminPayoutDto[]> {
+    return this.request('GET', '/admin/payouts/awaiting');
+  }
+  /** Step 1 of a hand payment — refused if the gateway may still be sending it. */
+  claimPayoutForHandPayment(payoutId: string): Promise<AdminPayoutDto> {
+    return this.request('POST', `/admin/payouts/${payoutId}/claim-manual`);
+  }
+  /** Step 3 — record the MoMo transaction id of the money sent by hand. */
+  markPayoutPaidByHand(payoutId: string, body: MarkPayoutPaidRequest): Promise<AdminPayoutDto> {
+    return this.request('POST', `/admin/payouts/${payoutId}/mark-paid`, body);
+  }
+  releaseHandPayment(payoutId: string): Promise<AdminPayoutDto> {
+    return this.request('POST', `/admin/payouts/${payoutId}/release-manual`);
+  }
+  /** Don't pay: the money returns to the tutor's balance. The reason stays internal. */
+  cancelPayout(payoutId: string, body: CancelPayoutRequest): Promise<AdminPayoutDto> {
+    return this.request('POST', `/admin/payouts/${payoutId}/cancel`, body);
   }
 
   // --- reconciliation & money ops ---
@@ -490,7 +528,7 @@ export class SuaAdminApi {
     return this.request('GET', '/admin/treasury');
   }
   /** Withdrawals parked because the balance was short. Nothing was sent. */
-  listHeldPayouts(): Promise<PayoutDto[]> {
+  listHeldPayouts(): Promise<AdminPayoutDto[]> {
     return this.request('GET', '/admin/payouts/held');
   }
 

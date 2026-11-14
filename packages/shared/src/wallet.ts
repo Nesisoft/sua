@@ -40,6 +40,12 @@ export interface WalletDto {
    * "Insufficient wallet balance" for money they can plainly see.
    */
   availableMinor: number;
+  /**
+   * True while Sua has switched automatic payouts off. A withdrawal is still
+   * accepted and set aside; it waits for an operator to check it before it is
+   * sent. Never carries a reason — that is internal.
+   */
+  withdrawalsUnderReview?: boolean;
   transactions: LedgerTransactionDto[];
 }
 
@@ -88,6 +94,53 @@ export interface PayoutDto {
   lastError: string | null;
   requestedAt: string;
   completedAt: string | null;
+  /**
+   * Being, or already, paid by hand from Sua's own mobile money number rather
+   * than through the payment gateway. A claimed payout is never sent automatically.
+   */
+  paidByHand?: boolean;
+  /** The gateway's transfer id, or the MoMo transaction id recorded for a hand payment. */
+  providerRef?: string | null;
+}
+
+/** A payout as an operator sees it: the tutor named, not a UUID. */
+export interface AdminPayoutDto extends PayoutDto {
+  teacherName: string | null;
+}
+
+/**
+ * Whether Sua sends tutor withdrawals automatically.
+ *
+ * Off means nothing is SENT automatically: requests are still accepted and set
+ * aside, and an operator checks each one before it goes out (or pays it by hand).
+ * Money that already moved is still recorded either way.
+ */
+export interface PayoutControlDto {
+  automatic: boolean;
+  /** When the current setting was chosen; null if it has never been changed. */
+  since: string | null;
+  byUserId: string | null;
+  byName: string | null;
+  reason: string | null;
+}
+
+export interface PausePayoutsRequest {
+  reason: string;
+}
+
+export interface ResumePayoutsRequest {
+  note?: string;
+}
+
+export interface MarkPayoutPaidRequest {
+  /** The mobile money transaction id of the transfer sent by hand. */
+  providerRef: string;
+  note?: string;
+}
+
+export interface CancelPayoutRequest {
+  /** Internal: recorded for the audit trail, never shown to the tutor. */
+  reason: string;
 }
 
 export interface PayoutPreferenceDto {
@@ -253,4 +306,11 @@ export interface TreasuryPositionDto {
   refundsOwedMinor: number;
   /** Sua's own earnings sitting in the same balance — headroom, not an obligation. */
   platformRevenueMinor: number;
+  /**
+   * Tutor payouts sent by hand from Sua's own mobile money number, to date.
+   * They are booked like gateway payouts, so the gateway then holds this much
+   * more than the books expect until money is moved across. Explains drift; it
+   * is not itself a problem.
+   */
+  paidByHandMinor: number;
 }

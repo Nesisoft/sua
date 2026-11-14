@@ -14,6 +14,7 @@ import { AppConfigService } from '../config/app-config.service';
 import { Payout, SafeguardingCase, Session, User, WelfareReport } from '../database/entities';
 import { RedisService } from '../redis/redis.service';
 import { TreasuryService } from '../wallet/treasury.service';
+import { PayoutControlService } from '../wallet/payout-control.service';
 import { PayoutService } from '../wallet/payout.service';
 import { RefundsService } from '../wallet/refunds.service';
 import {
@@ -51,6 +52,7 @@ export class MonitoringService {
     private readonly refunds: RefundsService,
     private readonly treasury: TreasuryService,
     private readonly payouts2: PayoutService,
+    private readonly payoutControl: PayoutControlService,
   ) {}
 
   /** Alert admins about sessions still open well past their scheduled end. */
@@ -297,6 +299,30 @@ export class MonitoringService {
   }
 
   /**
+   * Automatic payouts left switched off.
+   *
+   * Switching them off pages the team once, at the time. That is not enough on
+   * its own: a pause that one operator forgets stops every tutor's pay with no
+   * further signal, and the tutors just see "being checked". So after the first
+   * 24 hours this re-pages once a day — the dedupe key carries the day count,
+   * which is what makes it fire again each day rather than once ever.
+   */
+  async detectPayoutsPaused(now: Date = new Date()): Promise<number> {
+    const state = await this.payoutControl.state();
+    if (state.automatic || !state.since) return 0;
+    const hours = Math.floor((now.getTime() - new Date(state.since).getTime()) / 3_600_000);
+    if (hours < 24) return 0;
+    const waiting = await this.payouts2.countAwaitingReview();
+    this.logger.warn(`alert.payouts_paused for ${hours}h, ${waiting} waiting`);
+    return this.pageAdmins(`payouts-paused:${state.since}:day${Math.floor(hours / 24)}`, 'ops_payouts_paused', {
+      byName: state.byName,
+      reason: state.reason,
+      hours,
+      waiting,
+    });
+  }
+
+  /**
    * Notify every admin once per `ALERT_DEDUP_TTL_SECONDS`, keyed on the REASON.
    *
    * Keying on the reason rather than a flag is what lets a situation that grows
@@ -305,7 +331,7 @@ export class MonitoringService {
    */
   private async pageAdmins(
     key: string,
-    template: 'ops_treasury_short' | 'ops_payouts_failed',
+    template: 'ops_treasury_short' | 'ops_payouts_failed' | 'ops_payouts_paused',
     payload: Record<string, unknown>,
   ): Promise<number> {
     const fresh = await this.redis.client.set(`alert:${key}`, '1', 'EX', ALERT_DEDUP_TTL_SECONDS, 'NX');
@@ -435,6 +461,7 @@ export class MonitoringService {
     refundBacklog: number;
     safeguardingOverdue: number;
     treasuryShort: number;
+    payoutsPaused: number;
   }> {
     const [
       stuckSessions,
@@ -443,6 +470,7 @@ export class MonitoringService {
       refundBacklog,
       safeguardingOverdue,
       treasuryShort,
+      payoutsPaused,
     ] = await Promise.all([
         this.detectStuckSessions(now),
         this.detectFailedPayouts(),
@@ -450,6 +478,7 @@ export class MonitoringService {
         this.detectRefundBacklog(now),
         this.detectSafeguardingOverdue(now),
         this.detectTreasuryShortfall(),
+        this.detectPayoutsPaused(now),
       ]);
     return {
       stuckSessions,
@@ -458,6 +487,7 @@ export class MonitoringService {
       refundBacklog,
       safeguardingOverdue,
       treasuryShort,
+      payoutsPaused,
     };
   }
 }

@@ -276,3 +276,29 @@ describe('pushData', () => {
     expect(data.d).toBe('');
   });
 });
+
+describe('payouts paid by hand and switched off', () => {
+  it('says a hand payment has already been sent, in one segment even at a large amount', () => {
+    const out = renderNotification('payout_paid', { amountMinor: 123_456_789, currency: 'GHS', byHand: true }, NOW);
+    expect(out.body).toMatch(/has sent/);
+    expect(out.body).not.toMatch(/on its way/);
+    expect(smsSegments(out.sms).segments).toBe(1);
+  });
+
+  it('never gives a tutor the reason a withdrawal was cancelled', () => {
+    const out = renderNotification(
+      'payout_cancelled',
+      { amountMinor: 5000, currency: 'GHS', reason: 'suspected fraud' },
+      NOW,
+    );
+    expect(`${out.title} ${out.body} ${out.sms}`).not.toMatch(/fraud/);
+  });
+
+  it('tells ops how long payouts have been off, and who switched them off', () => {
+    const out = renderNotification('ops_payouts_paused', { byName: 'Kwame', reason: 'checking a MoMo batch', hours: 30, waiting: 4 }, NOW);
+    expect(out.body).toMatch(/Kwame/);
+    expect(out.body).toMatch(/30 hours/);
+    expect(out.body).toMatch(/4 withdrawal/);
+    expect(smsSegments(out.sms).segments).toBe(1);
+  });
+});

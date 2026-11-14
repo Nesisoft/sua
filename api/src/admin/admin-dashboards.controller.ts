@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { MonitoringService } from '../observability/monitoring.service';
 import { TreasuryService } from '../wallet/treasury.service';
+import { PayoutControlService } from '../wallet/payout-control.service';
 import { PayoutService } from '../wallet/payout.service';
 import { RefundsService } from '../wallet/refunds.service';
 import { AdminKpiService } from './admin-kpi.service';
@@ -20,6 +21,7 @@ export class AdminDashboardsController {
     private readonly refunds: RefundsService,
     private readonly treasury: TreasuryService,
     private readonly payouts: PayoutService,
+    private readonly payoutControl: PayoutControlService,
   ) {}
 
   @Get('dashboards/live-ops')
@@ -42,6 +44,8 @@ export class AdminDashboardsController {
       safeguardingOverdue,
       treasury,
       held,
+      automatic,
+      awaiting,
     ] = await Promise.all([
       this.kpi.completionRate(),
       this.kpi.disputeResolutionTime(),
@@ -54,6 +58,8 @@ export class AdminDashboardsController {
       this.monitoring.countSafeguardingOverdue(),
       this.treasury.position(),
       this.payouts.listHeldForFunding(),
+      this.payoutControl.isAutomatic(),
+      this.payouts.countAwaitingReview(),
     ]);
     return {
       generatedAt: new Date().toISOString(),
@@ -73,6 +79,8 @@ export class AdminDashboardsController {
       treasuryBalanceMinor: treasury.balanceMinor,
       treasuryWithdrawableMinor: treasury.withdrawableNowMinor,
       payoutsHeldForFunding: held.length,
+      payoutsPaused: !automatic,
+      payoutsAwaitingReview: awaiting,
       liveOps,
     };
   }

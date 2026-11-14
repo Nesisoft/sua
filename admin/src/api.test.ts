@@ -183,6 +183,38 @@ describe('SuaAdminApi', () => {
     expect(calls[1].body).toBeUndefined();
   });
 
+  it('switches automatic payouts off and on', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { automatic: false } }, calls), 'tok');
+    await api.payoutControl();
+    await api.pausePayouts({ reason: 'Checking a MoMo batch' });
+    await api.resumePayouts();
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/payouts/control', method: 'GET' });
+    expect(calls[1]).toMatchObject({ url: 'http://api/admin/payouts/pause', method: 'POST' });
+    expect(calls[1].body).toEqual({ reason: 'Checking a MoMo batch' });
+    expect(calls[2]).toMatchObject({ url: 'http://api/admin/payouts/resume', method: 'POST' });
+    expect(calls[2].body).toEqual({});
+  });
+
+  it('pays a payout by hand: claim, record, give back, cancel', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');
+    await api.listAwaitingPayouts();
+    await api.claimPayoutForHandPayment('p1');
+    await api.markPayoutPaidByHand('p1', { providerRef: 'MP1.2.3' });
+    await api.releaseHandPayment('p2');
+    await api.cancelPayout('p3', { reason: 'Suspected fraudulent account' });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET http://api/admin/payouts/awaiting',
+      'POST http://api/admin/payouts/p1/claim-manual',
+      'POST http://api/admin/payouts/p1/mark-paid',
+      'POST http://api/admin/payouts/p2/release-manual',
+      'POST http://api/admin/payouts/p3/cancel',
+    ]);
+    expect(calls[2].body).toEqual({ providerRef: 'MP1.2.3' });
+    expect(calls[1].body).toBeUndefined();
+  });
+
   it('fetches the reconciliation report', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { ok: true, accounts: [] } }, calls), 'tok');

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import {
+  AuditLog,
   Contract,
   ContractSubject,
   EscrowHold,
@@ -30,6 +31,7 @@ import { PAYOUT_PROVIDER } from './payout-provider';
 import { TreasuryService } from './treasury.service';
 import { PaystackTransferClient } from './paystack-transfer.client';
 import { PayoutService } from './payout.service';
+import { PayoutControlService } from './payout-control.service';
 import { ReconciliationService } from './reconciliation.service';
 import { SettlementService } from './settlement.service';
 
@@ -51,6 +53,7 @@ import { SettlementService } from './settlement.service';
       User,
       FeeRule,
       TeacherProfile,
+      AuditLog, // read-only: the payout switch is derived from its own audit trail
     ]),
     SessionsModule, // SessionEventsService for settlement transitions
     CommsModule, // billing reminders — CommsModule is a leaf, so no cycle
@@ -65,12 +68,14 @@ import { SettlementService } from './settlement.service';
     TreasuryService,
     SettlementService,
     PayoutService,
+    PayoutControlService,
     ReconciliationService,
     PaystackTransferClient,
     { provide: PAYOUT_PROVIDER, useExisting: PaystackTransferClient },
   ],
   exports: [
     LedgerService,
+    PayoutControlService,
     RefundsService,
     EscrowService,
     EscrowLifecycleService,

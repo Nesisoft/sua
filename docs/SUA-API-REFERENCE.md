@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **206 endpoints across 55 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **214 endpoints across 55 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 29 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 82 endpoints
+- [Admin & operations](#admin-operations) — 90 endpoints
 
 ---
 
@@ -2383,7 +2383,15 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `GET` | `/auth/admin/ping` | Role-guard smoke/demo endpoint that confirms admin-level access and echoes the caller's role. |
 | `GET` | `/admin/reconciliation` | Runs the ledger reconciliation check: for every account compares its denormalised balance against the sum of its entries and reports any drift. |
 | `GET` | `/admin/payouts/failed` | Lists payouts stuck in the manual fallback queue (status='failed'), oldest first. |
-| `POST` | `/admin/payouts/:id/retry` | Admin re-triggers a stuck/failed payout: resets the attempt counter and re-attempts the transfer once. |
+| `POST` | `/admin/payouts/:id/retry` | Admin re-triggers a stuck/failed payout after asking the gateway about its last attempt; a new attempt gets a fresh reference. |
+| `GET` | `/admin/payouts/control` | Whether tutor withdrawals are sent automatically, and who last changed that, when and why. |
+| `POST` | `/admin/payouts/pause` | Switches automatic payouts off (reason required). Requests are still accepted and queued; money already moving is still recorded. Pages every admin. |
+| `POST` | `/admin/payouts/resume` | Switches automatic payouts back on; queued withdrawals go out on the next hourly sweep. |
+| `GET` | `/admin/payouts/awaiting` | Withdrawals waiting for a person: queued while payouts are off, or claimed to be paid by hand. |
+| `POST` | `/admin/payouts/:id/claim-manual` | Step 1 of a hand payment: takes the payout out of automatic sending after checking the gateway has nothing live for it. |
+| `POST` | `/admin/payouts/:id/mark-paid` | Step 3 of a hand payment: records the MoMo transaction id of money sent from Sua's own number and books it like any payout. |
+| `POST` | `/admin/payouts/:id/release-manual` | Undoes a hand-payment claim nobody acted on, handing the payout back to automatic sending. |
+| `POST` | `/admin/payouts/:id/cancel` | Cancels a withdrawal after an investigation; the money returns to the tutor's available balance. The reason stays internal. |
 | `POST` | `/admin/contracts/:id/escrow-refund` | Refunds all unreleased escrow for a contract into refund_clearing (e.g |
 | `POST` | `/admin/contracts/:id/cancel` | Admin force-cancels a contract (bypasses counter-party approval). Body `{ initiatedBy: 'parent'\|'teacher', reason? }` drives the penalty rule; runs the same settlement as an approved contract_cancellation. Returns the recorded (applied) ContractAmendmentDto. |
 | `GET` | `/admin/sessions` | Lists sessions (newest-scheduled first, max 200) with optional `?status=` + `?contractId=` filters. Returns SessionDto[]. |
@@ -2623,7 +2631,7 @@ Withdrawals parked because the gateway balance was short (PayoutService.listHeld
 
 **Auth:** JWT + roles `admin`, `super_admin`
 
-**Response:** `PayoutDto[]`
+**Response:** `AdminPayoutDto[]` (PayoutDto + `teacherName`)
 
 **Notes:** `status: 'processing'` with `attemptCount: 0` — nothing was sent and no attempt was spent. A platform-funding problem is not the payout's fault, so it does not consume the tutor's attempt budget, the tutor is **not** sent `payout_failed`, and the row stays reserved against their wallet so no duplicate is minted. The ordinary reconcile sweep resumes it automatically once the balance is topped up.
 
@@ -2674,7 +2682,107 @@ Admin re-triggers a stuck/failed payout: resets the attempt counter and re-attem
 PayoutDto { id, teacherId, amountMinor, currency, channel, momoNumber, status: PayoutStatus, isAuto, attemptCount, lastError: string|null, requestedAt, completedAt }
 ```
 
-**Notes:** Returns HTTP 200. :id validated as UUID (ParseUUIDPipe) → 400 if malformed. 404 if payout not found; 400 if already 'paid'. Resets attemptCount=0 and lastError=null before re-processing (same ledger posting/idempotency as a normal payout).
+**Notes:** Returns HTTP 200. :id validated as UUID (ParseUUIDPipe) → 400 if malformed. 404 if payout not found; 400 if already 'paid'; 409 if cancelled, being paid by hand, or automatic payouts are switched off. The gateway is asked about the current attempt first: a transfer that already succeeded is recorded rather than re-sent, and one still pending is refused (400). `attemptCount` is never reset — it is what makes each gateway reference unique. A `failed` payout is only put back in flight when the tutor's balance still covers it (409 otherwise: a failed payout stops reserving the money, so the tutor may have withdrawn it again).
+
+#### `GET` /admin/payouts/control
+
+Whether tutor withdrawals are sent automatically (PayoutControlService.state).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Response:**
+
+```ts
+PayoutControlDto { automatic: boolean, since: string|null, byUserId: string|null, byName: string|null, reason: string|null }
+```
+
+**Notes:** The setting has no table of its own: it is derived from the newest `audit_log` row with `entity_type = 'payout_control'` (`payouts.paused` / `payouts.resumed`), so the setting and its history cannot disagree. `since: null` means it has never been changed (automatic).
+
+#### `POST` /admin/payouts/pause
+
+Switches automatic payouts off.
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `PausePayoutsRequest { reason: string }` — 10–500 characters.
+
+**Response:** `PayoutControlDto`
+
+**Notes:** Returns HTTP 200. Nothing is SENT automatically while off: tutor requests and auto-withdrawals are accepted and stay `requested` (the money is set aside), and the hourly sweep re-sends nothing. Money that already moved is still recorded — the sweep still verifies sent transfers and `transfer.*` webhooks still apply. Repeating it while already off adds no audit row. Pages every admin (`ops_payouts_paused`, critical → SMS fallback); the monitor re-pages once a day after the first 24 hours.
+
+#### `POST` /admin/payouts/resume
+
+Switches automatic payouts back on.
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `ResumePayoutsRequest { note?: string }`
+
+**Response:** `PayoutControlDto`
+
+**Notes:** Returns HTTP 200. Nothing is sent inline: queued `requested` payouts go out on the next hourly `auto-payouts` sweep (or run that job now from the scheduler), and only once they are more than 5 minutes old. Notifies admins in-app (`ops_payouts_resumed`).
+
+#### `GET` /admin/payouts/awaiting
+
+Withdrawals waiting for a person (PayoutService.listAwaitingReview).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Response:**
+
+```ts
+AdminPayoutDto[]  // PayoutDto + { teacherName: string|null }, oldest first
+```
+
+**Notes:** `status: 'requested'` (queued, nothing sent) plus `status: 'processing'` with `paidByHand: true` (claimed for a hand payment).
+
+#### `POST` /admin/payouts/:id/claim-manual
+
+Step 1 of paying a withdrawal by hand from Sua's own mobile money number.
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `— (path param :id is the payout UUID)`
+
+**Response:** `AdminPayoutDto` (now `processing`, `paidByHand: true`)
+
+**Notes:** Returns HTTP 200. Allowed on `requested`, `processing` and `failed`. Before claiming, the gateway is asked about the current attempt (skipped when nothing was ever sent): `success` → recorded as paid and refused (409: do not send money); `pending` → 409; unreachable → 409; not found but attempted in the last 10 minutes → 409 (it may still land). A claimed payout is skipped by the sweep, retries, `process()` and the funding list, even with automatic payouts on. Reviving a `failed` payout requires the tutor's balance to still cover it. Repeating the claim returns the claimed payout. Audited (`payout.hand_claimed`).
+
+#### `POST` /admin/payouts/:id/mark-paid
+
+Step 3: records the money an operator sent by hand.
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `MarkPayoutPaidRequest { providerRef: string, note?: string }` — `providerRef` is the MoMo transaction id (3–120 chars).
+
+**Response:** `AdminPayoutDto` (`paid`)
+
+**Notes:** Returns HTTP 200; 409 unless the payout is claimed for a hand payment, or if it is already paid. Posts the same ledger entries as a gateway payout under the same reference (`payout:<id>`: `teacher_wallet −X / momo_clearing +X`), so it can never post twice. The tutor gets `payout_paid` worded for a hand payment. Hand payments are totalled in `GET /admin/treasury` → `paidByHandMinor`, because each one leaves the gateway holding that much more than the books expect until money is moved across. Audited (`payout.hand_paid`).
+
+#### `POST` /admin/payouts/:id/release-manual
+
+Undoes a hand-payment claim.
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `— (path param :id is the payout UUID)`
+
+**Response:** `AdminPayoutDto`
+
+**Notes:** Returns HTTP 200; 409 if the payout is not claimed. A payout never sent goes back to `requested`; one sent before goes back to `processing`, where the sweep asks the gateway about its last attempt first. Audited (`payout.hand_released`).
+
+#### `POST` /admin/payouts/:id/cancel
+
+Cancels a withdrawal — the outcome when an investigation says do not pay.
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `CancelPayoutRequest { reason: string }` — 10–500 characters, internal.
+
+**Response:** `AdminPayoutDto` (`cancelled`)
+
+**Notes:** Returns HTTP 200. Allowed on `requested`, `processing` and `failed`; runs the same gateway check as a claim unless the payout is already claimed. A cancelled payout no longer reserves the tutor's balance, so the money is back in what they can withdraw. The tutor gets `payout_cancelled`, which never carries the reason (it may be about fraud); the reason is kept in the audit row (`payout.cancelled`).
 
 #### `POST` /admin/contracts/:id/escrow-refund
 
@@ -3805,4 +3913,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**206 endpoints across 55 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**214 endpoints across 55 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

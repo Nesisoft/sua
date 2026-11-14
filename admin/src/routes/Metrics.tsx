@@ -73,6 +73,18 @@ export function Metrics() {
               }
             />
             <Stat label="Failed payouts" value={m.failedPayouts} hint="Manual fallback queue" />
+            {/* While off, every tutor's pay waits on a person: it must not be missed. */}
+            <Stat
+              label="Automatic payouts"
+              value={m.payoutsPaused ? 'Off' : 'On'}
+              hint={
+                m.payoutsPaused
+                  ? `${m.payoutsAwaitingReview} withdrawal(s) waiting for someone`
+                  : m.payoutsAwaitingReview
+                    ? `${m.payoutsAwaitingReview} being paid by hand`
+                    : 'Withdrawals go out as tutors ask'
+              }
+            />
             <Stat label="Stuck sessions" value={m.stuckSessions} hint="Open beyond the threshold" />
             {/* The one alert reconciliation cannot raise: nothing was posted, so
                 the ledger reads clean while a tutor goes unpaid. */}

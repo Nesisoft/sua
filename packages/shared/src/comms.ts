@@ -132,6 +132,8 @@ export const NOTIFICATION_TEMPLATES = [
   'ops_refund_backlog',
   'ops_treasury_short',
   'ops_payouts_failed',
+  'ops_payouts_paused',
+  'ops_payouts_resumed',
   'ops_payment_unmatched',
   'ops_welfare_report',
   'ops_safeguarding_overdue',
@@ -146,6 +148,7 @@ export const NOTIFICATION_TEMPLATES = [
   'session_earned',
   'payout_paid',
   'payout_failed',
+  'payout_cancelled',
   'refund_owed',
   'refund_paid',
   'booking_matched',
@@ -206,6 +209,10 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'ops_refund_backlog',
   'ops_treasury_short',
   'ops_payouts_failed',
+  // Every tutor's pay has stopped on one operator's say-so. The rest of the team
+  // must know even with no push token, or a forgotten switch costs a week of pay.
+  // (`ops_payouts_resumed` is deliberately NOT here: good news can wait for the inbox.)
+  'ops_payouts_paused',
   // Money is in the gateway balance and nobody has been credited for it. The
   // ledger cannot surface it — there is no row to reconcile against.
   'ops_payment_unmatched',
@@ -227,6 +234,8 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'payment_received',
   'payout_paid',
   'payout_failed',
+  // A withdrawal they asked for is not coming; the money is back in their balance.
+  'payout_cancelled',
   'refund_owed',
   'refund_paid',
   'booking_matched',

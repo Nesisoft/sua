@@ -56,12 +56,17 @@ export default function Wallet() {
   const payout = useMutation({
     mutationFn: () =>
       api.requestPayout({ amountMinor: Math.round(Number(amount) * 100), momoNumber: momo || undefined }),
-    onSuccess: async () => {
+    onSuccess: async (res) => {
       // Deliberately NOT "sent". A Ghana MoMo transfer is reported `pending` by
       // the gateway and the row sits in `requested`/`processing` until it
       // resolves — telling a tutor their money has arrived when it has not is
-      // how they conclude Sua lost it.
-      toast.success('Withdrawal requested — we’ll send it to your MoMo shortly');
+      // how they conclude Sua lost it. A request still `requested` is waiting
+      // for Sua to check it (automatic payouts are off) — say so, not "shortly".
+      toast.success(
+        res.status === 'requested'
+          ? 'Withdrawal requested — Sua checks it before sending it to your MoMo'
+          : 'Withdrawal requested — we’ll send it to your MoMo shortly',
+      );
       setOpen(false);
       setAmount('');
       await Promise.all([
@@ -98,7 +103,14 @@ export default function Wallet() {
             </Text>
             {pendingMinor > 0 && (
               <Text style={{ color: 'rgba(255,255,255,0.85)', fontFamily: fonts.medium, fontSize: 13 }}>
-                {money(pendingMinor, currency)} on its way to your MoMo
+                {money(pendingMinor, currency)}{' '}
+                {wallet.data?.withdrawalsUnderReview ? 'set aside for your withdrawal' : 'on its way to your MoMo'}
+              </Text>
+            )}
+            {/* Never a reason — that is internal. Only what it means for them. */}
+            {wallet.data?.withdrawalsUnderReview && (
+              <Text style={{ color: 'rgba(255,255,255,0.85)', fontFamily: fonts.medium, fontSize: 13 }}>
+                Sua is checking withdrawals before they are sent right now. Yours is set aside and safe.
               </Text>
             )}
             <Button
@@ -239,6 +251,8 @@ function PayoutRow({ payout }: { payout: PayoutDto }) {
   const done = payout.status === 'paid';
   const failed = payout.status === 'failed';
   const cancelled = payout.status === 'cancelled';
+  // Asked for, not yet sent: Sua checks it first (automatic payouts are off).
+  const checking = payout.status === 'requested';
   const tone = failed ? 'danger' : done ? 'brandSoft' : cancelled ? 'brandSoft' : 'accent';
   const icon = failed
     ? 'alert-circle-outline'
@@ -253,7 +267,11 @@ function PayoutRow({ payout }: { payout: PayoutDto }) {
       ? 'Sent to your MoMo'
       : cancelled
         ? 'Cancelled — the money is back in your balance'
-        : 'On its way to your MoMo';
+        : checking
+          ? 'Being checked by Sua'
+          : payout.paidByHand
+            ? 'Being sent by Sua'
+            : 'On its way to your MoMo';
   const when = new Date(payout.completedAt ?? payout.requestedAt).toLocaleDateString(undefined, {
     day: 'numeric',
     month: 'short',
