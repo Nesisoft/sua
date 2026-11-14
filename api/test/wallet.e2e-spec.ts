@@ -3,6 +3,7 @@ import { createHmac } from 'crypto';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import {
+  AuditLog,
   Booking,
   Contract,
   ContractSubject,
@@ -12,6 +13,7 @@ import {
   Notification,
   Payment,
   Payout,
+  PayoutPreference,
   Session,
   Subject,
   TeacherProfile,
@@ -920,6 +922,306 @@ describe('money engine (Phase 4)', () => {
       expect(view.body.balanceMinor).toBeNull();
       expect(view.body.readError).toBe('paystack unreachable');
       expect(view.body.driftMinor).toBeNull();
+    });
+  });
+
+
+  describe('switching automatic payouts off, and paying by hand', () => {
+    let handTutor: string;
+    let handToken: string;
+    let pendingA: string; // sent before the switch-off, still pending at the gateway
+    let pendingB: string;
+    let queued: string; // asked for while off
+    let autoQueued: string; // auto-withdraw while off
+
+    const sweep = () => http.post('/admin/scheduler/auto-payouts').set(auth(adminToken)).expect(200);
+    const row = (id: string) => ds.getRepository(Payout).findOneByOrFail({ id });
+    const wallet = () => http.get('/wallet/me').set(auth(handToken)).expect(200);
+    /** Move a queued request past the sweep's "still on its way" window. */
+    const age = (id: string) =>
+      ds.query(`UPDATE payouts SET requested_at = now() - interval '10 minutes' WHERE id = $1`, [id]);
+    /** Backdate `updated_at`, which a trigger otherwise resets on every update. */
+    const quiet = async (id: string) => {
+      await ds.transaction(async (m) => {
+        await m.query(`SET LOCAL session_replication_role = replica`);
+        await m.query(`UPDATE payouts SET updated_at = now() - interval '20 minutes' WHERE id = $1`, [id]);
+      });
+    };
+
+    beforeAll(async () => {
+      payoutProvider.balanceMinor = null;
+      app.get(TreasuryService).forget();
+      const u = await ds.getRepository(User).save(
+        ds.getRepository(User).create({
+          role: 'teacher',
+          phoneE164: '+233291000055',
+          fullName: 'Hand Tutor',
+          status: 'active',
+          phoneVerifiedAt: new Date(),
+        }),
+      );
+      handTutor = u.id;
+      await ds.getRepository(TeacherProfile).save(
+        ds.getRepository(TeacherProfile).create({
+          userId: handTutor,
+          capability: 'virtual',
+          verificationStatus: 'approved',
+          ratingAvg: 0,
+          completedSessions: 0,
+          serviceRadiusKm: 10,
+          languages: ['English'],
+        }),
+      );
+      handToken = (await app.get(TokenService).issuePair({ id: handTutor, role: 'teacher' })).accessToken;
+      await app.get(LedgerService).post(
+        `test:fund:hand:${handTutor}`,
+        [
+          { account: { type: 'escrow_holding' }, amountMinor: -60000 },
+          { account: { type: 'teacher_wallet', ownerId: handTutor }, amountMinor: 60000 },
+        ],
+        { description: 'test', currency: 'GHS' },
+      );
+      // Two transfers already moving at the gateway before anyone switches anything off.
+      const a = await http.post('/wallet/me/payouts').set(auth(handToken)).send({ amountMinor: 2000, momoNumber: 'PENDING' }).expect(200);
+      const b = await http.post('/wallet/me/payouts').set(auth(handToken)).send({ amountMinor: 1500, momoNumber: 'PENDING' }).expect(200);
+      pendingA = a.body.id;
+      pendingB = b.body.id;
+    });
+
+    afterAll(async () => {
+      // Leave payouts automatic for anything that runs after this block.
+      await http.post('/admin/payouts/resume').set(auth(adminToken)).send({}).expect(200);
+    });
+
+    it('needs a real reason to switch payouts off, and only staff can', async () => {
+      await http.post('/admin/payouts/pause').set(auth(adminToken)).send({}).expect(400);
+      await http.post('/admin/payouts/pause').set(auth(adminToken)).send({ reason: 'short' }).expect(400);
+      await http.post('/admin/payouts/pause').set(auth(handToken)).send({ reason: 'I would like to stop it' }).expect(403);
+      const state = await http.get('/admin/payouts/control').set(auth(adminToken)).expect(200);
+      expect(state.body.automatic).toBe(true);
+    });
+
+    it('switching off pages every admin, and repeating it adds nothing', async () => {
+      const res = await http
+        .post('/admin/payouts/pause')
+        .set(auth(adminToken))
+        .send({ reason: 'Checking a batch of MoMo numbers' })
+        .expect(200);
+      expect(res.body).toMatchObject({ automatic: false, byName: 'Admin', reason: 'Checking a batch of MoMo numbers' });
+      await http.post('/admin/payouts/pause').set(auth(adminToken)).send({ reason: 'Clicked a second time' }).expect(200);
+      expect(await ds.getRepository(AuditLog).count({ where: { action: 'payouts.paused' } })).toBe(1);
+      const again = await http.get('/admin/payouts/control').set(auth(adminToken)).expect(200);
+      expect(again.body.reason).toBe('Checking a batch of MoMo numbers'); // the first reason survives
+      expect(
+        await ds.getRepository(Notification).count({ where: { userId: adminId, template: 'ops_payouts_paused' } }),
+      ).toBe(1);
+    });
+
+    it('while off, a withdrawal is accepted and set aside, but nothing is sent', async () => {
+      const sentBefore = payoutProvider.sent.length;
+      const res = await http.post('/wallet/me/payouts').set(auth(handToken)).send({ amountMinor: 10000, momoNumber: '0244000555' }).expect(200);
+      queued = res.body.id;
+      expect(res.body.status).toBe('requested');
+
+      // The tutor is told it waits for a check — and the money is reserved.
+      const view = await wallet();
+      expect(view.body.withdrawalsUnderReview).toBe(true);
+      expect(view.body.pendingPayoutMinor).toBe(2000 + 1500 + 10000);
+
+      // Auto-withdraw queues too, rather than sending.
+      await ds.getRepository(PayoutPreference).save(
+        ds.getRepository(PayoutPreference).create({ teacherId: handTutor, autoWithdraw: true, thresholdMinor: 1000, momoNumber: '0244000556' }),
+      );
+      await age(queued);
+      for (let i = 0; i < 3; i++) await sweep();
+      await ds.getRepository(PayoutPreference).update({ teacherId: handTutor }, { autoWithdraw: false });
+
+      const auto = await ds.getRepository(Payout).findOneByOrFail({ teacherId: handTutor, isAuto: true });
+      autoQueued = auto.id;
+      expect(auto.status).toBe('requested');
+      expect(auto.amountMinor).toBe(60000 - 2000 - 1500 - 10000);
+      expect(payoutProvider.sent.length).toBe(sentBefore); // nothing at all went out
+      expect((await row(queued)).status).toBe('requested');
+      expect((await row(queued)).attemptCount).toBe(0);
+
+      // An admin retry is refused rather than quietly sending.
+      await http.post(`/admin/payouts/${queued}/retry`).set(auth(adminToken)).expect(409);
+
+      const awaiting = await http.get('/admin/payouts/awaiting').set(auth(adminToken)).expect(200);
+      const ids = awaiting.body.map((p: { id: string }) => p.id);
+      expect(ids).toEqual(expect.arrayContaining([queued, autoQueued]));
+      expect(awaiting.body.find((p: { id: string }) => p.id === queued).teacherName).toBe('Hand Tutor');
+    });
+
+    it('still records money that had already moved before the switch-off', async () => {
+      // By the sweep...
+      payoutProvider.resolve(payoutProvider.lastRefFor(pendingA), 'success');
+      await sweep();
+      expect((await row(pendingA)).status).toBe('paid');
+      // ...and by the gateway's webhook.
+      const ref = payoutProvider.lastRefFor(pendingB);
+      const body = JSON.stringify({ event: 'transfer.success', data: { reference: ref, transfer_code: `tr_${ref}` } });
+      await http
+        .post('/payments/paystack/webhook')
+        .set('content-type', 'application/json')
+        .set('x-paystack-signature', signWebhook(body))
+        .send(body)
+        .expect(200);
+      expect((await row(pendingB)).status).toBe('paid');
+      expect(payoutProvider.sentFor(pendingA)).toBe(1);
+      expect(payoutProvider.sentFor(pendingB)).toBe(1);
+    });
+
+    it('pays a withdrawal by hand: claimed, then recorded once, booked like any payout', async () => {
+      const walletBefore = await balanceOf('teacher_wallet', handTutor);
+      // Recording before claiming is refused: nothing would stop the gateway also sending it.
+      await http.post(`/admin/payouts/${queued}/mark-paid`).set(auth(adminToken)).send({ providerRef: 'MP261114.0001.A1' }).expect(409);
+
+      const claimed = await http.post(`/admin/payouts/${queued}/claim-manual`).set(auth(adminToken)).expect(200);
+      expect(claimed.body).toMatchObject({ status: 'processing', paidByHand: true, teacherName: 'Hand Tutor', momoNumber: '0244000555' });
+      // Claiming twice is harmless.
+      await http.post(`/admin/payouts/${queued}/claim-manual`).set(auth(adminToken)).expect(200);
+
+      await http.post(`/admin/payouts/${queued}/mark-paid`).set(auth(adminToken)).send({ providerRef: 'x' }).expect(400);
+      const paid = await http
+        .post(`/admin/payouts/${queued}/mark-paid`)
+        .set(auth(adminToken))
+        .send({ providerRef: 'MP261114.0001.A1', note: 'Sent from the company line' })
+        .expect(200);
+      expect(paid.body).toMatchObject({ status: 'paid', providerRef: 'MP261114.0001.A1', paidByHand: true });
+      expect(payoutProvider.sentFor(queued)).toBe(0); // the gateway never touched it
+      expect(await balanceOf('teacher_wallet', handTutor)).toBe(walletBefore - 10000);
+
+      // A second click posts nothing.
+      await http.post(`/admin/payouts/${queued}/mark-paid`).set(auth(adminToken)).send({ providerRef: 'MP261114.0001.A1' }).expect(409);
+      expect(await ds.getRepository(LedgerTransaction).count({ where: { reference: `payout:${queued}` } })).toBe(1);
+      expect(await balanceOf('teacher_wallet', handTutor)).toBe(walletBefore - 10000);
+
+      const told = await ds.getRepository(Notification).findOneOrFail({ where: { userId: handTutor, template: 'payout_paid' }, order: { createdAt: 'DESC' } });
+      expect(told.payload).toMatchObject({ payoutId: queued, byHand: true });
+
+      const treasury = await http.get('/admin/treasury').set(auth(adminToken)).expect(200);
+      expect(treasury.body.paidByHandMinor).toBe(10000);
+      const rec = await http.get('/admin/reconciliation').set(auth(adminToken)).expect(200);
+      expect(rec.body.ok).toBe(true);
+    });
+
+    it('will not let a payout the gateway may still send be paid by hand', async () => {
+      // Pending at the gateway → wait.
+      const p = await ds.getRepository(Payout).save(
+        ds.getRepository(Payout).create({
+          teacherId: handTutor, amountMinor: 700, currency: 'GHS', channel: 'mtn_momo', momoNumber: '0244000557',
+          status: 'processing', attemptCount: 1, provider: 'paystack',
+        }),
+      );
+      await payoutProvider.transfer({ reference: `payout:${p.id}:1`, amountMinor: 700, currency: 'GHS', momoNumber: 'PENDING', channel: 'mtn_momo' });
+      const pending = await http.post(`/admin/payouts/${p.id}/claim-manual`).set(auth(adminToken)).expect(409);
+      expect(pending.body.message).toMatch(/still sending/);
+
+      // It goes through after all → recorded, and the operator is told not to send money.
+      payoutProvider.resolve(`payout:${p.id}:1`, 'success');
+      const done = await http.post(`/admin/payouts/${p.id}/claim-manual`).set(auth(adminToken)).expect(409);
+      expect(done.body.message).toMatch(/do not send money/);
+      expect((await row(p.id)).status).toBe('paid');
+
+      // The gateway has no record yet, but an attempt was made moments ago → wait.
+      const recent = await ds.getRepository(Payout).save(
+        ds.getRepository(Payout).create({
+          teacherId: handTutor, amountMinor: 800, currency: 'GHS', channel: 'mtn_momo', momoNumber: '0244000558',
+          status: 'processing', attemptCount: 1, provider: 'paystack',
+        }),
+      );
+      const early = await http.post(`/admin/payouts/${recent.id}/claim-manual`).set(auth(adminToken)).expect(409);
+      expect(early.body.message).toMatch(/last few minutes/);
+      await quiet(recent.id);
+      await http.post(`/admin/payouts/${recent.id}/claim-manual`).set(auth(adminToken)).expect(200);
+    });
+
+    it('cancels a withdrawal: the money returns to the tutor, who is never told why', async () => {
+      // Measured on what is reserved, not what is available: the rows the test
+      // above inserted directly were never reserved, so `availableMinor` is
+      // clamped at zero here and would hide the difference.
+      const before = (await wallet()).body.pendingPayoutMinor;
+      await http.post(`/admin/payouts/${autoQueued}/cancel`).set(auth(adminToken)).send({ reason: 'short' }).expect(400);
+      const res = await http
+        .post(`/admin/payouts/${autoQueued}/cancel`)
+        .set(auth(adminToken))
+        .send({ reason: 'Suspected fraudulent account' })
+        .expect(200);
+      expect(res.body.status).toBe('cancelled');
+      expect((await wallet()).body.pendingPayoutMinor).toBe(before - (60000 - 2000 - 1500 - 10000));
+
+      const told = await ds.getRepository(Notification).findOneOrFail({ where: { userId: handTutor, template: 'payout_cancelled' } });
+      expect(JSON.stringify(told.payload)).not.toMatch(/fraud/i);
+      const inbox = await http.get('/me/notifications').set(auth(handToken)).expect(200);
+      expect(JSON.stringify(inbox.body)).not.toMatch(/fraud/i);
+      const audit = await ds.getRepository(AuditLog).findOneOrFail({ where: { action: 'payout.cancelled', entityId: autoQueued } });
+      expect(audit.changes).toMatchObject({ reason: 'Suspected fraudulent account' });
+      // Nothing to cancel twice.
+      await http.post(`/admin/payouts/${autoQueued}/cancel`).set(auth(adminToken)).send({ reason: 'Suspected fraudulent account' }).expect(409);
+    });
+
+    it('gives a claimed payout back to automatic sending', async () => {
+      const res = await http.post('/wallet/me/payouts').set(auth(handToken)).send({ amountMinor: 3000, momoNumber: '0244000559' }).expect(200);
+      await http.post(`/admin/payouts/${res.body.id}/claim-manual`).set(auth(adminToken)).expect(200);
+      const back = await http.post(`/admin/payouts/${res.body.id}/release-manual`).set(auth(adminToken)).expect(200);
+      expect(back.body).toMatchObject({ status: 'requested', paidByHand: false });
+      await http.post(`/admin/payouts/${res.body.id}/release-manual`).set(auth(adminToken)).expect(409);
+    });
+
+    it('re-pages a forgotten switch-off once a day', async () => {
+      await ds.query(
+        `UPDATE audit_log SET created_at = now() - interval '30 hours' WHERE action = 'payouts.paused'`,
+      );
+      const first = await http.post('/admin/scheduler/monitor').set(auth(adminToken)).expect(200);
+      expect(first.body.payoutsPaused).toBe(1);
+      const reminder = await ds.getRepository(Notification).findOneOrFail({
+        where: { userId: adminId, template: 'ops_payouts_paused' },
+        order: { createdAt: 'DESC' },
+      });
+      expect(reminder.payload).toMatchObject({ hours: 30, byName: 'Admin' });
+      const again = await http.post('/admin/scheduler/monitor').set(auth(adminToken)).expect(200);
+      expect(again.body.payoutsPaused).toBe(0); // deduped for the day
+
+      const metrics = await http.get('/admin/metrics').set(auth(adminToken)).expect(200);
+      expect(metrics.body.payoutsPaused).toBe(true);
+      expect(metrics.body.payoutsAwaitingReview).toBeGreaterThanOrEqual(2);
+    });
+
+    it('back on: queued withdrawals go out once each, and claimed ones never do', async () => {
+      const claimed = (await ds.getRepository(Payout).findOneByOrFail({ teacherId: handTutor, momoNumber: '0244000558' })).id;
+      const released = (await ds.getRepository(Payout).findOneByOrFail({ teacherId: handTutor, momoNumber: '0244000559' })).id;
+      const res = await http.post('/admin/payouts/resume').set(auth(adminToken)).send({ note: 'Batch checked' }).expect(200);
+      expect(res.body.automatic).toBe(true);
+      expect((await wallet()).body.withdrawalsUnderReview).toBe(false);
+
+      // Not yet: it might still be on its way through a request.
+      await sweep();
+      expect(payoutProvider.sentFor(released)).toBe(0);
+      await age(released);
+      await sweep();
+      await sweep();
+      expect(payoutProvider.sentFor(released)).toBe(1);
+      expect((await row(released)).status).toBe('paid');
+
+      // Claimed for a hand payment: invisible to every automatic path.
+      expect(payoutProvider.sentFor(claimed)).toBe(0);
+      expect((await row(claimed)).status).toBe('processing');
+      await http.post(`/admin/payouts/${claimed}/retry`).set(auth(adminToken)).expect(409);
+    });
+
+    it('a caller holding a stale copy of a payout cannot send it after it was claimed', async () => {
+      const res = await http.post('/wallet/me/payouts').set(auth(handToken)).send({ amountMinor: 900, momoNumber: 'PENDING' }).expect(200);
+      expect(payoutProvider.sentFor(res.body.id)).toBe(1);
+      // A sweep reads the row, then the gateway confirms that attempt failed...
+      payoutProvider.resolve(payoutProvider.lastRefFor(res.body.id), 'failed');
+      const stale = await row(res.body.id);
+      // ...and while it was asking, an operator claimed it.
+      await quiet(res.body.id);
+      await http.post(`/admin/payouts/${res.body.id}/claim-manual`).set(auth(adminToken)).expect(200);
+      await app.get(PayoutService).process(stale);
+      expect(payoutProvider.sentFor(res.body.id)).toBe(1); // no second transfer
+      expect((await row(res.body.id)).provider).toBe('manual');
     });
   });
 

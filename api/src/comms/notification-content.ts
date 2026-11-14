@@ -461,6 +461,16 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
   },
   payout_paid: (p) => {
     const amt = money(p);
+    if (p?.byHand === true) {
+      // Sent by a person from Sua's own MoMo number, so it has already left.
+      return {
+        title: 'Withdrawal sent',
+        body: amt
+          ? `Sua has sent ${amt} to your mobile money.`
+          : 'Sua has sent your withdrawal to your mobile money.',
+        sms: amt ? `Sua: we have sent ${amt} to your mobile money.` : 'Sua: we have sent your withdrawal to your mobile money.',
+      };
+    }
     return {
       title: 'Withdrawal sent',
       body: amt
@@ -481,6 +491,19 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
       sms: amt
         ? `Sua: ${amt} withdrawal failed. Check your MoMo number in the app.`
         : 'Sua: your withdrawal failed. Check your MoMo number in the app.',
+    };
+  },
+  // The reason is internal (it can be about fraud), so this never gives one.
+  payout_cancelled: (p) => {
+    const amt = money(p);
+    return {
+      title: 'Withdrawal cancelled',
+      body: amt
+        ? `Your ${amt} withdrawal was cancelled and the money is back in your Sua balance. Contact Sua if you have questions.`
+        : 'Your withdrawal was cancelled and the money is back in your Sua balance. Contact Sua if you have questions.',
+      sms: amt
+        ? `Sua: ${amt} withdrawal cancelled. It is back in your balance.`
+        : 'Sua: your withdrawal was cancelled. The money is back in your balance.',
     };
   },
   // Sua sends refunds by manual mobile money, so this must NOT promise a time.
@@ -748,6 +771,30 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         ? `${n} tutor withdrawal(s) could not be sent and are waiting in the manual queue. Each one is a tutor who asked for their money and has not received it.`
         : 'Tutor withdrawals could not be sent and are waiting in the manual queue.',
       sms: 'Sua ops: tutor withdrawals failed and need a manual retry. Open the admin payouts queue.',
+    };
+  },
+  ops_payouts_paused: (p) => {
+    const by = str(p, 'byName');
+    const reason = str(p, 'reason');
+    const hours = num(p, 'hours');
+    const waiting = num(p, 'waiting');
+    const who = by ? ` by ${by}` : '';
+    const since = hours ? ` ${hours} hours ago` : '';
+    const queue = waiting ? ` ${waiting} withdrawal(s) are waiting.` : '';
+    return {
+      title: hours ? 'Tutor payouts are still switched off' : 'Tutor payouts switched off',
+      body: `Automatic payouts were switched off${who}${since}${reason ? `: ${reason}` : ''}. Withdrawals are queued until someone pays them by hand or switches payouts back on.${queue}`,
+      sms: hours
+        ? `Sua ops: tutor payouts have been off for ${hours} hours. Check the admin payouts page.`
+        : 'Sua ops: automatic tutor payouts were switched off. Check the admin payouts page.',
+    };
+  },
+  ops_payouts_resumed: (p) => {
+    const by = str(p, 'byName');
+    return {
+      title: 'Tutor payouts switched back on',
+      body: `Automatic payouts were switched back on${by ? ` by ${by}` : ''}. Queued withdrawals go out on the next hourly sweep.`,
+      sms: 'Sua ops: automatic tutor payouts are back on.',
     };
   },
   ops_payment_unmatched: (p) => {

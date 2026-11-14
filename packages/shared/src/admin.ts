@@ -96,6 +96,10 @@ export interface OpsMetricsDto {
   treasuryWithdrawableMinor: number;
   /** Withdrawals parked because the balance was short. Nothing was sent. */
   payoutsHeldForFunding: number;
+  /** True while automatic payouts are switched off (see `PayoutControlDto`). */
+  payoutsPaused: boolean;
+  /** Withdrawals waiting for an operator: queued while off, or claimed to pay by hand. */
+  payoutsAwaitingReview: number;
   liveOps: LiveOpsDto;
 }
 

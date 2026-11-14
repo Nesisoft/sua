@@ -1,6 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import type { TreasuryPositionDto } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
+import { Payout } from '../database/entities';
 import { LedgerService } from './ledger.service';
 import { PAYOUT_PROVIDER, type PayoutProvider } from './payout-provider';
 
@@ -44,6 +47,7 @@ export class TreasuryService {
     private readonly ledger: LedgerService,
     private readonly config: AppConfigService,
     @Inject(PAYOUT_PROVIDER) private readonly provider: PayoutProvider,
+    @InjectRepository(Payout) private readonly payouts: Repository<Payout>,
   ) {}
 
   /**
@@ -110,13 +114,14 @@ export class TreasuryService {
    * left in `driftMinor` on purpose. That residue is the number worth watching.
    */
   async position(currency = 'GHS', now: Date = new Date()): Promise<TreasuryPositionDto> {
-    const [balance, momo, escrow, wallets, revenue, refunds] = await Promise.all([
+    const [balance, momo, escrow, wallets, revenue, refunds, byHand] = await Promise.all([
       this.gatewayBalance(currency, now),
       this.ledger.totalByType('momo_clearing', currency),
       this.ledger.totalByType('escrow_holding', currency),
       this.ledger.totalByType('teacher_wallet', currency),
       this.ledger.totalByType('platform_revenue', currency),
       this.ledger.totalByType('refund_clearing', currency),
+      this.paidByHandMinor(currency),
     ]);
     const expectedMinor = -momo;
     // What people outside Sua can ask for. platform_revenue is Sua's own money
@@ -134,6 +139,27 @@ export class TreasuryService {
       escrowHeldMinor: escrow,
       refundsOwedMinor: refunds,
       platformRevenueMinor: revenue,
+      paidByHandMinor: byHand,
     };
+  }
+
+  /**
+   * Tutor payouts sent by hand from Sua's own mobile money number, to date.
+   *
+   * They are booked exactly like gateway payouts (a decision, 2026-11), so each
+   * one leaves the gateway holding that much MORE than the books expect — until
+   * money is moved across. Reported beside the drift so an operator can read it,
+   * not subtracted from it: once money moves the correction would be wrong, and
+   * a drift that silently corrects itself is how a real gap goes unnoticed.
+   */
+  private async paidByHandMinor(currency: string): Promise<number> {
+    const row = await this.payouts
+      .createQueryBuilder('p')
+      .select('COALESCE(SUM(p.amount_minor), 0)', 'sum')
+      .where("p.status = 'paid'")
+      .andWhere("p.provider = 'manual'")
+      .andWhere('p.currency = :currency', { currency })
+      .getRawOne<{ sum: string }>();
+    return Number(row?.sum ?? 0);
   }
 }

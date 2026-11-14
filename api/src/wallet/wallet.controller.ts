@@ -15,12 +15,14 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { CancelPayoutDto, MarkPayoutPaidDto, PausePayoutsDto, ResumePayoutsDto } from './dto/payout-control.dto';
 import { RequestPayoutDto } from './dto/request-payout.dto';
 import { UpdatePayoutPreferenceDto } from './dto/update-payout-preference.dto';
 import { EarningsService } from './earnings.service';
 import { EscrowLifecycleService } from './escrow-lifecycle.service';
 import { EscrowService } from './escrow.service';
 import { LedgerService } from './ledger.service';
+import { PayoutControlService } from './payout-control.service';
 import { PayoutService } from './payout.service';
 import { ReconciliationService } from './reconciliation.service';
 import { TreasuryService } from './treasury.service';
@@ -34,6 +36,7 @@ export class WalletController {
     private readonly ledger: LedgerService,
     private readonly payouts: PayoutService,
     private readonly earnings: EarningsService,
+    private readonly control: PayoutControlService,
   ) {}
 
   /**
@@ -45,14 +48,17 @@ export class WalletController {
    */
   @Get()
   async wallet(@CurrentUser() user: AuthUser) {
-    const [view, pendingPayoutMinor] = await Promise.all([
+    const [view, pendingPayoutMinor, automatic] = await Promise.all([
       this.ledger.getWalletView(user.userId),
       this.payouts.inFlightMinor(user.userId),
+      this.control.isAutomatic(),
     ]);
     return {
       ...view,
       pendingPayoutMinor,
       availableMinor: Math.max(0, view.balanceMinor - pendingPayoutMinor),
+      // Whether a withdrawal waits for Sua to check it. Never the reason why.
+      withdrawalsUnderReview: !automatic,
     };
   }
 
@@ -94,6 +100,7 @@ export class AdminMoneyController {
     private readonly escrow: EscrowService,
     private readonly escrowLifecycle: EscrowLifecycleService,
     private readonly treasury: TreasuryService,
+    private readonly control: PayoutControlService,
   ) {}
 
   /** Live contracts whose current month has not been paid for — the chase list. */
@@ -123,7 +130,7 @@ export class AdminMoneyController {
   /** Withdrawals parked because the gateway balance was short — nothing was sent. */
   @Get('payouts/held')
   heldPayouts() {
-    return this.payouts.listHeldForFunding().then((rows) => rows.map((p) => this.payouts.toPublicDto(p)));
+    return this.payouts.listHeldForFunding().then((rows) => this.payouts.toAdminDtos(rows));
   }
 
   @Get('payouts/failed')
@@ -135,6 +142,68 @@ export class AdminMoneyController {
   @HttpCode(HttpStatus.OK)
   retry(@Param('id', ParseUUIDPipe) id: string) {
     return this.payouts.adminRetry(id);
+  }
+
+  // --- automatic payouts on/off, and paying by hand ---
+
+  /** Whether withdrawals are sent automatically, and who last changed that and why. */
+  @Get('payouts/control')
+  payoutControl() {
+    return this.control.state();
+  }
+
+  /**
+   * Stop sending withdrawals automatically. Requests are still accepted and wait
+   * for an operator; money already moving is still recorded. Pages every admin.
+   */
+  @Post('payouts/pause')
+  @HttpCode(HttpStatus.OK)
+  pausePayouts(@CurrentUser() user: AuthUser, @Body() dto: PausePayoutsDto) {
+    return this.control.pause(user.userId, dto.reason);
+  }
+
+  /** Send withdrawals automatically again; queued ones go out on the next hourly sweep. */
+  @Post('payouts/resume')
+  @HttpCode(HttpStatus.OK)
+  resumePayouts(@CurrentUser() user: AuthUser, @Body() dto: ResumePayoutsDto) {
+    return this.control.resume(user.userId, dto.note);
+  }
+
+  /** Withdrawals waiting for a person: queued while off, or claimed to pay by hand. */
+  @Get('payouts/awaiting')
+  awaitingPayouts() {
+    return this.payouts.listAwaitingReview();
+  }
+
+  /**
+   * Step 1 of a hand payment: take the payout out of automatic sending. Checks
+   * the gateway first, so nothing it is already sending can also be paid by hand.
+   */
+  @Post('payouts/:id/claim-manual')
+  @HttpCode(HttpStatus.OK)
+  claimManual(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.payouts.claimForHandPayment(id, user.userId);
+  }
+
+  /** Step 3: record the money sent from Sua's own mobile money number. */
+  @Post('payouts/:id/mark-paid')
+  @HttpCode(HttpStatus.OK)
+  markPaid(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MarkPayoutPaidDto) {
+    return this.payouts.markPaidByHand(id, user.userId, dto.providerRef, dto.note);
+  }
+
+  /** Undo a claim nobody acted on: hand the payout back to automatic sending. */
+  @Post('payouts/:id/release-manual')
+  @HttpCode(HttpStatus.OK)
+  releaseManual(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.payouts.releaseHandPayment(id, user.userId);
+  }
+
+  /** Don't pay: the money goes back to the tutor's available balance. The reason stays internal. */
+  @Post('payouts/:id/cancel')
+  @HttpCode(HttpStatus.OK)
+  cancelPayout(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelPayoutDto) {
+    return this.payouts.cancel(id, user.userId, dto.reason);
   }
 
   @Post('contracts/:id/escrow-refund')

@@ -24,20 +24,20 @@ detailed how-to lives in two runbooks:
       *Money at the gateway*, and confirm the figure matches the Paystack dashboard on day one.
 - [ ] **SMS gateway** — **Hubtel** (default: Client ID + Secret + approved Sender ID; confirm your account's req/min limit) *or* **Arkesel** (self-serve). A **USSD short code** is tier-3/optional and expects Hubtel's callback shape.
 - [ ] **Firebase** project — FCM service-account JSON (HTTP v1).
-- [ ] **Object storage** — S3-compatible **private** bucket (e.g. Cloudflare R2) + keys.
-- [ ] **Host + domain + TLS** — public HTTPS (needed for the Paystack webhook + USSD callback).
+- [x] **Object storage** — S3-compatible **private** bucket (e.g. Cloudflare R2) + keys. — ✅ the live `/health/ready` reports storage **up** (checked 2026-11-14). Still do one real upload from a preview build: it is the only way to confirm the upload-link checksum fix against R2.
+- [x] **Host + domain + TLS** — public HTTPS (needed for the Paystack webhook + USSD callback). — ✅ API at `https://sua-api-poeu.onrender.com`, website at `https://sua.nesisoft.com` (checked 2026-11-14).
 - [ ] **Apple Developer** (organization, **D-U-N-S**) + **Google Play Console** (organization) — *both have multi-day lead time.*
 - [ ] **Legal reviewed** — drafts of all five documents live in `docs/legal/` and are already published (API `/legal/:type`, the website's `/legal/`, and in-app): the Terms, the Privacy Policy, the Child Safety & Code of Conduct, the **Identity Verification Notice** and the **Children's Data Notice**. **A Ghanaian lawyer must review them before the pilot** — see the checklist at the foot of each. The two notices were published under version `2026-01-01`, the version existing consents already carry; each checklist says why and what the remedy is if the reviewer disagrees. Also: **Act 843 data-controller registration**; financial/payment-handling compliance reviewed (in particular whether holding escrow requires Bank of Ghana authorisation).
 - [x] **[iOS blocker] in-app account-deletion path** — ✅ shipped (Profile → Privacy → Delete my account).
 
 ## 1. Deploy the backend  → [Deployment Runbook](SUA-DEPLOYMENT.md)
 
-- [ ] Provision Postgres 16 + Redis 7 (TLS) + storage bucket.
-- [ ] Fill the secret store from [`.env.production.example`](../.env.production.example); generate + **back up** `FIELD_ENCRYPTION_KEY` / `BLIND_INDEX_KEY`.
+- [x] Provision Postgres 16 + Redis 7 (TLS) + storage bucket. — ✅ the live `/health/ready` reports database, Redis and storage **up** (checked 2026-11-14).
+- [ ] Fill the secret store from [`.env.production.example`](../.env.production.example); generate + **back up** `FIELD_ENCRYPTION_KEY` / `BLIND_INDEX_KEY`. (Filled — the live API boots, which it cannot do with a required variable missing. **Confirm the two keys are backed up somewhere other than Render**: lose them and every encrypted Ghana Card is unreadable.)
 - [ ] Flip integrations to prod: `PAYSTACK_SECRET_KEY=sk_live_…`, `OTP_SENDER=sms` + `SMS_SENDER=hubtel` (+ creds), `PUSH_SENDER=fcm` (+ their creds).
-- [ ] Run migrations once (`db:migrate` applies every pending file); deploy the API container.
+- [x] Run migrations once (`db:migrate` applies every pending file); deploy the API container. — ✅ the live API reports migrations 1–18 applied (checked 2026-11-14).
 - [ ] `SCHEDULER_ENABLED=true` on **exactly one** instance (nothing settles/pays out otherwise).
-- [ ] `GET /health/ready` → 200 (Redis + storage + migrations OK).
+- [x] `GET /health/ready` → 200 (Redis + storage + migrations OK). — ✅ (checked 2026-11-14).
 - [ ] Create the first admin (`admin:create`).
 - [ ] Build + host the admin web (`VITE_API_URL` baked in); log in.
 - [x] Build + host the **public website** (`site/`, `SITE_API_URL` baked in): landing page, legal documents, help. Check `/legal/privacy.html` renders and names the version `POLICY_VERSION_PRIVACY` is set to. — ✅ live at `https://sua.nesisoft.com`; its privacy page names 2026-09-10, the version the API serves.
@@ -50,10 +50,14 @@ detailed how-to lives in two runbooks:
 - [ ] USSD callback → the public API (optional, tier-3). SMS needs no inbound wiring.
 - [ ] **Smoke test** (Deployment Runbook §10): OTP SMS arrives → teacher onboard + approve → parent book + pay (test mode) → match → generate → check-in → **settle → ledger reconciles to zero**.
 - [ ] Seed baseline catalog if needed (levels/subjects/pricing bands/fee rules via the admin Catalog).
+- [ ] **Rehearse the payout fallback** before real money moves: in admin → Payouts, switch automatic payouts
+      off, have a test tutor withdraw, pay it **by hand** from the company MoMo number and record the
+      transaction ID, then switch payouts back on. It is the lever for a Paystack incident or a suspicious
+      withdrawal, and the time to learn it is not during one. See SUA-DEPLOYMENT §11.
 
 ## 3. Ship the mobile apps  → [Store Submission Runbook](SUA-STORE-SUBMISSION.md)
 
-- [ ] Pre-submission config (mostly done): set the real `EXPO_PUBLIC_API_URL` host + drop `eas submit` credentials into `credentials/`. Both apps' `eas init` (incl. the tutor slug migration), iOS `bundleIdentifier`, usage strings, `version`, and the `eas.json` env/submit scaffolding are ✅.
+- [ ] Pre-submission config (mostly done): drop `eas submit` credentials into `credentials/`. Already ✅: both apps' `EXPO_PUBLIC_API_URL` points at the live API (pinned by `store-config.test.mjs`), both apps' `eas init` (incl. the tutor slug migration), iOS `bundleIdentifier`, usage strings, `version`, and the `eas.json` env/submit scaffolding.
 - [x] **Firebase: `com.nesisoftinc.suatutor` registered** in project `sua-gh`, with the regenerated `google-services.json` committed to both apps — ✅ done. (`store-config.test.mjs` keeps app.json and that file in step; a red test there means an Android build would fail with "No matching client found for package name".)
 - [ ] `development` build → device test (real push + native KYC upload).
 - [ ] `production` builds (Android `.aab` + iOS `.ipa`) via EAS.
@@ -63,6 +67,8 @@ detailed how-to lives in two runbooks:
       listings. Both stores block release without a support URL and email, and the
       published Privacy Policy tells users they can reach us. Point the listings at
       `https://sua.nesisoft.com/help.html` and `https://sua.nesisoft.com/legal/privacy.html`.
+      (The contacts are ✅ live — the API publishes a phone, WhatsApp and email, checked
+      2026-11-14. Only the two listing fields remain.)
 - [ ] **Emergency numbers CONFIRMED** — `GET /support` publishes police, DOVVSU and two
       helplines by default, and they are **unverified**. Check each against the publishing
       body and correct or suppress it with `EMERGENCY_*` on the API host (an empty value
