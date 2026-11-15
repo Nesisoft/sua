@@ -46,12 +46,14 @@ RUN pnpm --filter @sua/shared build && pnpm --filter @sua/api build
 # same files, same versions, same hoisted paths CI ran against, just fewer of them.
 #
 # Then only what the API reads at runtime: its build output and migrations,
-# @sua/shared's build output, and docs/ (sua_engine_init.sql IS migration 0001;
-# docs/legal/ backs the published policy pages and their archived versions). The
-# lockfile and manifests ride along so the image records what it was built from.
+# api/certs (the database provider's root CA, which DATABASE_URL names with
+# sslrootcert= to verify the server), @sua/shared's build output, and docs/
+# (sua_engine_init.sql IS migration 0001; docs/legal/ backs the published policy
+# pages and their archived versions). The lockfile and manifests ride along so
+# the image records what it was built from.
 RUN node api/scripts/prod-closure.cjs /repo /prod api packages/shared \
  && mkdir -p /prod/api /prod/packages/shared \
- && cp -r api/dist api/db api/package.json /prod/api/ \
+ && cp -r api/dist api/db api/certs api/package.json /prod/api/ \
  && cp -r packages/shared/dist packages/shared/package.json /prod/packages/shared/ \
  && cp -r docs /prod/docs \
  && cp package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc /prod/

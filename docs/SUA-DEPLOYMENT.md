@@ -70,15 +70,29 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
 
 1. **Postgres — Supabase.** Use the **session pooler** connection string
    (Project → Connect → Session pooler), which is **port 5432**:
-   `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=no-verify`
+   `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=/repo/api/certs/supabase-root-2021.crt`
    - **Keep port 5432.** Port 6543 is the *transaction* pooler. The scheduler holds a
      session-level advisory lock, which leaks behind a transaction pooler, and then
      every scheduled job (settlement, payouts, billing) is silently skipped.
-   - **Keep an `sslmode`.** node-postgres only encrypts when the URL asks it to, and
-     the API sets no TLS options of its own; with no `sslmode`, the password and every
-     query cross the internet in clear text. `no-verify` encrypts. `verify-full` also
-     checks the server, but pg 8.x needs Supabase's CA (`sslrootcert=`) for it — and
-     it treats `sslmode=require` as `verify-full`, so `require` alone fails to connect.
+   - **Verify the server, don't just encrypt.** node-postgres only encrypts when the
+     URL asks it to, and the API sets no TLS options of its own. Supabase signs its
+     servers with its **own** root CA, which is committed at
+     `api/certs/supabase-root-2021.crt` and shipped in the image at
+     `/repo/api/certs/supabase-root-2021.crt`. `verify-full` with `sslrootcert=` checks
+     both that the certificate chains to it and that it names the host. If the first
+     deploy is refused, the pre-deploy log says why:
+     | Log line | Means | Do |
+     |---|---|---|
+     | `Hostname/IP does not match certificate's altnames` | The pooler's certificate is Supabase's, but does not name this host | Use `?uselibpqcompat=true&sslmode=verify-ca&sslrootcert=/repo/api/certs/supabase-root-2021.crt` — the chain is still checked |
+     | `self-signed certificate in certificate chain` / `unable to get local issuer certificate` | The server's certificate does not chain to this CA (rotated, or a different project type) | Download the current one from Supabase → Database Settings → SSL Configuration, replace the file (the test pins its fingerprint), and redeploy; meanwhile `sslmode=no-verify` |
+     | `ENOENT … supabase-root-2021.crt` | The path is wrong | It is `/repo/api/certs/…` inside the image |
+
+     A failed pre-deploy leaves the running version serving, so trying `verify-full`
+     is safe. `sslmode=no-verify` is the last resort: it encrypts against someone
+     listening but checks nobody, and the API warns at boot while it is set. Don't use
+     a bare `sslmode=require` — pg 8.x treats it as `verify-full` against the public
+     CAs, which Supabase's certificate is not under, so it fails to connect.
+     The CA expires on 2031-04-26; `supabase-ca.spec` fails CI 90 days before that.
    - The API logs a **warning at boot, and in the pre-deploy log**, if either is wrong.
    - Use a long random database password: the pooler is reachable from the internet.
 2. **Redis — Upstash.** The `rediss://` (TLS) URL. Leave **eviction off**: the

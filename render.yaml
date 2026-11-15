@@ -61,12 +61,15 @@ services:
       # Data stores — hosted OUTSIDE Render and set in the dashboard. Never wire
       # these back to a Render database or Key Value (see the header).
       #
-      # Supabase: the SESSION pooler, port 5432 —
-      #   postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=no-verify
+      # Supabase: the SESSION pooler, port 5432, verified against Supabase's root CA
+      # (api/certs, shipped in the image at /repo/api/certs) —
+      #   postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=/repo/api/certs/supabase-root-2021.crt
       # Keep port 5432: 6543 is the TRANSACTION pooler, where the scheduler's
       # session-level advisory lock leaks and scheduled jobs silently stop. Keep an
       # sslmode: without one node-postgres does not encrypt at all. The API logs a
-      # warning at boot (and in the pre-deploy log) if either is wrong.
+      # warning at boot (and in the pre-deploy log) if either is wrong, and when the
+      # connection is encrypted but the server is not verified (sslmode=no-verify).
+      # See docs/SUA-DEPLOYMENT.md §3 for the fallback if verify-full is refused.
       - key: DATABASE_URL
         sync: false
       # Upstash: the rediss:// (TLS) URL. Upstash must not evict keys — the
