@@ -10,8 +10,8 @@ detailed how-to lives in two runbooks:
 > **Status:** the entire **code side** is complete (API phases 0–8, both apps, admin,
 > per-session/per-level model, security hardening, app icons). Everything below is
 > **operational** — external accounts, the actual deploy, store review, legal, and the
-> pilot. Nothing here needs new engineering except the one flagged item (0-account
-> deletion) required for iOS.
+> pilot. Nothing here needs new engineering (the one item that did, in-app account
+> deletion for iOS, has shipped).
 
 ---
 
@@ -32,11 +32,11 @@ detailed how-to lives in two runbooks:
 
 ## 1. Deploy the backend  → [Deployment Runbook](SUA-DEPLOYMENT.md)
 
-- [x] Provision Postgres 16 + Redis 7 (TLS) + storage bucket. — ✅ the live `/health/ready` reports database, Redis and storage **up** (checked 2026-11-14).
-- [ ] **Database and Redis set by hand, outside the Blueprint.** `DATABASE_URL` = Supabase's **session** pooler (port **5432**, never 6543) with `?sslmode=verify-full&sslrootcert=/repo/api/certs/supabase-root-2021.crt` (the CA ships in the image; fallbacks in the runbook §3); `REDIS_URL` = Upstash `rediss://`. Then on the Render Blueprint page: **Manual Sync**, delete any Render Postgres / Key Value a sync recreated, and check the pre-deploy log carries **no** `WARNING:` line about the database. Rotate both passwords if they were ever pasted anywhere.
+- [x] Provision Postgres 16 + Redis 7 (TLS) + storage bucket. — ✅ Postgres on Supabase, Redis on Upstash; the live `/health/ready` reports database, Redis and storage **up** (checked 2026-11-15).
+- [x] **Database and Redis set by hand, outside the Blueprint.** `DATABASE_URL` = Supabase's **session** pooler (port **5432**, never 6543) with `?sslmode=verify-full&sslrootcert=/repo/api/certs/supabase-root-2021.crt` (the CA ships in the image; fallbacks in the runbook §3); `REDIS_URL` = Upstash `rediss://`. Then on the Render Blueprint page: **Manual Sync**, delete any Render Postgres / Key Value a sync recreated, and check the pre-deploy log carries **no** `WARNING:` line about the database. Rotate both passwords if they were ever pasted anywhere. — ✅ done 2026-11-15: both URLs set by hand, the recreated Render Postgres / Key Value deleted, both passwords rotated, the pre-deploy log clean, and `/health/ready` up on the new credentials.
 - [ ] Fill the secret store from [`.env.production.example`](../.env.production.example); generate + **back up** `FIELD_ENCRYPTION_KEY` / `BLIND_INDEX_KEY`. (Filled — the live API boots, which it cannot do with a required variable missing. **Confirm the two keys are backed up somewhere other than Render**: lose them and every encrypted Ghana Card is unreadable.)
 - [ ] Flip integrations to prod: `PAYSTACK_SECRET_KEY=sk_live_…`, `OTP_SENDER=sms` + `SMS_SENDER=hubtel` (+ creds), `PUSH_SENDER=fcm` (+ their creds).
-- [x] Run migrations once (`db:migrate` applies every pending file); deploy the API container. — ✅ the live API reports migrations 1–18 applied (checked 2026-11-14).
+- [x] Run migrations once (`db:migrate` applies every pending file); deploy the API container. — ✅ the live API reports migrations 1–19 applied (checked 2026-11-15).
 - [ ] `SCHEDULER_ENABLED=true` on **exactly one** instance (nothing settles/pays out otherwise).
 - [x] `GET /health/ready` → 200 (Redis + storage + migrations OK). — ✅ (checked 2026-11-14).
 - [ ] Create the first admin (`admin:create`).
@@ -50,7 +50,7 @@ detailed how-to lives in two runbooks:
 - [ ] Paystack **callback URL left BLANK** in the dashboard — Sua sends a per-transaction one (`/pay/:paymentId`). A dashboard-wide callback overrides it and loses the payment id, which drops the parent back to "I've paid — re-check".
 - [ ] USSD callback → the public API (optional, tier-3). SMS needs no inbound wiring.
 - [ ] **Smoke test** (Deployment Runbook §10): OTP SMS arrives → teacher onboard + approve → parent book + pay (test mode) → match → generate → check-in → **settle → ledger reconciles to zero**.
-- [ ] Seed baseline catalog if needed (levels/subjects/pricing bands/fee rules via the admin Catalog).
+- [x] Seed baseline catalog if needed (levels/subjects/pricing bands/fee rules via the admin Catalog). — ✅ the live catalogue serves 4 levels, 47 subjects, 4 pricing bands and 1 fee rule (checked 2026-11-15). Check the bands and the fee rule hold the rates you mean to launch with.
 - [ ] **Rehearse the payout fallback** before real money moves: in admin → Payouts, switch automatic payouts
       off, have a test tutor withdraw, pay it **by hand** from the company MoMo number and record the
       transaction ID, then switch payouts back on. Then move that much from Paystack back to the company
@@ -103,4 +103,4 @@ detailed how-to lives in two runbooks:
 
 - **Backend:** redeploy the previous image tag; restore a pre-migration DB snapshot if a migration must be undone (the runner is forward-only — snapshot **before** each migrating release).
 - **Mobile:** halt the Play staged rollout / pause the App Store phased release.
-- **Money safety net:** if anything looks wrong, the scheduler settlement/payout jobs can be paused (`SCHEDULER_ENABLED=false`) while you investigate — the ledger stays consistent (idempotent, balanced postings) and no funds move until you re-enable it.
+- **Money safety net:** to stop money leaving, switch automatic payouts off in admin → Payouts — requests are still accepted and queue for review, and nothing is sent until you switch them back on. To stop everything scheduled (settlement, payouts, billing), set `SCHEDULER_ENABLED=false` while you investigate — the ledger stays consistent (idempotent, balanced postings) and no funds move until you re-enable it.

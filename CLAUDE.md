@@ -6648,9 +6648,11 @@ sua/
     the chain and skips only the hostname (the fallback if the pooler's certificate does not name its host);
     `no-verify` checks nothing; and a bare `require` is verify-full against the PUBLIC CAs, which fails against
     Supabase. The runbook §3 has a log-line → cause → fix table for the first deploy.
-  - **⚠️ Not verified against the real pooler.** This sandbox cannot reach port 5432 (the egress proxy hangs on it), so
-    the handshake is proven on the first deploy that uses the URL. Trying it is safe: a refused pre-deploy leaves the
-    running version serving.
+  - **✅ Verified live on 2026-11-15.** This sandbox cannot reach port 5432 (the egress proxy hangs on it), so the proof
+    came from production: after `DATABASE_URL` was changed on Render, the redeploy's pre-deploy migration connected
+    to Supabase's pooler with **no `WARNING:` line** — that line prints whenever the URL has no `sslmode` or uses
+    `no-verify` — and `/health/ready` then reported the database up. So Supabase's pooler presents a certificate
+    that chains to this CA. **Do not switch back to `no-verify`.**
   - **The boot warning now names the fix** when the connection is encrypted but unverified (`sslmode=no-verify` on a
     non-private host), pointing at the shipped CA for a Supabase host and at "the provider's CA" otherwise.
   - **`supabase-ca.spec`** (6) pins the certificate's subject, CA flag and **SHA-256 fingerprint** (so a swapped or
