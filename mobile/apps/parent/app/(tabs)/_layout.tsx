@@ -67,8 +67,6 @@ function AuthedTabs() {
         }}
       />
       <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tab('account-circle', 'account-circle-outline') }} />
-      {/* Find is a Home hero action, not a permanent tab (acquisition-phase). Hidden from the bar. */}
-      <Tabs.Screen name="find" options={{ href: null, title: 'Find' }} />
     </Tabs>
   );
 }

@@ -6,10 +6,10 @@ import {
   Button,
   Chip,
   EmptyState,
+  GreenHeader,
   Label,
   Muted,
   Screen,
-  ScreenTitle,
   Segmented,
   colors,
   fonts,
@@ -84,8 +84,10 @@ export default function Find() {
 
   if (wards.data && wards.data.length === 0) {
     return (
-      <Screen contentStyle={{ gap: 18 }}>
-        <ScreenTitle title="Find a tutor" subtitle="Add a child first — tutors are matched to their class." />
+      <Screen
+        header={<GreenHeader title="Find a tutor" subtitle="Add a child first — tutors are matched to their class." onBack={() => router.back()} compact />}
+        contentStyle={{ gap: 18 }}
+      >
         <EmptyState icon="account-child-outline" text="Add a child to see the tutors and subjects for their level." />
         <Button title="Add a child" primary icon="plus" onPress={() => router.push('/wards')} />
       </Screen>
@@ -93,8 +95,13 @@ export default function Find() {
   }
 
   return (
-    <Screen contentStyle={{ gap: 18 }}>
-      <ScreenTitle title="Find a tutor" subtitle="Pick your child, their subjects (up to 3), and mode." />
+    // A screen of its own rather than a hidden tab: Expo Router 58 turns a tab
+    // with `href: null` into one that redirects away, so Home could no longer
+    // open it.
+    <Screen
+      header={<GreenHeader title="Find a tutor" subtitle="Pick your child, their subjects (up to 3), and mode." onBack={() => router.back()} compact />}
+      contentStyle={{ gap: 18 }}
+    >
 
       <View style={{ gap: 8 }}>
         <Label>For which child?</Label>
