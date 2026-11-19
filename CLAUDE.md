@@ -6862,6 +6862,6 @@ sua/
     - `processor-disclosure.spec` +2.
     - **Probes, each failing exactly its own tests:** data moved to top level (1); a wrong topic treated as dead (1);
       dead token not deleted (2); no sandbox retry (1).
-    - Sweep: typecheck · lint · api unit **680** · shared 97 · scripts 18 · comms e2e 24.
+    - Sweep: typecheck · lint · api unit **680** · shared 97 · scripts 18 · **full e2e 39 suites / 435 tests**.
   - **Still needs an iPhone:** a development or preview iOS build, the three keys on a non-production API, and one
     push to see it arrive and open the right screen when tapped.
