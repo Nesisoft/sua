@@ -6,7 +6,7 @@ import { AppConfigService } from '../config/app-config.service';
 import { Notification, User, UserDevice } from '../database/entities';
 import { toNotificationDto } from './comms-view';
 import { renderNotification } from './notification-content';
-import { PUSH_SENDER, type PushSender } from './push/push-sender';
+import { PUSH_SENDER, PushTokenRevoked, type PushApp, type PushSender } from './push/push-sender';
 import { SMS_SENDER, type SmsSender } from './sms/sms-sender';
 import { SmsRateLimiter } from './sms/sms-rate-limiter';
 
@@ -129,37 +129,54 @@ export class NotificationsService {
     //    Ordered by last seen, not by creation: `upsertDevice` refreshes
     //    `lastSeenAt` on every launch but never `createdAt`, so creation order
     //    keeps pointing at a handset someone registered once and abandoned.
-    const device = await this.devices.findOne({
-      where: {
-        userId: n.userId,
-        pushToken: Not(IsNull()),
-        platform: In([...this.push.platforms]),
-      },
-      order: { lastSeenAt: { direction: 'DESC', nulls: 'LAST' }, createdAt: 'DESC' },
-    });
+    //
     // The log sender ALWAYS resolves, so treating it as delivery would mark a row
     // 'sent' and return before the SMS fallback below — silently dropping every
     // critical alert (including ops_welfare_report) the moment a real build
     // registers a device token while PUSH_SENDER is still 'log'. A dev sender
     // must never be able to satisfy a critical notification.
     const pushIsReal = this.push.name !== 'log';
-    if (device?.pushToken && (pushIsReal || !isCriticalTemplate(n.template))) {
-      try {
-        const { providerRef } = await this.push.send(device.pushToken, {
-          title: content.title,
-          body: content.body,
-          data: pushData(n),
+    let user: User | null | undefined;
+    if (pushIsReal || !isCriticalTemplate(n.template)) {
+      // A token the gateway calls dead is forgotten and the next phone tried.
+      // Bounded, so a run of dead tokens can't hold up the sweep.
+      for (let attempt = 0; attempt < MAX_PUSH_ATTEMPTS; attempt++) {
+        const device = await this.devices.findOne({
+          where: {
+            userId: n.userId,
+            pushToken: Not(IsNull()),
+            platform: In([...this.push.platforms]),
+          },
+          order: { lastSeenAt: { direction: 'DESC', nulls: 'LAST' }, createdAt: 'DESC' },
         });
-        await this.mark(n, 'push', 'sent', providerRef ?? null);
-        return 'pushed';
-      } catch (err) {
-        this.logger.warn(`push failed for ${n.id}: ${(err as Error).message}`);
+        if (!device?.pushToken) break;
+        // Which app the phone runs decides the APNs topic. Staff have no mobile
+        // app, so they are never pushed to (and should never have a device row).
+        user ??= await this.users.findOne({ where: { id: n.userId } });
+        const app = pushAppFor(user?.role);
+        if (!app) break;
+        try {
+          const { providerRef } = await this.push.send(
+            { token: device.pushToken, platform: device.platform, app },
+            { title: content.title, body: content.body, data: pushData(n) },
+          );
+          await this.mark(n, 'push', 'sent', providerRef ?? null);
+          return 'pushed';
+        } catch (err) {
+          if (err instanceof PushTokenRevoked) {
+            this.logger.log(`forgetting a dead ${device.platform} push token for ${n.userId}: ${err.message}`);
+            await this.devices.delete({ id: device.id });
+            continue;
+          }
+          this.logger.warn(`push failed for ${n.id}: ${(err as Error).message}`);
+          break;
+        }
       }
     }
 
     // 2. Fall back to SMS for critical templates.
     if (isCriticalTemplate(n.template)) {
-      const user = await this.users.findOne({ where: { id: n.userId } });
+      user ??= await this.users.findOne({ where: { id: n.userId } });
       if (user?.phoneE164) {
         // Gateways cap throughput and OTP logins share the quota. Out of budget =>
         // leave the row QUEUED (never 'failed') so the next sweep retries it.
@@ -194,6 +211,14 @@ export class NotificationsService {
     n.sentAt = status === 'sent' || status === 'delivered' ? new Date() : null;
     await this.repo.save(n);
   }
+}
+
+/** How many of a user's phones to try when a token turns out to be dead. */
+const MAX_PUSH_ATTEMPTS = 3;
+
+/** The app a user's phone runs, from their role; null for staff, who have none. */
+export function pushAppFor(role: string | undefined): PushApp | null {
+  return role === 'parent' ? 'parent' : role === 'teacher' ? 'teacher' : null;
 }
 
 /**

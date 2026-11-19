@@ -37,7 +37,8 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
   CI path depends on them (see the store-submission doc §1a/§1b for the migrations).
 - Admin: **React (web)**.
 - Payments: **Paystack + Hubtel** — MoMo (MTN, Telecel, AirtelTigo), card, bank. SMS + USSD via Hubtel.
-- Push: **Firebase Cloud Messaging**.
+- Push: **Firebase Cloud Messaging** for Android; **Apple (APNs) directly for iPhones** (decision 2026-11 — the
+  app's iOS token is an APNs token FCM cannot use). See "iOS push sent to Apple directly".
 - Auth: **phone-first OTP + JWT** (access + refresh) with role guards. No email/password as the primary path.
 - Money: **integer minor units (pesewas) + ISO currency code. NEVER floats.** Every money movement is ONE balanced double-entry ledger transaction (entries sum to zero).
 - Escrow: **monthly** cadence — one `escrow_holds` row per contract per calendar month.
@@ -6810,3 +6811,57 @@ sua/
     `pnpm build:preview` for both apps (preview builds were already due for a rebuild after the upload-size change),
     then sign in, scan a check-in QR, upload a document, take a profile photo, open the lesson-location picker and
     receive a push.
+
+- **iOS push sent to Apple directly (DONE — keys deliberately NOT set in production).** The iPhone app has always
+  registered an **APNs** token (`getDevicePushTokenAsync()`), while the server only spoke FCM v1, which cannot use
+  one, so iPhones never got a push. **Decision (2026-11): send to Apple directly** rather than add the Firebase iOS
+  SDK to both apps. This amends the locked "push = FCM" line for iOS only. **No migration, no new dependency, no
+  app change.**
+  - **`ApnsPushSender`** (`api/src/comms/push/apns-push-sender.ts`) uses `node:http2` and `node:crypto` only:
+    - **Provider token:** an ES256 JWT signed from the `.p8` (`dsaEncoding: 'ieee-p1363'`, because JOSE wants raw
+      r‖s, not DER). Reused for **50 minutes**, held in memory so it costs no Redis commands. Apple rejects a token
+      over an hour old and throttles refreshes faster than every 20 minutes, so after a rejection it re-mints only
+      once the token is 20 minutes old.
+    - **Topic:** the app's **bundle id**, from the shared `APP_STORE_IDENTITY[app].iosBundleId` (new field). A spec
+      reads both `app.json` files and fails if either drifts from the topic.
+    - **⚠️ The data goes under a top-level `body` key**, `{ aps: { alert, sound }, body: <pushData> }`, because
+      expo-notifications reads a remote push's data on iOS from `userInfo["body"]`
+      (`NotificationRecords.swift` → `serializedNotificationData`). Put anywhere else, a tapped iPhone notification
+      opens nothing. Found by reading the installed native source, not assumed.
+    - **Development builds:** a `BadDeviceToken` from production is retried once against the sandbox host
+      (development-client builds hold sandbox tokens), and the token is then remembered as sandbox (bounded at 1,000).
+  - **`PushSender.send(target, message)`**, where `target = { token, platform, app }`, replaces the bare token. The
+    dispatcher derives `app` from the recipient's role (`pushAppFor`); staff have no mobile app and are never
+    pushed to. **`PushRouter`** sends `ios` to APNs and `android`/`web` to FCM, and its `platforms` is the union of
+    what is configured, so the existing device filter still only picks a reachable phone.
+    `PUSH_SENDER=fcm` turns real push on; iPhones join only when **`APNS_KEY_P8` + `APNS_KEY_ID` + `APNS_TEAM_ID`**
+    are all set. The contract moved to `push/push-types.ts`, so the senders don't import each other.
+  - **Dead tokens are forgotten.** A new **`PushTokenRevoked`** error makes the dispatcher delete that `user_devices`
+    row and try the user's next phone (at most 3, so a run of dead tokens can't hold up the sweep). Thrown **only**
+    for reasons specific to the token:
+    - **APNs:** `410`, `Unregistered`/`ExpiredToken`, or `BadDeviceToken` from both hosts.
+    - **FCM:** a 404 carrying `errorCode: UNREGISTERED`.
+
+    A wrong topic (`DeviceTokenNotForTopic`), a bad key, a plain 404 (a wrong project id) or an outage is an
+    ordinary failure: reporting those as dead would let **one misconfiguration delete every user's registration**.
+  - **⚠️ NOT live yet, on purpose: the privacy policy names only Google (Firebase)**, and Apple would receive iPhone
+    push tokens and notification text. `PoliciesService` now warns at boot when APNs is configured with real push on
+    and the policy doesn't say "Apple". The fix is a policy version bump, which is part of decision 2 in the
+    open-decisions write-up (one corrected version, lawyer-reviewed, before launch). **Leave the three `APNS_*` keys
+    unset on Render until then.**
+  - **Verified:**
+    - `apns-push-sender.spec` (14), against a local cleartext HTTP/2 server standing in for Apple:
+      - the JWT verifies with the key's public half and is reused, and re-minted after 50 minutes;
+      - topic per app, `body` nesting, the sandbox retry and then sandbox-first;
+      - dead vs not-dead reasons, the request deadline, and the 4KB payload limit.
+    - `push-sender.spec` (9): routing, the gateway choice per env, FCM `UNREGISTERED` vs a plain 404, and the
+      bundle-id topics against both `app.json` files.
+    - Dispatcher spec +6: iPhone reached with the right app, staff skipped, dead token deleted and the next phone
+      used, a failed send keeps the device, three dead tokens then SMS.
+    - `comms.e2e` +1: the delete runs against the real repository.
+    - `processor-disclosure.spec` +2.
+    - **Probes, each failing exactly its own tests:** data moved to top level (1); a wrong topic treated as dead (1);
+      dead token not deleted (2); no sandbox retry (1).
+    - Sweep: typecheck · lint · api unit **680** · shared 97 · scripts 18 · comms e2e 24.
+  - **Still needs an iPhone:** a development or preview iOS build, the three keys on a non-production API, and one
+    push to see it arrive and open the right screen when tapped.

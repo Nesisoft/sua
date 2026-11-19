@@ -159,6 +159,16 @@ export const envSchema = z.object({
   FCM_PROJECT_ID: z.string().optional().default(''),
   FCM_SERVICE_ACCOUNT_JSON: z.string().optional().default(''),
   FCM_BASE_URL: z.string().default('https://fcm.googleapis.com'),
+  // iPhones (decision 2026-11): sent to Apple directly. iOS push stays off until
+  // all three are set, and PUSH_SENDER must be 'fcm' for any real push at all.
+  // APNS_KEY_P8 is the whole .p8 file from Apple Developer → Keys (newlines or
+  // \n-escaped). ⚠️ The privacy policy names no Apple processor yet, so leave
+  // these unset in production until it does (PoliciesService warns at boot).
+  APNS_KEY_P8: z.string().optional().default(''),
+  APNS_KEY_ID: z.string().optional().default(''),
+  APNS_TEAM_ID: z.string().optional().default(''),
+  APNS_BASE_URL: z.string().default('https://api.push.apple.com'),
+  APNS_SANDBOX_URL: z.string().default('https://api.sandbox.push.apple.com'),
   // USSD (tier-3). Optional shared-secret header + advertised service code.
   USSD_SHARED_SECRET: z.string().optional().default(''),
   USSD_SERVICE_CODE: z.string().optional().default('*713#'),

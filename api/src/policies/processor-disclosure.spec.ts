@@ -69,6 +69,21 @@ describe('undisclosed-processor boot warning', () => {
     expect(warnings.filter((w) => w.includes('Sentry'))).toHaveLength(1);
   });
 
+  describe('Apple, for iPhone push', () => {
+    const apns = { APNS_KEY_P8: 'k', APNS_KEY_ID: 'K', APNS_TEAM_ID: 'T' };
+    const apple = (w: string[]) => w.filter((x) => x.includes('Apple'));
+
+    it('warns once APNs is configured and real push is on', () => {
+      expect(apple(warningsFor({ SMS_SENDER: 'hubtel', SENTRY_DSN: '', PUSH_SENDER: 'fcm', ...apns }))).toHaveLength(1);
+    });
+
+    it('stays quiet while iPhones are not pushed to', () => {
+      // No keys, or push not live: nothing reaches Apple.
+      expect(apple(warningsFor({ SMS_SENDER: 'hubtel', SENTRY_DSN: '', PUSH_SENDER: 'fcm', APNS_KEY_P8: '', APNS_KEY_ID: '', APNS_TEAM_ID: '' }))).toEqual([]);
+      expect(apple(warningsFor({ SMS_SENDER: 'hubtel', SENTRY_DSN: '', PUSH_SENDER: 'log', ...apns }))).toEqual([]);
+    });
+  });
+
   it('stays quiet while Sentry is off', () => {
     expect(warningsFor({ SMS_SENDER: 'hubtel', SENTRY_DSN: '' })).toEqual([]);
   });

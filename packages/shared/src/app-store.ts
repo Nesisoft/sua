@@ -19,6 +19,12 @@ export interface AppStoreIdentity {
   /** Empty for the console, which has no mobile app. */
   androidPackage: string;
   /**
+   * The iOS bundle id. Also the APNs topic the server sends this app's pushes
+   * to, so it must match the app.json; `store-config.test.mjs` checks that.
+   * Empty for the console.
+   */
+  iosBundleId: string;
+  /**
    * Whether the Play listing actually exists yet.
    *
    * A Play URL is derivable from the package name whether or not anything has
@@ -44,6 +50,7 @@ export const APP_STORE_IDENTITY: Record<AuthApp, AppStoreIdentity> = {
     audience: 'for families',
     scheme: 'suaparent',
     androidPackage: 'com.nesisoftinc.suaparent',
+    iosBundleId: 'com.nesisoftinc.suaparent',
     playListed: false,
     iosAppId: null,
   },
@@ -52,6 +59,7 @@ export const APP_STORE_IDENTITY: Record<AuthApp, AppStoreIdentity> = {
     audience: 'for tutors',
     scheme: 'suatutor',
     androidPackage: 'com.nesisoftinc.suatutor',
+    iosBundleId: 'com.nesisoftinc.suatutor',
     playListed: false,
     iosAppId: null,
   },
@@ -60,6 +68,7 @@ export const APP_STORE_IDENTITY: Record<AuthApp, AppStoreIdentity> = {
     audience: 'for staff',
     scheme: 'suaadmin',
     androidPackage: '',
+    iosBundleId: '',
     playListed: false,
     iosAppId: null,
   },
