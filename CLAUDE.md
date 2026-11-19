@@ -6763,3 +6763,5 @@ sua/
     4.5.7 (the RN CLI's Android doctor), and `glob`/`minimatch` (`@nestjs/cli`, typescript-eslint, typeorm — need
     attacker-controlled patterns). Each needs a cross-major jump under a pinned parent, and the Expo ones move only
     with an Expo SDK upgrade.
+  - **Sweep:** `pnpm install --frozen-lockfile` · `pnpm -r typecheck` · `pnpm lint` · unit (api 649, shared 97, admin 56,
+    mobile-core 120, site 23, scripts 18) · `pnpm build` · **full e2e 39 suites / 434 tests**.
