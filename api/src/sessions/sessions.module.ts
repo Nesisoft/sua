@@ -19,7 +19,9 @@ import {
   Ward,
 } from '../database/entities';
 import { ParentsModule } from '../parents/parents.module';
+import { AdminHolidaysController } from './admin-holidays.controller';
 import { AdminSessionsController } from './admin-sessions.controller';
+import { HolidaysService } from './holidays.service';
 import { SessionEventsService } from './session-events.service';
 import { SessionLifecycleService } from './session-lifecycle.service';
 import { SessionSchedulingService } from './session-scheduling.service';
@@ -56,8 +58,9 @@ import {
     WardSessionController,
     StudentJoinPageController,
     AdminSessionsController,
+    AdminHolidaysController,
   ],
-  providers: [SessionEventsService, SessionSchedulingService, SessionLifecycleService],
+  providers: [SessionEventsService, SessionSchedulingService, SessionLifecycleService, HolidaysService],
   exports: [SessionSchedulingService, SessionEventsService],
 })
 export class SessionsModule {}

@@ -1,6 +1,8 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { UPLOAD_MAX_BYTES } from '@sua/shared';
 import { StorageService } from '../src/storage/storage.service';
+import { UPLOAD_LINKS_PER_DAY } from '../src/storage/upload-quota.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { startS3rver, stopS3rver } from './utils/s3rver';
 import { createTestApp, RecordingOtpSender } from './utils/test-app';
@@ -39,10 +41,11 @@ describe('storage (signed URLs)', () => {
   });
 
   it('mints a presigned URL and supports a PUT then GET round-trip', async () => {
+    const payload = 'ghana-card-scan-bytes';
     const res = await http
       .post('/storage/uploads')
       .set('Authorization', `Bearer ${accessToken}`)
-      .send({ contentType: 'image/jpeg' })
+      .send({ contentType: 'image/jpeg', sizeBytes: Buffer.byteLength(payload) })
       .expect(201);
 
     expect(res.body.url).toEqual(expect.any(String));
@@ -50,8 +53,8 @@ describe('storage (signed URLs)', () => {
     // The signed type comes back so the client can echo it rather than rebuild
     // it — a mis-cased header would otherwise be a 403 on a tutor's phone.
     expect(res.body.contentType).toBe('image/jpeg');
+    expect(res.body.sizeBytes).toBe(Buffer.byteLength(payload));
 
-    const payload = 'ghana-card-scan-bytes';
     const put = await fetch(res.body.url, {
       method: 'PUT',
       body: payload,
@@ -83,7 +86,10 @@ describe('storage (signed URLs)', () => {
    */
   describe('content-type allowlist', () => {
     const post = (body: object) =>
-      http.post('/storage/uploads').set('Authorization', `Bearer ${accessToken}`).send(body);
+      http
+        .post('/storage/uploads')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ sizeBytes: 1000, ...body });
 
     it.each([
       ['text/html', 'markup an admin browser would execute'],
@@ -98,7 +104,7 @@ describe('storage (signed URLs)', () => {
     it('refuses an upload that declares no content type at all', async () => {
       // Omitting it would store the object as whatever default the store picks
       // — the same unknown-type problem one step removed.
-      await post({}).expect(400);
+      await post({ contentType: undefined }).expect(400);
     });
 
     it.each(['image/jpeg', 'image/png', 'image/heic', 'application/pdf', 'application/octet-stream'])(
@@ -115,6 +121,67 @@ describe('storage (signed URLs)', () => {
       // put on the PUT.
       const res = await post({ contentType: 'IMAGE/JPEG' }).expect(201);
       expect(res.body.contentType).toBe('image/jpeg');
+    });
+  });
+
+  /**
+   * Upload links used to be open to ANY signed-in account, with no size limit
+   * and no count — so a parent who registered a minute ago could mint links
+   * with nothing they could ever be used for, and fill storage at Sua's cost.
+   */
+  describe('who may upload, how big, and how often', () => {
+    const asTutor = (body: object) =>
+      http.post('/storage/uploads').set('Authorization', `Bearer ${accessToken}`).send(body);
+
+    async function signIn(phone: string, role: 'parent' | 'teacher'): Promise<string> {
+      await http.post('/auth/otp/request').send({ phoneE164: phone }).expect(202);
+      const res = await http
+        .post('/auth/otp/verify')
+        .send({ phoneE164: phone, code: otpSender.lastCodeFor(phone), role, acceptTerms: true, acceptPrivacy: true })
+        .expect(200);
+      return res.body.accessToken as string;
+    }
+
+    it('refuses a parent — every upload Sua takes is a tutor\'s', async () => {
+      const parent = await signIn('+233265550001', 'parent');
+      await http
+        .post('/storage/uploads')
+        .set('Authorization', `Bearer ${parent}`)
+        .send({ contentType: 'image/jpeg', sizeBytes: 1000 })
+        .expect(403);
+    });
+
+    it('refuses a link with no size, so the limit cannot be skipped by leaving it out', async () => {
+      await asTutor({ contentType: 'image/jpeg' }).expect(400);
+    });
+
+    it('refuses a file over the limit, in words', async () => {
+      const res = await asTutor({ contentType: 'application/pdf', sizeBytes: UPLOAD_MAX_BYTES + 1 }).expect(400);
+      expect(res.body.message).toMatch(/limit is 10 MB/);
+    });
+
+    it('signs a file of exactly the limit', async () => {
+      const res = await asTutor({ contentType: 'application/pdf', sizeBytes: UPLOAD_MAX_BYTES }).expect(201);
+      expect(res.body.sizeBytes).toBe(UPLOAD_MAX_BYTES);
+    });
+
+    it(`stops a tutor after ${UPLOAD_LINKS_PER_DAY} links in a day`, async () => {
+      // A fresh tutor, so the count starts at zero whatever ran before.
+      const tutor = await signIn('+233265550002', 'teacher');
+      const post = () =>
+        http
+          .post('/storage/uploads')
+          .set('Authorization', `Bearer ${tutor}`)
+          .send({ contentType: 'image/jpeg', sizeBytes: 1000 });
+      // A refused request is not a link and must not use up the allowance.
+      await http
+        .post('/storage/uploads')
+        .set('Authorization', `Bearer ${tutor}`)
+        .send({ contentType: 'text/html', sizeBytes: 1000 })
+        .expect(400);
+      for (let i = 0; i < UPLOAD_LINKS_PER_DAY; i++) await post().expect(201);
+      const res = await post().expect(429);
+      expect(res.body.message).toMatch(/try again tomorrow/i);
     });
   });
 });

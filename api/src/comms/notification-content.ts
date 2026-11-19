@@ -226,6 +226,21 @@ function withWhom(p: NotificationPayload): string {
   return name ? ` with ${name}` : '';
 }
 
+/**
+ * 'Thu 25 Dec' from a 'YYYY-MM-DD' calendar date, or null.
+ *
+ * A holiday is a DAY, not an instant, so it is read as the Accra calendar day
+ * it names rather than through `whenPhrase`, which would print a time.
+ */
+function dayPhrase(p: NotificationPayload, key = 'date'): string | null {
+  const day = str(p, key);
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const at = new Date(`${day}T12:00:00Z`);
+  if (Number.isNaN(at.getTime())) return null;
+  const d = parts(at, { weekday: 'short', day: 'numeric', month: 'short' });
+  return `${d.weekday} ${d.day} ${d.month.replace(/\.$/, '').slice(0, 3)}`;
+}
+
 /** 'September' from a 'YYYY-MM' billing period. */
 function monthName(p: NotificationPayload): string | null {
   const period = str(p, 'period');
@@ -438,6 +453,28 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
       title: 'Lessons paused — payment needed',
       body: `Your child’s lessons are paused until${forMonth ? forMonth.replace(' for', '') : ' this month'} is paid for. Pay in the app and they resume straight away.`,
       sms: `Sua: lessons are paused until${forMonth ? forMonth.replace(' for', '') : ' this month'} is paid for. Pay in the app and they resume straight away.`,
+    };
+  },
+  holiday_no_lessons: (p) => {
+    const day = dayPhrase(p);
+    const label = str(p, 'label');
+    const why = label ? `it’s ${label}, a public holiday` : 'it’s a public holiday';
+    return {
+      title: day ? `No lesson on ${day}` : 'No lesson on a public holiday',
+      body: day
+        ? `${lesson(p)} on ${day} won’t take place — ${why}. Your other lessons go ahead as usual.`
+        : `${lesson(p)} on the coming public holiday won’t take place. Your other lessons go ahead as usual.`,
+      sms: day ? `Sua: no lesson on ${day} — ${why}.` : 'Sua: no lesson on the coming public holiday.',
+    };
+  },
+  holiday_lessons_restored: (p) => {
+    const day = dayPhrase(p);
+    return {
+      title: day ? `Lesson back on for ${day}` : 'Lesson back on the timetable',
+      body: day
+        ? `${lesson(p)} on ${day} is back on the timetable — it is no longer a holiday on Sua.`
+        : `${lesson(p)} is back on the timetable — the holiday has been removed.`,
+      sms: day ? `Sua: ${lessonMid(p)} on ${day} is back on.` : `Sua: ${lessonMid(p)} is back on.`,
     };
   },
   sessions_resumed: {

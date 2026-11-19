@@ -566,6 +566,24 @@ describe('SuaAdminApi escrow billing', () => {
   });
 });
 
+describe('SuaAdminApi holidays', () => {
+  it('asks what a date would remove, adds it, and removes it', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');
+    await api.listHolidays();
+    await api.holidayImpact('2026-12-25');
+    await api.addHoliday({ date: '2026-12-25', label: 'Christmas Day' });
+    await api.removeHoliday('h1');
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ['GET', 'http://api/admin/holidays'],
+      ['GET', 'http://api/admin/holidays/impact?date=2026-12-25'],
+      ['POST', 'http://api/admin/holidays'],
+      ['DELETE', 'http://api/admin/holidays/h1'],
+    ]);
+    expect(calls[2].body).toEqual({ date: '2026-12-25', label: 'Christmas Day' });
+  });
+});
+
 describe('SuaAdminApi request timeouts', () => {
   // A socket that accepts the request and then says nothing.
   const neverResolves = (() => new Promise<Response>(() => {})) as unknown as typeof fetch;

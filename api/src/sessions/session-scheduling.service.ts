@@ -160,6 +160,34 @@ export class SessionSchedulingService {
     return toCreate.length;
   }
 
+  /**
+   * Take a contract's upcoming, untouched lessons OFF the timetable — deleted,
+   * not cancelled — so they can come back.
+   *
+   * `generate` skips any slot that already has a session row in ANY status, so a
+   * lesson marked `cancelled` blocks its slot for good. That is right for a
+   * lesson someone decided against (an admin's single cancel, a contract that
+   * ended), and wrong for a timetable that is merely PAUSED: the non-payment
+   * pause and the safeguarding freeze used to cancel, so paying or being cleared
+   * brought back only lessons past the ~4-week horizon already generated. A
+   * deleted row leaves the slot free, and the next `generate` puts it back.
+   *
+   * Only lessons that have not started: `scheduled`/`reminded` with a start
+   * still in the future. They have nothing attached but their own events and
+   * check-in tokens (both cascade); disputes and ledger rows exist only for
+   * delivered sessions. A lesson whose start has passed is left for the caller —
+   * it is history, not timetable. Deleting also keeps the family from being
+   * billed for it: a month's bill sums every session row in it.
+   */
+  async removeUpcoming(contractId: string, now: Date = new Date()): Promise<number> {
+    const result = await this.sessions.delete({
+      contractId,
+      status: In(['scheduled', 'reminded']),
+      scheduledStart: MoreThan(now),
+    });
+    return result.affected ?? 0;
+  }
+
   /** Generate sessions for every confirmed, live contract over a rolling window. */
   async generateForActiveContracts(from: Date, to: Date): Promise<number> {
     const contracts = await this.contracts.find({

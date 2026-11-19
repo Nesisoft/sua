@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **216 endpoints across 55 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **220 endpoints across 56 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -50,11 +50,11 @@ Standard NestJS error envelope:
 ## Contents
 
 - [Public — no authentication](#public-no-authentication) — 26 endpoints
-- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 43 endpoints
-- [Teacher](#teacher) — 29 endpoints
+- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 42 endpoints
+- [Teacher](#teacher) — 30 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 92 endpoints
+- [Admin & operations](#admin-operations) — 96 endpoints
 
 ---
 
@@ -559,7 +559,6 @@ Require a valid JWT. Several are shared by parents **and** teachers (messaging, 
 | `GET` | `/contracts/:contractId/progress-summaries` | Lists the monthly progress summaries for one contract, visible to that contract's parent or teacher (or any admin), newest period first. |
 | `GET` | `/me/data-export` | Exports the calling user's Act 843 DSAR bundle — their user record, teacher/parent profile, wards, consents, plus the sessions/payments/reviews tied to their contracts — never including the Ghana Card ciphertext or blind index. |
 | `POST` | `/me/consents/:type/withdraw` | Withdraws the caller's currently-active consent of the given type by stamping withdrawnAt on all matching non-withdrawn consent rows, after validating :type against the CONSENT_TYPES vocabulary. |
-| `POST` | `/storage/uploads` | Mints a short-lived presigned S3-compatible PUT URL namespaced to the current user (StorageService.getSignedUploadUrl) so the client can upload an object directly to the private bucket. |
 
 ### Identity & auth
 
@@ -1311,28 +1310,6 @@ path: { type: 'terms'|'privacy'|'kyc_processing'|'child_data' }; no body
 
 **Notes:** Returns HTTP 200 (explicit @HttpCode). 400 BadRequest if :type is not a known consent type, and 400 for `marketing` — a value the schema permits but Sua never asks for, so there is nothing to withdraw. `withdrawn` = number of consent rows updated; a type the caller never consented to, or a second tap, returns `{ withdrawn: 0 }`. A `compliance.consent_withdrawn` audit_log row (actor = the caller) is written only when at least one row was actually withdrawn.
 
-### Storage
-
-#### `POST` /storage/uploads
-
-Mints a short-lived presigned S3-compatible PUT URL namespaced to the current user (StorageService.getSignedUploadUrl) so the client can upload an object directly to the private bucket.
-
-**Auth:** JWT (any authenticated user) — JwtAuthGuard with no @Roles
-
-**Request:**
-
-```ts
-{ contentType: string (<=127 chars, allowlisted), filename?: string (<=255 chars) }
-```
-
-**Response:**
-
-```ts
-SignedUpload { url: string, key: string, contentType: string, expiresIn: number }  // url = presigned PUT URL; key = 'uploads/<userId>/<uuid>'; contentType = the normalised type SIGNED into the URL — send exactly this on the PUT; expiresIn = STORAGE_SIGNED_URL_TTL_SECONDS
-```
-
-**Notes:** Returns 201 Created (@HttpCode). Object key is generated server-side as `uploads/<user.userId>/<randomUUID>` and namespaced to the authenticated user — the client-supplied `filename` is accepted by the DTO but NOT used to build the key. `contentType` is **required** and allowlisted against `UPLOAD_CONTENT_TYPES` (raster image types, `application/pdf`, `application/octet-stream`; matched case-insensitively) — anything else, notably `text/html` and `image/svg+xml`, is refused with 400. It is then **signed into the URL** (`signableHeaders: ['content-type']`), so it is the type the object is STORED as and therefore the type a browser is later told to render: a PUT carrying any other `content-type` fails signature verification. Note `ContentType` on the PutObjectCommand alone does nothing on a presigned URL — the presigner drops it, leaving `X-Amz-SignedHeaders=host`. The response echoes the normalised (trimmed, lower-cased) type; the client must send that exact string as the PUT's `content-type` header or the signature will not match. Bucket is private; the returned URL is time-limited and expires after STORAGE_SIGNED_URL_TTL_SECONDS; downloads use a separately-minted signed GET URL. No idempotency (each call mints a fresh UUID key).
-
 ---
 
 ## Teacher
@@ -1364,6 +1341,7 @@ Require a JWT with the `teacher` role. Onboarding/verification, profile, availab
 | `PUT` | `/wallet/me/payout-preferences` | Upserts the teacher's payout preferences (auto-withdraw toggle, threshold, MoMo number/channel) and returns the merged result. |
 | `GET` | `/wallet/me/payouts` | Lists all of the teacher's payouts (withdrawals), newest requested first. |
 | `POST` | `/wallet/me/payouts` | Requests a withdrawal to MoMo: validates balance, creates the payout, and attempts the transfer once via the payout provider. |
+| `POST` | `/storage/uploads` | Mints a presigned PUT URL for a verification document or profile photo, with the file's type and size signed into it (10 MB limit, 30 links a day). |
 
 ### Teachers
 
@@ -1866,6 +1844,33 @@ PayoutDto { id, teacherId, amountMinor, currency, channel, momoNumber, status: P
 ```
 
 **Notes:** Returns HTTP 200 (not 201). 400 if no MoMo number on file (neither in body nor preferences), amount not positive, or amount exceeds wallet balance. On provider success posts a balanced ledger txn (teacher_wallet -X / momo_clearing +X, reference `payout:<id>`) and marks status='paid'; 'pending' stays 'processing'; failure retries up to PAYOUT_MAX_ATTEMPTS then status='failed' → admin fallback queue. channel/momoNumber default to the saved preference (channel ultimately 'mtn_momo').
+
+### Storage
+
+#### `POST` /storage/uploads
+
+Mints a short-lived presigned S3-compatible PUT URL namespaced to the current tutor (StorageService.getSignedUploadUrl) so the app can upload a file directly to the private bucket — a verification document or the profile photo.
+
+**Auth:** JWT + role `teacher` — every file Sua takes is a tutor's; a parent or staff account gets 403.
+
+**Request:**
+
+```ts
+{ contentType: string (<=127 chars, allowlisted), sizeBytes: number (integer, 1..UPLOAD_MAX_BYTES = 10 MiB), filename?: string (<=255 chars) }
+```
+
+**Response:**
+
+```ts
+SignedUpload { url: string, key: string, contentType: string, sizeBytes: number, expiresIn: number }  // url = presigned PUT URL; key = 'uploads/<userId>/<uuid>'; contentType and sizeBytes = what was SIGNED into the URL — the PUT must carry exactly that type and that many bytes; expiresIn = STORAGE_SIGNED_URL_TTL_SECONDS
+```
+
+**Notes:** Returns 201 Created (@HttpCode). Object key is generated server-side as `uploads/<user.userId>/<randomUUID>` — the client-supplied `filename` is accepted by the DTO but NOT used to build the key.
+
+- **Type.** `contentType` is **required** and allowlisted against `UPLOAD_CONTENT_TYPES` (raster image types, `application/pdf`, `application/octet-stream`; matched case-insensitively) — anything else, notably `text/html` and `image/svg+xml`, is 400. It is **signed into the URL**, so a PUT carrying any other `content-type` fails signature verification. (`ContentType` on the PutObjectCommand alone does nothing on a presigned URL — the presigner drops it.) The response echoes the normalised type; send that exact string.
+- **Size.** `sizeBytes` is **required**, and a file over `UPLOAD_MAX_BYTES` (10 MiB) is 400 with "This file is X MB; the limit is 10 MB." The size is signed into the URL as `content-length`, so the store refuses a PUT of any other length; the HTTP stack sets that header from the actual file, so the client must measure the file it then sends. Leaving `sizeBytes` out is a 400 — optional would let a client skip the limit.
+- **Daily cap.** At most `UPLOAD_LINKS_PER_DAY` (30) links per tutor per UTC day, counted in Redis; the next is 429. A request refused for its type or size does not count. The cap **fails open** if Redis is unreachable (the signed size still holds).
+- Bucket is private; downloads use a separately-minted signed GET URL. No idempotency (each call mints a fresh UUID key).
 
 ---
 
@@ -3769,6 +3774,52 @@ Edits a currency, or deactivates it (CatalogService.updateCurrency).
 
 **Response:** the updated `CatalogCurrency`
 
+### Holidays
+
+> Public holidays — days with **no lessons**. `calendar_exceptions` has always been honoured by lesson creation (`generate` skips its dates); these routes are the only way to add or remove a row. Dates are entered by people, never pre-loaded. Adding a holiday takes that day's upcoming lessons **off** the timetable (deleted, not cancelled, so a family is not billed for them and they can come back); removing it puts them back.
+
+#### `GET` /admin/holidays
+
+Lists every holiday, earliest first (HolidaysService.list).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Response:** `HolidayDto[]` — `{ id: string, date: 'YYYY-MM-DD', label: string }`
+
+#### `GET` /admin/holidays/impact
+
+What adding `date` would take off the timetable, shown before anyone confirms (HolidaysService.impact).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Query:** `date` — a calendar day, `YYYY-MM-DD`
+
+**Response:** `HolidayImpactDto` — `{ date: string, lessons: number, arrangements: number }`
+
+**Notes:** Counts only lessons that have not started (`scheduled`/`reminded`, start after now). 400 for anything that is not a real calendar day.
+
+#### `POST` /admin/holidays
+
+Adds a holiday and takes that day's upcoming lessons off every timetable (HolidaysService.add).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** `{ date: 'YYYY-MM-DD', label: string (2..60 chars) }`
+
+**Response:** `HolidayAddedDto` — `{ holiday: HolidayDto, lessonsRemoved: number, arrangements: number }`
+
+**Notes:** Returns 201. 400 for a past day or a day that does not exist (2026-02-30 is refused, not rolled into March); 409 if the day is already a holiday (the UNIQUE on `exception_date` decides a race). In one transaction: inserts the row, deletes that day's upcoming `scheduled`/`reminded` sessions, and writes `audit_log` `calendar.holiday_added` `{ date, label, lessonsRemoved }`. After commit, one `holiday_no_lessons` notification per affected arrangement to the parent and the tutor (`{ contractId, date, label, wardName? }` — the child's first name when exactly one is affected). Non-critical, so it never spends the SMS budget OTP logins share.
+
+#### `DELETE` /admin/holidays/:id
+
+Removes a holiday and puts that day's lessons back (HolidaysService.remove).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Response:** `HolidayRemovedDto` — `{ lessonsRestored: number, arrangements: number }`
+
+**Notes:** 404 for an unknown id. Writes `audit_log` `calendar.holiday_removed`. If the day is inside the 28-day creation window, regenerates it for every live arrangement that meets on that weekday (a paused one is left to the billing sweep) and sends `holiday_lessons_restored` to both parties of each arrangement that got a lesson back; later days are filled by the hourly sweep like any other.
+
 ### Scheduler
 
 #### `POST` /admin/scheduler/generate
@@ -3949,4 +4000,4 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 ---
 
-_**216 endpoints across 55 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**220 endpoints across 56 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

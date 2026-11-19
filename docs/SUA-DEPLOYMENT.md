@@ -271,6 +271,23 @@ VITE_API_URL=https://api.yourdomain.com pnpm --filter @sua/admin build
 Serve `admin/dist/` from any static host / CDN. (Default without the var is
 `http://localhost:3000`.)
 
+**Browser security headers.** `render.yaml` gives `sua-admin` (and `sua-site`) a
+Content-Security-Policy plus `X-Frame-Options: DENY`, `nosniff`, a referrer policy,
+HSTS and a permissions policy. The console keeps its sign-in token in
+`localStorage`, so the CSP is what stops an injected script running at all.
+Three things to know:
+
+- **Render applies headers on a Blueprint sync.** Auto Sync is off, so after a
+  change to them, click **Manual Sync** on the Blueprint page. A service created
+  from the Blueprint picks them up when it is created.
+- **The CSP's `connect-src` names the API origin.** It must match `VITE_API_URL`,
+  or every call from the console is refused. If the API ever moves to a new
+  domain, change it in `render.yaml` for both static sites at the same time as
+  the apps' `EXPO_PUBLIC_API_URL` — `render-blueprint.spec` fails the build while
+  the two disagree.
+- **Hosting the console somewhere else** (Cloudflare Pages, say) means setting the
+  same headers there; the values are in `render.yaml`.
+
 ---
 
 ## 7a. Deploy the public website
@@ -492,6 +509,10 @@ suppress a default.
 - **Manual queues:** failed payouts (`GET /admin/payouts/failed` → retry),
   withdrawals waiting for a person (`GET /admin/payouts/awaiting`), verification
   queue, booking match, disputes, safeguarding cases.
+- **Public holidays:** admin → Catalog → **Holidays**. No lessons are created on
+  these days; adding one takes that day's upcoming lessons off every timetable and
+  tells each family and tutor, removing it puts them back. Nothing is pre-loaded —
+  enter each date yourself, well ahead (lessons are created four weeks out).
 - **Scheduler triggers** (also run automatically): `POST /admin/scheduler/{generate,
   reminders,timeouts,settle,auto-payouts,dispatch-notifications,progress,monitor,
   retention,advance-contracts,escrow-billing}`.

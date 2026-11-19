@@ -56,3 +56,26 @@ export const UPLOAD_CONTENT_TYPES: readonly string[] = [
 export function isUploadContentType(value: string | null | undefined): boolean {
   return typeof value === 'string' && UPLOAD_CONTENT_TYPES.includes(value.toLowerCase());
 }
+
+/**
+ * The largest file a presigned upload may carry: 10 MiB.
+ *
+ * Every upload Sua takes is a tutor's: a Ghana Card photo, a certificate (often
+ * a multi-page scan), a GES licence, or a profile photo the app has already
+ * shrunk to 512px. Ten megabytes is roomy for the biggest of those, and a hard
+ * ceiling on what one link can put in storage at Sua's expense.
+ *
+ * Like the content type, the limit is binding only because it is SIGNED:
+ * `StorageService.getSignedUploadUrl` puts the exact byte count into the URL as
+ * a signed `content-length`, so the store refuses a PUT of any other size. The
+ * client reads that size from the file it is about to send, and checks it
+ * against this constant first so an oversized file is refused in words rather
+ * than as a bare 400 after the picker has closed.
+ */
+export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+
+/** "14.2 MB" — for telling someone how big a file is, not for accounting. */
+export function describeFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
+}

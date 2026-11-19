@@ -49,6 +49,8 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   sessions_paused_safeguarding: { title: 'Sessions paused', icon: 'pause-circle-outline' },
   contract_ended_safeguarding: { title: 'Tutoring ended', icon: 'file-remove-outline' },
   sessions_resumed: { title: 'Sessions resumed', icon: 'play-circle-outline' },
+  holiday_no_lessons: { title: 'No lesson — public holiday', icon: 'calendar-remove-outline' },
+  holiday_lessons_restored: { title: 'Lesson back on the timetable', icon: 'calendar-check-outline' },
   safeguarding_complaint_threshold: { title: 'Safeguarding alert', icon: 'shield-alert-outline' },
   safeguarding_welfare_escalation: { title: 'Welfare escalation', icon: 'shield-alert-outline' },
   ops_welfare_report: { title: 'Welfare concern reported', icon: 'shield-alert-outline' },

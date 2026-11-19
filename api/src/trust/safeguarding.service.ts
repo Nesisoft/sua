@@ -259,8 +259,18 @@ export class SafeguardingService {
     }
   }
 
-  /** Cancel a contract's not-yet-delivered sessions (delivered ones are untouched). */
+  /**
+   * Take a frozen contract's not-yet-delivered lessons off the timetable
+   * (delivered ones are untouched).
+   *
+   * Upcoming lessons are REMOVED rather than cancelled, so reinstatement can put
+   * them back: `generate` never re-creates a slot that still has a cancelled
+   * row, so cancelling meant a cleared tutor got back only the lessons past the
+   * four weeks already on the timetable. A lesson whose start has passed is
+   * history and is still cancelled.
+   */
   private async cancelFutureSessions(contractId: string, reason: string): Promise<number> {
+    const removed = await this.scheduling.removeUpcoming(contractId);
     const future = await this.sessions.find({
       where: { contractId, status: In(['scheduled', 'reminded']) },
     });
@@ -270,7 +280,7 @@ export class SafeguardingService {
         payload: { reason },
       });
     }
-    return future.length;
+    return removed + future.length;
   }
 
   private async notifyAdmins(template: string, teacherId: string): Promise<void> {

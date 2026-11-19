@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 import { Platform } from 'react-native';
-import { isUploadContentType } from '@sua/shared';
+import { UPLOAD_MAX_BYTES, describeFileSize, isUploadContentType } from '@sua/shared';
 import type { SuaApi } from '../api/client';
 
 /**
@@ -79,17 +79,20 @@ async function putToSignedUrl(api: SuaApi, file: PickedFile): Promise<string> {
     );
   }
 
-  const { url, key, contentType } = await api.createUpload(file.contentType);
-  const headers = { 'content-type': contentType };
-
   if (Platform.OS === 'web') {
     const blob = await (await fetch(file.uri)).blob();
-    const res = await fetch(url, { method: 'PUT', body: blob, headers });
+    const { url, key, contentType } = await requestLink(api, file.contentType, blob.size);
+    const res = await fetch(url, { method: 'PUT', body: blob, headers: { 'content-type': contentType } });
     if (!res.ok) {
       throw new Error(`Upload failed (${res.status})`);
     }
     return key;
   }
+
+  // The size comes from the very file the PUT will stream, so the Content-Length
+  // the HTTP stack puts on the wire is the one the server signed.
+  const { url, key, contentType } = await requestLink(api, file.contentType, await nativeFileSize(file.uri));
+  const headers = { 'content-type': contentType };
 
   if (file.viaDocumentPicker) {
     const { File } = await import('expo-file-system');
@@ -110,6 +113,43 @@ async function putToSignedUrl(api: SuaApi, file: PickedFile): Promise<string> {
     throw new Error(`Upload failed (${res.status})`);
   }
   return key;
+}
+
+/**
+ * Ask the server for an upload link for a file of this size.
+ *
+ * The server signs the size into the link, so the PUT is refused unless it
+ * carries exactly that many bytes, and it will not sign anything over
+ * `UPLOAD_MAX_BYTES`. The check here is only so an oversized file is refused in
+ * words, before anything is sent, rather than as a bare 400.
+ */
+async function requestLink(api: SuaApi, type: string, size: number) {
+  if (!Number.isSafeInteger(size) || size < 1) {
+    throw new Error("We couldn't read that file. Please choose it again.");
+  }
+  if (size > UPLOAD_MAX_BYTES) {
+    throw new Error(
+      `This file is ${describeFileSize(size)}; the limit is ${describeFileSize(UPLOAD_MAX_BYTES)}. ` +
+        'Please choose a smaller file or take a new photo.',
+    );
+  }
+  return api.createUpload(type, size);
+}
+
+/**
+ * The byte size of a picked file, read from disk rather than from the picker's
+ * metadata: an image picker's `fileSize` is optional, and the profile photo is
+ * re-encoded into a new file whose size nothing reports. The new SDK-54 `File`
+ * API is used because it reads arbitrary picked-file URIs, including the
+ * document picker's cache that the legacy module cannot.
+ */
+async function nativeFileSize(uri: string): Promise<number> {
+  try {
+    const { File } = await import('expo-file-system');
+    return new File(uri).size;
+  } catch {
+    return 0; // requestLink turns this into a readable "choose it again"
+  }
 }
 
 /** Real uploader — image (Ghana Card) or image/PDF (certificate, licence) → signed URL → object key. */

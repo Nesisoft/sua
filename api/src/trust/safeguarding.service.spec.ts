@@ -30,7 +30,7 @@ describe('SafeguardingService.evaluate (unit)', () => {
     const sessions = { find: jest.fn().mockResolvedValue([]) };
     const settlement = { settleContractCancellation: jest.fn() };
     const sessionEvents = { transition: jest.fn() };
-    const scheduling = { generate: jest.fn() };
+    const scheduling = { generate: jest.fn(), removeUpcoming: jest.fn().mockResolvedValue(0) };
     const notifications = { record: jest.fn(), recordMany: jest.fn() };
     const audit = { record: jest.fn() };
     const config = {
@@ -63,6 +63,7 @@ describe('SafeguardingService.evaluate (unit)', () => {
       audit,
       settlement,
       sessionEvents,
+      scheduling,
     };
   };
 
@@ -88,14 +89,19 @@ describe('SafeguardingService.evaluate (unit)', () => {
     // The gap this closes: freezing the CONTRACT alone left every future session
     // in place, so reminders kept firing and families kept expecting a tutor who
     // would be refused at check-in — and nobody ever told them.
-    const { service, contracts, sessions, sessionEvents, notifications } = makeService();
+    const { service, contracts, sessions, sessionEvents, notifications, scheduling } = makeService();
     contracts.find.mockResolvedValue([
       { id: 'contract-1', parentId: 'parent-1', teacherId: 'teacher-1', status: 'active' },
     ]);
+    // What is left after the upcoming lessons are removed: one whose start has
+    // already passed, which is history and is cancelled rather than removed.
     sessions.find.mockResolvedValue([{ id: 'session-1', contractId: 'contract-1' }]);
 
     await service.evaluate('teacher-1', { welfare: true });
 
+    // Upcoming lessons come OFF the timetable (not cancelled), so reinstatement
+    // can put them back — a cancelled row blocks its slot from regeneration.
+    expect(scheduling.removeUpcoming).toHaveBeenCalledWith('contract-1');
     expect(sessionEvents.transition).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'session-1' }),
       'cancelled',
