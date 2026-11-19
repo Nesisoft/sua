@@ -75,6 +75,11 @@ import type {
   RevokeBadgeRequest,
   SchedulerJob,
   UserRole,
+  CreateHolidayRequest,
+  HolidayAddedDto,
+  HolidayDto,
+  HolidayImpactDto,
+  HolidayRemovedDto,
 } from '@sua/shared';
 export type { SchedulerJob };
 
@@ -700,6 +705,22 @@ export class SuaAdminApi {
   }
   updateCurrency(code: string, body: UpdateCurrencyRequest): Promise<CatalogCurrency> {
     return this.request('PUT', `/admin/catalog/currencies/${code}`, body);
+  }
+
+  // --- public holidays (days with no lessons) ---
+  listHolidays(): Promise<HolidayDto[]> {
+    return this.request('GET', '/admin/holidays');
+  }
+  /** How many upcoming lessons a date would take off the timetable. */
+  holidayImpact(date: string): Promise<HolidayImpactDto> {
+    return this.request('GET', `/admin/holidays/impact?date=${encodeURIComponent(date)}`);
+  }
+  addHoliday(body: CreateHolidayRequest): Promise<HolidayAddedDto> {
+    return this.request('POST', '/admin/holidays', body);
+  }
+  /** Removes the holiday and puts that day's lessons back. */
+  removeHoliday(id: string): Promise<HolidayRemovedDto> {
+    return this.request('DELETE', `/admin/holidays/${id}`);
   }
 }
 

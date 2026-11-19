@@ -139,6 +139,12 @@ export interface SignedUpload {
    * 403.
    */
   contentType: string;
+  /**
+   * The byte count the server SIGNED into the URL as `content-length`. The PUT
+   * must carry exactly this many bytes — which it does when the client measured
+   * the same file it then sends.
+   */
+  sizeBytes: number;
 }
 
 /** A row from GET /catalog/pricing-bands — the allowed hourly-rate range for a level. */
@@ -428,8 +434,8 @@ export class SuaApi {
   setGhanaCard(cardNumber: string): Promise<{ hasGhanaCard: true }> {
     return this.request('PUT', '/teachers/me/ghana-card', { number: cardNumber });
   }
-  createUpload(contentType: string): Promise<SignedUpload> {
-    return this.request('POST', '/storage/uploads', { contentType });
+  createUpload(contentType: string, sizeBytes: number): Promise<SignedUpload> {
+    return this.request('POST', '/storage/uploads', { contentType, sizeBytes });
   }
   /**
    * Send a profile photo for review. Takes the object KEY from `createUpload`,

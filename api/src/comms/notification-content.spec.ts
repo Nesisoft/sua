@@ -302,3 +302,30 @@ describe('payouts paid by hand and switched off', () => {
     expect(smsSegments(out.sms).segments).toBe(1);
   });
 });
+
+describe('holidays', () => {
+  it('names the day and the holiday, and tells the family the rest go ahead', () => {
+    const out = renderNotification(
+      'holiday_no_lessons',
+      { date: '2026-12-25', label: 'Christmas Day', wardName: 'Kojo' },
+      NOW,
+    );
+    expect(out.title).toBe('No lesson on Fri 25 Dec');
+    expect(out.body).toBe(
+      'Kojo’s lesson on Fri 25 Dec won’t take place — it’s Christmas Day, a public holiday. Your other lessons go ahead as usual.',
+    );
+    expect(smsSegments(out.sms).segments).toBe(1);
+  });
+
+  it('reads the date as a calendar day, never a time', () => {
+    // A holiday is a day: printing "at 12:00am" would be wrong for every one.
+    const out = renderNotification('holiday_lessons_restored', { date: '2027-01-01' }, NOW);
+    expect(out.title).toBe('Lesson back on for Fri 1 Jan');
+    expect(out.body).not.toMatch(/\d:\d\d/);
+  });
+
+  it('refuses a date that is not YYYY-MM-DD rather than printing a wrong day', () => {
+    const out = renderNotification('holiday_no_lessons', { date: '25/12/2026' }, NOW);
+    expect(out.title).toBe('No lesson on a public holiday');
+  });
+});

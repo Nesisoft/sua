@@ -123,6 +123,10 @@ export const NOTIFICATION_TEMPLATES = [
   'amendment_responded',
   'contract_cancelled',
   'session_cancelled',
+  // A public holiday Sua's ops team has entered: that day's lessons are taken
+  // off the timetable (and put back if the holiday is removed).
+  'holiday_no_lessons',
+  'holiday_lessons_restored',
   'sessions_paused_safeguarding',
   'contract_ended_safeguarding',
   'sessions_resumed',

@@ -41,6 +41,7 @@ detailed how-to lives in two runbooks:
 - [x] `GET /health/ready` → 200 (Redis + storage + migrations OK). — ✅ (checked 2026-11-14).
 - [ ] Create the first admin (`admin:create`).
 - [ ] Build + host the admin web (`VITE_API_URL` baked in); log in.
+- [ ] **Browser security headers live:** after the merge that added them, click **Manual Sync** on the Render Blueprint page (Auto Sync is off), then open the console and the website and check the response carries `Content-Security-Policy` (browser dev tools → Network → the page → Headers). If the console then fails to load data, its CSP `connect-src` does not match `VITE_API_URL` — SUA-DEPLOYMENT §7.
 - [x] Build + host the **public website** (`site/`, `SITE_API_URL` baked in): landing page, legal documents, help. Check `/legal/privacy.html` renders and names the version `POLICY_VERSION_PRIVACY` is set to. — ✅ live at `https://sua.nesisoft.com`; its privacy page names 2026-09-10, the version the API serves.
 - [ ] **Link previews:** set `SITE_URL` to the site's domain once there is one (on Render it otherwise uses the `onrender.com` address). Paste the site's link into a WhatsApp chat **without sending** and confirm the Sua card appears above the message box. (`SITE_URL` ✅ set to `https://sua.nesisoft.com`; only the WhatsApp check remains.)
 
@@ -50,6 +51,7 @@ detailed how-to lives in two runbooks:
 - [ ] Paystack **callback URL left BLANK** in the dashboard — Sua sends a per-transaction one (`/pay/:paymentId`). A dashboard-wide callback overrides it and loses the payment id, which drops the parent back to "I've paid — re-check".
 - [ ] USSD callback → the public API (optional, tier-3). SMS needs no inbound wiring.
 - [ ] **Smoke test** (Deployment Runbook §10): OTP SMS arrives → teacher onboard + approve → parent book + pay (test mode) → match → generate → check-in → **settle → ledger reconciles to zero**.
+- [ ] **Enter the public holidays for the pilot period** (admin → Catalog → Holidays) — Christmas, Boxing Day, New Year and the rest. Nothing is pre-loaded, and lessons are created four weeks ahead, so enter them early.
 - [x] Seed baseline catalog if needed (levels/subjects/pricing bands/fee rules via the admin Catalog). — ✅ the live catalogue serves 4 levels, 47 subjects, 4 pricing bands and 1 fee rule (checked 2026-11-15). Check the bands and the fee rule hold the rates you mean to launch with.
 - [ ] **Rehearse the payout fallback** before real money moves: in admin → Payouts, switch automatic payouts
       off, have a test tutor withdraw, pay it **by hand** from the company MoMo number and record the
@@ -67,7 +69,7 @@ detailed how-to lives in two runbooks:
 
 - [ ] Pre-submission config (mostly done): drop `eas submit` credentials into `credentials/`. Already ✅: both apps' `EXPO_PUBLIC_API_URL` points at the live API (pinned by `store-config.test.mjs`), both apps' `eas init` (incl. the tutor slug migration), iOS `bundleIdentifier`, usage strings, `version`, and the `eas.json` env/submit scaffolding.
 - [x] **Firebase: `com.nesisoftinc.suatutor` registered** in project `sua-gh`, with the regenerated `google-services.json` committed to both apps — ✅ done. (`store-config.test.mjs` keeps app.json and that file in step; a red test there means an Android build would fail with "No matching client found for package name".)
-- [ ] `development` build → device test (real push + native KYC upload).
+- [ ] `development` build → device test (real push + native KYC upload). **Rebuild any preview build made before 2026-11-19:** uploads now send the file's size, and older builds are refused. Upload one KYC document and a profile photo against R2 — that checks the signed type and size together.
 - [ ] `production` builds (Android `.aab` + iOS `.ipa`) via EAS.
 - [ ] Store listings: text, screenshots, content rating, **data-safety / privacy label**, **reviewer demo account + OTP note**.
 - [ ] **Support contact set** — at least one of `SUPPORT_EMAIL` / `SUPPORT_PHONE_E164` /

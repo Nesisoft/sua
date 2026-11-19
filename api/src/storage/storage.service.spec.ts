@@ -1,5 +1,6 @@
 import { createHash, createHmac } from 'crypto';
 import { BadRequestException } from '@nestjs/common';
+import { UPLOAD_MAX_BYTES } from '@sua/shared';
 import type { AppConfigService } from '../config/app-config.service';
 import { StorageService } from './storage.service';
 
@@ -98,11 +99,17 @@ describe('StorageService — presigned uploads bind the content type', () => {
     serverSignature(urlStr, headers) ===
     (new URL(urlStr).searchParams.get('X-Amz-Signature') as string);
 
-  const sign = (type: string) => service.getSignedUploadUrl('uploads/t1/doc', type);
+  const SIZE = 123_456;
+  const sign = (type: string, size = SIZE) => service.getSignedUploadUrl('uploads/t1/doc', type, size);
+  /** The headers an honest client puts on the wire: the signed type, and the file's real length. */
+  const wire = (contentType: string, size = SIZE) => ({
+    'content-type': contentType,
+    'content-length': String(size),
+  });
 
   it('reproduces the SDK signature — without this, every assertion below is vacuous', async () => {
     const { url, contentType } = await sign('image/jpeg');
-    expect(accepts(url, { 'content-type': contentType })).toBe(true);
+    expect(accepts(url, wire(contentType))).toBe(true);
   });
 
   it('names content-type in X-Amz-SignedHeaders', async () => {
@@ -116,13 +123,13 @@ describe('StorageService — presigned uploads bind the content type', () => {
   it('refuses a PUT that swaps in a type a browser executes', async () => {
     const { url } = await sign('image/jpeg');
     // The attack: ask for a URL with an allowlisted type, then upload markup.
-    expect(accepts(url, { 'content-type': 'text/html' })).toBe(false);
-    expect(accepts(url, { 'content-type': 'image/svg+xml' })).toBe(false);
+    expect(accepts(url, wire('text/html'))).toBe(false);
+    expect(accepts(url, wire('image/svg+xml'))).toBe(false);
   });
 
   it('refuses a PUT that omits the content type entirely', async () => {
     const { url } = await sign('image/jpeg');
-    expect(accepts(url, {})).toBe(false);
+    expect(accepts(url, { 'content-length': String(SIZE) })).toBe(false);
   });
 
   it('gives two different types two different signatures', async () => {
@@ -137,8 +144,8 @@ describe('StorageService — presigned uploads bind the content type', () => {
     // what we return rather than what it asked with.
     const { url, contentType } = await sign('  IMAGE/JPEG  ');
     expect(contentType).toBe('image/jpeg');
-    expect(accepts(url, { 'content-type': contentType })).toBe(true);
-    expect(accepts(url, { 'content-type': 'IMAGE/JPEG' })).toBe(false);
+    expect(accepts(url, wire(contentType))).toBe(true);
+    expect(accepts(url, wire('IMAGE/JPEG'))).toBe(false);
   });
 
   it('will not sign a type outside the allowlist, whatever the caller is', async () => {
@@ -158,6 +165,40 @@ describe('StorageService — presigned uploads bind the content type', () => {
     const params = [...new URL(url).searchParams.keys()];
     expect(params.filter((k) => /checksum/i.test(k))).toEqual([]);
     // …and dropping it did not drop the binding this suite exists for.
-    expect(new URL(url).searchParams.get('X-Amz-SignedHeaders')).toBe('content-type;host');
+    expect(new URL(url).searchParams.get('X-Amz-SignedHeaders')).toBe('content-length;content-type;host');
+  });
+
+  describe('the size limit is signed too', () => {
+    it('names content-length in X-Amz-SignedHeaders and hands the size back', async () => {
+      const { url, sizeBytes } = await sign('image/jpeg');
+      const signed = (new URL(url).searchParams.get('X-Amz-SignedHeaders') as string).split(';');
+      expect(signed).toContain('content-length');
+      expect(sizeBytes).toBe(SIZE);
+    });
+
+    it('refuses a PUT of any other size — the point of signing it', async () => {
+      // The attack: ask for a link for a small photo, then send something huge.
+      const { url, contentType } = await sign('image/jpeg');
+      expect(accepts(url, wire(contentType, SIZE + 1))).toBe(false);
+      expect(accepts(url, wire(contentType, 2_000_000_000))).toBe(false);
+      expect(accepts(url, { 'content-type': contentType })).toBe(false); // no length at all
+    });
+
+    it('gives two sizes two different signatures', async () => {
+      const a = await sign('image/jpeg', 1000);
+      const b = await sign('image/jpeg', 1001);
+      const sig = (u: string) => new URL(u).searchParams.get('X-Amz-Signature');
+      expect(sig(a.url)).not.toEqual(sig(b.url));
+    });
+
+    it('signs a file of exactly the limit and nothing larger', async () => {
+      const at = await sign('application/pdf', UPLOAD_MAX_BYTES);
+      expect(accepts(at.url, wire(at.contentType, UPLOAD_MAX_BYTES))).toBe(true);
+      await expect(sign('application/pdf', UPLOAD_MAX_BYTES + 1)).rejects.toThrow(/limit is 10 MB/);
+    });
+
+    it.each([0, -1, 1.5, Number.NaN])('will not sign a size of %p', async (size) => {
+      await expect(sign('image/jpeg', size)).rejects.toBeInstanceOf(BadRequestException);
+    });
   });
 });

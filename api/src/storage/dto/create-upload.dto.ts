@@ -1,4 +1,4 @@
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { IsUploadContentType } from '../../common/decorators/is-upload-content-type.decorator';
 
 export class CreateUploadDto {
@@ -20,6 +20,16 @@ export class CreateUploadDto {
   @MaxLength(127)
   @IsUploadContentType()
   contentType!: string;
+
+  /**
+   * The exact size of the file, in bytes. Required, and signed into the link as
+   * `content-length` (see `getSignedUploadUrl`), so the store refuses a PUT of
+   * any other size and nothing over `UPLOAD_MAX_BYTES` is ever signed. Optional
+   * would let a client skip the limit by leaving it out.
+   */
+  @IsInt()
+  @Min(1)
+  sizeBytes!: number;
 
   @IsOptional()
   @IsString()

@@ -574,11 +574,9 @@ describe('monthly escrow billing (roadmap #2)', () => {
     expect(status.body.paused).toBe(false); // the hold now covers the delivered work
 
     await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
-    const upcoming = await ds
-      .getRepository(Session)
-      .count({ where: { contractId, status: In(['scheduled', 'reminded']) } });
-    // Regeneration needs a weekly schedule; either way the pause is lifted.
-    expect(upcoming).toBeGreaterThanOrEqual(0);
+    // This contract has no weekly timetable, so nothing is regenerated here.
+    // That the SAME lessons come back is proven in paused-lessons.e2e-spec,
+    // against a contract that has one (this line used to assert `>= 0`).
     const queue = await http.get('/admin/escrow/unfunded').set(auth(adminToken)).expect(200);
     expect(queue.body.find((r: { contractId: string }) => r.contractId === contractId)).toBeFalsy();
   });

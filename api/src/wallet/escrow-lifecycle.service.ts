@@ -16,6 +16,11 @@ const DELIVERED_UNSETTLED = ['closed', 'logged', 'verified'] as const;
 /** Sessions that can still be pulled if a contract is paused for non-payment. */
 const FUTURE = ['scheduled', 'reminded'] as const;
 
+/** Set when the billing sweep pauses a contract; cleared when its lessons are put back. */
+const pausedKey = (contractId: string) => `escrow:paused:${contractId}`;
+/** Long enough to outlast any realistic gap between pausing and paying. */
+const PAUSE_MARKER_TTL_SECONDS = 120 * 86_400;
+
 const REMINDER_DEDUP_TTL_SECONDS = 20 * 3_600; // once a day per contract+period+kind
 
 /**
@@ -237,7 +242,13 @@ export class EscrowLifecycleService {
     for (const contract of live) {
       try {
         const status = await this.statusFor(contract.id, now);
-        if (status.dueMinor <= 0) continue; // nothing scheduled this month
+        if (status.dueMinor <= 0) {
+          // Nothing owed this month. A pause takes its upcoming lessons OFF the
+          // timetable, so a family that has since paid for every lesson taught
+          // lands exactly here — and must still get its lessons back.
+          if (!status.paused) resumed += (await this.resume(contract, now)) ? 1 : 0;
+          continue;
+        }
 
         if (!status.funded) {
           const leadMs = this.config.env.ESCROW_DUE_LEAD_DAYS * 86_400_000;
@@ -264,8 +275,11 @@ export class EscrowLifecycleService {
         }
 
         if (status.paused) {
-          paused += (await this.pause(contract, status.period)) ? 1 : 0;
-        } else if (status.funded) {
+          paused += (await this.pause(contract, status.period, now)) ? 1 : 0;
+        } else {
+          // Lessons run below the exposure cap whether or not the month is paid,
+          // so the moment the contract is no longer paused, its lessons return —
+          // the same predicate the hourly generate sweep uses to stop or allow them.
           resumed += (await this.resume(contract, now)) ? 1 : 0;
         }
       } catch (err) {
@@ -279,18 +293,33 @@ export class EscrowLifecycleService {
     return { reminded, overdue, paused, resumed };
   }
 
-  /** Cancel upcoming sessions once the tutor's unpaid work hits the cap. */
-  private async pause(contract: Contract, period: string): Promise<boolean> {
-    const upcoming = await this.sessions.find({
+  /**
+   * Take upcoming lessons off the timetable once the tutor's unpaid work hits
+   * the cap.
+   *
+   * Upcoming lessons are REMOVED, not cancelled (`removeUpcoming`): a cancelled
+   * row blocks its slot from ever being generated again, which is how paying
+   * used to bring back only the lessons past the four weeks already on the
+   * timetable. Removing them also stops the family being billed for lessons that
+   * are not happening. A lesson whose start has already passed is history, so it
+   * is still cancelled as before.
+   */
+  private async pause(contract: Contract, period: string, now: Date): Promise<boolean> {
+    const removed = await this.scheduling.removeUpcoming(contract.id, now);
+    const stale = await this.sessions.find({
       where: { contractId: contract.id, status: In([...FUTURE]) },
     });
-    if (upcoming.length === 0) return false;
-    for (const session of upcoming) {
+    for (const session of stale) {
       await this.events.transition(session, 'cancelled', {
         eventType: 'cancelled',
         payload: { reason: 'Paused — month not funded' },
       });
     }
+    if (removed + stale.length === 0) return false;
+    // Remembered so the lessons are put back, and the family told, once the
+    // contract is no longer paused. Losing the marker costs only the message:
+    // the hourly generate sweep restores the lessons on its own.
+    await this.redis.client.set(pausedKey(contract.id), period, 'EX', PAUSE_MARKER_TTL_SECONDS);
     // Both sides need to know: the family so they can pay, the tutor so they do
     // not travel to a lesson that is no longer happening.
     await this.notifications.recordMany([
@@ -309,18 +338,23 @@ export class EscrowLifecycleService {
     return true;
   }
 
-  /** Put the timetable back once the month is paid for. */
+  /**
+   * Put the timetable back once the contract is no longer paused.
+   *
+   * Only for a contract this sweep actually paused (the marker): a contract
+   * with no upcoming lessons for any other reason — newly confirmed, near its
+   * end — must not be told its lessons have "resumed".
+   */
   private async resume(contract: Contract, now: Date): Promise<boolean> {
-    const upcoming = await this.sessions.count({
-      where: { contractId: contract.id, status: In([...FUTURE]) },
-    });
-    if (upcoming > 0) return false; // never paused, or already resumed
-    const created = await this.scheduling.generate(
-      contract.id,
-      now,
-      new Date(now.getTime() + 28 * 86_400_000),
-    );
-    if (created === 0) return false;
+    let wasPaused: string | null;
+    try {
+      wasPaused = await this.redis.client.get(pausedKey(contract.id));
+    } catch {
+      return false; // the hourly generate sweep restores the lessons regardless
+    }
+    if (!wasPaused) return false;
+    await this.scheduling.generate(contract.id, now, new Date(now.getTime() + 28 * 86_400_000));
+    await this.redis.client.del(pausedKey(contract.id));
     await this.notifications.recordMany([
       { userId: contract.parentId, template: 'sessions_resumed', payload: { contractId: contract.id } },
       { userId: contract.teacherId, template: 'sessions_resumed', payload: { contractId: contract.id } },

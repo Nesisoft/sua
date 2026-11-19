@@ -7,7 +7,12 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { UPLOAD_CONTENT_TYPES, isUploadContentType } from '@sua/shared';
+import {
+  UPLOAD_CONTENT_TYPES,
+  UPLOAD_MAX_BYTES,
+  describeFileSize,
+  isUploadContentType,
+} from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
 
 export interface SignedUrl {
@@ -25,6 +30,12 @@ export interface SignedUpload extends SignedUrl {
    * phone.
    */
   contentType: string;
+  /**
+   * The byte count that was SIGNED, as `content-length`. The PUT must carry
+   * exactly this many bytes; the HTTP stack sets the header from the file, so a
+   * client that measured the file it then sends always matches.
+   */
+  sizeBytes: number;
 }
 
 /**
@@ -98,7 +109,7 @@ export class StorageService {
    * leaves our header alone) and only overrides Content-Type for multipart on
    * iOS, so both forward it verbatim.
    */
-  async getSignedUploadUrl(key: string, contentType: string): Promise<SignedUpload> {
+  async getSignedUploadUrl(key: string, contentType: string, sizeBytes: number): Promise<SignedUpload> {
     // Normalised here rather than at the DTO because this is where it is signed:
     // whatever string reaches `getSignedUrl` is the one the client has to echo.
     const type = contentType.trim().toLowerCase();
@@ -109,16 +120,38 @@ export class StorageService {
         `Sua does not accept ${contentType} uploads. Allowed: ${UPLOAD_CONTENT_TYPES.join(', ')}.`,
       );
     }
+    // The size limit, and it is signed for the same reason the type is: unsigned,
+    // a link minted for a 200 KB photo would accept a 2 GB PUT and storage would
+    // bill Sua for it. Signed, the store recomputes the signature from the
+    // Content-Length actually on the wire, so any other size is a 403 — and the
+    // HTTP stack sets that header from the real file, so a client cannot claim
+    // one size and send another.
+    //
+    // What signs it is `ContentLength` on the command: unlike `content-type`, the
+    // presigner treats `content-length` as signable by default, so the header is
+    // in the signature whenever the command carries a length (checked: removing
+    // `ContentLength` fails the signing spec; removing it from `signableHeaders`
+    // does not). It is listed in `signableHeaders` as well so that stays true even
+    // if a future SDK starts hoisting or skipping it by default.
+    if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 1) {
+      throw new BadRequestException('An upload needs the size of the file, in bytes.');
+    }
+    if (sizeBytes > UPLOAD_MAX_BYTES) {
+      throw new BadRequestException(
+        `This file is ${describeFileSize(sizeBytes)}; the limit is ${describeFileSize(UPLOAD_MAX_BYTES)}.`,
+      );
+    }
     const command = new PutObjectCommand({
       Bucket: this.bucket,
       Key: key,
       ContentType: type,
+      ContentLength: sizeBytes,
     });
     const url = await getSignedUrl(this.s3, command, {
       expiresIn: this.ttl,
-      signableHeaders: new Set(['content-type']),
+      signableHeaders: new Set(['content-type', 'content-length']),
     });
-    return { url, key, contentType: type, expiresIn: this.ttl };
+    return { url, key, contentType: type, sizeBytes, expiresIn: this.ttl };
   }
 
   /**

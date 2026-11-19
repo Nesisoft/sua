@@ -6661,3 +6661,59 @@ sua/
     **Probed:** dropping it from the image fails exactly 1; removing the nudge fails exactly 2; a swapped certificate
     fails exactly 1.
 
+
+- **Pre-pilot batch: upload limits, browser security headers, holidays, paused lessons come back (DONE).** Four items
+  from the security and UX review, the last found while planning. **No migration, no new dependency.**
+  - **Uploads are tutor-only, size-capped and counted.** `POST /storage/uploads` took any signed-in account (a parent
+    who registered a minute ago could mint links nothing would ever use) with no size limit and no count.
+    - `@Roles('teacher')` — every file Sua takes is a tutor's.
+    - **`sizeBytes` is required and signed into the link** as `content-length`; over `UPLOAD_MAX_BYTES` (10 MiB, in
+      `@sua/shared`) is a 400 in words. **The control is `ContentLength` on the `PutObjectCommand`**, not the
+      `signableHeaders` entry: unlike `content-type`, the presigner signs `content-length` by default whenever the
+      command carries one. Probed both ways — removing `ContentLength` fails 4 signing tests, removing it from
+      `signableHeaders` fails none (kept there as a guard against a future SDK default). My first comment had this
+      wrong; the probe is what caught it.
+    - **30 links per tutor per UTC day** (`UploadQuotaService`, Redis), 429 after. Counted only after a link is
+      signed, so a refused request costs nothing. **Fails open** on a Redis error — the signed size still holds.
+    - The app measures the file it is about to send (`blob.size` on web, `new File(uri).size` natively — expo-file-system
+      reads any picked URI) and refuses an oversized one before asking for a link. **Preview builds from before this
+      change can no longer upload** (they send no size) — optional would have let anyone skip the limit.
+  - **Browser security headers on both static sites** (`render.yaml` `headers:`): a CSP (`script-src 'self'` only,
+    styles inline allowed for Radix/sonner, Google Fonts for the console, `connect-src` = the API), `X-Frame-Options:
+    DENY`, `nosniff`, a referrer policy, HSTS, a permissions policy. `render-blueprint.spec` fails if `script-src`
+    grows beyond `'self'`, framing is allowed, or `connect-src` drifts from the apps' production `EXPO_PUBLIC_API_URL`.
+    **Render applies them only on a Blueprint sync — Auto Sync is off, so Manual Sync after merging.** Verified in
+    Chromium against the built console and site served with the exact headers from `render.yaml`: sign-in, nine
+    console routes, the Holidays flow, the website and its help page's API call — **zero CSP violations**, and the
+    console refuses to render in a frame.
+  - **Holidays** (`admin/holidays`, `HolidaysService` in the sessions module, a **Holidays** tab on the admin
+    Catalog). `calendar_exceptions` was always honoured by `generate` but nothing could add a row.
+    - Adding one **deletes** that day's upcoming `scheduled`/`reminded` lessons in the same transaction as the row
+      and an `audit_log` `calendar.holiday_added`, then tells each family and tutor once per arrangement
+      (`holiday_no_lessons`, non-critical — one holiday touches every arrangement, and SMS-ing them all would spend
+      the budget OTP logins share). Deleted, not cancelled: `computeMonthAmount` bills every session row in a month,
+      and a cancelled row would block the slot from returning.
+    - Removing it regenerates that day (inside the 28-day window) for arrangements meeting on that weekday and sends
+      `holiday_lessons_restored`. A past day, a day that doesn't exist (2026-02-30) or a duplicate is refused.
+    - `GET /admin/holidays/impact?date=` drives the confirm dialog: "This takes 1 lesson across 1 arrangement off the
+      timetable". No dates are pre-loaded — **enter the pilot's holidays** (go-live checklist).
+  - **Paused lessons come back.** `generate` skips any slot that already has a session row in ANY status, and the
+    non-payment pause and the safeguarding freeze both marked upcoming lessons `cancelled` — so paying, or being
+    reinstated, brought back only the lessons past the ~4 weeks already generated. The test of it asserted
+    `upcoming >= 0`.
+    - New `SessionSchedulingService.removeUpcoming`: both now **delete** future untouched lessons (a lesson whose start
+      has passed is history and is still cancelled). An admin's single cancel and a contract cancellation still
+      cancel — those are decisions about specific lessons that must not come back.
+    - **The billing sweep had to change too**: it skipped every contract with nothing owed this month, and once the
+      paused lessons are gone a family that has paid for what was taught lands exactly there. It now resumes any
+      contract that is no longer paused, and only ones it paused itself (a Redis marker, `escrow:paused:<id>`), so a
+      newly confirmed contract is never told its lessons "resumed". Losing the marker costs only the message: the
+      hourly `generate` restores the lessons on its own.
+  - **Verified:** new `paused-lessons.e2e` (3 — the same slots return after paying and after reinstatement;
+    no false "resumed"), `holidays.e2e` (8), `storage.e2e` +5, `upload-quota.spec` (4), signing spec +8, renderer +3,
+    admin client +1. **Probes:** cancel-instead-of-delete fails exactly the 2 restore tests; skipping regeneration on
+    holiday removal fails exactly 1; letting parents upload fails exactly 1; a weakened `script-src` or a drifted
+    `connect-src` fails the blueprint spec. Sweep: `pnpm -r typecheck` · `pnpm lint` · unit (api **649**, shared 97,
+    admin **56**, mobile-core 120, site 23, scripts 18) · **full e2e 39 suites / 430 tests**.
+  - **Still to do on a device:** one real upload from a rebuilt preview build against R2 — the first time a signed
+    `content-length` meets the real store.

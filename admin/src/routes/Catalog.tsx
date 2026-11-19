@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus } from 'lucide-react';
+import { CalendarX2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CatalogCurrency, CatalogFeeRule, CatalogLevel, CatalogPricingBand, CatalogSubject } from '@/api';
+import type { HolidayDto } from '@sua/shared';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
 import { bpsToPct as toPct, money, pctToBps as toBps, shortDate } from '@/lib/format';
@@ -26,6 +27,8 @@ type DialogState =
   | { kind: 'band'; entity?: CatalogPricingBand }
   | { kind: 'fee'; entity?: CatalogFeeRule }
   | { kind: 'currency'; entity?: CatalogCurrency }
+  | { kind: 'holiday' }
+  | { kind: 'holiday-remove'; holiday: HolidayDto }
   | null;
 
 export function Catalog() {
@@ -35,6 +38,8 @@ export function Catalog() {
   const subjects = useQuery({ queryKey: ['admin', 'catalog', 'subjects'], queryFn: () => api.listSubjects() });
   const bands = useQuery({ queryKey: ['admin', 'catalog', 'pricing-bands'], queryFn: () => api.listPricingBands() });
   const feeRules = useQuery({ queryKey: ['admin', 'catalog', 'fee-rules'], queryFn: () => api.listFeeRules() });
+  const holidays = useQuery({ queryKey: ['admin', 'catalog', 'holidays'], queryFn: () => api.listHolidays() });
+  const today = new Date().toISOString().slice(0, 10);
   const [dialog, setDialog] = useState<DialogState>(null);
 
   const levelName = useMemo(() => {
@@ -58,7 +63,7 @@ export function Catalog() {
     <>
       <PageHeader
         title="Catalog & pricing"
-        description="Manage curriculum levels, subjects, pricing bands, fee rules and currencies. Retiring uses soft-deactivation / effective-dating — nothing is hard-deleted."
+        description="Manage curriculum levels, subjects, pricing bands, fee rules, currencies and public holidays. Retiring a catalog entry uses soft-deactivation / effective-dating — nothing is hard-deleted; a holiday can be removed outright, which puts its lessons back."
       />
 
       <Tabs defaultValue="subjects">
@@ -68,6 +73,7 @@ export function Catalog() {
           <TabsTrigger value="bands">Pricing bands</TabsTrigger>
           <TabsTrigger value="fees">Fee rules</TabsTrigger>
           <TabsTrigger value="currencies">Currencies</TabsTrigger>
+          <TabsTrigger value="holidays">Holidays</TabsTrigger>
         </TabsList>
 
         <TabsContent value="subjects">
@@ -222,6 +228,51 @@ export function Catalog() {
             </Table>
           </QueryCard>
         </TabsContent>
+
+        <TabsContent value="holidays">
+          <p className="mb-3 text-sm text-muted-foreground">
+            No lessons are created on these days. Adding one takes that day’s lessons off every
+            timetable and tells each family and tutor; removing it puts them back. Enter each date
+            yourself — public holidays move from year to year.
+          </p>
+          <Toolbar>
+            <Button size="sm" onClick={() => setDialog({ kind: 'holiday' })}>
+              <Plus className="size-4" /> Add holiday
+            </Button>
+          </Toolbar>
+          <QueryCard q={holidays} empty="No holidays yet. Lessons are created on every day of the week a family has booked.">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Date</TableHead>
+                  <TableHead>Holiday</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(holidays.data ?? []).map((h) => {
+                  const past = h.date < today;
+                  return (
+                    <TableRow key={h.id} className={past ? 'text-muted-foreground' : undefined}>
+                      <TableCell className="font-medium">{calendarDay(h.date)}</TableCell>
+                      <TableCell>
+                        {h.label}
+                        {past && <Badge variant="secondary" className="ml-2">past</Badge>}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {!past && (
+                          <Button variant="ghost" size="sm" onClick={() => setDialog({ kind: 'holiday-remove', holiday: h })}>
+                            <Trash2 className="size-4" /> Remove
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </QueryCard>
+        </TabsContent>
       </Tabs>
 
       {dialog?.kind === 'subject' && <SubjectDialog entity={dialog.entity} levels={levels.data ?? []} onClose={() => setDialog(null)} />}
@@ -229,6 +280,8 @@ export function Catalog() {
       {dialog?.kind === 'band' && <BandDialog entity={dialog.entity} levels={levels.data ?? []} currencies={currencies.data ?? []} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'fee' && <FeeRuleDialog entity={dialog.entity} currencies={currencies.data ?? []} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'currency' && <CurrencyDialog entity={dialog.entity} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'holiday' && <HolidayDialog today={today} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'holiday-remove' && <RemoveHolidayDialog holiday={dialog.holiday} onClose={() => setDialog(null)} />}
     </>
   );
 }
@@ -459,6 +512,112 @@ function CurrencyDialog({ entity, onClose }: { entity?: CatalogCurrency; onClose
       </div>
       {entity && <Check label="Active" checked={active} onChange={setActive} />}
     </FormDialog>
+  );
+}
+
+/** 'Fri 25 Dec 2026' — a holiday is a calendar day, so it is read in UTC (Ghana time). */
+function calendarDay(date: string): string {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function HolidayDialog({ today, onClose }: { today: string; onClose: () => void }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const [date, setDate] = useState('');
+  const [label, setLabel] = useState('');
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= today;
+  // Asked before anyone confirms: adding a holiday removes real lessons.
+  const impact = useQuery({
+    queryKey: ['admin', 'catalog', 'holidays', 'impact', date],
+    queryFn: () => api.holidayImpact(date),
+    enabled: validDate,
+  });
+  const save = useMutation({
+    mutationFn: () => api.addHoliday({ date, label: label.trim() }),
+    onSuccess: async (res) => {
+      toast.success(
+        res.lessonsRemoved
+          ? `Holiday added — ${plural(res.lessonsRemoved, 'lesson')} taken off ${plural(res.arrangements, 'timetable')}`
+          : 'Holiday added',
+      );
+      await qc.invalidateQueries({ queryKey: ['admin'] });
+      onClose();
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Add a holiday</DialogTitle></DialogHeader>
+        <div className="grid gap-4">
+          <Row label="Date"><Input type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} /></Row>
+          <Row label="Name"><Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Christmas Day" maxLength={60} /></Row>
+          {validDate && (
+            <div className="flex gap-2 rounded-md border bg-muted/40 p-3 text-sm">
+              <CalendarX2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <span>
+                {impact.isLoading
+                  ? 'Checking that day’s lessons…'
+                  : impact.isError
+                    ? 'Couldn’t check that day’s lessons. You can still add the holiday.'
+                    : impact.data && impact.data.lessons > 0
+                      ? `This takes ${plural(impact.data.lessons, 'lesson')} across ${plural(impact.data.arrangements, 'arrangement')} off the timetable, and tells each family and tutor.`
+                      : 'No lessons are booked that day yet, and none will be created.'}
+              </span>
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !validDate || label.trim().length < 2}>
+            {save.isPending ? 'Adding…' : 'Add holiday'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RemoveHolidayDialog({ holiday, onClose }: { holiday: HolidayDto; onClose: () => void }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => api.removeHoliday(holiday.id),
+    onSuccess: async (res) => {
+      toast.success(
+        res.lessonsRestored
+          ? `Holiday removed — ${plural(res.lessonsRestored, 'lesson')} back on the timetable`
+          : 'Holiday removed',
+      );
+      await qc.invalidateQueries({ queryKey: ['admin'] });
+      onClose();
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Remove {holiday.label}?</DialogTitle></DialogHeader>
+        <p className="text-sm text-muted-foreground">
+          Lessons on {calendarDay(holiday.date)} are put back for every arrangement that meets that
+          day, and each family and tutor is told.
+        </p>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Keep it</Button>
+          <Button variant="destructive" onClick={() => remove.mutate()} disabled={remove.isPending}>
+            {remove.isPending ? 'Removing…' : 'Remove holiday'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

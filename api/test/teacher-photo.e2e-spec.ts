@@ -111,7 +111,7 @@ describe('teacher profile photos', () => {
     const res = await http
       .post('/storage/uploads')
       .set(auth(token))
-      .send({ contentType: 'image/jpeg' })
+      .send({ contentType: 'image/jpeg', sizeBytes: Buffer.byteLength(bytes) })
       .expect(201);
     const put = await fetch(res.body.url as string, {
       method: 'PUT',

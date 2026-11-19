@@ -171,3 +171,41 @@ export function activeFeeRule<T extends FeeRuleLike>(
     today,
   );
 }
+
+// --- Public holidays ---------------------------------------------------------
+
+/**
+ * A public holiday Sua's ops team has entered. No lessons are generated on its
+ * calendar day, and upcoming lessons already on the timetable for that day are
+ * taken off when it is added (and put back if it is removed).
+ *
+ * `date` is a calendar day, `YYYY-MM-DD`, read in Ghana time (UTC+0).
+ */
+export interface HolidayDto {
+  id: string;
+  date: string;
+  label: string;
+}
+
+export interface CreateHolidayRequest {
+  date: string;
+  label: string;
+}
+
+/** What adding a holiday on `date` would take off the timetable, for the confirm dialog. */
+export interface HolidayImpactDto {
+  date: string;
+  lessons: number;
+  arrangements: number;
+}
+
+export interface HolidayAddedDto {
+  holiday: HolidayDto;
+  lessonsRemoved: number;
+  arrangements: number;
+}
+
+export interface HolidayRemovedDto {
+  lessonsRestored: number;
+  arrangements: number;
+}
