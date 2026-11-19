@@ -24,6 +24,7 @@ detailed how-to lives in two runbooks:
       *Money at the gateway*, and confirm the figure matches the Paystack dashboard on day one.
 - [ ] **SMS gateway** — **Hubtel** (default: Client ID + Secret + approved Sender ID; confirm your account's req/min limit) *or* **Arkesel** (self-serve). A **USSD short code** is tier-3/optional and expects Hubtel's callback shape.
 - [ ] **Firebase** project — FCM service-account JSON (HTTP v1).
+- [ ] **APNs key** (.p8) from Apple Developer → Keys, for iPhone push — and set it only **after** the privacy policy names Apple (see `SUA-DEPLOYMENT.md` §2).
 - [x] **Object storage** — S3-compatible **private** bucket (e.g. Cloudflare R2) + keys. — ✅ the live `/health/ready` reports storage **up** (checked 2026-11-14). Still do one real upload from a preview build: it is the only way to confirm the upload-link checksum fix against R2.
 - [x] **Host + domain + TLS** — public HTTPS (needed for the Paystack webhook + USSD callback). — ✅ API at `https://sua-api-poeu.onrender.com`, website at `https://sua.nesisoft.com` (checked 2026-11-14).
 - [ ] **Apple Developer** (organization, **D-U-N-S**) + **Google Play Console** (organization) — *both have multi-day lead time.*

@@ -2,7 +2,7 @@ import type { FindOneOptions, Repository } from 'typeorm';
 import { AppConfigService } from '../config/app-config.service';
 import { Notification, User, UserDevice } from '../database/entities';
 import { NotificationsService } from './notifications.service';
-import type { PushSender } from './push/push-sender';
+import { PushTokenRevoked, type PushSender, type PushTarget } from './push/push-sender';
 import type { SmsSender } from './sms/sms-sender';
 import type { SmsRateLimiter } from './sms/sms-rate-limiter';
 
@@ -48,6 +48,7 @@ describe('NotificationsService.dispatchQueued', () => {
   function build(
     opts: {
       pushThrows?: boolean;
+      pushImpl?: (target: PushTarget) => Promise<{ providerRef: string }>;
       smsBudgetExhausted?: boolean;
       pushSenderName?: string;
       pushPlatforms?: string[];
@@ -77,15 +78,22 @@ describe('NotificationsService.dispatchQueued', () => {
         }
         return matches[0] ?? null;
       }),
+      // A dead token is forgotten; the next findOne must then not see it.
+      delete: jest.fn(async (where: { id: string }) => {
+        devices = devices.filter((d) => d.id !== where.id);
+        return { affected: 1 };
+      }),
     } as unknown as Repository<UserDevice>;
     const userRepo = {
       findOne: jest.fn(async () => user),
     } as unknown as Repository<User>;
-    pushSend = opts.pushThrows
-      ? jest.fn(async () => {
-          throw new Error('fcm down');
-        })
-      : jest.fn(async () => ({ providerRef: 'push_1' }));
+    pushSend = opts.pushImpl
+      ? jest.fn(opts.pushImpl)
+      : opts.pushThrows
+        ? jest.fn(async () => {
+            throw new Error('fcm down');
+          })
+        : jest.fn(async () => ({ providerRef: 'push_1' }));
     smsSend = jest.fn(async () => ({ providerRef: 'sms_1' }));
     const push: PushSender = {
       name: opts.pushSenderName ?? 'fake',
@@ -101,7 +109,7 @@ describe('NotificationsService.dispatchQueued', () => {
 
   beforeEach(() => {
     devices = [];
-    user = { id: 'u1', phoneE164: '+233241234567' } as User;
+    user = { id: 'u1', phoneE164: '+233241234567', role: 'parent' } as User;
   });
 
   it('ignores a device the gateway cannot reach, and keeps pushing to one it can', async () => {
@@ -119,7 +127,7 @@ describe('NotificationsService.dispatchQueued', () => {
     const report = await svc.dispatchQueued();
 
     expect(report.pushed).toBe(1);
-    expect(pushSend).toHaveBeenCalledWith('tok_android', expect.anything());
+    expect(pushSend).toHaveBeenCalledWith(expect.objectContaining({ token: 'tok_android' }), expect.anything());
   });
 
   it('falls back rather than sending to a platform the gateway cannot deliver to', async () => {
@@ -151,7 +159,7 @@ describe('NotificationsService.dispatchQueued', () => {
 
     await svc.dispatchQueued();
 
-    expect(pushSend).toHaveBeenCalledWith('tok_current', expect.anything());
+    expect(pushSend).toHaveBeenCalledWith(expect.objectContaining({ token: 'tok_current' }), expect.anything());
   });
 
   it('delivers via push when the recipient has a device token', async () => {
@@ -249,5 +257,76 @@ describe('NotificationsService.dispatchQueued', () => {
     expect(report.deferred).toBe(1);
     expect(report.failed).toBe(0);
     expect(report.smsFallback).toBe(0);
+  });
+
+  describe('iPhones and dead tokens', () => {
+    it('reaches an iPhone once the router can, telling it which app the phone runs', async () => {
+      devices = [dev('ios', 'apns_tok')];
+      queued = [makeNotification({ template: 'session_reminder' })];
+      const svc = build({ pushPlatforms: ['android', 'web', 'ios'] });
+
+      const report = await svc.dispatchQueued();
+
+      expect(report.pushed).toBe(1);
+      expect(pushSend).toHaveBeenCalledWith({ token: 'apns_tok', platform: 'ios', app: 'parent' }, expect.anything());
+    });
+
+    it('names the tutor app for a tutor', async () => {
+      user = { id: 'u1', phoneE164: '+233241234567', role: 'teacher' } as User;
+      devices = [dev('ios', 'apns_tok')];
+      queued = [makeNotification({ template: 'session_reminder' })];
+      await build({ pushPlatforms: ['ios'] }).dispatchQueued();
+      expect(pushSend).toHaveBeenCalledWith(expect.objectContaining({ app: 'teacher' }), expect.anything());
+    });
+
+    it('never pushes to staff, who have no mobile app', async () => {
+      user = { id: 'u1', phoneE164: '+233241234567', role: 'admin' } as User;
+      devices = [android('tok_staff')];
+      queued = [makeNotification({ template: 'ops_stuck_session' })];
+      const report = await build().dispatchQueued();
+      expect(pushSend).not.toHaveBeenCalled();
+      expect(report.smsFallback).toBe(1);
+    });
+
+    it('forgets a dead token and pushes to the next phone instead', async () => {
+      devices = [android('tok_dead', new Date('2026-06-01T00:00:00Z')), android('tok_alive', new Date('2026-01-01T00:00:00Z'))];
+      queued = [makeNotification({ template: 'session_reminder' })];
+      const svc = build({
+        pushImpl: async (target) => {
+          if (target.token === 'tok_dead') throw new PushTokenRevoked('Unregistered');
+          return { providerRef: 'push_ok' };
+        },
+      });
+
+      const report = await svc.dispatchQueued();
+
+      expect(report.pushed).toBe(1);
+      expect(devices.map((d) => d.pushToken)).toEqual(['tok_alive']);
+      expect(pushSend.mock.calls.map((c) => (c[0] as PushTarget).token)).toEqual(['tok_dead', 'tok_alive']);
+    });
+
+    it('keeps the device when a send merely FAILS — only a dead token is forgotten', async () => {
+      devices = [android('tok_flaky')];
+      queued = [makeNotification({ template: 'teacher_no_show' })];
+      const report = await build({ pushThrows: true }).dispatchQueued();
+      expect(devices).toHaveLength(1);
+      expect(report.smsFallback).toBe(1);
+    });
+
+    it('gives up after three dead tokens and falls back to SMS', async () => {
+      devices = ['a', 'b', 'c', 'd'].map((t) => android(`tok_${t}`));
+      queued = [makeNotification({ template: 'teacher_no_show' })];
+      const svc = build({
+        pushImpl: async () => {
+          throw new PushTokenRevoked('Unregistered');
+        },
+      });
+
+      const report = await svc.dispatchQueued();
+
+      expect(pushSend).toHaveBeenCalledTimes(3);
+      expect(devices).toHaveLength(1);
+      expect(report.smsFallback).toBe(1);
+    });
   });
 });

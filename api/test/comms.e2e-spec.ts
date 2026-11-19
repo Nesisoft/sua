@@ -18,7 +18,7 @@ import {
 } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
-import { PUSH_SENDER, type PushMessage, type PushSender } from '../src/comms/push/push-sender';
+import { PUSH_SENDER, PushTokenRevoked, type PushMessage, type PushSender, type PushTarget } from '../src/comms/push/push-sender';
 import { SMS_SENDER } from '../src/comms/sms/sms-sender';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp } from './utils/test-app';
@@ -33,8 +33,11 @@ const smsCalls: { to: string; body: string }[] = [];
 class FakePush implements PushSender {
   readonly name = 'fake';
   readonly platforms = ['android', 'web'];
-  async send(token: string, message: PushMessage) {
-    pushCalls.push({ token, message });
+  async send(target: PushTarget, message: PushMessage) {
+    // A token the gateway calls dead, so the dispatcher's clean-up runs against
+    // the real repository.
+    if (target.token.startsWith('fcm_dead')) throw new PushTokenRevoked('UNREGISTERED');
+    pushCalls.push({ token: target.token, message });
     return { providerRef: `push_${pushCalls.length}` };
   }
 }
@@ -282,6 +285,29 @@ describe('comms & notifications (Phase 6)', () => {
 
       expect(pushCalls.some((c) => c.token === 'fcm_tok_teacher')).toBe(true);
       expect(pushCalls.some((c) => c.token === 'apns_tok_teacher')).toBe(false);
+    });
+
+    it('forgets a dead token and reaches the phone the family still has', async () => {
+      const other = await ds.getRepository(User).findOneOrFail({ where: { phoneE164: '+233260000003' } });
+      const devices = ds.getRepository(UserDevice);
+      await devices.save([
+        devices.create({ userId: other.id, platform: 'android', pushToken: 'fcm_alive_other', lastSeenAt: new Date('2026-01-01T00:00:00Z') }),
+        // Seen more recently, so tried first — but the app was uninstalled.
+        devices.create({ userId: other.id, platform: 'android', pushToken: 'fcm_dead_other', lastSeenAt: new Date('2026-06-01T00:00:00Z') }),
+      ]);
+      await ds.getRepository(Notification).save(
+        ds
+          .getRepository(Notification)
+          .create({ userId: other.id, template: 'session_reminder', payload: {}, channel: 'in_app', status: 'queued' }),
+      );
+
+      await http.post('/admin/scheduler/dispatch-notifications').set(auth(adminToken)).expect(200);
+
+      expect(pushCalls.some((c) => c.token === 'fcm_alive_other')).toBe(true);
+      const left = await devices.find({ where: { userId: other.id } });
+      expect(left.map((d) => d.pushToken)).toEqual(['fcm_alive_other']);
+      // Leave the family as the next case expects: no phone at all.
+      await devices.delete({ userId: other.id });
     });
 
     it('falls back to SMS for a critical alert when push is unavailable', async () => {

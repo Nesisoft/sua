@@ -60,7 +60,14 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
     > The Client ID/Secret are the **Programmable SMS API keys**: dashboard → **Messaging → Manage → Programmable SMS → API Keys** → open a key to reveal its Client ID + Client Secret. The **SMS account must also be funded** and the Sender ID approved before anything sends. See the troubleshooting entry in §11.
   - **Arkesel** (alternative, self-serve signup): API key + registered **Sender ID**.
   - **USSD short code** (tier-3, optional for launch): the `POST /ussd` endpoint expects **Hubtel's** callback shape, so USSD still needs Hubtel (or an adapter) regardless of which SMS gateway you choose.
-- **Firebase**: a project + a **service-account JSON** for FCM (HTTP v1).
+- **Firebase**: a project + a **service-account JSON** for FCM (HTTP v1). This sends push to **Android**.
+- **Apple Push Notification service (APNs)**, for **iPhones**: the API sends to Apple directly. In Apple
+  Developer → Certificates, Identifiers & Profiles → **Keys** → "+", tick *Apple Push Notifications service*, and
+  download the `.p8` (Apple lets you download it **once**; keep it with the encryption keys). Set
+  `APNS_KEY_P8` (the whole file), `APNS_KEY_ID` (shown beside the key) and `APNS_TEAM_ID` (Membership). One key
+  serves both apps; the topic is each app's bundle id. **⚠️ Leave them unset until the privacy policy names
+  Apple** as a processor: the API warns at boot otherwise. Development-client builds hold sandbox tokens; the API
+  retries those against Apple's sandbox host by itself.
 - **Object storage**: an S3-compatible **private** bucket (e.g. `sua-kyc`) + access keys.
 - **Domain + TLS** for the API (public HTTPS is required for the Paystack webhook and the USSD callback).
 

@@ -12,6 +12,7 @@ import {
   supersededPolicyVersions,
 } from '@sua/shared';
 import { AppConfigService } from '../config/app-config.service';
+import { isApnsConfigured } from '../comms/push/apns-push-sender';
 
 interface LoadedPolicy {
   title: string;
@@ -133,6 +134,15 @@ export class PoliciesService implements OnModuleInit {
       this.logger.warn(
         `SENTRY_DSN is set, so error reports go to Sentry, which the published privacy policy ` +
           `does not name as a processor — ${amend}`,
+      );
+    }
+
+    // iPhones' push tokens and notification text go to Apple once APNs is
+    // configured (and real push is on). The policy names only Google (Firebase).
+    if (this.config.env.PUSH_SENDER === 'fcm' && isApnsConfigured(this.config.env) && !privacy.body.includes('Apple')) {
+      this.logger.warn(
+        `APNs is configured, so iPhone push tokens and notification text go to Apple, which the ` +
+          `published privacy policy does not name as a processor — ${amend}`,
       );
     }
   }

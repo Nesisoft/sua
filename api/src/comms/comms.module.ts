@@ -19,6 +19,7 @@ import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
 import { ProgressController } from './progress.controller';
 import { ProgressSummaryService } from './progress-summary.service';
+import { ApnsPushSender } from './push/apns-push-sender';
 import { FcmPushSender, LogPushSender, pushSenderProvider, PUSH_SENDER } from './push/push-sender';
 import { ArkeselSmsSender, HubtelSmsSender, LogSmsSender, smsSenderProvider, SMS_SENDER } from './sms/sms-sender';
 import { SmsRateLimiter } from './sms/sms-rate-limiter';
@@ -66,6 +67,7 @@ import { UssdService } from './ussd/ussd.service';
     smsSenderProvider,
     LogPushSender,
     FcmPushSender,
+    ApnsPushSender,
     pushSenderProvider,
   ],
   exports: [
