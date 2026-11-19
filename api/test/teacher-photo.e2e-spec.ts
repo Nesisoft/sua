@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 import { TeacherAvailability, TeacherProfile, User } from '../src/database/entities';
 import { UsersService } from '../src/identity/users/users.service';
 import { resetAndMigrate } from './utils/reset-db';
-import { startS3rver, stopS3rver } from './utils/s3rver';
+import { startFakeS3, stopFakeS3 } from './utils/fake-s3';
 import { seedTeacherLevel } from './utils/seed';
 import { createTestApp, RecordingOtpSender } from './utils/test-app';
 
@@ -38,7 +38,7 @@ describe('teacher profile photos', () => {
 
   beforeAll(async () => {
     await resetAndMigrate();
-    await startS3rver();
+    await startFakeS3();
     const ctx = await createTestApp();
     app = ctx.app;
     otpSender = ctx.otpSender;
@@ -65,7 +65,7 @@ describe('teacher profile photos', () => {
 
   afterAll(async () => {
     await app.close();
-    await stopS3rver();
+    await stopFakeS3();
   });
 
   async function register(phone: string, role: 'teacher' | 'parent', fullName: string) {

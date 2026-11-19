@@ -1,17 +1,16 @@
-import { createHash, createHmac } from 'crypto';
 import { BadRequestException } from '@nestjs/common';
 import { UPLOAD_MAX_BYTES } from '@sua/shared';
 import type { AppConfigService } from '../config/app-config.service';
+import { verifySigV4 } from '../../test/utils/sigv4';
 import { StorageService } from './storage.service';
 
 /**
  * That the content type is SIGNED into the presigned PUT.
  *
- * This is the only place in the suite that can catch a regression here. The
- * e2e storage harness is s3rver, which verifies no signature at all — so a PUT
- * carrying the wrong content-type succeeds there whether or not the URL binds
- * it. Nothing short of recomputing the signature the way a real S3 server does
- * can tell the two apart.
+ * Nothing short of recomputing the signature the way a real S3 server does
+ * can tell a bound link from an unbound one. That is done here, fast and
+ * precisely, and again end to end in `test/storage.e2e-spec.ts`, whose fake S3
+ * runs the same verifier (`test/utils/sigv4.ts`).
  *
  * The bug this pins is not hypothetical: passing `ContentType` to
  * `PutObjectCommand` on its own is silently dropped by the presigner
@@ -34,70 +33,20 @@ describe('StorageService — presigned uploads bind the content type', () => {
     },
   } as unknown as AppConfigService);
 
-  const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
-  const hmac = (k: string | Buffer, d: string) =>
-    createHmac('sha256', k).update(d, 'utf8').digest();
-  /** RFC 3986 — SigV4's encoding, which encodeURIComponent does not quite give. */
-  const enc = (s: string) =>
-    encodeURIComponent(s).replace(
-      /[!'()*]/g,
-      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-    );
-
   /**
-   * The signature a real S3-compatible server computes for this URL, given the
-   * headers the client actually puts on the wire. Equal to `X-Amz-Signature`
-   * means the PUT is accepted; different means 403.
+   * Whether an S3-compatible server would accept a PUT to this URL carrying
+   * these headers. The verifier is the one the e2e fake S3 runs on, and the
+   * first test below is what proves it agrees with the SDK: without that, every
+   * other assertion here would be vacuous.
    */
-  const serverSignature = (urlStr: string, clientHeaders: Record<string, string>): string => {
+  const accepts = (urlStr: string, headers: Record<string, string>): boolean => {
     const url = new URL(urlStr);
-    const params = new URLSearchParams(url.search);
-    params.delete('X-Amz-Signature');
-
-    const canonicalQuery = [...params.entries()]
-      .map(([k, v]) => [enc(k), enc(v)] as const)
-      .sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1))
-      .map(([k, v]) => `${k}=${v}`)
-      .join('&');
-
-    const signedHeaders = (params.get('X-Amz-SignedHeaders') as string).split(';');
-    const present: Record<string, string> = { host: url.host };
-    for (const [k, v] of Object.entries(clientHeaders)) present[k.toLowerCase()] = v;
-    const canonicalHeaders = signedHeaders
-      .map((h) => `${h}:${(present[h] ?? '').trim()}\n`)
-      .join('');
-
-    const canonicalRequest = [
-      'PUT',
-      url.pathname
-        .split('/')
-        .map((seg) => enc(decodeURIComponent(seg)))
-        .join('/'),
-      canonicalQuery,
-      canonicalHeaders,
-      signedHeaders.join(';'),
-      'UNSIGNED-PAYLOAD',
-    ].join('\n');
-
-    const scope = (params.get('X-Amz-Credential') as string).split('/').slice(1).join('/');
-    const stringToSign = [
-      'AWS4-HMAC-SHA256',
-      params.get('X-Amz-Date') as string,
-      scope,
-      sha(canonicalRequest),
-    ].join('\n');
-
-    const [date, region, svc] = scope.split('/');
-    let k = hmac(`AWS4${SECRET}`, date);
-    k = hmac(k, region);
-    k = hmac(k, svc);
-    k = hmac(k, 'aws4_request');
-    return createHmac('sha256', k).update(stringToSign, 'utf8').digest('hex');
+    const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+    return verifySigV4(
+      { method: 'PUT', rawUrl: url.pathname + url.search, headers: { host: url.host, ...lower } },
+      (key) => (key === 'test-access-key' ? SECRET : undefined),
+    ).ok;
   };
-
-  const accepts = (urlStr: string, headers: Record<string, string>): boolean =>
-    serverSignature(urlStr, headers) ===
-    (new URL(urlStr).searchParams.get('X-Amz-Signature') as string);
 
   const SIZE = 123_456;
   const sign = (type: string, size = SIZE) => service.getSignedUploadUrl('uploads/t1/doc', type, size);
@@ -159,7 +108,7 @@ describe('StorageService — presigned uploads bind the content type', () => {
     // A presigned PUT has no body when it is signed. With the SDK's default
     // checksum mode the URL carried `x-amz-checksum-crc32=AAAAAA==` — the CRC32
     // of ZERO bytes — so any store that validates it rejects every real upload,
-    // and R2 is reported to refuse the parameter outright. s3rver checks
+    // and R2 is reported to refuse the parameter outright. The fake S3 checks
     // neither, so only an assertion on the URL itself can catch this.
     const { url } = await sign('image/jpeg');
     const params = [...new URL(url).searchParams.keys()];

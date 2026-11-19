@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { resetAndMigrate } from './utils/reset-db';
-import { startS3rver, stopS3rver } from './utils/s3rver';
+import { startFakeS3, stopFakeS3 } from './utils/fake-s3';
 import { createTestApp } from './utils/test-app';
 
 describe('health checks', () => {
@@ -10,7 +10,7 @@ describe('health checks', () => {
 
   beforeAll(async () => {
     await resetAndMigrate();
-    await startS3rver();
+    await startFakeS3();
     const ctx = await createTestApp();
     app = ctx.app;
     http = request(app.getHttpServer());
@@ -18,7 +18,7 @@ describe('health checks', () => {
 
   afterAll(async () => {
     await app.close();
-    await stopS3rver();
+    await stopFakeS3();
   });
 
   it('liveness is green', async () => {

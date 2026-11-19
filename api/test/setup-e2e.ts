@@ -47,8 +47,8 @@ setDefault('BLIND_INDEX_KEY', Buffer.from('b'.repeat(32)).toString('base64'));
 setDefault('STORAGE_ENDPOINT', 'http://127.0.0.1:9100');
 setDefault('STORAGE_REGION', 'us-east-1');
 setDefault('STORAGE_BUCKET', 'sua-kyc-test');
-setDefault('STORAGE_ACCESS_KEY', 'S3RVER');
-setDefault('STORAGE_SECRET_KEY', 'S3RVER');
+setDefault('STORAGE_ACCESS_KEY', 'fake-s3-access-key');
+setDefault('STORAGE_SECRET_KEY', 'fake-s3-secret-key');
 setDefault('STORAGE_FORCE_PATH_STYLE', 'true');
 setDefault('STORAGE_SIGNED_URL_TTL_SECONDS', '300');
 
