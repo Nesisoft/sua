@@ -5341,7 +5341,8 @@ sua/
     verbatim before shipping: `expo-file-system` builds the BINARY_CONTENT body with `asRequestBody(null)` on
     Android (so OkHttp's `BridgeInterceptor`, which overwrites `Content-Type` from a body that declares one,
     leaves ours alone) and only overrides it for **multipart** on iOS.
-  - **⚠️ The e2e could not have caught any of this and still can't**: `s3rver` verifies no signature at all, so
+  - **⚠️ The e2e could not have caught any of this and still can't** *(it can since — the e2e fake S3 verifies
+    signatures; see "Dependabot triage — 12 advisories down to 9")*: `s3rver` verifies no signature at all, so
     a PUT with the wrong type succeeds there either way. The regression detector is
     `src/storage/storage.service.spec.ts` (7 cases), the only place in the suite that does signature math.
     Probed: removing `signableHeaders` fails 5 of its 7.
@@ -6275,7 +6276,8 @@ sua/
     and the wiring is asserted through a `jest.mock` that spies on `requestDataIntegration`.
     `processor-disclosure.spec` +3 covers the boot warning. **Probed:** a no-op scrubber fails 3; collecting
     headers fails 1; dropping the warning fails 1.
-  - **The 13 left, all deliberate:**
+  - **The 13 left, all deliberate:** *(`dicer`, `fast-xml-parser` 3.x/5.x and the API's `zod` are gone since —
+    see "Dependabot triage — 12 advisories down to 9")*
     - **No patch:** `dicer` (via `s3rver`, a dev test mock) and `deepmerge` (`@nestjs/cli`).
     - **Cross-major under a pinned parent, build or dev tooling:** `image-size` 1→2 (metro), `uuid` 7→11
       (Expo config plugins), `glob` 13/10→14 and `minimatch` 10/9→11 (`@nestjs/cli`, typeorm,
@@ -6717,3 +6719,49 @@ sua/
     admin **56**, mobile-core 120, site 23, scripts 18) · **full e2e 39 suites / 430 tests**.
   - **Still to do on a device:** one real upload from a rebuilt preview build against R2 — the first time a signed
     `content-length` meets the real store.
+
+- **Dependabot triage — 12 advisories down to 9; the API's production tree is clean (DONE).** GitHub reported 10
+  open alerts on `main` (5 high). Triaged from `pnpm audit` (the Dependabot API is 403 for this session's
+  credential), where the dependency PATH decides reachability. Three changes; no migration, no runtime behaviour
+  change.
+  - **`zod` 3.25.76 → 4.6.7 in the API** (the env schema is its only user). Upgraded rather than left as last time,
+    because the schema uses only simple features and its behaviour could be pinned exactly: a probe parsed 13
+    inputs (`.env.example`, `.env.production.example`, coercion, empty strings, bad enums, short secrets, missing
+    keys) on both versions, and **the parsed values and the failing keys were byte-identical**. Only zod 4's
+    wording of an error changes ("Invalid input: expected string, received undefined"). **The GitHub alert does
+    NOT close:** `@expo/cli` 57 still depends on zod 3, nested under it, so the advisory now lives only on a
+    developer-machine CLI. What did change is that the zod in the API image is patched.
+  - **`@aws-sdk/client-s3` + `s3-request-presigner` 3.1069 → 3.1161 (in-major).** `@aws-sdk/xml-builder` dropped
+    `fast-xml-parser` from 3.972.31, so the copy that parsed our object storage's responses is gone. Pinned to a
+    release ~3 weeks old, and installed with `--config.minimum-release-age=20160` (14 days) so every transitive
+    `@smithy/*` package it pulled in is at least that old too — the newest is 2026-11-05. The signing spec (type
+    and length signed, no checksum params, SDK signature reproduced) is unchanged and green.
+  - **`s3rver` replaced by an in-process fake S3 that VERIFIES signatures** (`api/test/utils/fake-s3.ts`, on a
+    shared verifier `api/test/utils/sigv4.ts`). s3rver was unmaintained, and it carried `dicer` (HIGH, no patched
+    release) and `fast-xml-parser` 3.x (two moderates) for features Sua never calls. More importantly it checked no
+    signature, so the e2e could never prove an upload link binds its type and size — CLAUDE.md said so in two
+    places.
+    - The fake handles exactly what Sua uses: path-style `GET /` (the readiness probe), presigned `PUT`/`GET`
+      (honouring `response-content-type`), `HEAD`, and the SDK's header-signed `DELETE`. Anything else is a 501,
+      so a new use is loud rather than half-working.
+    - The verifier checks both presigned-query and `Authorization`-header SigV4, the credential scope, expiry, a
+      15-minute clock skew, and the body hash a header-signed request declares. It parses the query by hand
+      (`URLSearchParams` reads `+` as a space; SigV4 never does) and compares with `timingSafeEqual`.
+    - **One verifier, two users:** the signing unit spec now calls it instead of its own copy, so its first test
+      ("reproduces the SDK signature") is also what proves the fake agrees with the SDK.
+    - `storage.e2e` +4, end to end for the first time: a PUT with `text/html` is 403 `SignatureDoesNotMatch` and
+      nothing is stored; a different size is 403; a tampered `X-Amz-Expires` is 403; the SDK's delete still works.
+      The e2e credentials are now distinct (`fake-s3-access-key`/`fake-s3-secret-key`) so a verifier that mixed
+      them up would fail.
+  - **Probed:** unsigning the content type fails exactly the e2e type test (and 6 unit cases); dropping
+    `ContentLength` fails exactly the e2e size test; a verifier that accepts any signature fails 4 unit cases.
+    **⚠️ A probe left the untracked `sigv4.ts` modified**: `git checkout` silently does nothing on an untracked
+    file. Restore a probe of a new file by hand, and grep for the probe marker before committing.
+  - **The 9 left, all dev tooling or the app's own dependencies on Expo:** `image-size` ×2 (metro, build time,
+    needs 2.x), `decode-uri-component` ×2 (expo-router's `query-string`; needs an ESM-only 0.5 that its CJS
+    `require` cannot load), `zod` (`@expo/cli`), `uuid` 7 (Expo config plugins' `xcode`, v4 only), `fast-xml-parser`
+    4.5.7 (the RN CLI's Android doctor), and `glob`/`minimatch` (`@nestjs/cli`, typescript-eslint, typeorm — need
+    attacker-controlled patterns). Each needs a cross-major jump under a pinned parent, and the Expo ones move only
+    with an Expo SDK upgrade.
+  - **Sweep:** `pnpm install --frozen-lockfile` · `pnpm -r typecheck` · `pnpm lint` · unit (api 649, shared 97, admin 56,
+    mobile-core 120, site 23, scripts 18) · `pnpm build` · **full e2e 39 suites / 434 tests**.

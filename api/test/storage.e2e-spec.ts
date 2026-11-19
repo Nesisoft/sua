@@ -4,7 +4,7 @@ import { UPLOAD_MAX_BYTES } from '@sua/shared';
 import { StorageService } from '../src/storage/storage.service';
 import { UPLOAD_LINKS_PER_DAY } from '../src/storage/upload-quota.service';
 import { resetAndMigrate } from './utils/reset-db';
-import { startS3rver, stopS3rver } from './utils/s3rver';
+import { fakeS3, startFakeS3, stopFakeS3 } from './utils/fake-s3';
 import { createTestApp, RecordingOtpSender } from './utils/test-app';
 
 describe('storage (signed URLs)', () => {
@@ -15,7 +15,7 @@ describe('storage (signed URLs)', () => {
 
   beforeAll(async () => {
     await resetAndMigrate();
-    await startS3rver();
+    await startFakeS3();
     const ctx = await createTestApp();
     app = ctx.app;
     otpSender = ctx.otpSender;
@@ -33,7 +33,7 @@ describe('storage (signed URLs)', () => {
 
   afterAll(async () => {
     await app.close();
-    await stopS3rver();
+    await stopFakeS3();
   });
 
   it('requires authentication to mint an upload URL', async () => {
@@ -59,19 +59,71 @@ describe('storage (signed URLs)', () => {
       method: 'PUT',
       body: payload,
       // Exactly what the real client does: send back the type the server
-      // signed. NOTE this round-trip does not prove the binding — s3rver
-      // verifies no signature at all, so a wrong type would succeed here too.
-      // The binding is pinned in `src/storage/storage.service.spec.ts`, which
-      // recomputes the signature the way a real S3 server does.
+      // signed. The fake S3 checks the signature, so this succeeding proves the
+      // link is genuinely valid, and the tests below that it binds.
       headers: { 'content-type': res.body.contentType },
     });
     expect(put.ok).toBe(true);
+    expect(fakeS3().objects.get(`sua-kyc-test/${res.body.key}`)?.contentType).toBe('image/jpeg');
 
     const storage = app.get(StorageService);
     const download = await storage.getSignedDownloadUrl(res.body.key);
     const got = await fetch(download.url);
     expect(got.ok).toBe(true);
     expect(await got.text()).toBe(payload);
+  });
+
+  /**
+   * The bindings, end to end. Until the e2e store checked signatures these could
+   * only be asserted in a unit spec doing the signature maths by hand: s3rver
+   * accepted a PUT of anything to any link.
+   */
+  describe('a link only accepts the file it was signed for', () => {
+    const payload = Buffer.from('a-real-jpeg-would-go-here');
+    const mint = async () =>
+      (
+        await http
+          .post('/storage/uploads')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .send({ contentType: 'image/jpeg', sizeBytes: payload.length })
+          .expect(201)
+      ).body as { url: string; key: string };
+    const stored = (key: string) => fakeS3().objects.has(`sua-kyc-test/${key}`);
+
+    it('refuses a different content type — the stored-XSS route', async () => {
+      const { url, key } = await mint();
+      const put = await fetch(url, { method: 'PUT', body: payload, headers: { 'content-type': 'text/html' } });
+      expect(put.status).toBe(403);
+      expect(await put.text()).toContain('SignatureDoesNotMatch');
+      expect(stored(key)).toBe(false);
+    });
+
+    it('refuses a file of a different size — the storage-bill route', async () => {
+      const { url, key } = await mint();
+      const bigger = Buffer.concat([payload, Buffer.alloc(1024 * 1024)]);
+      const put = await fetch(url, { method: 'PUT', body: bigger, headers: { 'content-type': 'image/jpeg' } });
+      expect(put.status).toBe(403);
+      expect(stored(key)).toBe(false);
+    });
+
+    it('refuses a link whose signature has been tampered with', async () => {
+      const { url, key } = await mint();
+      const forged = new URL(url);
+      forged.searchParams.set('X-Amz-Expires', '604800');
+      const put = await fetch(forged, { method: 'PUT', body: payload, headers: { 'content-type': 'image/jpeg' } });
+      expect(put.status).toBe(403);
+      expect(stored(key)).toBe(false);
+    });
+
+    it('still lets the deletion the app performs through', async () => {
+      const { url, key } = await mint();
+      await fetch(url, { method: 'PUT', body: payload, headers: { 'content-type': 'image/jpeg' } });
+      expect(stored(key)).toBe(true);
+      // Header-signed by the SDK rather than presigned — the other way the
+      // fake verifies a request.
+      await app.get(StorageService).deleteObject(key);
+      expect(stored(key)).toBe(false);
+    });
   });
 
   /**
