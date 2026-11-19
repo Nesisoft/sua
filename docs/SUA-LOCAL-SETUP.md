@@ -24,7 +24,7 @@ pnpm -v          # 10.33.0
 docker info      # Docker daemon must be running
 ```
 
-For the phones: install **Expo Go** (SDK 57) from the store, or use an Android
+For the phones: install **Expo Go** (SDK 58) from the store, or use an Android
 emulator / iOS simulator. Phone and PC must be on the **same Wi‑Fi**.
 
 ---

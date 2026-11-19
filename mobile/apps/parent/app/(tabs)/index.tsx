@@ -163,7 +163,7 @@ export default function Home() {
           ))}
         </>
       ) : (
-        <Card tone="brand" onPress={() => router.push('/(tabs)/find')}>
+        <Card tone="brand" onPress={() => router.push('/find')}>
           <View style={styles.rowBetween}>
             <View style={{ flex: 1, gap: 3 }}>
               <Text style={[styles.h2, { color: colors.brandDark }]}>Find a verified tutor</Text>
@@ -177,7 +177,7 @@ export default function Home() {
       {/* Quick actions */}
       <SectionTitle>Quick actions</SectionTitle>
       <View style={{ flexDirection: 'row', gap: 12 }}>
-        <QuickTile icon="card-search" label="Find a tutor" onPress={() => router.push('/(tabs)/find')} />
+        <QuickTile icon="card-search" label="Find a tutor" onPress={() => router.push('/find')} />
         <QuickTile
           icon="account-child-outline"
           label="Children"

@@ -580,7 +580,7 @@ sua/
     + `expo-router`'s optional `"*"` peers let pnpm pull the **latest** `react-native-gesture-handler` /
     `-reanimated` / `-worklets` instead of Expo Go SDK 57's frozen natives → JS↔native ABI mismatch. Fixed by
     pinning to `expo/bundledNativeModules.json` (**2.32.0 / 4.5.0 / 0.10.0**) via root `pnpm.overrides` +
-    explicit app deps. **Rule:** never bump `expo` core alone — the `expo-*` family moves together
+    explicit app deps. *(SDK 58 since: **3.3.0 / 4.7.1 / 0.13.0** — see "Expo SDK 57 → 58")* **Rule:** never bump `expo` core alone — the `expo-*` family moves together
     (`expo@57.0.4` + `expo-notifications@57.0.3` breaks the `PermissionResponse` re-export → typecheck fail);
     verify mobile deps with `cd mobile/apps/teacher && npx expo install --check` (**ignore** the TypeScript-6
     flag — the monorepo is intentionally TS 5.x).
@@ -6765,3 +6765,48 @@ sua/
     with an Expo SDK upgrade.
   - **Sweep:** `pnpm install --frozen-lockfile` · `pnpm -r typecheck` · `pnpm lint` · unit (api 649, shared 97, admin 56,
     mobile-core 120, site 23, scripts 18) · `pnpm build` · **full e2e 39 suites / 434 tests**.
+
+- **Expo SDK 57 → 58 (DONE).** SDK 58 has been out since 2026-09-29, and store Expo Go only runs the newest SDK,
+  so the SDK 57 project no longer opened in it. Mobile-only plus one admin version bump; no API change.
+  - **The pins are exactly what `expo@58.0.23` ships** in `bundledNativeModules.json`: React Native 0.86 → **0.88.1**,
+    React 19.2.3 → **19.3.0**, expo-router 57 → **58.0.30**, and the root overrides for gesture-handler / reanimated /
+    worklets → **3.3.0 / 4.7.1 / 0.13.0** (the native-module rule above still applies: the `expo-*` family moves
+    together and is pinned exactly). `@expo/dom-webview` is pinned to **58.0.2** in the overrides as well: the old
+    lockfile kept 57.0.0 as the resolution of expo's optional `"*"` peer, which `pnpm install` will not re-resolve on
+    its own.
+  - **Installed with `--config.minimum-release-age=20160`** (14 days). That is why `npx expo install --check` and
+    `expo-doctor` report "15 packages out of date": they compare with the newest SDK 58 patches (58.0.26, out
+    2026-11-17), all younger than 14 days. Take them in a later bump once they are old enough.
+  - **⚠️ Expo Router 58 broke the parent's Find screen**, and only a browser could show it. A tab with
+    `href: null` is now turned into `hidden: true` (`expo-router/build/layouts/TabsClient.js` carries a TODO about
+    "the new redirect behavior"), and navigating to a hidden tab redirects to the first one. So "Find a tutor" on
+    Home, the entry to the whole booking funnel, silently went nowhere. Typecheck, lint and unit tests were all
+    green. **Find is now its own screen** (`app/find.tsx`, a `GreenHeader` with a back button) instead of a hidden
+    tab. **Rule: never hide a tab with `href: null` again; give the screen its own route.**
+  - **The admin console moved to React 19.3.0 as well.** The hoisted linker shares packages such as
+    `@tanstack/react-query` between the admin and the apps, so two Reacts in the workspace left nested
+    `react@19.2.3` copies under those shared packages (expo-doctor's duplicate-module check). Metro never loaded them
+    (`disableHierarchicalLookup`), but one React in the workspace is the robust state. Admin typecheck, lint, 56
+    tests and the Vite build pass on it.
+  - **Advisories: 9 → 3, none high.** SDK 58 drops `image-size` (metro 0.87), `query-string` and
+    `decode-uri-component` (expo-router 58), and its tooling moved to zod 4 and `xcode` 4 (patched `uuid`). Left:
+    `glob` and `minimatch` (moderate; `@nestjs/cli`, typescript-eslint, typeorm; need attacker-controlled patterns)
+    and `fast-xml-parser` 4.5.7 (low) under `@react-native-community/cli` 13.6.9. **That CLI was kept on purpose:**
+    React Native 0.88 makes it an optional peer, but removing it could break a native Android build, which cannot be
+    tested here, to clear one low advisory.
+  - **Still flagged by expo-doctor, all pre-existing:** the monorepo's `disableHierarchicalLookup` Metro setting
+    (deliberate), and `expo-image-manipulator` declared by mobile-core but installed only in the tutor app (the parent
+    never calls the photo uploader).
+  - **Verified here:** `expo config` resolves SDK 58.0.0 for both apps; both web bundles exported and driven in
+    Chromium against a local API. Sign-in with a real OTP, the re-consent gate, then:
+    - Tutor app: home, sessions, wallet, profile and inbox.
+    - Parent app: home (with the payment-due card), sessions, wallet, inbox, profile, children, a lesson's check-in
+      screen, booking and help. Find is reached from Home, Back returns, and a direct `/find` link opens.
+
+    Zero page errors. The only console errors were two expected 404s for a tutor who is not in search. Sweep:
+    `pnpm install --frozen-lockfile` · `pnpm -r typecheck` · `pnpm lint` · unit (api 649, shared 97, admin 56,
+    mobile-core 120, site 23, scripts 18) · `pnpm build`.
+  - **⚠️ Native behaviour still needs a phone**, because nothing here can build an Android or iOS app. Run
+    `pnpm build:preview` for both apps (preview builds were already due for a rebuild after the upload-size change),
+    then sign in, scan a check-in QR, upload a document, take a profile photo, open the lesson-location picker and
+    receive a push.
