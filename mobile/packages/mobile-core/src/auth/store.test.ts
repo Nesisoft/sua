@@ -319,3 +319,109 @@ describe('createAuthStore — a request made before the session is restored', ()
     expect(seen).toHaveLength(1);
   }, 2_000);
 });
+
+/**
+ * The copy of the app's data kept on the phone (query/persist.ts). The store
+ * decides WHEN it is used: restored before the first screen renders, started for
+ * the account that is signed in, and wiped whenever a session ends or another
+ * account signs in, so one person's data is never shown to the next.
+ */
+describe('createAuthStore — the copy kept on the phone', () => {
+  function storeWithCache(stored: PersistedSession | null, opts: { failRestore?: boolean; refreshError?: unknown } = {}) {
+    const events: string[] = [];
+    let handler: (() => Promise<string | null>) | undefined;
+    const api = {
+      setToken: () => undefined,
+      setUnauthorizedHandler: (h: () => Promise<string | null>) => {
+        handler = h;
+      },
+      holdRequestsUntil: () => undefined,
+      verifyOtp: async () => ({ accessToken: 'a2', refreshToken: 'r2', userId: 'u2', role: 'teacher', created: false }),
+      refresh: async () => {
+        throw opts.refreshError;
+      },
+      logout: async () => {
+        events.push('server-logout');
+      },
+    } as unknown as SuaApi;
+    // Records what the store looked like at each call, so order is pinned too.
+    let read: () => { hydrated: boolean; session: PersistedSession | null } = () => ({ hydrated: false, session: null });
+    const note = (name: string) => {
+      const s = read();
+      events.push(`${name}${s.hydrated ? '' : ' (before hydrated)'}${s.session ? '' : ' (signed out)'}`);
+    };
+    const cache = {
+      restore: async (userId: string) => {
+        note(`restore ${userId}`);
+        if (opts.failRestore) throw new Error('disk full');
+      },
+      start: (userId: string) => note(`start ${userId}`),
+      stop: () => note('stop'),
+      wipe: async () => note('wipe'),
+    };
+    const useStore = createAuthStore(api, storageWith(stored), 'teacher', { cache });
+    read = () => useStore.getState();
+    return { useStore, events, run: () => handler!() };
+  }
+
+  it('restores and starts saving for the signed-in account before anything renders', async () => {
+    const { useStore, events } = storeWithCache(TUTOR_SESSION);
+    await useStore.getState().hydrate();
+    // The session and `hydrated` are published together, after the restore, so
+    // the first screen already has the copy when it renders.
+    expect(events).toEqual([
+      `restore ${TUTOR_SESSION.userId} (before hydrated) (signed out)`,
+      `start ${TUTOR_SESSION.userId} (before hydrated) (signed out)`,
+    ]);
+    expect(useStore.getState().session?.userId).toBe(TUTOR_SESSION.userId);
+  });
+
+  it('wipes any copy when nobody is signed in', async () => {
+    const { useStore, events } = storeWithCache(null);
+    await useStore.getState().hydrate();
+    expect(events).toEqual(['wipe (before hydrated) (signed out)']);
+  });
+
+  it('never signs anyone out over a cache that fails', async () => {
+    const { useStore } = storeWithCache(TUTOR_SESSION, { failRestore: true });
+    await useStore.getState().hydrate();
+    expect(useStore.getState().hydrated).toBe(true);
+    expect(useStore.getState().session?.userId).toBe(TUTOR_SESSION.userId);
+  });
+
+  it('wipes whatever was there before a sign-in, then saves for the new account', async () => {
+    const { useStore, events } = storeWithCache(null);
+    await useStore.getState().hydrate();
+    events.length = 0;
+    await useStore.getState().login('+233200000000', '123456');
+    expect(events).toEqual(['wipe (signed out)', 'start u2 (signed out)']);
+  });
+
+  it('stops saving first and wipes only after the session has gone', async () => {
+    const { useStore, events } = storeWithCache(TUTOR_SESSION);
+    await useStore.getState().hydrate();
+    events.length = 0;
+    await useStore.getState().logout();
+    expect(events).toEqual(['stop', 'server-logout', 'wipe (signed out)']);
+  });
+
+  it('wipes when the server refuses the session', async () => {
+    const { useStore, events, run } = storeWithCache(TUTOR_SESSION, {
+      refreshError: new ApiError(401, 'Refresh token has been revoked'),
+    });
+    await useStore.getState().hydrate();
+    events.length = 0;
+    await run();
+    expect(events).toEqual(['wipe (signed out)']);
+  });
+
+  it('keeps the copy when the refresh merely failed to get an answer', async () => {
+    const { useStore, events, run } = storeWithCache(TUTOR_SESSION, {
+      refreshError: new ApiError(0, 'Request timed out'),
+    });
+    await useStore.getState().hydrate();
+    events.length = 0;
+    await run();
+    expect(events).toEqual([]);
+  });
+});
