@@ -241,6 +241,16 @@ function dayPhrase(p: NotificationPayload, key = 'date'): string | null {
   return `${d.weekday} ${d.day} ${d.month.replace(/\.$/, '').slice(0, 3)}`;
 }
 
+/** 'Thu 4 Dec', in Accra, from an ISO timestamp — for a deadline. */
+function deadlineDay(p: NotificationPayload, key = 'deadline'): string | null {
+  const iso = str(p, key);
+  if (!iso) return null;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  const d = parts(at, { weekday: 'short', day: 'numeric', month: 'short' });
+  return `${d.weekday} ${d.day} ${d.month.replace(/\.$/, '').slice(0, 3)}`;
+}
+
 /** 'September' from a 'YYYY-MM' billing period. */
 function monthName(p: NotificationPayload): string | null {
   const period = str(p, 'period');
@@ -626,6 +636,26 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
     title: 'Your application is being reviewed again',
     body: 'An admin has reopened your verification. You do not need to re-apply — we will be in touch with the outcome.',
     sms: 'Sua: your application is being reviewed again. You do not need to re-apply.',
+  },
+  // Decision 6B. Only an approved tutor gets these, and the wording says the
+  // one consequence that matters to them (new families stop finding them) and
+  // the one that matters to families (booked lessons carry on).
+  child_safety_resign_needed: (p) => {
+    const by = deadlineDay(p);
+    return {
+      title: 'Please re-sign the Child Safety policy',
+      body: by
+        ? `Sua has updated its Child Safety policy. Please read it and sign it in the app by ${by}. After that, new families can't find you until you do. Lessons already booked carry on.`
+        : `Sua has updated its Child Safety policy. Please read it and sign it in the app. Lessons already booked carry on.`,
+      sms: by
+        ? `Sua: please read and sign the updated Child Safety policy in the app by ${by}.`
+        : 'Sua: please read and sign the updated Child Safety policy in the app.',
+    };
+  },
+  child_safety_resign_overdue: {
+    title: 'New families can’t find you yet',
+    body: 'You haven’t signed Sua’s updated Child Safety policy, so you are hidden from new families. Lessons already booked carry on. Sign it in the app to appear again.',
+    sms: "Sua: new families can't find you until you sign the updated Child Safety policy in the app. Booked lessons carry on.",
   },
   // The reason lives on the profile and the app renders it; inventing one here
   // would be worse than routing them to where the real answer is.

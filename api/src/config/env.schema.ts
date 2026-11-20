@@ -74,6 +74,13 @@ export const envSchema = z.object({
   POLICY_VERSION_TERMS: z.string().min(1),
   POLICY_VERSION_PRIVACY: z.string().min(1),
   POLICY_VERSION_CHILD_SAFETY: z.string().min(1).default('2026-01-01'),
+  /**
+   * Days an APPROVED tutor keeps appearing in search after a revised Child
+   * Safety policy is first published, before they must have re-signed it
+   * (decision 6B). Lessons already booked carry on either way. 0 hides an
+   * unsigned tutor at once.
+   */
+  CHILD_SAFETY_RESIGN_GRACE_DAYS: z.coerce.number().int().min(0).default(14),
   POLICY_VERSION_CHILD_DATA: z.string().min(1).default('2026-01-01'),
   /**
    * Consent to process a tutor's Ghana Card, versioned SEPARATELY from the

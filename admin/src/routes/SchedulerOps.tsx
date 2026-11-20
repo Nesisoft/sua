@@ -89,6 +89,11 @@ const JOB_INFO: Record<SchedulerJob, JobInfo> = {
       'Scrub transient check-in GPS past the retention window — from the session, its events and any dispute-evidence snapshot.',
     danger: true,
   },
+  'child-safety-renewal': {
+    title: 'Child Safety re-signing',
+    description:
+      'Remind approved tutors to sign a revised Child Safety policy — once at publication, a week and two days before the deadline, and when they drop out of search. Each reminder goes out at most once.',
+  },
 };
 
 /** Display order is the shared list's order, so it is single-sourced too. */

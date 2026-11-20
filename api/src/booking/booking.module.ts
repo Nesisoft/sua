@@ -16,6 +16,7 @@ import {
   User,
   Ward,
 } from '../database/entities';
+import { TeachersModule } from '../teachers/teachers.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { BookingController } from './booking.controller';
 import { BookingService } from './booking.service';
@@ -39,6 +40,9 @@ import { BookingService } from './booking.service';
       User,
     ]),
     PaymentsModule,
+    // The Child Safety re-sign check (decision 6B). No cycle: teachers imports
+    // only compliance and comms.
+    TeachersModule,
   ],
   controllers: [BookingController],
   providers: [BookingService],

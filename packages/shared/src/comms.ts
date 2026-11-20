@@ -160,6 +160,8 @@ export const NOTIFICATION_TEMPLATES = [
   'booking_rejected',
   'verification_approved',
   'verification_reopened',
+  'child_safety_resign_needed',
+  'child_safety_resign_overdue',
   'verification_rejected',
   'verification_more_info',
   'lesson_location_needed',
@@ -252,6 +254,11 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   // A tutor locked out of earning by a rejection must learn it is being looked
   // at again — they have no other way to find out.
   'verification_reopened',
+  // A revised Child Safety policy to re-sign (decision 6B). The tutors who most
+  // need this are the ones who rarely open the app, and missing it hides them
+  // from new families once the grace runs out.
+  'child_safety_resign_needed',
+  'child_safety_resign_overdue',
   'verification_rejected',
   'verification_more_info',
 ];

@@ -3451,7 +3451,8 @@ sua/
     so both probes use `(true as boolean) ? … : …` to keep every binding referenced.)
   - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 119, shared 56, admin 41, mobile-core 62)
     · **full e2e 28 suites / 231 tests**.
-  - **⚠️ Still deliberately unresolved:** a bump still silently reopens gate-2 for every existing tutor with
+  - *(✅ decided and built since — 6B, re-sign with a 14-day grace; see "A revised Child Safety policy is re-signed")*
+    **⚠️ Still deliberately unresolved:** a bump still silently reopens gate-2 for every existing tutor with
     no prompt telling them to re-sign — closing that needs a sweep over `safety_declarations` and a new
     notification, and whether a revision should *retroactively* un-verify an approved tutor is a
     child-safety policy call, not a code one.
@@ -7060,3 +7061,57 @@ sua/
       explanation and leads into "Delete your account?". Zero console errors.
     - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api 689, shared 97, admin 56, mobile-core 155, site 23,
       scripts 18) · **full e2e 41 suites / 455 tests**.
+
+- **A revised Child Safety policy is re-signed, with 14 days' grace (DONE).** Decision 6B from the open-decisions
+  write-up (approved 2026-11). Tutors sign the policy once per version, and when a new version was published,
+  approved tutors carried on as if nothing had changed: no prompt, and their record still showing the old version.
+  **No migration.**
+  - **`ChildSafetyRenewalService`** (teachers module) is the one place this lives.
+    - **When a version was published** is the first time the server saw it as the version in force, recorded in
+      `audit_log` (`entity_type='policy_publication'`, action `policy.child_safety_published`, `changes.version`), the
+      payout switch's pattern. It is recorded at boot and on any read, so the grace starts with the deploy that
+      changes `POLICY_VERSION_CHILD_SAFETY`. Concurrent first reads can each write a row; the earliest wins.
+    - **The grace** is `CHILD_SAFETY_RESIGN_GRACE_DAYS` (new env, default 14, 0 allowed) from that date.
+    - **After it**, an approved tutor without a declaration at the current version is dropped from `GET /teachers`
+      (one batched query in `enrichPublic`), `GET /teachers/:id` 404s, and `POST /bookings` refuses them with the
+      same "not available" message. **Lessons already booked carry on**: cancelling a family's lessons over a wording
+      update would punish the family, not the tutor.
+  - **Reminders:** a daily `child-safety-renewal` job (new in `SCHEDULER_JOBS`, the admin Scheduler page and the API
+    reference) tells each unsigned approved tutor once per stage per version, deduped in Redis: a first notice, a
+    week before the deadline, two days before, and when they drop out of search. `child_safety_resign_needed` and
+    `child_safety_resign_overdue` are both **critical** (SMS fallback), because the tutors who most need this are the
+    ones who rarely open the app. Both SMS bodies fit one segment.
+  - **Ops list:** `GET /admin/compliance/child-safety` and a **Child Safety policy** card on the admin Compliance
+    page: the version, when it was published, the deadline, and each unsigned tutor with phone, last version signed
+    and whether they are already hidden. The route sits on a controller in the teachers module, because compliance
+    cannot import teachers.
+  - **Tutor app:**
+    - `TeacherProfileDto.childSafetyRenewal` (null when signed or before approval).
+    - A Home card during the grace ("Please re-sign … by Fri 4 Dec").
+    - A new `child_safety` discovery blocker once hidden. It comes first, is mirrored in `discoveryBlockers` and
+      routed in `FIX_ROUTE`; keep it in lock-step with `enrichPublic`.
+    - A new **`/child-safety`** screen: the published policy, a checkbox, and Sign with the version the document
+      declares, never a guessed one.
+    - Inbox entries for both templates, routed to that screen.
+  - **Not changed, deliberately:** signing goes through the existing `POST /teachers/me/safety-declaration`, which
+    already accepted any tutor status. And a revision still does not un-verify anyone: hiding them from new families
+    after the grace is the whole consequence.
+  - **Verified:**
+    - New `child-safety-renewal.e2e-spec` (9). The publication is recorded once. During the grace the tutor stays in
+      search and sees the deadline (14 days). A tutor who signed is asked nothing. The sweep tells once however often
+      it runs. The ops list is staff-only. After the grace (the publication row moved back 15 days), the tutor is out
+      of search, their profile 404s and booking them is refused, while the signed tutor is still bookable. The overdue
+      notice goes once. Signing brings them straight back.
+    - **Four probes, each failing its own tests:** search not filtered (1), booking not checked (1), no dedupe (2), no
+      grace (1).
+    - `visibility.test` +1 and admin `api.test` +1.
+    - **Browser** (tutor web build and admin build against a local API):
+      - the Home card reads "Sign by Fri, Dec 4";
+      - the screen shows the policy and Sign posts `{"policyVersion":"2026-01-01"}`, and the card is gone afterwards;
+      - with the grace run out, Home reads "New families can't find you yet" and taps through to the screen;
+      - the admin card lists the tutor as "Hidden — not signed", and the Scheduler card runs and reports
+        `unsigned 1 · notified 1 · hidden 1`.
+
+      Zero console errors.
+    - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api 697, shared 97, admin 57, mobile-core 156, site 23,
+      scripts 18) · **full e2e 42 suites / 464 tests**.

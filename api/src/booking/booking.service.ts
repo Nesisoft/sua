@@ -39,6 +39,7 @@ import {
   User,
   Ward,
 } from '../database/entities';
+import { ChildSafetyRenewalService } from '../teachers/child-safety-renewal.service';
 import { PaymentsService } from '../payments/payments.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 
@@ -65,6 +66,7 @@ export class BookingService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly payments: PaymentsService,
     private readonly audit: AuditService,
+    private readonly childSafety: ChildSafetyRenewalService,
   ) {}
 
   async createBooking(parentId: string, dto: CreateBookingDto): Promise<BookingDetailDto> {
@@ -75,6 +77,11 @@ export class BookingService {
     // A suspended teacher (safeguarding pause) cannot be freshly booked.
     const teacherUser = await this.users.findOne({ where: { id: dto.teacherId } });
     if (!teacherUser || teacherUser.status !== 'active') {
+      throw new BadRequestException('Teacher is not available for booking');
+    }
+    // Past the grace for a revised Child Safety policy they have not signed, a
+    // tutor takes no new families (decision 6B). Same check as search.
+    if (await this.childSafety.isHidden(dto.teacherId)) {
       throw new BadRequestException('Teacher is not available for booking');
     }
     const currency = (dto.currency ?? 'GHS').toUpperCase();

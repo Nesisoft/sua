@@ -160,6 +160,8 @@ export function Compliance() {
         </Card>
       )}
 
+      <ChildSafetyRenewalCard />
+
       <h2 className="mb-3 mt-8 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
         Right to erasure
       </h2>
@@ -230,6 +232,71 @@ export function Compliance() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </>
+  );
+}
+
+/**
+ * Decision 6B: approved tutors who have not signed the Child Safety policy now
+ * in force. They keep teaching through the grace period; after it they drop out
+ * of search and new bookings until they sign. This is who to ring.
+ */
+function ChildSafetyRenewalCard() {
+  const api = useApi();
+  const report = useQuery({ queryKey: ['admin', 'child-safety-renewal'], queryFn: () => api.getChildSafetyRenewal() });
+
+  return (
+    <>
+      <h2 className="mb-3 mt-8 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+        Child Safety policy
+      </h2>
+      {report.isLoading ? (
+        <Loading />
+      ) : report.isError ? (
+        <ErrorState>{messageOf(report.error)}</ErrorState>
+      ) : report.data ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Version {report.data.currentVersion}</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Published {dateTime(report.data.publishedAt)}. Tutors who have not signed it drop out of search on{' '}
+              {dateTime(report.data.deadline)} ({report.data.graceDays} days’ grace). Lessons already booked carry on.
+            </p>
+          </CardHeader>
+          <CardContent className={report.data.unsigned.length ? 'p-0' : undefined}>
+            {report.data.unsigned.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Every approved tutor has signed it.</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Tutor</TableHead>
+                    <TableHead>Phone</TableHead>
+                    <TableHead>Last signed</TableHead>
+                    <TableHead>In search</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {report.data.unsigned.map((t) => (
+                    <TableRow key={t.teacherId}>
+                      <TableCell>{t.fullName ?? <IdTag id={t.teacherId} />}</TableCell>
+                      <TableCell>{t.phoneE164 ?? '—'}</TableCell>
+                      <TableCell>{t.signedVersion ?? 'Never'}</TableCell>
+                      <TableCell>
+                        {t.hidden ? (
+                          <Badge variant="destructive">Hidden — not signed</Badge>
+                        ) : (
+                          <Badge variant="outline">Yes, until the deadline</Badge>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
     </>
   );
 }

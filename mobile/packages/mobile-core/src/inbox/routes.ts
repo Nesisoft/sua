@@ -59,6 +59,7 @@ function teacherHref(template: string, sessionId?: string, contractId?: string):
   // on the onboarding/status screen, so send them where they can read what is
   // actually being asked of them.
   if (template.startsWith('verification_')) return '/(onboarding)';
+  if (template.startsWith('child_safety_')) return '/child-safety';
   return null;
 }
 

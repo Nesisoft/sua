@@ -3,6 +3,7 @@ import { CommsModule } from '../comms/comms.module';
 import { ComplianceModule } from '../compliance/compliance.module';
 import { ContractsModule } from '../contracts/contracts.module';
 import { ObservabilityModule } from '../observability/observability.module';
+import { TeachersModule } from '../teachers/teachers.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminSchedulerController } from './admin-scheduler.controller';
@@ -31,6 +32,7 @@ export class SchedulerModule {
         ComplianceModule,
         ContractsModule,
         ObservabilityModule,
+        TeachersModule,
       ],
       controllers: [AdminSchedulerController],
       providers: [SchedulerJobsService, ...(enabled ? [SchedulerLock, SchedulerRunner] : [])],
