@@ -23,6 +23,8 @@ import {
   TeacherSelfController,
 } from './teachers.controller';
 import { AdminChildSafetyController } from './admin-child-safety.controller';
+import { DocumentFilesController } from './document-files.controller';
+import { DocumentFilesService } from './document-files.service';
 import { ChildSafetyRenewalService } from './child-safety-renewal.service';
 import { TeacherPhotoService } from './teacher-photo.service';
 import { TeachersService } from './teachers.service';
@@ -52,8 +54,13 @@ import { TeachersService } from './teachers.service';
   ],
   // Self-service controller is registered first so GET /teachers/me resolves
   // before the public GET /teachers/:id wildcard.
-  controllers: [TeacherSelfController, TeacherDiscoveryController, AdminChildSafetyController],
-  providers: [TeachersService, TeacherPhotoService, ChildSafetyRenewalService],
-  exports: [TeachersService, TeacherPhotoService, ChildSafetyRenewalService],
+  controllers: [
+    TeacherSelfController,
+    TeacherDiscoveryController,
+    AdminChildSafetyController,
+    DocumentFilesController,
+  ],
+  providers: [TeachersService, TeacherPhotoService, ChildSafetyRenewalService, DocumentFilesService],
+  exports: [TeachersService, TeacherPhotoService, ChildSafetyRenewalService, DocumentFilesService],
 })
 export class TeachersModule {}

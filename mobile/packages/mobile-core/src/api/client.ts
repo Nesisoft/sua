@@ -59,6 +59,7 @@ import type {
   SubmitSessionLogRequest,
   TeacherAvailabilityWindow,
   TeacherLevelDto,
+  TeacherDocumentDto,
   TeacherProfileDto,
   TeacherReviewsResponse,
   TeacherSearchQuery,
@@ -75,7 +76,7 @@ import type {
   WardDto,
 } from '@sua/shared';
 import type { AuthApp, WithdrawableConsentType } from '@sua/shared';
-import { ApiError, extractError, NO_RESPONSE_STATUS } from './errors';
+import { ApiError, errorFromText, extractError, NO_RESPONSE_STATUS } from './errors';
 
 /**
  * Hard deadline for any single request.
@@ -87,6 +88,24 @@ import { ApiError, extractError, NO_RESPONSE_STATUS } from './errors';
  * network and short enough to be actionable.
  */
 const REQUEST_TIMEOUT_MS = 20_000;
+
+/**
+ * Deadline for sending a file. A 10 MB certificate over a weak 3G signal can
+ * genuinely take a minute or more, so the ordinary 20s would fail uploads that
+ * were going to succeed; two minutes still settles a transfer that has died.
+ */
+const FILE_TIMEOUT_MS = 120_000;
+
+/**
+ * Sends a file's bytes as a request body and reports what came back. A device
+ * adapter supplies it, because how a file is streamed differs by platform (a
+ * native file URI on a phone, a Blob on web) — the client owns the URL, the
+ * auth header and what to do with the answer.
+ */
+export type FileSender = (
+  url: string,
+  headers: Record<string, string>,
+) => Promise<{ status: number; body: string }>;
 
 /**
  * The longest a request waits for the stored session to be read (see
@@ -298,6 +317,44 @@ export class SuaApi {
     }
   }
 
+  /**
+   * Send a file to the API, with the same sign-in rules as every other request:
+   * it waits for the saved session, carries the token, and on a 401 refreshes
+   * once and sends again. `send` is called again on that retry, so it must read
+   * the file afresh each time.
+   */
+  async sendFile<T>(path: string, send: FileSender, retry = true): Promise<T> {
+    if (this.held) await this.waitForHold();
+    const headers: Record<string, string> = {};
+    if (this.token) headers.authorization = `Bearer ${this.token}`;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new ApiError(NO_RESPONSE_STATUS, 'The upload timed out. Check your connection and try again.')),
+        FILE_TIMEOUT_MS,
+      );
+    });
+    try {
+      const call = send(`${this.baseUrl}${path}`, headers);
+      call.catch(() => undefined);
+      const res = await Promise.race([call, deadline]);
+      if (res.status === 401 && retry && this.onUnauthorized) {
+        const refreshed = await this.onUnauthorized();
+        if (refreshed) {
+          this.token = refreshed;
+          return this.sendFile<T>(path, send, false);
+        }
+      }
+      if (res.status < 200 || res.status >= 300) {
+        throw new ApiError(res.status, errorFromText(res.status, res.body));
+      }
+      return (res.body ? JSON.parse(res.body) : undefined) as T;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   private timeoutError(): ApiError {
     return new ApiError(
       NO_RESPONSE_STATUS,
@@ -449,8 +506,13 @@ export class SuaApi {
   removeProfilePhoto(): Promise<TeacherPhotoReviewDto> {
     return this.request('DELETE', '/teachers/me/photo');
   }
-  addDocument(docType: string, fileKey: string): Promise<unknown> {
-    return this.request('POST', '/teachers/me/documents', { docType, fileKey });
+  /**
+   * Upload a verification document. The file goes to the API itself, which
+   * encrypts it before storing it — so there is no upload link and no key to
+   * register afterwards. `send` streams the bytes (see `imagePickerUploader`).
+   */
+  uploadDocument(docType: string, send: FileSender): Promise<TeacherDocumentDto> {
+    return this.sendFile(`/teachers/me/documents/${encodeURIComponent(docType)}`, send);
   }
   addReference(body: AddTeacherReferenceRequest): Promise<TeacherProfileDto> {
     return this.request('POST', '/teachers/me/references', body);

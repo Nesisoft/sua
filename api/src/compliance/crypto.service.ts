@@ -6,6 +6,15 @@ import {
   createHmac,
   randomBytes,
 } from 'crypto';
+
+/**
+ * The first bytes of every encrypted file. A file that does not start with them
+ * is not one of ours, and `decryptBytes` says so rather than reporting a failed
+ * authentication tag, which reads like tampering.
+ */
+const FILE_MAGIC = Buffer.from('SUAF1', 'ascii');
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
 import { AppConfigService } from '../config/app-config.service';
 
 /**
@@ -15,7 +24,8 @@ import { AppConfigService } from '../config/app-config.service';
  * randomised ciphertext can't be searched). 32-byte keys are derived from the
  * configured secrets via SHA-256 so any sufficiently strong secret works.
  *
- * Used by the teacher KYC flows in later phases; provided and tested here.
+ * Also encrypts whole files (`encryptBytes`), which is how KYC documents are
+ * stored, and derives per-purpose MAC keys for short-lived links.
  */
 @Injectable()
 export class CryptoService {
@@ -55,6 +65,49 @@ export class CryptoService {
     const decipher = createDecipheriv('aes-256-gcm', this.key, iv);
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  }
+
+  /**
+   * Encrypt a whole file: `SUAF1 | iv | tag | ciphertext`, AES-256-GCM under the
+   * same key as the Ghana Card number.
+   *
+   * `context` is bound in as additional authenticated data and must be given
+   * again to decrypt. Callers pass the object's storage key, so an encrypted
+   * file copied or moved to another key — one tutor's ID card swapped onto
+   * another tutor's record by someone with write access to the bucket — fails
+   * to decrypt instead of being shown as the wrong person's document.
+   */
+  encryptBytes(plaintext: Buffer, context: string): Buffer {
+    const iv = randomBytes(IV_BYTES);
+    const cipher = createCipheriv('aes-256-gcm', this.key, iv);
+    cipher.setAAD(Buffer.from(context, 'utf8'));
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    return Buffer.concat([FILE_MAGIC, iv, cipher.getAuthTag(), ciphertext]);
+  }
+
+  /** Decrypt a file produced by `encryptBytes`. Throws if it is not ours, was altered, or the context differs. */
+  decryptBytes(envelope: Buffer, context: string): Buffer {
+    const header = FILE_MAGIC.length + IV_BYTES + TAG_BYTES;
+    if (envelope.length < header || !envelope.subarray(0, FILE_MAGIC.length).equals(FILE_MAGIC)) {
+      throw new Error('Not an encrypted Sua file');
+    }
+    const iv = envelope.subarray(FILE_MAGIC.length, FILE_MAGIC.length + IV_BYTES);
+    const tag = envelope.subarray(FILE_MAGIC.length + IV_BYTES, header);
+    const decipher = createDecipheriv('aes-256-gcm', this.key, iv);
+    decipher.setAAD(Buffer.from(context, 'utf8'));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(envelope.subarray(header)), decipher.final()]);
+  }
+
+  /**
+   * A keyed MAC for signing short-lived links, under a key derived from the
+   * field-encryption secret for this one `purpose`. Deriving per purpose means a
+   * MAC minted for one kind of link can never be replayed as another, and no
+   * new secret has to be configured.
+   */
+  mac(purpose: string, message: string): Buffer {
+    const subkey = createHmac('sha256', this.key).update(`sua:${purpose}:v1`).digest();
+    return createHmac('sha256', subkey).update(message, 'utf8').digest();
   }
 
   /**

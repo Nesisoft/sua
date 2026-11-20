@@ -7,6 +7,8 @@ import { UploadQuotaService } from './upload-quota.service';
 @Module({
   controllers: [StorageController],
   providers: [StorageService, UploadQuotaService],
-  exports: [StorageService],
+  // The quota is shared with the KYC upload route, which counts against the
+  // same daily allowance as an upload link.
+  exports: [StorageService, UploadQuotaService],
 })
 export class StorageModule {}

@@ -629,8 +629,7 @@ export default function Onboarding() {
               busy={busy}
               onPress={() =>
                 run(async () => {
-                  const key = await uploader.upload(api, d.docType);
-                  await api.addDocument(d.docType, key);
+                  await uploader.upload(api, d.docType);
                 })
               }
             />
@@ -641,8 +640,7 @@ export default function Onboarding() {
             busy={busy}
             onPress={() =>
               run(async () => {
-                const key = await uploader.upload(api, 'ges_licence');
-                await api.addDocument('ges_licence', key);
+                await uploader.upload(api, 'ges_licence');
               }, { done: 'GES licence uploaded' })
             }
           />

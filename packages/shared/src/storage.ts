@@ -1,11 +1,14 @@
 import { PROFILE_PHOTO_CONTENT_TYPES } from './teachers';
 
 /**
- * Content types a presigned upload may declare.
+ * Content types Sua accepts for a file a user sends.
  *
- * `POST /storage/uploads` is the single entrance for every file a user sends —
- * KYC documents (Ghana Card images, academic certificates, GES licences) and
- * profile photos both go through it.
+ * Files come in two ways, and both check this list: a profile photo through a
+ * presigned upload (`POST /storage/uploads`), and a KYC document (Ghana Card
+ * images, academic certificates, GES licences) sent to the API itself
+ * (`POST /teachers/me/documents/:docType`), which encrypts it before storing it.
+ * On the document path the type also travels inside the encryption and is the
+ * type the file is served as when an admin opens it.
  *
  * It used to be unvalidated. A registered teacher could declare `text/html`,
  * upload a document, and have a reviewing admin's browser render attacker-written

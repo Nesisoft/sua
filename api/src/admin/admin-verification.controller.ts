@@ -48,8 +48,13 @@ export class AdminVerificationController {
   }
 
   @Get(':teacherId')
-  detail(@Param('teacherId', ParseUUIDPipe) teacherId: string, @Req() req: Request) {
-    return this.verification.getDetail(teacherId, requestOrigin(req));
+  detail(
+    @CurrentUser() user: AuthUser,
+    @Param('teacherId', ParseUUIDPipe) teacherId: string,
+    @Req() req: Request,
+  ) {
+    // The admin is named on each document link, so opening one records who looked.
+    return this.verification.getDetail(teacherId, requestOrigin(req), user.userId);
   }
 
   @Post(':teacherId/claim')
