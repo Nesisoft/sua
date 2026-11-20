@@ -7166,9 +7166,12 @@ sua/
   - **Go-live checklist:**
     - Holidays: ticked, entered by the user on 2026-11-20.
     - Legal review: now includes the draft.
-    - **The browser security headers are NOT live.** The user did the Manual Sync, but at 05:04 UTC on 2026-11-20
-      neither `sua.nesisoft.com` nor `sua-site-kxym.onrender.com` sent `Content-Security-Policy` or `X-Frame-Options`,
-      including on an uncached response (`cf-cache-status: MISS`). Only `nosniff` came back. The item stays open, with
-      what to look at in the dashboard.
+    - **The browser security headers are live on the website.** The first Manual Sync (checked at 05:04 UTC on
+      2026-11-20) had not applied them: Render's sua-site Headers page listed no rules. The user synced the Blueprint
+      again and **approved** the changes, after which Render listed the rules on both sua-site and sua-admin. At 11:50
+      UTC all six headers came back on `sua.nesisoft.com` and `sua-site-kxym.onrender.com`, uncached, and the help
+      page loaded its contacts from the API in a real browser with no blocked requests. **A Blueprint sync that adds
+      headers needs its changes approved; a redeploy alone does not apply them.** The console's address was not
+      checked from outside, so that half of the item stays open.
   - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api 697, shared 97, admin 57, mobile-core 156, site 23,
     scripts 18) · **full e2e 42 suites / 465 tests**.
