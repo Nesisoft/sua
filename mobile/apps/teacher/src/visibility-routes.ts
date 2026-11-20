@@ -10,6 +10,7 @@ import type { DiscoveryBlocker } from '@sua/mobile-core';
  */
 export const FIX_ROUTE: Record<DiscoveryBlocker, string> = {
   not_approved: '/(onboarding)',
+  child_safety: '/child-safety',
   no_levels: '/levels',
   no_availability: '/availability',
   no_service_area: '/profile-details',

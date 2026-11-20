@@ -55,6 +55,7 @@ import { ListTeachersQueryDto } from './dto/list-teachers.query.dto';
 import { SetGhanaCardDto } from './dto/set-ghana-card.dto';
 import { SignSafetyDeclarationDto } from './dto/sign-safety-declaration.dto';
 import { UpdateTeacherProfileDto } from './dto/update-teacher-profile.dto';
+import { ChildSafetyRenewalService } from './child-safety-renewal.service';
 import { TeacherPhotoService } from './teacher-photo.service';
 import {
   buildPublicTeacherDto,
@@ -98,6 +99,7 @@ export class TeachersService {
     private readonly storage: StorageService,
     private readonly config: AppConfigService,
     private readonly photos: TeacherPhotoService,
+    private readonly childSafety: ChildSafetyRenewalService,
   ) {}
 
   // --- profile lifecycle ----------------------------------------------------
@@ -772,6 +774,9 @@ export class TeachersService {
       badges: badges.map(toTeacherBadgeDto),
       safetyDeclaration: safety,
       kycConsentGranted: kyc,
+      // A revised Child Safety policy an approved tutor has not signed yet:
+      // tells the app to ask, and by when (decision 6B).
+      childSafetyRenewal: await this.childSafety.renewalFor(userId, profile.verificationStatus, safety !== null),
       availabilityWindows: windows.map(toAvailabilityWindow),
       // Signed on every read: a pending photo is shown only to the tutor who
       // sent it and to an admin reviewing it, so there is no cached-URL problem
@@ -804,8 +809,16 @@ export class TeachersService {
     const badgesByTeacher = groupBy(allBadges, (b) => b.teacherId);
     const windowsByTeacher = groupBy(allWindows, (w) => w.teacherId);
 
+    // A tutor who has not re-signed a revised Child Safety policy by the end of
+    // the grace drops out of search until they do (decision 6B). One query for
+    // the whole page.
+    const hiddenForSafety = await this.childSafety.hiddenAmong(ids);
+
     const result: PublicTeacherDto[] = [];
     for (const profile of profiles) {
+      if (hiddenForSafety.has(profile.userId)) {
+        continue;
+      }
       const user = userMap.get(profile.userId);
       // Suspended / deactivated teachers drop out of discovery.
       if (!user || user.status !== 'active') {

@@ -6,7 +6,8 @@ import { serviceAreaSatisfied, type TeacherProfileDto } from '@sua/shared';
  * Mirrors the server's discovery gate (`TeachersService.enrichPublic` +
  * `listPublic`), which requires ALL of: verification approved, the user active,
  * accepting bookings, at least one availability window, and at least one priced
- * level. Miss any one and the tutor is silently absent from `GET /teachers` —
+ * level, and — after a revised Child Safety policy's grace period — the current
+ * version signed. Miss any one and the tutor is silently absent from `GET /teachers` —
  * no error, nothing in the app, just no bookings ever arriving.
  *
  * `user.status` is not represented: a suspended account is rejected at the JWT
@@ -23,6 +24,7 @@ import { serviceAreaSatisfied, type TeacherProfileDto } from '@sua/shared';
  */
 export type DiscoveryBlocker =
   | 'not_approved'
+  | 'child_safety'
   | 'no_levels'
   | 'no_availability'
   | 'no_service_area'
@@ -53,6 +55,10 @@ export function discoveryBlockers(profile: TeacherProfileDto | undefined): Disco
     // during onboarding, and pausing is meaningless before going live.
     return ['not_approved'];
   }
+  // Past the grace for a revised Child Safety policy they have not signed
+  // (decision 6B) — the server's `ChildSafetyRenewalService.hiddenAmong`. First,
+  // because it is the one about children, and the quickest to clear.
+  if (profile.childSafetyRenewal?.hidden) blockers.push('child_safety');
   if ((profile.levels ?? []).length === 0) blockers.push('no_levels');
   if ((profile.availabilityWindows ?? []).length === 0) blockers.push('no_availability');
   // Soft, and exempt for an online-only tutor — same rule the server's
@@ -93,6 +99,14 @@ export function visibilityHint(blockers: DiscoveryBlocker[]): VisibilityHint | n
   }
   const primary = blockers[0]!;
   switch (primary) {
+    case 'child_safety':
+      return {
+        primary,
+        title: 'New families can’t find you yet',
+        detail:
+          'Sua has updated its Child Safety policy. Read it and sign it to appear in search again. Lessons already booked carry on.',
+        deliberate: false,
+      };
     case 'not_approved':
       return {
         primary,

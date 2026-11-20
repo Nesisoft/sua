@@ -46,6 +46,8 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   verification_rejected: { title: 'Verification not approved', icon: 'shield-off-outline' },
   verification_more_info: { title: 'More information needed', icon: 'file-document-alert-outline' },
   verification_reopened: { title: 'Your application is being reviewed again', icon: 'shield-refresh-outline' },
+  child_safety_resign_needed: { title: 'Please re-sign the Child Safety policy', icon: 'shield-account-outline' },
+  child_safety_resign_overdue: { title: 'New families can’t find you yet', icon: 'shield-alert-outline' },
   // Safeguarding. Titles stay neutral — an allegation is not a finding.
   sessions_paused_safeguarding: { title: 'Sessions paused', icon: 'pause-circle-outline' },
   contract_ended_safeguarding: { title: 'Tutoring ended', icon: 'file-remove-outline' },

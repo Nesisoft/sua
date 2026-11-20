@@ -1,4 +1,5 @@
 import type {
+  ChildSafetyRenewalDto,
   PublicTeacherDto,
   TeacherAvailabilityWindow,
   TeacherBadgeDto,
@@ -125,6 +126,8 @@ export interface ProfileParts {
   badges: TeacherBadgeDto[];
   safetyDeclaration: SafetyDeclaration | null;
   kycConsentGranted: boolean;
+  /** Set when an approved tutor has not signed the Child Safety policy in force. */
+  childSafetyRenewal?: ChildSafetyRenewalDto | null;
   availabilityWindows: TeacherAvailabilityWindow[];
   /** Anything outstanding on their photo (pending review, or why the last was declined). */
   photoReview: TeacherPhotoReviewDto;
@@ -161,6 +164,7 @@ export function buildTeacherProfileDto(parts: ProfileParts): TeacherProfileDto {
     references: parts.references,
     badges: parts.badges,
     availabilityWindows: parts.availabilityWindows,
+    childSafetyRenewal: parts.childSafetyRenewal ?? null,
   };
 }
 

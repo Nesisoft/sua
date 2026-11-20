@@ -6,6 +6,7 @@ import { RetentionService, type RetentionReport } from '../compliance/retention.
 import { ContractLifecycleService } from '../contracts/contract-lifecycle.service';
 import { MonitoringService } from '../observability/monitoring.service';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
+import { ChildSafetyRenewalService } from '../teachers/child-safety-renewal.service';
 import { EscrowLifecycleService } from '../wallet/escrow-lifecycle.service';
 import { PayoutService } from '../wallet/payout.service';
 import { ReconciliationService } from '../wallet/reconciliation.service';
@@ -44,6 +45,7 @@ export class SchedulerJobsService {
     private readonly retention: RetentionService,
     private readonly contractLifecycle: ContractLifecycleService,
     private readonly escrowLifecycle: EscrowLifecycleService,
+    private readonly childSafety: ChildSafetyRenewalService,
   ) {}
 
   async generate(now = new Date()): Promise<{ generated: number }> {
@@ -106,6 +108,11 @@ export class SchedulerJobsService {
   ): Promise<{ toTrial: number; toActive: number; toCompleted: number }> {
     return this.contractLifecycle.advanceDue(now);
   }
+
+  /** Remind approved tutors to re-sign a revised Child Safety policy (decision 6B). */
+  childSafetyRenewal(now = new Date()): Promise<{ unsigned: number; notified: number; hidden: number }> {
+    return this.childSafety.sweep(now);
+  }
 }
 
 /**
@@ -132,4 +139,5 @@ export const JOBS: Record<
   retention: { everyMs: DAY, run: (j, now) => j.retentionPurge(now) },
   'advance-contracts': { everyMs: DAY, run: (j, now) => j.advanceContracts(now) },
   'escrow-billing': { everyMs: DAY, run: (j, now) => j.escrowBilling(now) },
+  'child-safety-renewal': { everyMs: DAY, run: (j, now) => j.childSafetyRenewal(now) },
 };

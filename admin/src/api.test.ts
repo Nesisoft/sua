@@ -400,6 +400,13 @@ describe('SuaAdminApi', () => {
     expect(calls[1]).toMatchObject({ url: 'http://api/admin/compliance/users/u-9/erase', method: 'POST' });
   });
 
+  it('gets the Child Safety re-signing list', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: { unsigned: [] } }, calls), 'tok');
+    await api.getChildSafetyRenewal();
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/compliance/child-safety', method: 'GET' });
+  });
+
   it('runs a scheduler job (POST, no body)', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { settled: 3 } }, calls), 'tok');

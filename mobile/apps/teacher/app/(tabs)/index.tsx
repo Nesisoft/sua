@@ -18,6 +18,7 @@ import {
   SkeletonCard,
   UnpaidWorkCard,
   colors,
+  dayLabel,
   discoveryBlockers,
   fonts,
   money,
@@ -88,6 +89,7 @@ export default function Home() {
   // tell them, so it has to be said here, on the screen they actually open.
   // 'not_approved' is excluded: card 1 below already covers that case.
   const blockers = discoveryBlockers(profile.data).filter((b) => b !== 'not_approved');
+  const renewal = profile.data?.childSafetyRenewal ?? null;
   const visibility = approved ? visibilityHint(blockers) : null;
 
   // Sua does not create meeting rooms — the tutor supplies the URL. Until they
@@ -167,6 +169,23 @@ export default function Home() {
              they used to hear of it was their lessons being cancelled. Renders
              nothing when every family is paid up. */}
       <UnpaidWorkCard onMessage={(contractId) => router.push(`/chat/${contractId}`)} />
+
+      {/* 4b. A revised Child Safety policy to re-sign, while the grace still runs.
+              Once it has run out, card 5 says so instead (the tutor is hidden). */}
+      {renewal && !renewal.hidden && (
+        <Card tone="accent" onPress={() => router.push('/child-safety')}>
+          <View style={styles.row}>
+            <IconTile icon="shield-account-outline" tone="accent" />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.h3, { color: colors.warn }]}>Please re-sign the Child Safety policy</Text>
+              <Muted style={{ color: colors.inkSoft }}>
+                Sua has updated it. Sign by {dayLabel(renewal.deadline)} to keep appearing to new families.
+              </Muted>
+            </View>
+            <Text style={{ color: colors.warn, fontSize: 20 }}>›</Text>
+          </View>
+        </Card>
+      )}
 
       {/* 5. Invisible to parents — nothing else on this screen will ever fill up
              until this is fixed, so it sits above the day's work. */}

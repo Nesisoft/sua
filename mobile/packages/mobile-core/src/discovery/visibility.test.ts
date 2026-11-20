@@ -24,6 +24,25 @@ describe('discoveryBlockers', () => {
     expect(visibilityHint([])).toBeNull();
   });
 
+  it('reports an unsigned Child Safety policy only once its grace has run out, and first', () => {
+    const renewal = {
+      currentVersion: '2027-01-01',
+      signedVersion: '2026-01-01',
+      publishedAt: '2027-01-01T00:00:00.000Z',
+      deadline: '2027-01-15T00:00:00.000Z',
+    };
+    // During the grace the tutor is still in search: nothing to report here
+    // (Home asks them to sign with its own card).
+    expect(discoveryBlockers(profile({ childSafetyRenewal: { ...renewal, hidden: false } }))).toEqual([]);
+    const hidden = discoveryBlockers(
+      profile({ childSafetyRenewal: { ...renewal, hidden: true }, availabilityWindows: [] }),
+    );
+    expect(hidden).toEqual(['child_safety', 'no_availability']);
+    expect(blocksDiscovery('child_safety')).toBe(true);
+    expect(visibilityHint(hidden)).toMatchObject({ primary: 'child_safety', deliberate: false });
+    expect(visibilityHint(hidden)!.detail).toMatch(/Child Safety policy/);
+  });
+
   it('reports only verification while unapproved — the rest is not yet actionable', () => {
     expect(discoveryBlockers(profile({ verificationStatus: 'under_review', levels: [], availabilityWindows: [] })))
       .toEqual(['not_approved']);

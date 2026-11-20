@@ -93,4 +93,10 @@ export class AdminSchedulerController {
   advanceContracts(): Promise<{ toTrial: number; toActive: number; toCompleted: number }> {
     return this.jobs.advanceContracts();
   }
+
+  @Post('child-safety-renewal')
+  @HttpCode(HttpStatus.OK)
+  childSafetyRenewal(): Promise<{ unsigned: number; notified: number; hidden: number }> {
+    return this.jobs.childSafetyRenewal();
+  }
 }

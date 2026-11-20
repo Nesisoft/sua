@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { CommsModule } from '../comms/comms.module';
 import { ComplianceModule } from '../compliance/compliance.module';
 import {
+  AuditLog,
   CurriculumLevel,
   PricingBand,
   SafetyDeclaration,
@@ -21,12 +22,15 @@ import {
   TeacherDiscoveryController,
   TeacherSelfController,
 } from './teachers.controller';
+import { AdminChildSafetyController } from './admin-child-safety.controller';
+import { ChildSafetyRenewalService } from './child-safety-renewal.service';
 import { TeacherPhotoService } from './teacher-photo.service';
 import { TeachersService } from './teachers.service';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      AuditLog,
       TeacherProfile,
       TeacherSubject,
       TeacherLevel,
@@ -48,8 +52,8 @@ import { TeachersService } from './teachers.service';
   ],
   // Self-service controller is registered first so GET /teachers/me resolves
   // before the public GET /teachers/:id wildcard.
-  controllers: [TeacherSelfController, TeacherDiscoveryController],
-  providers: [TeachersService, TeacherPhotoService],
-  exports: [TeachersService, TeacherPhotoService],
+  controllers: [TeacherSelfController, TeacherDiscoveryController, AdminChildSafetyController],
+  providers: [TeachersService, TeacherPhotoService, ChildSafetyRenewalService],
+  exports: [TeachersService, TeacherPhotoService, ChildSafetyRenewalService],
 })
 export class TeachersModule {}

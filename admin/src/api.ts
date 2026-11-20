@@ -23,6 +23,7 @@ import type {
   SessionDto,
   AssignCaseRequest,
   ConductComplaintDto,
+  ChildSafetyRenewalReportDto,
   ConsentCoverageDto,
   CreateComplaintRequest,
   CreateCurrencyRequest,
@@ -648,6 +649,11 @@ export class SuaAdminApi {
   // --- compliance (Act 843) ---
   getConsentCoverage(): Promise<ConsentCoverageDto> {
     return this.request('GET', '/admin/compliance/consent-coverage');
+  }
+
+  /** Approved tutors who have not signed the Child Safety policy in force (decision 6B). */
+  getChildSafetyRenewal(): Promise<ChildSafetyRenewalReportDto> {
+    return this.request('GET', '/admin/compliance/child-safety');
   }
 
   eraseUser(userId: string): Promise<EraseUserResponse> {

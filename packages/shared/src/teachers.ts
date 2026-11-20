@@ -192,6 +192,49 @@ export interface TeacherProfileDto {
   badges: TeacherBadgeDto[];
   /** Recurring weekly availability windows (Phase: availability). */
   availabilityWindows: TeacherAvailabilityWindow[];
+  /**
+   * Set when an APPROVED tutor has not signed the Child Safety policy now in
+   * force (decision 6B). Null when they have, or before approval (onboarding
+   * covers it then). Optional so an older server still type-checks.
+   */
+  childSafetyRenewal?: ChildSafetyRenewalDto | null;
+}
+
+/**
+ * A revised Child Safety policy that an approved tutor has not yet signed.
+ *
+ * They keep teaching for a grace period after the version is first published;
+ * after `deadline` they are hidden from search and new bookings until they sign.
+ * Lessons already booked carry on either way.
+ */
+export interface ChildSafetyRenewalDto {
+  /** The version to sign. */
+  currentVersion: string;
+  /** The newest version this tutor signed, if any. */
+  signedVersion: string | null;
+  /** When Sua first published `currentVersion` (ISO). */
+  publishedAt: string;
+  /** When the grace ends (ISO). */
+  deadline: string;
+  /** True once `deadline` has passed: hidden from search and new bookings. */
+  hidden: boolean;
+}
+
+/** The ops list of approved tutors who have not signed the current version. */
+export interface ChildSafetyRenewalReportDto {
+  currentVersion: string;
+  publishedAt: string;
+  deadline: string;
+  graceDays: number;
+  unsigned: ChildSafetyUnsignedTutorDto[];
+}
+
+export interface ChildSafetyUnsignedTutorDto {
+  teacherId: string;
+  fullName: string | null;
+  phoneE164: string | null;
+  signedVersion: string | null;
+  hidden: boolean;
 }
 
 /** Compact onboarding progress used by the mobile status screen. */

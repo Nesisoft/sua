@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **220 endpoints across 56 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **222 endpoints across 57 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 30 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 96 endpoints
+- [Admin & operations](#admin-operations) — 98 endpoints
 
 ---
 
@@ -3110,6 +3110,28 @@ MessagesResponse — { conversation: ConversationDto { id: string, contractId: s
 
 ### Compliance (Act 843)
 
+#### `GET` /admin/compliance/child-safety
+
+Approved tutors who have not signed the Child Safety policy now in force (ChildSafetyRenewalService.report, decision 6B).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ChildSafetyRenewalReportDto {
+  currentVersion: string,      // POLICY_VERSION_CHILD_SAFETY
+  publishedAt: string,         // when this server first saw that version in force (ISO)
+  deadline: string,            // publishedAt + CHILD_SAFETY_RESIGN_GRACE_DAYS (ISO)
+  graceDays: number,           // default 14
+  unsigned: [{ teacherId, fullName: string|null, phoneE164: string|null, signedVersion: string|null, hidden: boolean }]
+}
+```
+
+**Notes:** Lives on `AdminChildSafetyController` in the teachers module (the compliance module cannot import teachers, which imports it). Only **approved, active** tutors are listed; before approval onboarding requires the current version anyway. `publishedAt` is recorded in `audit_log` (`entity_type='policy_publication'`, action `policy.child_safety_published`, `changes.version`) at boot and on any read, so the grace starts with the deploy that changes the env var. `hidden` is true for everyone listed once `deadline` has passed: they are absent from `GET /teachers`, `GET /teachers/:id` 404s, and `POST /bookings` refuses them, until they sign. Lessons already booked carry on.
+
 #### `GET` /admin/compliance/consent-coverage
 
 Reports every parent/teacher still missing a required Act 843 consent — terms + privacy for all, kyc_processing for teachers, and child_data for parents who have at least one ward.
@@ -4014,6 +4036,22 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 **Notes:** Returns 200 (@HttpCode). Implements architecture §5.2: `pending → trial` (self-healing for a **confirmed** contract still stuck at `pending`; an unconfirmed scaffold with `confirmed_by IS NULL` is left alone), `trial → active` once `trial_ends_on < today`, and `active → completed` once `end_date < today`. Idempotent. `BookingMatchService.confirm` now enters `trial` directly, so the first step is the safety net for contracts confirmed before that; before this existed a confirmed contract stayed `pending` forever, which also meant subject-level amendments (gated on `trial`/`active`) never opened in the happy path. Also runs as a scheduled daily job.
 
+#### `POST` /admin/scheduler/child-safety-renewal
+
+Reminds approved tutors to re-sign a revised Child Safety policy (ChildSafetyRenewalService.sweep, decision 6B).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ unsigned: number, notified: number, hidden: number }
+```
+
+**Notes:** Returns 200 (@HttpCode). One reminder per tutor per **stage** per version, deduped in Redis: the first notice, a week before the deadline, two days before it (all `child_safety_resign_needed`, carrying `deadline` and `daysLeft`), and once they are hidden (`child_safety_resign_overdue`). Both templates are critical (SMS fallback) — the tutors who most need this are the ones who rarely open the app. `hidden` counts the unsigned tutors once the deadline has passed. Also runs as a scheduled daily job.
+
 ---
 
-_**220 endpoints across 56 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**222 endpoints across 57 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
