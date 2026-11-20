@@ -2688,7 +2688,8 @@ sua/
   - **Optional follow-up, NOT done: persist the query cache** (`@tanstack/react-query-persist-client` + an
     AsyncStorage/localStorage persister) so a relaunch paints the *last known* content instantly instead of a
     skeleton. It needs a new dep and means a launch can briefly show stale data, so it is a product call —
-    the skeleton is what makes the current behaviour correct either way.
+    the skeleton is what makes the current behaviour correct either way. *(done since, with no new dependency and
+    for low-risk screens only — see "Saved data between launches")*
 
 - **The meeting point — where an in-person lesson happens, and the two parties' numbers (SLICE 1: schema +
   API + policy; clients DONE in Slice 2 below).** An app tester asked the question that exposed it: *"I don't know
@@ -6865,3 +6866,66 @@ sua/
     - Sweep: typecheck · lint · api unit **680** · shared 97 · scripts 18 · **full e2e 39 suites / 435 tests**.
   - **Still needs an iPhone:** a development or preview iOS build, the three keys on a non-production API, and one
     push to see it arrive and open the right screen when tapped.
+
+- **Saved data between launches — low-risk screens only (DONE).** Approved (2026-11): Home paints from the last
+  copy instead of a skeleton, but **only names and the timetable** are kept on the phone. Client-only, **no new
+  dependency** (the plan named three; none were needed), no API change.
+  - **What is saved** (`SAVED_QUERY_KEYS` in `mobile-core/src/query/persist.ts`, matched on the WHOLE key): the
+    tutor's profile and verification status, the parent's profile and children, the lesson LIST (`['sessions']`,
+    not a lesson's detail), and the subject and level lists.
+  - **What is never saved, each because of what a stale copy could make someone do:**
+    - **money** — wallet, earnings, payouts, escrow, payments, refunds, bookings (a stale `payment_pending` could
+      prompt a second payment), fee rules and price bands;
+    - **messages, alerts and other people's details**, including the meeting point;
+    - **policy text**, so nobody accepts a revised document while reading an older saved copy;
+    - **support and emergency numbers**, because emptying a `SUPPORT_*`/`EMERGENCY_*` var must still withdraw a
+      wrong number at once;
+    - **consent status**, so a stale "up to date" can never close the re-consent gate.
+
+    `persist.test.ts` **classifies every key in `qk`**, so a new query key fails the build until someone decides.
+  - **The tutor's saved profile has its referees removed** (other people's phone numbers). Nothing reads
+    referees from that query — onboarding loads them fresh from the API — so the blank list can never show.
+  - **Restore is part of the auth store's `hydrate()`**, before `hydrated: true`. So the first screen renders
+    with the copy, and every saved query is refetched on mount because it is past `staleTime`. The usual
+    `PersistQueryClientProvider` could not do this: it restores at mount, before anyone knows whose session it
+    is. The read is bounded at `RESTORE_DEADLINE_MS` (1.5s) because the native splash waits on it. Every cache
+    step goes through `quietly()`, so a full disk can cost a slower launch but never a sign-out.
+  - **One account, one build, one day.** A copy is used only if its `app`, `userId` and `build` all match.
+    - `build` is the format number plus version plus `Constants.nativeBuildVersion`, which EAS increments on
+      every build.
+    - Nothing over `SAVED_CACHE_MAX_AGE_MS` (24h) is used, judged per query by `dataUpdatedAt`.
+    - The allowlist is applied again on the way IN.
+    - A copy that fails any check is deleted.
+  - **⚠️ Found and fixed on the way: sign-out never emptied the in-memory cache.** A second person signing in on
+    the same phone in the same app session briefly saw the first person's children, lessons and wallet.
+    - The cache is now wiped when the session ends: sign-out, a refused refresh, and a launch with no session.
+    - It is also wiped before every sign-in.
+    - On sign-out, saving stops first and the wipe runs only after the session has gone, so the signed-in
+      screens have unmounted and nothing re-requests what is being emptied.
+  - **Where it lives:** a file in the app's CACHE directory (`expo-file-system` `Paths.cache`, lazily imported;
+    `localStorage` on web).
+    - Neither Android Auto Backup nor iCloud copies that directory, which is why the plan's
+      `android.allowBackup: false` was dropped.
+    - The sign-in itself is already kept out of backups by the `expo-secure-store` plugin both apps list.
+  - **Verified in a real browser** (the parent web build against a local API, with API calls held for 3s):
+    - the copy holds exactly `parent/profile`, `parent/wards` and `sessions` (1.9KB);
+    - Home shows the family at ~0.7s with the copy and is still a skeleton at 3.5s without it;
+    - the empty "Add your first child" state never appears in either run;
+    - sign-out leaves no session and no copy;
+    - parent B signing in on a phone that still holds A's copy never sees A's data, and the copy then belongs
+      to B.
+  - **Probes, each failing its own test:**
+    - no wipe at sign-out (1), at sign-in (1) or behind a write in progress (1);
+    - `wallet` allowed (4);
+    - no re-filter on the way in (1);
+    - referees kept (2);
+    - any account's copy accepted (2);
+    - pending save not cancelled (1);
+    - listener not removed (1).
+
+    Two "generation" guards no test could reach were deleted rather than kept untested. Two probes first read
+    green because the edit stopped the suite compiling (25 tests, not 45). **Read the test count, not just
+    "passed".**
+  - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · mobile-core **148** (was 120).
+  - **Needs a phone:** the native file read/write and the launch timing behind the real splash, on a preview
+    build.

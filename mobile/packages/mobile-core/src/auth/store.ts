@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { roleAllowedForApp, wrongAppMessage, type AuthApp } from '@sua/shared';
 import { ApiError, WRONG_APP_STATUS } from '../api/errors';
 import type { AuthSession, Registration, SuaApi } from '../api/client';
+import type { SessionCache } from '../query/persist';
 import type { PersistedSession, TokenStorage } from './storage';
 
 /**
@@ -49,6 +50,13 @@ export interface AuthStoreOptions {
    * next account that registers it, so a missed token is healed, not lost.
    */
   pushToken?: () => Promise<string | null>;
+  /**
+   * The copy of the app's data kept on the phone between launches (see
+   * `query/persist.ts`). Restored before the app shows anything, so Home paints
+   * from it; wiped whenever a session ends or a different account signs in, so
+   * one person's data is never shown to the next.
+   */
+  cache?: SessionCache;
 }
 
 /** How long sign-out waits for this phone's push token before going without it. */
@@ -70,6 +78,19 @@ async function withinDeadline(lookup?: () => Promise<string | null>): Promise<st
     return await Promise.race([answer, deadline]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * Run a cache step without letting it fail the caller. Signing in, signing out
+ * and launch must never break over a cache — the worst a cache can cost is one
+ * slower launch.
+ */
+async function quietly(step?: () => Promise<void> | void): Promise<void> {
+  try {
+    await step?.();
+  } catch {
+    // see above
   }
 }
 
@@ -131,6 +152,7 @@ export function createAuthStore(
           await storage.clear();
           set({ session: null });
           api.setToken(undefined);
+          await quietly(() => options.cache?.wipe());
           return null;
         }
       })();
@@ -165,9 +187,20 @@ export function createAuthStore(
             session = null;
           }
           apply(session);
+          // Before `hydrated`, so the first screen renders from the saved copy
+          // rather than a skeleton. Bounded (RESTORE_DEADLINE_MS) because the
+          // native splash waits for this.
+          if (session) {
+            const userId = session.userId;
+            await quietly(() => options.cache?.restore(userId));
+            await quietly(() => options.cache?.start(userId));
+          } else {
+            await quietly(() => options.cache?.wipe());
+          }
           set({ session, welcomeSeen, hydrated: true });
         } catch {
           apply(null);
+          await quietly(() => options.cache?.wipe());
           set({ session: null, hydrated: true });
         } finally {
           // After apply(), so a held request reads the restored token. In a
@@ -202,12 +235,18 @@ export function createAuthStore(
           role: s.role,
         };
         await storage.save(session);
+        // Whatever the cache holds is from before this sign-in: the public
+        // screens' data, or another account's. Neither belongs to this one.
+        await quietly(() => options.cache?.wipe());
         apply(session);
+        await quietly(() => options.cache?.start(session.userId));
         set({ session });
         return { created: s.created };
       },
 
       async logout() {
+        // Nothing more is saved from the moment sign-out starts.
+        await quietly(() => options.cache?.stop());
         const current = get().session;
         if (current) {
           // Which phone is signing out, so the server stops sending this
@@ -222,6 +261,9 @@ export function createAuthStore(
         await storage.clear();
         api.setToken(undefined);
         set({ session: null });
+        // After the session is gone, so the signed-in screens have already
+        // unmounted and nothing re-requests what is being emptied.
+        await quietly(() => options.cache?.wipe());
       },
     };
   });
