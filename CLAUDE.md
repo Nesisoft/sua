@@ -3666,7 +3666,8 @@ sua/
     `createWardDevice`/`revokeWardDevice` are kept with a comment saying they are deliberately unwired,
     so nobody re-adds the button without meeting the close-side hole. (Unlike `placeholderUploader`, they
     are not dangerous if rewired — they just cannot finish a lesson yet.)
-  - **⚠️ FOR THE USER — a decision, not a bug.** Completing ward-as-scanner needs (a) a device-authenticated
+  - **⚠️ FOR THE USER — a decision, not a bug.** *(✅ decided — 5A: it stays off for the pilot, and the API refuses it
+    too; see "Child-device check-in stays off, and one corrected Privacy Policy is drafted")* Completing ward-as-scanner needs (a) a device-authenticated
     "which session am I for?" endpoint (none exists — `ward-scan-open` takes a session id the device has no
     way to learn), (b) a redemption surface, most naturally an API-served page in the `GET /join/:code`
     mould since the API is the only public host Sua controls, and (c) **a ruling on who may CLOSE a session
@@ -6333,7 +6334,9 @@ sua/
   - **⚠️ Flagged, NOT edited — the Privacy Policy understates two things the Children's Data Notice states:** its
     §2 lists a child's name and class but not the optional **age** and **school**, and its §2 "Children" paragraph
     still describes device pairing, which was withdrawn from the Parent app. Either fix is a Privacy Policy
-    wording change (a version bump and a forced re-consent), so it is on the notice's checklist instead.
+    wording change (a version bump and a forced re-consent), so it is on the notice's checklist instead. *(✅ both
+    corrected in the Privacy Policy draft — see "Child-device check-in stays off, and one corrected Privacy Policy is
+    drafted")*
 
 - **A consent row points at text that still exists (DONE).** Revising a document overwrote the only copy of the
   text people had agreed to: every consent stamped `privacy @ 2026-01-01` pointed at wording that survived only
@@ -6855,7 +6858,8 @@ sua/
     push tokens and notification text. `PoliciesService` now warns at boot when APNs is configured with real push on
     and the policy doesn't say "Apple". The fix is a policy version bump, which is part of decision 2 in the
     open-decisions write-up (one corrected version, lawyer-reviewed, before launch). **Leave the three `APNS_*` keys
-    unset on Render until then.**
+    unset on Render until then.** *(Apple is named in the draft since — `docs/legal/drafts/privacy-policy.DRAFT.md`;
+    set the keys only after that version is published.)*
   - **Verified:**
     - `apns-push-sender.spec` (14), against a local cleartext HTTP/2 server standing in for Apple:
       - the JWT verifies with the key's public half and is reused, and re-minted after 50 minutes;
@@ -7115,3 +7119,59 @@ sua/
       Zero console errors.
     - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api 697, shared 97, admin 57, mobile-core 156, site 23,
       scripts 18) · **full e2e 42 suites / 464 tests**.
+
+- **Child-device check-in stays off, and one corrected Privacy Policy is drafted (DONE).** Decisions 5A and 2B from the
+  open-decisions write-up (approved 2026-11). **No migration.**
+  - **5A: a child's own device cannot check a lesson in, and now the API says so too.** The Parent app stopped offering
+    pairing when it was found that a paired device can only OPEN a lesson (closing is the parent's code and the tutor's
+    scan), leaving it `open` with nobody present able to end it. But the server routes still worked for anyone calling
+    them directly.
+    - New `WARD_DEVICE_CHECKIN_ENABLED` (default **false**, in both env templates). `assertWardDeviceCheckin`
+      (`parents/ward-device-switch.ts`) answers **403** first thing in `POST /parents/me/wards/:wardId/devices`,
+      `POST /ward-devices/pair` and `POST /sessions/:id/ward-scan-open`.
+    - Listing and revoking devices keep working, so a parent can still see and remove anything paired before.
+    - **Turning it on needs a ruling on who may close a lesson a child opened** (the decisions write-up's option C: the
+      parent ends it remotely), not just the flag. The switch's comment says so.
+    - `sessions.e2e` +1 (all three routes 403, the device list still 200). The existing paired-device test turns the
+      switch on in a `try/finally`. Probe: removing the switch fails exactly the refusal test.
+  - **2B: `docs/legal/drafts/privacy-policy.DRAFT.md`, one corrected Privacy Policy for the lawyer.** Not published and
+    not served: nothing lists `docs/legal/drafts/` (the archive spec reads `archive/` only, and the site and the API read
+    named files).
+    - **The header** gives the six steps to publish it (archive the old text, `POLICY_VERSION_HISTORY`, the env var,
+      a `CHANGE_SUMMARIES` entry, and only then the `APNS_*` keys).
+    - **A change table** says why each change was made, in terms of what the code does. It covers IP addresses kept as
+      consent evidence, the copy kept on the phone, a child's age and school, device pairing removed, the notification
+      text that reaches Google and Hubtel, Apple for iPhone push, the hosting providers by name, what withdrawing consent
+      means (4B), and per-child renewal (3B).
+    - **Seven reviewer questions**, plus draft "What changed" text for the re-accept screen.
+    - It should go live before the pilot opens, when almost nobody has to accept it again.
+  - **⚠️ Found while drafting: the PUBLISHED policy says identity documents are encrypted, and Sua does not encrypt
+    them.** §4 says "Encrypted documents" and §8 says "identity documents … are encrypted". Only the Ghana Card
+    *number* is encrypted by Sua. Document files are uploaded by presigned PUT straight to private storage, and any
+    encryption there is the storage provider's, at rest.
+    - The locked decision "encrypt Ghana Card numbers **and KYC documents** at the application layer" is therefore only
+      half met.
+    - The draft corrects the wording ("private storage", links that expire within minutes), and review note 7 asks
+      whether the documents must be encrypted by Sua before the pilot.
+    - Encrypting them in the app means changing how files are uploaded (the API cannot see bytes that go straight to
+      storage), so it is **flagged for a decision, not built**. Until the draft is published, the live text overstates it.
+  - **⚠️ Also found, and fixed in code: §8 says "administrator access … to safeguarding reports is logged", and opening
+    one was not.** `WelfareReportsService.getDetail`, the only place a report's account is decrypted, wrote no audit row;
+    only resolving did. It now writes `welfare_report.opened` (who opened which report, never what it says).
+    `trust.e2e` asserts one row, by an admin, carrying none of the text. Probe: removing the write fails exactly that test.
+  - **The draft's first description of the phone copy was wrong too** (corrected before committing). It said
+    "children's first names" and "never … anyone's location". The saved parent profile holds the parent's own address,
+    and the saved children hold full names, ages, classes and schools (`SAVED_QUERY_KEYS` → `parent/profile`,
+    `parent/wards`).
+  - **Go-live checklist:**
+    - Holidays: ticked, entered by the user on 2026-11-20.
+    - Legal review: now includes the draft.
+    - **The browser security headers are live on the website.** The first Manual Sync (checked at 05:04 UTC on
+      2026-11-20) had not applied them: Render's sua-site Headers page listed no rules. The user synced the Blueprint
+      again and **approved** the changes, after which Render listed the rules on both sua-site and sua-admin. At 11:50
+      UTC all six headers came back on `sua.nesisoft.com` and `sua-site-kxym.onrender.com`, uncached, and the help
+      page loaded its contacts from the API in a real browser with no blocked requests. **A Blueprint sync that adds
+      headers needs its changes approved; a redeploy alone does not apply them.** The console's address was not
+      checked from outside, so that half of the item stays open.
+  - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api 697, shared 97, admin 57, mobile-core 156, site 23,
+    scripts 18) · **full e2e 42 suites / 465 tests**.
