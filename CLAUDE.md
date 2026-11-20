@@ -2922,7 +2922,7 @@ sua/
     **58**) · **full e2e 27 suites / 208 tests** · `pnpm build`.
   - **Still open (asked, not decided):** *(the KYC half is resolved — `kyc_processing` has its own version,
     `POLICY_VERSION_KYC_PROCESSING`; see "Consent is judged and captured against the right version". `child_data` is
-    still open, listed there)* re-accepting the Privacy Policy does **not** refresh a tutor's `kyc_processing` row,
+    resolved too — see "Children's-data consent is renewed per child")* re-accepting the Privacy Policy does **not** refresh a tutor's `kyc_processing` row,
     which is stamped with the same document's version — so it shows as permanently outdated with no flow to clear it.
     Whether accepting the new Privacy Policy also renews the purpose-specific KYC consent is a legal question, not a
     code one; the report tells the truth rather than guessing. Likewise `child_data` is required once a parent has a
@@ -4194,13 +4194,16 @@ sua/
       terms/privacy/child_safety, so `GET /policies/child_data` 404s. A parent ticking child-data consent and
       a tutor saving a Ghana Card are both consenting to a version string with nothing behind it — the same
       informed-consent gap the Terms/Privacy publication was written to close. Needs the documents written.
-    - **`child_data` has no renewal path at all** (captured only at `createWard`), and coverage aggregates
+    - *(✅ fixed — renewal through the re-consent gate, judged per child; see "Children's-data consent is renewed per
+      child")* **`child_data` has no renewal path at all** (captured only at `createWard`), and coverage aggregates
       per (user, type) taking the max — so a parent who added ward A before a bump and ward B after reads as
       fully covered while ward A has no current consent behind it.
     - **`updateWard` can change a child's name, age, level and school with no fresh consent** and no audit
       against the original grant. *(the audit half is fixed — see "Payout fees booked, child edits recorded";
-      whether an edit needs fresh consent is still the open consent-renewal decision)*
-    - **Withdrawing `terms` or `privacy` is a lockout, not a withdrawal** — `status` treats a withdrawn row
+      decided 3B: an edit needs no fresh consent, since correcting a child's details is the parent exercising their
+      right to correct data for the same purpose)*
+    - *(✅ fixed — withdrawing leads into closing the account; see "Children's-data consent is renewed per child")*
+      **Withdrawing `terms` or `privacy` is a lockout, not a withdrawal** — `status` treats a withdrawn row
       as never accepted, so the gate closes over the whole app and the only exit is to accept again. There is
       no "I withdraw and want my account closed" path. (Related to decision §2.7, still open.)
     - **`marketing` is a fifth `CONSENT_TYPE` nothing ever writes**, yet `POST /me/consents/:type/withdraw`
@@ -7007,3 +7010,53 @@ sua/
     - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api **689**, shared 97, admin 56, mobile-core **155**,
       site 23, scripts 18) · **full e2e 40 suites / 446 tests**.
 
+- **Children's-data consent is renewed per child, and withdrawing consent leads into closing the account (DONE).**
+  Decisions 3B and 4B from the open-decisions write-up (approved 2026-11). **No migration** — `consents` already
+  carries `on_behalf_of_ward`.
+  - **3B — `child_data` joins the re-consent gate, for parents with children only.** `RECONSENT_POLICY_TYPES` is
+    now `terms | privacy | child_data`. `ReconsentService.status` lists `child_data` only while at least one of the
+    parent's children has no live consent at `POLICY_VERSION_CHILD_DATA` (judged on that child's own rows), and
+    `OutdatedConsentDto.wards` names those children, first names only. Accepting writes **one consent row per child
+    listed**, each naming the child; the rows and the `user.consents_reaccepted` audit row (which records the number
+    of children) now commit in one transaction. A tutor is never asked: only parents have children.
+  - **The admin coverage report is judged per child too.** It took the parent's newest `child_data` consent across
+    ALL their children, so a parent who added one child before a revision and one after read as fully covered. The
+    parent's standing is now their weakest child's: missing if any child has no consent, otherwise the oldest version.
+  - **Editing a child's details still needs no new consent** (recorded with 3B): correcting a name or school is the
+    parent exercising their right to correct data, for the same purpose. Edits are already audited.
+  - **4B — withdrawing the Terms or Privacy Policy is closing the account.** Neither app offered withdrawal at all,
+    and the API's bare withdrawal only locked the app behind the gate, whose one exit was to accept again.
+    - **Profile** (both apps) gains **Withdraw my consent**: a dialog says Sua can't run an account without these,
+      what is removed and what is kept, then leads into the same pre-flight and blockers as Delete. Parents are also
+      told that one child's details can be withdrawn by removing that child instead.
+    - **`POST /me/consents/terms|privacy/withdraw` now 409s** with `route: 'close_account'`, and `child_data` with
+      `route: 'remove_child'` (a child's details can't be kept without it). New shared `ACCOUNT_CONSENT_TYPES` and
+      `WITHDRAWABLE_CONSENT_TYPES` (`kyc_processing` only); the client's `withdrawConsent` is typed to the latter.
+      This goes slightly past the letter of 4B: refusing the bare call makes the lock-yourself-out state
+      unreachable rather than merely unoffered. Closing the account still records the withdrawal (erasure marks every
+      consent withdrawn).
+  - **The gate can be declined honestly.** "I don't agree" opens a screen that says what not agreeing means: for the
+    Terms/Privacy, closing the account; for a child, removing them (a child with no bookings can be removed right
+    there, and the gate re-checks and opens) or closing the account. **Close my account** runs the same deletion flow
+    inside the gate, with its blockers and **Get help**. `DeleteAccountRow` became a `useAccountClosure` hook so the
+    Delete row, the withdraw row and the gate share one flow. The gate's old fallback note ("your existing
+    arrangements and money are unaffected — get in touch") is gone: it promised nothing it could deliver.
+  - **The gate's "What changed" card is keyed by `type@version`** (`CHANGE_SUMMARIES`). It was one hardcoded paragraph
+    about the 2026-09-10 revision, and would have described the wrong change the first time any other document was
+    revised. A revision with no entry gets a generic line plus the side-by-side "read the version you agreed to".
+  - **Verified:**
+    - New `consent-renewal.e2e-spec` (8): nothing asked while covered; only the child behind is listed; the admin
+      report flags the parent; a partial accept is refused naming the notice; one row per child, naming the child;
+      two children in one acceptance; declining by removing the child; a tutor is never asked.
+    - `act843.e2e` +1 (409 with the route, nothing withdrawn) and two existing withdrawal tests rewritten to the new
+      rule. `policies.e2e`'s "keeps the two consent notices out of the re-consent gate" pinned the old rule and failed
+      the full run; it now pins the new one (the identity notice stays out; a parent with no children has nothing
+      outstanding, and accepting `child_data` records nothing).
+    - **Four probes, each failing its own tests:** the old per-parent coverage (1); rows that don't name the child
+      (3); status ignoring which child (4); withdraw refusal off (2).
+    - **Browser** (parent web build against a local API with one child's consent aged): the gate reads "We've updated
+      how we look after your children's details … for Ama" and accepting posts `{"types":["child_data"]}` and opens
+      the app; "I don't agree" shows the honest screen and **Remove Ama** opens the app; Profile → Withdraw shows the
+      explanation and leads into "Delete your account?". Zero console errors.
+    - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api 689, shared 97, admin 56, mobile-core 155, site 23,
+      scripts 18) · **full e2e 41 suites / 455 tests**.

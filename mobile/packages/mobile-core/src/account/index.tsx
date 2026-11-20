@@ -6,7 +6,7 @@ import type { AccountDeletionBlocker } from '@sua/shared';
 import { ApiError } from '../api/errors';
 import { summariseExport } from '../compliance/data-export';
 import { deliverDataExport } from '../compliance/deliver';
-import { useApi, useAuth } from '../provider';
+import { useApi, useAppKind, useAuth } from '../provider';
 import { useToast } from '../ui/toast';
 import { AlertNote, Button, ListRow, Muted } from '../ui';
 import { colors, fonts } from '../theme';
@@ -22,22 +22,26 @@ function messageOf(err: unknown): string {
  * Two-step by design: a pre-flight explains any outstanding obligation (live
  * contract, unwithdrawn earnings, in-flight payout, open dispute) instead of
  * failing at the point of confirmation. Deletion itself is irreversible, so it
- * sits behind an explicit typed confirmation.
+ * sits behind an explicit confirmation.
  *
- * Each blocker now says WHO can clear it (`resolution`), because not all of them
+ * Each blocker says WHO can clear it (`resolution`), because not all of them
  * are the person's to clear: a dispute the other party raised cannot be
  * withdrawn by them and nothing times it out, so "please resolve the following"
  * was asking the impossible while the admin erase path that CAN finish it went
  * unmentioned. A support-only blocker gets a route to Help instead.
  *
- * `onDeleted`/`onGetHelp` let the host app navigate (mobile-core stays
- * router-free).
+ * A hook rather than only a row, because three places start it: the Delete row,
+ * withdrawing consent (decision 4B — withdrawing the Terms or Privacy Policy IS
+ * closing the account) and the re-consent gate's "I don't agree" path, which
+ * replaces the whole app and so cannot route anywhere.
+ *
+ * `onDeleted`/`onGetHelp` let the host navigate (mobile-core stays router-free).
  */
-export function DeleteAccountRow({
+export function useAccountClosure({
   onDeleted,
   onGetHelp,
 }: {
-  onDeleted: () => void;
+  onDeleted?: () => void;
   /** Route to the help screen. Without it a support-only blocker is a dead end. */
   onGetHelp?: () => void;
 }) {
@@ -62,7 +66,7 @@ export function DeleteAccountRow({
       setOpen(false);
       toast.success('Your account has been deleted');
       await logout();
-      onDeleted();
+      onDeleted?.();
     },
     onError: async (err) => {
       // A 409 means an obligation appeared between the pre-flight and confirming
@@ -84,6 +88,92 @@ export function DeleteAccountRow({
   const needsSupport = blockers.some((b) => b.resolution === 'support');
   const yoursToFix = blockers.some((b) => b.resolution === 'you');
 
+  const dialog = (
+    <Portal>
+      <Dialog
+        visible={open}
+        onDismiss={() => setOpen(false)}
+        style={{ borderRadius: 20, backgroundColor: colors.card }}
+      >
+        <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>
+          {canDelete ? 'Delete your account?' : 'Not just yet'}
+        </Dialog.Title>
+        <Dialog.Content style={{ gap: 12 }}>
+          {canDelete ? (
+            <>
+              <Muted>
+                This permanently removes your personal details from Sua and signs you out. It can’t
+                be undone.
+              </Muted>
+              <AlertNote tone="warn">
+                For legal and financial reasons we keep a record of past payments and sessions, with
+                your personal details removed.
+              </AlertNote>
+            </>
+          ) : (
+            <>
+              <Muted>
+                {needsSupport
+                  ? 'We can’t delete your account automatically yet — but we can finish it for you.'
+                  : yoursToFix
+                    ? 'Please sort these out first, then come back:'
+                    : 'Almost — this just needs a little more time:'}
+              </Muted>
+              <View style={{ gap: 8 }}>
+                {blockers.map((b) => (
+                  <AlertNote key={b.code} tone={b.resolution === 'you' ? 'warn' : 'info'}>
+                    {b.code === 'wallet_balance' && b.amountMinor
+                      ? `${b.message} (${money(b.amountMinor)})`
+                      : b.message}
+                  </AlertNote>
+                ))}
+              </View>
+              {needsSupport ? (
+                <Muted style={{ fontSize: 12 }}>
+                  Your right to have your data deleted still stands — this only affects how it
+                  happens.
+                </Muted>
+              ) : null}
+            </>
+          )}
+        </Dialog.Content>
+        <Dialog.Actions>
+          <Button title="Cancel" tone="ghost" full={false} onPress={() => setOpen(false)} />
+          {canDelete ? (
+            <Button
+              title="Delete forever"
+              tone="danger"
+              full={false}
+              loading={remove.isPending}
+              onPress={() => remove.mutate()}
+            />
+          ) : needsSupport && onGetHelp ? (
+            <Button
+              title="Get help"
+              primary
+              full={false}
+              onPress={() => {
+                setOpen(false);
+                onGetHelp();
+              }}
+            />
+          ) : null}
+        </Dialog.Actions>
+      </Dialog>
+    </Portal>
+  );
+
+  return { begin: () => check.mutate(), checking: check.isPending, dialog };
+}
+
+export function DeleteAccountRow({
+  onDeleted,
+  onGetHelp,
+}: {
+  onDeleted: () => void;
+  onGetHelp?: () => void;
+}) {
+  const closure = useAccountClosure({ onDeleted, onGetHelp });
   return (
     <>
       <ListRow
@@ -97,90 +187,94 @@ export function DeleteAccountRow({
             tone="danger"
             compact
             full={false}
-            loading={check.isPending}
-            onPress={() => check.mutate()}
+            loading={closure.checking}
+            onPress={closure.begin}
+          />
+        }
+      />
+      {closure.dialog}
+    </>
+  );
+}
+
+/**
+ * Withdrawing consent to the Terms or Privacy Policy (decision 4B).
+ *
+ * Sua cannot run an account without them, so this explains that first and then
+ * leads into closing the account — the same pre-flight and blockers as Delete.
+ * A bare withdrawal used to lock the app behind the re-consent gate, whose only
+ * exit was to accept again, so "withdraw" meant "lock yourself out"; the API now
+ * refuses it and names this route.
+ */
+export function WithdrawConsentRow({
+  onDeleted,
+  onGetHelp,
+}: {
+  onDeleted: () => void;
+  onGetHelp?: () => void;
+}) {
+  const app = useAppKind();
+  const closure = useAccountClosure({ onDeleted, onGetHelp });
+  const [explaining, setExplaining] = useState(false);
+
+  return (
+    <>
+      <ListRow
+        icon="hand-back-left-outline"
+        iconTone="danger"
+        title="Withdraw my consent"
+        subtitle="To the Terms of Service and Privacy Policy"
+        right={
+          <Button
+            title="Withdraw"
+            tone="ghost"
+            compact
+            full={false}
+            loading={closure.checking}
+            onPress={() => setExplaining(true)}
           />
         }
       />
       <Portal>
         <Dialog
-          visible={open}
-          onDismiss={() => setOpen(false)}
+          visible={explaining}
+          onDismiss={() => setExplaining(false)}
           style={{ borderRadius: 20, backgroundColor: colors.card }}
         >
           <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>
-            {canDelete ? 'Delete your account?' : 'Not just yet'}
+            Withdraw your consent?
           </Dialog.Title>
           <Dialog.Content style={{ gap: 12 }}>
-            {canDelete ? (
-              <>
-                <Muted>
-                  This permanently removes your personal details from Sua and signs you out. It can’t
-                  be undone.
-                </Muted>
-                <AlertNote tone="warn">
-                  For legal and financial reasons we keep a record of past payments and sessions, with
-                  your personal details removed.
-                </AlertNote>
-              </>
-            ) : (
-              <>
-                {/*
-                  Not every blocker is the person's to clear. Withdrawing a dispute
-                  is raiser-only and nothing times one out, so a dispute the other
-                  party opened blocks deletion indefinitely — telling them to
-                  "resolve the following" was asking the impossible, and the admin
-                  erase path that CAN finish it was never mentioned anywhere.
-                */}
-                <Muted>
-                  {needsSupport
-                    ? 'We can’t delete your account automatically yet — but we can finish it for you.'
-                    : yoursToFix
-                      ? 'Please sort these out first, then come back:'
-                      : 'Almost — this just needs a little more time:'}
-                </Muted>
-                <View style={{ gap: 8 }}>
-                  {blockers.map((b) => (
-                    <AlertNote key={b.code} tone={b.resolution === 'you' ? 'warn' : 'info'}>
-                      {b.code === 'wallet_balance' && b.amountMinor
-                        ? `${b.message} (${money(b.amountMinor)})`
-                        : b.message}
-                    </AlertNote>
-                  ))}
-                </View>
-                {needsSupport ? (
-                  <Muted style={{ fontSize: 12 }}>
-                    Your right to have your data deleted still stands — this only affects how it
-                    happens.
-                  </Muted>
-                ) : null}
-              </>
-            )}
+            <Muted>
+              Sua can’t run your account without your agreement to the Terms of Service and Privacy
+              Policy, so withdrawing it means closing your account.
+            </Muted>
+            <Muted>
+              Your personal details are removed. Records of past payments and lessons are kept with
+              your details taken out, because the law requires them.
+            </Muted>
+            {app === 'parent' ? (
+              <AlertNote tone="info">
+                To stop Sua holding one child’s details, remove that child on the Children screen
+                instead.
+              </AlertNote>
+            ) : null}
           </Dialog.Content>
           <Dialog.Actions>
-            <Button title="Cancel" tone="ghost" full={false} onPress={() => setOpen(false)} />
-            {canDelete ? (
-              <Button
-                title="Delete forever"
-                tone="danger"
-                full={false}
-                loading={remove.isPending}
-                onPress={() => remove.mutate()}
-              />
-            ) : needsSupport && onGetHelp ? (
-              <Button
-                title="Get help"
-                primary
-                full={false}
-                onPress={() => {
-                  setOpen(false);
-                  onGetHelp();
-                }}
-              />
-            ) : null}
+            <Button title="Cancel" tone="ghost" full={false} onPress={() => setExplaining(false)} />
+            <Button
+              title="Continue to close my account"
+              tone="danger"
+              full={false}
+              onPress={() => {
+                setExplaining(false);
+                closure.begin();
+              }}
+            />
           </Dialog.Actions>
         </Dialog>
       </Portal>
+      {closure.dialog}
     </>
   );
 }

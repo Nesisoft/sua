@@ -246,22 +246,28 @@ describe('Act 843 — retention, erasure and consent currency', () => {
     });
 
     it('clears the outdated flag once they accept the current documents', async () => {
-      await http
+      // This parent's child has no consent on record at all, so the re-consent
+      // gate asks for the Children's Data Notice too (decision 3B) — accepting
+      // only the Terms and Privacy Policy is refused, naming what is missing.
+      const partial = await http
         .post('/me/consents/reaccept')
         .set(auth(parentToken))
         .send({ types: ['terms', 'privacy'] })
+        .expect(400);
+      expect(partial.body.message).toMatch(/Children's Data Notice/);
+
+      await http
+        .post('/me/consents/reaccept')
+        .set(auth(parentToken))
+        .send({ types: ['terms', 'privacy', 'child_data'] })
         .expect(200);
 
       const res = await http
         .get('/admin/compliance/consent-coverage')
         .set(auth(adminToken))
         .expect(200);
-      const gap = res.body.gaps.find((g: { userId: string }) => g.userId === parentId);
-      expect(gap.outdated).toEqual([]);
-      // What remains is a genuinely never-given consent, reported separately:
-      // this parent has a ward, so child-data consent is required, and the
-      // re-consent gate only covers Terms and Privacy.
-      expect(gap.missing).toEqual(['child_data']);
+      // Fully covered now, the child included: no gap reported for this parent.
+      expect(res.body.gaps.find((g: { userId: string }) => g.userId === parentId)).toBeUndefined();
     });
 
     /**
@@ -473,9 +479,10 @@ describe('Act 843 — retention, erasure and consent currency', () => {
       );
       userId = u.id;
       token = (await app.get(TokenService).issuePair({ id: userId, role: 'parent' })).accessToken;
-      await ds.getRepository(Consent).save(
+      await ds.getRepository(Consent).save([
         ds.getRepository(Consent).create({ userId, consentType: 'privacy', policyVersion: '2026-09-10', granted: true }),
-      );
+        ds.getRepository(Consent).create({ userId, consentType: 'kyc_processing', policyVersion: '2026-01-01', granted: true }),
+      ]);
     });
 
     it('refuses to "withdraw" marketing consent, which Sua never asks for', async () => {
@@ -486,18 +493,35 @@ describe('Act 843 — retention, erasure and consent currency', () => {
     });
 
     it('records a withdrawal only when one happened', async () => {
-      // Never consented to KYC processing: nothing to withdraw, and no record claiming otherwise.
-      const none = await http.post('/me/consents/kyc_processing/withdraw').set(auth(token)).expect(200);
-      expect(none.body).toEqual({ withdrawn: 0 });
-      expect(await withdrawals()).toBe(0);
-
-      const real = await http.post('/me/consents/privacy/withdraw').set(auth(token)).expect(200);
+      const real = await http.post('/me/consents/kyc_processing/withdraw').set(auth(token)).expect(200);
       expect(real.body).toEqual({ withdrawn: 1 });
       expect(await withdrawals()).toBe(1);
 
       // A second tap changes nothing, and is not recorded as a second withdrawal.
-      const again = await http.post('/me/consents/privacy/withdraw').set(auth(token)).expect(200);
+      const again = await http.post('/me/consents/kyc_processing/withdraw').set(auth(token)).expect(200);
       expect(again.body).toEqual({ withdrawn: 0 });
+      expect(await withdrawals()).toBe(1);
+    });
+
+    /**
+     * Decision 4B. Sua can't run an account without the Terms and Privacy Policy,
+     * so a bare withdrawal only locked the app behind the re-consent gate, whose
+     * one exit was to accept again. The API now refuses it and names the route
+     * that IS the withdrawal: closing the account. Decision 3B does the same for
+     * a child's data, whose route is removing the child.
+     */
+    it('refuses a bare withdrawal of the Terms, Privacy Policy or a child’s data, naming the route', async () => {
+      for (const type of ['terms', 'privacy'] as const) {
+        const res = await http.post(`/me/consents/${type}/withdraw`).set(auth(token)).expect(409);
+        expect(res.body.route).toBe('close_account');
+        expect(res.body.message).toMatch(/close your account/);
+      }
+      const child = await http.post('/me/consents/child_data/withdraw').set(auth(token)).expect(409);
+      expect(child.body.route).toBe('remove_child');
+
+      // Nothing was withdrawn: the privacy consent is still live.
+      const privacy = await ds.getRepository(Consent).findOneByOrFail({ userId, consentType: 'privacy' });
+      expect(privacy.withdrawnAt).toBeNull();
       expect(await withdrawals()).toBe(1);
     });
   });

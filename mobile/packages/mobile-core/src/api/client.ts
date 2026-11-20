@@ -74,7 +74,7 @@ import type {
   WalletDto,
   WardDto,
 } from '@sua/shared';
-import type { AuthApp, CollectedConsentType } from '@sua/shared';
+import type { AuthApp, WithdrawableConsentType } from '@sua/shared';
 import { ApiError, extractError, NO_RESPONSE_STATUS } from './errors';
 
 /**
@@ -780,8 +780,13 @@ export class SuaApi {
   exportMyData(): Promise<DataExportDto> {
     return this.request('GET', '/me/data-export');
   }
-  /** Only a type Sua actually collects — the server refuses the rest (e.g. marketing). */
-  withdrawConsent(type: CollectedConsentType): Promise<{ withdrawn: number }> {
+  /**
+   * Only a consent that can be withdrawn on its own. Withdrawing the Terms or
+   * Privacy Policy means closing the account, and withdrawing children's-data
+   * consent means removing the child; the server refuses both with a 409 naming
+   * that route (decisions 4B and 3B).
+   */
+  withdrawConsent(type: WithdrawableConsentType): Promise<{ withdrawn: number }> {
     return this.request('POST', `/me/consents/${type}/withdraw`);
   }
   /** Pre-flight: is self-serve deletion currently allowed, and if not, why? */

@@ -199,12 +199,14 @@ describe('hardening, compliance & observability (Phase 8)', () => {
       expect(gap.missing).toEqual(expect.arrayContaining(['terms', 'privacy', 'kyc_processing']));
     });
 
-    it('withdraws a consent', async () => {
-      const res = await http.post('/me/consents/privacy/withdraw').set(auth(parentToken)).expect(200);
-      expect(res.body.withdrawn).toBe(1);
+    it('leads a Privacy Policy withdrawal to closing the account rather than locking the app', async () => {
+      // Decision 4B: Sua can't run an account without it, so the withdrawal is
+      // closing the account, which the app leads into. A bare withdrawal is refused.
+      const res = await http.post('/me/consents/privacy/withdraw').set(auth(parentToken)).expect(409);
+      expect(res.body.route).toBe('close_account');
       const after = await http.get('/me/data-export').set(auth(parentToken)).expect(200);
       const privacy = after.body.consents.find((c: { consentType: string }) => c.consentType === 'privacy');
-      expect(privacy.withdrawnAt).not.toBeNull();
+      expect(privacy.withdrawnAt).toBeNull();
     });
 
     it('erases a user: scrubs PII but preserves the ledger (reconciles to zero)', async () => {

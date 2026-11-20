@@ -153,19 +153,28 @@ describe('legal policies', () => {
     expect(consent?.policyVersion).toBe(notice.body.version);
   });
 
-  it('keeps the two consent notices out of the re-consent gate', async () => {
-    // Like child_safety, each is agreed to in its own place, by its own people.
+  it('keeps the identity notice out of the re-consent gate, and asks about children only where there are some', async () => {
+    // The identity notice, like child_safety, is agreed to in its own place.
     const parent = await signUp('parent', '+233255000203');
-    await http
-      .post('/me/consents/reaccept')
-      .set(parent.auth)
-      .send({ types: ['child_data'] })
-      .expect(400);
     await http
       .post('/me/consents/reaccept')
       .set(parent.auth)
       .send({ types: ['kyc_processing'] })
       .expect(400);
+
+    // child_data IS in the gate since decision 3B, but only for a parent with
+    // children. This one has none, so nothing is outstanding and accepting it
+    // is the gate's idempotent no-op: nothing is recorded.
+    const status = await http.get('/me/consents/status').set(parent.auth).expect(200);
+    expect(status.body.outdated.map((o: { type: string }) => o.type)).not.toContain('child_data');
+    await http
+      .post('/me/consents/reaccept')
+      .set(parent.auth)
+      .send({ types: ['child_data'] })
+      .expect(200);
+    expect(
+      await ds.getRepository(Consent).count({ where: { userId: parent.id, consentType: 'child_data' } }),
+    ).toBe(0);
   });
 
   describe('a version that has been replaced', () => {

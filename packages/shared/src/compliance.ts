@@ -151,17 +151,17 @@ export interface AccountDeletionCheckDto {
 /**
  * Every document Sua publishes at `GET /policies/:type` and `/legal/:type`.
  *
- * Only `terms` and `privacy` are in the re-consent set below. The other three
- * are published so the person agreeing can read them, but each is agreed to in
- * its own place, by its own people:
+ * `terms` and `privacy` are agreed to by everyone, at registration and again
+ * through the re-consent gate when they are revised. The other three are
+ * published so the person agreeing can read them, but each is agreed to in its
+ * own place, by its own people:
  *  - `child_safety` is signed once per version through the tutor verification
  *    flow (`safety_declarations`), not ticked at registration;
  *  - `kyc_processing` is the consent a tutor gives when they save their Ghana
  *    Card;
  *  - `child_data` is the consent a parent gives, on a child's behalf, when they
- *    add that child.
- * Pulling any of them into the re-consent gate would put it in front of people
- * it does not concern.
+ *    add that child. It is ALSO in the re-consent gate, but only for a parent
+ *    who has children, and it is recorded once per child (decision 3B).
  *
  * The last two are named after the consent types they back, so the version a
  * consent row is stamped with names a document anyone can read. Before they
@@ -172,10 +172,15 @@ export const POLICY_TYPES = ['terms', 'privacy', 'child_safety', 'kyc_processing
 export type PolicyType = (typeof POLICY_TYPES)[number];
 
 /**
- * The documents whose revision forces an existing user to re-accept before the
- * app will let them continue. A strict subset of the published set — see above.
+ * The documents whose revision makes an existing user re-accept before the app
+ * will let them continue. A strict subset of the published set — see above.
+ *
+ * `terms` and `privacy` concern everyone. `child_data` concerns only a parent
+ * with children, and covers each child separately: a consent row carries the
+ * child it was given for (`on_behalf_of_ward`), so a parent who added one child
+ * before a revision and one after is outstanding for the first child only.
  */
-export const RECONSENT_POLICY_TYPES = ['terms', 'privacy'] as const;
+export const RECONSENT_POLICY_TYPES = ['terms', 'privacy', 'child_data'] as const;
 export type ReconsentPolicyType = (typeof RECONSENT_POLICY_TYPES)[number];
 
 /**
@@ -243,6 +248,19 @@ export interface OutdatedConsentDto {
   /** The version now published — what a fresh acceptance will be stamped with. */
   currentVersion: string;
   /** What this user last agreed to; null if they never did. */
+  acceptedVersion: string | null;
+  /**
+   * `child_data` only: the children this acceptance would cover, which are the
+   * ones whose consent is behind the published version. Accepting records one
+   * consent per child listed here. First names only.
+   */
+  wards?: OutdatedConsentWardDto[];
+}
+
+export interface OutdatedConsentWardDto {
+  wardId: string;
+  firstName: string;
+  /** The version last agreed to for this child; null if never. */
   acceptedVersion: string | null;
 }
 
