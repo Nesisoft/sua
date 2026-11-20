@@ -16,8 +16,8 @@ import { verifySigV4 } from './sigv4';
  *
  * Supported, path-style only (STORAGE_FORCE_PATH_STYLE):
  *   GET    /                   ListBuckets (the readiness probe)
- *   PUT    /<bucket>/<key>     a presigned upload
- *   GET    /<bucket>/<key>     a presigned download, honouring response-content-type
+ *   PUT    /<bucket>/<key>     a presigned upload, or the SDK's PutObject (an encrypted document)
+ *   GET    /<bucket>/<key>     a presigned download honouring response-content-type, or the SDK's GetObject
  *   HEAD   /<bucket>/<key>
  *   DELETE /<bucket>/<key>     the SDK's DeleteObject (header-signed)
  * Anything else answers 501 with an S3-style error, so a new use is loud rather

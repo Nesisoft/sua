@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -19,6 +20,14 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
+import {
+  DOCUMENT_TYPES,
+  UPLOAD_CONTENT_TYPES,
+  UPLOAD_MAX_BYTES,
+  isUploadContentType,
+  type DocumentType,
+} from '@sua/shared';
+import { readUploadBody } from '../common/read-upload-body';
 import { requestOrigin } from '../common/request-origin';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -133,10 +142,41 @@ export class TeacherSelfController {
     return this.teachers.setGhanaCard(user.userId, dto, ip);
   }
 
+  /** Refused — see `TeachersService.addDocument`. Kept so an old app build gets a reason, not a 404. */
   @Post('documents')
   @HttpCode(HttpStatus.CREATED)
   addDocument(@CurrentUser() user: AuthUser, @Body() dto: AddTeacherDocumentDto) {
     return this.teachers.addDocument(user.userId, dto);
+  }
+
+  /**
+   * Upload a verification document. The body is the file itself — not JSON, not
+   * a form — with its type in `Content-Type`; the API encrypts it before it is
+   * stored. Replaces the presigned-link upload for documents, which put the file
+   * in storage unencrypted.
+   *
+   * The type is checked BEFORE the body is read, so a refused file is never
+   * read into memory, and so a JSON body (which Nest's parser has already
+   * consumed) can never reach the reader.
+   */
+  @Post('documents/:docType')
+  @HttpCode(HttpStatus.CREATED)
+  async uploadDocument(
+    @CurrentUser() user: AuthUser,
+    @Param('docType') docType: string,
+    @Req() req: Request,
+  ) {
+    if (!(DOCUMENT_TYPES as readonly string[]).includes(docType)) {
+      throw new BadRequestException('That is not a document type Sua asks for.');
+    }
+    const contentType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    if (!isUploadContentType(contentType)) {
+      throw new BadRequestException(
+        `Sua does not accept ${contentType || 'that kind of'} file here. Allowed: ${UPLOAD_CONTENT_TYPES.join(', ')}.`,
+      );
+    }
+    const bytes = await readUploadBody(req, UPLOAD_MAX_BYTES);
+    return this.teachers.uploadDocument(user.userId, docType as DocumentType, contentType, bytes);
   }
 
   @Post('references')

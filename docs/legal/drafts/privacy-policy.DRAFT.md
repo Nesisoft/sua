@@ -40,7 +40,7 @@ after decisions 1C, 3B, 4B, 5A, 6B and 7B. None of them adds a new purpose.
 | 4 | Names **Apple** for iPhone push | Required before the `APNS_*` keys are set; until then iPhones get no push |
 | 4 | Names the hosting providers: **Render**, **Supabase**, **Upstash**, and the file-storage provider | "Cloud storage and hosting providers" did not say who. See the review note on storage |
 | 7 | **Withdrawing consent** says what it means | Withdrawing the Terms or Privacy Policy is closing the account (4B). Withdrawing a child's data consent is removing the child (3B). The API refuses a bare withdrawal of either and names that route |
-| 8 | Stops saying **identity documents are encrypted** by Sua; says they are in private storage | Only the Ghana Card *number* is encrypted by Sua. Document files are uploaded straight to private storage and are not encrypted by the app (§4 of the 2026-09-10 text said "Encrypted documents" too). See review note 7 |
+| 8 | Keeps "identity documents are **encrypted**", now with "by Sua" | True since 2026-11-20: the app sends each document to Sua, which encrypts it (AES-256-GCM, the same key as the Ghana Card number) before storing it, and decrypts it only for the staff reviewing it. Documents uploaded before then are encrypted by a one-off run (`kyc:encrypt`). The 2026-09-10 text already said documents were encrypted; until 2026-11-20 that was not yet true. See review note 7 |
 | 8 | Keeps "access to safeguarding reports is logged" | It was not true until now: opening a welfare report's account wrote no log. It does now (`welfare_report.opened`) |
 | 9 | Says that a revised **Children's Data Notice** is accepted again, per child | Decision 3B |
 
@@ -100,7 +100,7 @@ Nesisoft is the data controller for personal data processed through Sua. You can
 | Data | Why we need it |
 | --- | --- |
 | Ghana Card number | To verify your identity. **Stored encrypted**; never shown back to you or to anyone else in full. |
-| Identity and qualification documents | To verify you are who you say you are and are qualified to teach. Held in **private storage**; only Sua verification staff can open them. |
+| Identity and qualification documents | To verify you are who you say you are and are qualified to teach. **Encrypted by Sua** and held in private storage; only Sua verification staff can open them. |
 | Referees' names and phone numbers | To carry out reference checks. |
 | Subjects, levels, rates, availability, approximate area | To appear in search and to be booked. |
 | **Your profile photo** (optional) | So families can see who they are inviting into their home. You choose whether to add one, you can remove it at any time, and families see your initials until you do. Every photo is checked by Sua staff before any family sees it; while a new one is being checked, the one already approved stays up. It is shown on your public tutor profile and in search results — the same places your name already appears. |
@@ -151,7 +151,7 @@ We share the minimum necessary with the providers that make the service work:
 | **Render** | Everything the platform processes, as it passes through | Hosts the Sua service and website |
 | **Supabase** | The Sua database — the records described in §2 | Database hosting |
 | **Upstash** | Sign-in codes and the phone numbers they are for, sign-in sessions, and short-lived rate-limit counters | Temporary data the service needs to run; it expires on its own |
-| **[File-storage provider]** | Tutors' identity documents and profile photos, in private storage | File storage |
+| **[File-storage provider]** | Tutors' identity documents (encrypted by Sua, so the provider cannot read them) and profile photos, in private storage | File storage |
 
 We also share data where the law requires it, or where it is necessary to protect a child from harm.
 
@@ -180,7 +180,7 @@ You can:
 
 ## 8. Keeping data safe
 
-Ghana Card numbers and the written account of a safeguarding concern are **encrypted** by Sua before they are stored. Identity documents are kept in **private storage**: never public, and opened only through links that expire within minutes, issued to the staff reviewing them. Access to sensitive records is restricted to the staff who need it, and administrator access to conversations and to safeguarding reports is logged. Sign-in is by one-time code, so there is no password to steal.
+Ghana Card numbers, identity documents and the written account of a safeguarding concern are **encrypted** by Sua before they are stored. Identity documents are kept in **private storage**: never public, and opened only through links that expire within minutes, issued to the staff reviewing them, and every opening is logged. Access to sensitive records is restricted to the staff who need it, and administrator access to conversations and to safeguarding reports is logged. Sign-in is by one-time code, so there is no password to steal.
 
 No system is perfectly secure. If a breach affects your personal data, we will act on it and notify you and the Data Protection Commission as required.
 
@@ -219,14 +219,19 @@ If we change this policy in a way that affects you, we will tell you in the app 
    copy, and is deleted at sign-out. Please confirm this disclosure is enough,
    especially for the children's details.
 
-7. **Identity documents are not encrypted by Sua.** The published 2026-09-10 text
-   says they are (§4 "Encrypted documents", §8 "identity documents … are
-   encrypted"); this draft corrects that. The storage provider may encrypt files at
-   rest (Amazon S3 and Cloudflare R2 say they do by default; confirm for the provider
-   in use), but Sua does not. Encrypting
-   them in the app would need a change to how files are uploaded. Please say whether
-   the corrected wording is enough, or whether the documents must be encrypted by Sua
-   before the pilot. Until this version is published, the live text overstates it.
+7. **Identity documents are now encrypted by Sua (since 2026-11-20).** The published
+   2026-09-10 text already said so (§4 "Encrypted documents", §8 "identity documents
+   … are encrypted"), but until 2026-11-20 only the Ghana Card *number* was; the files
+   relied on the storage provider's own encryption at rest. Now each document is sent
+   to Sua, encrypted with the same key as the Ghana Card number, and only then stored;
+   it is decrypted only when a member of verification staff opens it, and each opening
+   is logged. Documents uploaded earlier are encrypted by a one-off run. What this
+   does **not** protect against: someone who gains control of Sua's own servers, where
+   the key is kept. Please confirm the wording does not claim more than that. Separately,
+   the published Identity Verification Notice says documents are "uploaded straight into
+   private storage"; they now pass through Sua first (to be encrypted). That understates
+   the protection rather than overstating it, so it is left for the notice's next
+   revision rather than forcing every tutor to re-consent now.
 
 ## Draft "What changed" text for the re-accept screen
 

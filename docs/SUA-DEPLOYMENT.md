@@ -134,7 +134,10 @@ flow shipped alongside it.
 
 **Generate secrets** with `openssl rand -base64 48`. ⚠️ **`FIELD_ENCRYPTION_KEY`
 and `BLIND_INDEX_KEY` must be stable and backed up** — rotating or losing them
-makes encrypted Ghana Card / KYC data unreadable.
+makes encrypted Ghana Card / KYC data unreadable. Since 2026-11-20 that includes
+the **document files themselves**: every Ghana Card image, certificate and GES
+licence in storage is encrypted under `FIELD_ENCRYPTION_KEY`, so a restore of the
+bucket without the key is a bucket of unreadable files.
 
 **Flip integrations on for prod** (they default to `log`/empty so the app boots
 without them): `OTP_SENDER=sms` plus **one** SMS gateway — `SMS_SENDER=hubtel`
@@ -266,6 +269,22 @@ Staff only, and it refuses a number another user already holds. `phone_verified_
 is cleared and re-stamped at the next OTP login. Existing sessions are **not**
 revoked — if the number changed because it was compromised, suspend the account
 instead.
+
+### Encrypting documents uploaded before encryption
+Documents uploaded since 2026-11-20 are encrypted by the API before they reach
+storage. Ones uploaded earlier sit in storage as the tutor sent them until this
+one-off run encrypts them. It is a **dry run by default** and changes nothing:
+```
+node api/dist/teachers/kyc-encrypt.cli.js            # how many, nothing changed
+node api/dist/teachers/kyc-encrypt.cli.js --apply    # encrypt them
+```
+Locally: `pnpm --filter @sua/api kyc:encrypt [--apply]`. Each file is read,
+encrypted under a new `kyc/` key, its record repointed, and only then the original
+deleted — so a run that fails part-way leaves every document still openable, and
+running it again picks up where it stopped. It must run with the **same**
+`FIELD_ENCRYPTION_KEY` as the API (it does, in the service's own shell). It lists
+any record whose file is missing from storage; those need a fresh upload from the
+tutor.
 
 ---
 
@@ -524,7 +543,8 @@ suppress a default.
   reminders,timeouts,settle,auto-payouts,dispatch-notifications,progress,monitor,
   retention,advance-contracts,escrow-billing}`.
 - **Backups:** automate Postgres backups. **Keep `FIELD_ENCRYPTION_KEY` /
-  `BLIND_INDEX_KEY` backed up separately** — a DB restore is useless without them.
+  `BLIND_INDEX_KEY` backed up separately** — a DB restore is useless without them,
+  and so is a storage restore: verification documents are encrypted under the key.
 - **Monitoring:** alert on `/health/ready` failing, stuck-session and failed-payout
   counters from `/admin/metrics`. **Before setting `SENTRY_DSN`**, add Sentry to the
   "Who we share data with" table in `docs/legal/privacy-policy.md` and bump

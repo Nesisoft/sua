@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **222 endpoints across 57 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **224 endpoints across 58 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -49,9 +49,9 @@ Standard NestJS error envelope:
 
 ## Contents
 
-- [Public — no authentication](#public-no-authentication) — 26 endpoints
+- [Public — no authentication](#public-no-authentication) — 27 endpoints
 - [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 42 endpoints
-- [Teacher](#teacher) — 30 endpoints
+- [Teacher](#teacher) — 31 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
 - [Admin & operations](#admin-operations) — 98 endpoints
@@ -463,6 +463,28 @@ The return page's hand-off, served as a file rather than inline.
 **Response:** `application/javascript`
 
 **Notes:** Declared **before** `/pay/:paymentId` so the param route cannot swallow it and return HTML as JavaScript. It exists because helmet's CSP (`script-src 'self'`) silently blocks an inline `<script>`. The payment id is read from `location.pathname` and checked against the characters a UUID is made of before being used to build a URL — and there is deliberately **no regex** in the emitted script, because a regex written inside a template literal that emits code loses a level of escaping before the browser sees it.
+
+### Verification documents (signed link)
+
+#### `GET` /kyc-files/:id
+
+Opens one tutor verification document for the admin a link was made out to: the API reads the encrypted file from storage, decrypts it and sends the original bytes. The links come only from `GET /admin/verifications/:teacherId` (each document's `downloadUrl`).
+
+**Auth:** None by header — the console opens these in a new tab, which cannot carry its Bearer token. The query string is the credential: `e` (expiry, Unix seconds), `v` (the admin's user id) and `s` (a MAC over document id, admin id and expiry, under a key derived from `FIELD_ENCRYPTION_KEY`).
+
+**Request:**
+
+```ts
+// path: id (uuid) — the document; query: e, v, s as above
+```
+
+**Response:**
+
+```ts
+// 200: the file's bytes, Content-Type = the type it was uploaded with (an image type, application/pdf or application/octet-stream)
+```
+
+**Notes:** 403 for an altered link, a link made for another document, a link whose admin is no longer active staff, or no link at all; 410 once it has expired (`STORAGE_SIGNED_URL_TTL_SECONDS`, 300s by default); 404 for an unknown document. The admin is re-checked on every open, not only when the link was made. Each open writes `teacher.document_viewed` (who, which document — never what it shows). Sent with `Cache-Control: no-store` and its own page policy (`default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'none'; …`), replacing helmet's site-wide one so a PDF opens in the browser's own viewer. A document stored before encryption is served as stored, its type trusted only if Sua accepts it (otherwise `application/octet-stream`).
 
 ### Student join (account-free)
 
@@ -1584,23 +1606,45 @@ SetGhanaCardDto { number: string — matches /^GHA-\d{9}-\d$/i, e.g. 'GHA-123456
 
 #### `POST` /teachers/me/documents
 
-Registers a KYC document object-store key (previously uploaded via POST /storage/uploads); a still-pending same-type doc is superseded in place, otherwise a new history row is created.
+**Refused (410).** The old two-step upload — a presigned link straight to storage, then this call with the object key. The file it registered reached storage unencrypted, so it is no longer accepted; documents go to `POST /teachers/me/documents/:docType`.
 
 **Auth:** JWT (teacher role)
 
 **Request:**
 
 ```ts
-AddTeacherDocumentDto { docType: DocumentType ('ghana_card_front'|'ghana_card_back'|'academic_certificate'|'ges_licence'|'degree_certificate'|'professional_cert'), fileKey: string(≤512, must match /^uploads\//) }
+AddTeacherDocumentDto { docType: DocumentType, fileKey: string(≤512, must match /^uploads\//) }
 ```
 
 **Response:**
 
 ```ts
-TeacherDocumentDto { id: string, docType: DocumentType, status: DocumentStatus ('pending'|'accepted'|'rejected'), reviewNote: string|null, uploadedAt: string, reviewedAt: string|null, downloadUrl?: string }
+// 410 { message: 'Please update the Sua Tutor app to upload documents. …' }
 ```
 
-**Notes:** Returns HTTP 201. Stores the access-controlled object key, never a public URL. Re-uploading a pending doc of the same type overwrites it (clears review fields); a new upload after accept/reject creates a fresh row (keeps history). downloadUrl is omitted here (admin detail only). Emits audit teacher.document_added.
+**Notes:** Kept so a build of the tutor app from before encryption gets a reason to update rather than a 404. Nothing is stored.
+
+#### `POST` /teachers/me/documents/:docType
+
+Uploads a verification document. The request body is the file itself (not JSON, not a form), with its type in `Content-Type`; the API encrypts it (AES-256-GCM, under `FIELD_ENCRYPTION_KEY`, bound to its storage key) before storing it under `kyc/<userId>/<uuid>`. A still-pending document of the same type is replaced in place and its old file deleted; a new upload after accept/reject creates a fresh row (keeps history).
+
+**Auth:** JWT (teacher role)
+
+**Request:**
+
+```ts
+// path: docType — DocumentType ('ghana_card_front'|'ghana_card_back'|'academic_certificate'|'ges_licence'|'degree_certificate'|'professional_cert')
+// headers: Content-Type — one of UPLOAD_CONTENT_TYPES (parameters and case ignored), Content-Length ≤ UPLOAD_MAX_BYTES (10 MiB)
+// body: the file's bytes
+```
+
+**Response:**
+
+```ts
+TeacherDocumentDto { id: string, docType: DocumentType, status: DocumentStatus ('pending'|'accepted'|'rejected'), reviewNote: string|null, uploadedAt: string, reviewedAt: string|null }
+```
+
+**Notes:** Returns HTTP 201. 400 for an unknown document type, a type Sua does not accept (checked before the body is read), or an empty file; 413 over the size limit (refused from `Content-Length` before anything is read). Counts against the same daily allowance as `POST /storage/uploads` (30 a day, 429 after), counted only once the file passes the checks. Emits audit `teacher.document_added` with `{ docType, encrypted: true }`.
 
 #### `POST` /teachers/me/references
 
@@ -1854,7 +1898,7 @@ PayoutDto { id, teacherId, amountMinor, currency, channel, momoNumber, status: P
 
 #### `POST` /storage/uploads
 
-Mints a short-lived presigned S3-compatible PUT URL namespaced to the current tutor (StorageService.getSignedUploadUrl) so the app can upload a file directly to the private bucket — a verification document or the profile photo.
+Mints a short-lived presigned S3-compatible PUT URL namespaced to the current tutor (StorageService.getSignedUploadUrl) so the app can upload a file directly to the private bucket. Used for the profile photo; verification documents go to `POST /teachers/me/documents/:docType` instead, so the API can encrypt them.
 
 **Auth:** JWT + role `teacher` — every file Sua takes is a tutor's; a parent or staff account gets 403.
 
@@ -3220,7 +3264,7 @@ Returns the full verification detail for one teacher (profile, subjects, documen
 VerificationDetailDto = TeacherProfileDto & { reviews: VerificationReviewDto[] }  // TeacherProfileDto: { userId, fullName: string|null, phoneE164: string|null, capability: TeachingCapability, languages: string[], bio: string|null, yearsExperience: number|null, serviceGeohash5: string|null, serviceRadiusKm: number, photoUrl: string|null, acceptingBookings: boolean, verificationStatus: TeacherVerifStatus, approvedAt: string|null, rejectedReason: string|null, ratingAvg: number, completedSessions: number, hasGhanaCard: boolean, safetyDeclarationSigned: boolean, kycConsentGranted: boolean, subjects: TeacherSubjectDto[], documents: TeacherDocumentDto[], references: TeacherReferenceDto[], badges: TeacherBadgeDto[] }; VerificationReviewDto: { id, reviewerId, fromStatus: TeacherVerifStatus, toStatus: TeacherVerifStatus, note: string|null, createdAt: string }
 ```
 
-**Notes:** Delegates to TeachersService.getVerificationDetail — this admin view is the only place short-lived signed KYC document downloadUrl values are minted (each TeacherDocumentDto.downloadUrl). Raw Ghana Card number is never returned. 404 if the teacher profile does not exist.
+**Notes:** Delegates to TeachersService.getVerificationDetail — this admin view is the only place document links are minted: each TeacherDocumentDto.downloadUrl is a `GET /kyc-files/:id` link on the API, made out to the admin asking and valid for `STORAGE_SIGNED_URL_TTL_SECONDS`. Raw Ghana Card number is never returned. 404 if the teacher profile does not exist.
 
 #### `POST` /admin/verifications/:teacherId/claim
 
@@ -4054,4 +4098,4 @@ Reminds approved tutors to re-sign a revised Child Safety policy (ChildSafetyRen
 
 ---
 
-_**222 endpoints across 57 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**224 endpoints across 58 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

@@ -7171,7 +7171,74 @@ sua/
       again and **approved** the changes, after which Render listed the rules on both sua-site and sua-admin. At 11:50
       UTC all six headers came back on `sua.nesisoft.com` and `sua-site-kxym.onrender.com`, uncached, and the help
       page loaded its contacts from the API in a real browser with no blocked requests. **A Blueprint sync that adds
-      headers needs its changes approved; a redeploy alone does not apply them.** The console's address was not
-      checked from outside, so that half of the item stays open.
+      headers needs its changes approved; a redeploy alone does not apply them.** The console
+      (`sua-admin-4ty6.onrender.com`) was checked the same way afterwards: all six headers, its bundle calls exactly
+      the API its `connect-src` allows, and the sign-in page loads with the fonts and nothing blocked.
   - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api 697, shared 97, admin 57, mobile-core 156, site 23,
     scripts 18) · **full e2e 42 suites / 465 tests**.
+
+- **Verification documents are encrypted by Sua before they are stored (DONE).** Approved 2026-11-20. Only the Ghana
+  Card *number* was encrypted; the document files (Ghana Card images, certificates, GES licences) went straight to
+  storage on a presigned link, so anyone with the bucket's access key could read every tutor's national ID — while
+  the published Privacy Policy (§4, §8) and the locked "encrypt KYC documents at the application layer" decision both
+  said otherwise. **No migration** — a key prefix (`kyc/`) is how a reader knows a file is encrypted.
+  - **Documents go to the API now, not to storage.** `POST /teachers/me/documents/:docType` takes the file as the raw
+    request body (type in `Content-Type`). The type is checked against `UPLOAD_CONTENT_TYPES` **before** the body is
+    read, so a JSON body (already consumed by Nest's parser) never reaches the reader; `readUploadBody`
+    (`common/read-upload-body.ts`) refuses an oversized `Content-Length` before reading a byte and drops a chunked body
+    the moment it passes `UPLOAD_MAX_BYTES`. The upload counts against the same daily allowance as an upload link
+    (`UploadQuotaService`, now exported), only after the checks pass. Profile photos keep the presigned path: an
+    approved photo is public, so encrypting it would protect nothing.
+  - **`DocumentFilesService`** (teachers module) stores `SUAF1 | iv | tag | ciphertext` (AES-256-GCM, new
+    `CryptoService.encryptBytes`/`decryptBytes`, the same `FIELD_ENCRYPTION_KEY` as the card number) under
+    `kyc/<userId>/<uuid>`, as `application/octet-stream`. **The storage key is bound in as associated data**, so a file
+    moved or copied to another key — one tutor's ID put under another's record by someone with write access — fails
+    to decrypt. **The file's type travels inside the encryption** (`[u16 length][type][bytes]`), not in object
+    metadata anyone with bucket access could change, and it is the type the file is served as.
+  - **An admin opens a document through the API.** The console opens documents in a new tab, which cannot carry its
+    Bearer token, so each `downloadUrl` in `GET /admin/verifications/:teacherId` is a signed `GET /kyc-files/:id?e&v&s`
+    link: made out to the admin asking, valid for `STORAGE_SIGNED_URL_TTL_SECONDS` (the lifetime the storage links had),
+    MAC'd under a key derived per purpose (`CryptoService.mac`) so it cannot pass as any other link. Opening it
+    re-checks that the admin is still active staff (403 otherwise), 410 once expired, and writes
+    `teacher.document_viewed` (who, which document — never what it shows). The response is `Cache-Control: no-store`
+    with its own page policy (`DOCUMENT_RESPONSE_CSP`) replacing helmet's. **No console change was needed.**
+  - **Two pre-existing gaps closed by server-generated keys:** the old `addDocument` accepted ANY `uploads/…` key, not
+    just the caller's own; and replacing a pending document never deleted the file it replaced, so superseded photos of
+    national IDs stayed in storage indefinitely. Replacing now deletes it (best-effort, after the row is saved), and a
+    failed save deletes the new file rather than leaving it for nobody.
+  - **The old route answers 410** ("Please update the Sua Tutor app…"), kept so a build from before this gets a
+    reason rather than a 404. Erasure needed no change: it deletes whatever key each document row names.
+  - **Documents stored earlier:** `pnpm --filter @sua/api kyc:encrypt` (in the image: `node api/dist/teachers/
+    kyc-encrypt.cli.js`) is a **dry run by default**; `--apply` reads each file, encrypts it under a new `kyc/` key,
+    repoints the row only if it still names the file that was read (a tutor's newer upload is never overwritten), and
+    only then deletes the plaintext — so a failed run leaves every document openable and a re-run picks up where it
+    stopped. Missing files are listed, not fatal; a storage outage exits 1 with nothing changed (checked). Audit
+    `teacher.document_encrypted` by the System Sentinel. **Run it on production only with the user's approval** (go-live
+    checklist).
+  - **Client:** `SuaApi.sendFile(path, send)` — the device adapter streams the bytes (legacy `uploadAsync` for
+    image-picker files, the new `File.upload` for document-picker ones, fetch+Blob on web) and the client owns the URL,
+    the token, the saved-session hold and a single refresh-and-retry on 401 (so `send` re-reads the file). A 2-minute
+    deadline instead of 20s: a 10 MB certificate over weak 3G can take a minute. `DocumentUploader.upload` now returns
+    the `TeacherDocumentDto`; onboarding no longer calls `addDocument`.
+  - **Verified:** new `kyc-documents.e2e-spec` (11), asserting on **the bucket itself** — only ciphertext under `kyc/`,
+    the original bytes nowhere in it; the admin link returns the exact bytes; altered / moved / extended / expired /
+    non-staff / suspended-admin links refused; a moved file no longer decrypts; replacing deletes the old file; markup,
+    SVG, JSON, unknown type, empty, oversized and a parent all refused with nothing stored; the old route 410; a legacy
+    file served with its type only if accepted; `encryptStored` dry run changes nothing, apply leaves no plaintext; erased
+    with the account. `crypto.service.spec` +6, `read-upload-body.spec` (4), mobile-core `client.test` +4.
+    **Probes, each failing its own test(s):** storing plaintext (4); not binding the key (1); expiry unsigned (1); viewer
+    not re-checked (1); legacy type trusted (1); replaced file kept (1 + the erase test); plaintext kept after
+    encrypting (1 + erase). **Real browser, full Chromium on a virtual display** against the built API: signed in to the
+    console, opened a tutor, clicked **View** → a new tab rendered the decrypted card (400×250); a decrypted PDF opened in
+    Chrome's own viewer under the document page policy; no blocked requests (the one 404 is the browser's favicon
+    request). Sweep: `pnpm -r typecheck` · `pnpm lint` · unit (api **707**, shared 97, admin 57, mobile-core **160**,
+    site 23, scripts 18) · **full e2e 43 suites / 476 tests** · `pnpm build`.
+  - **Docs:** API reference (2 new routes, the old one marked refused, counts), SUA-DEPLOYMENT (the key now protects
+    document files — a storage restore without it is unreadable; the one-off run), go-live checklist, `.env` template,
+    and the Privacy Policy **draft** (§2/§4/§8 rows and review note 7 now say documents are encrypted by Sua, and what
+    that does not protect against).
+  - **⚠️ Left, deliberately:** the published **Identity Verification Notice** says documents are "uploaded straight into
+    private storage"; they now pass through Sua first. That understates the protection, so it waits for the notice's
+    next revision rather than bumping `POLICY_VERSION_KYC_PROCESSING`, which would send every tutor back to re-save their
+    card. Recorded in the draft's review note 7. **Still needs a phone:** one document upload from a rebuilt preview
+    build (image and PDF), since the upload engines are native.

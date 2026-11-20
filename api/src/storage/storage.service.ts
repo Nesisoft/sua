@@ -41,8 +41,8 @@ export interface SignedUpload extends SignedUrl {
 /**
  * S3-compatible object storage (Cloudflare R2 / Backblaze B2 / MinIO). Buckets
  * are private; access is granted only via short-lived presigned URLs. KYC
- * documents stored here are additionally access-controlled at the application
- * layer in later phases.
+ * documents are encrypted by `DocumentFilesService` before they are stored here,
+ * and reach an admin only through the API.
  */
 @Injectable()
 export class StorageService {
@@ -182,6 +182,32 @@ export class StorageService {
     });
     const url = await getSignedUrl(this.s3, command, { expiresIn: this.ttl });
     return { url, key, expiresIn: this.ttl };
+  }
+
+  /**
+   * Store bytes the API itself holds — an encrypted KYC document. Unlike a
+   * presigned upload nothing here is signed for a client, so the type is only a
+   * label; encrypted files are stored as `application/octet-stream`, which no
+   * browser renders.
+   */
+  async putObject(key: string, body: Buffer, contentType: string): Promise<void> {
+    await this.s3.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        ContentLength: body.length,
+      }),
+    );
+  }
+
+  /** Read a whole object into memory (KYC documents are capped at `UPLOAD_MAX_BYTES`). */
+  async getObject(key: string): Promise<{ body: Buffer; contentType: string | null }> {
+    const res = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    if (!res.Body) throw new Error(`Object ${key} has no body`);
+    const bytes = await res.Body.transformToByteArray();
+    return { body: Buffer.from(bytes), contentType: res.ContentType ?? null };
   }
 
   /** Permanently delete an object (Act 843 erasure of KYC documents). Best-effort. */

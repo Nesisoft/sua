@@ -10,8 +10,10 @@ import { StorageService, type SignedUpload } from './storage.service';
 import { UploadQuotaService } from './upload-quota.service';
 
 /**
- * Tutors only. Every file Sua takes is a tutor's — verification documents and
- * the profile photo — and no parent or staff screen uploads anything. Leaving
+ * Tutors only. Every file Sua takes is a tutor's, and no parent or staff screen
+ * uploads anything. Upload links are for the profile photo; verification
+ * documents go to the API itself so they can be encrypted first (see
+ * `POST /teachers/me/documents/:docType`). Leaving
  * the route open to any signed-in account let a parent who registered a minute
  * ago mint upload links with nothing they could ever be used for, at Sua's
  * storage expense.

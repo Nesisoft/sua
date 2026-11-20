@@ -243,4 +243,64 @@ describe('request timeouts', () => {
     await api.reacceptConsents(['terms', 'privacy']);
     expect(sent).toEqual({ types: ['terms', 'privacy'] });
   });
+
+  describe('uploadDocument', () => {
+    const noFetch = (async () => {
+      throw new Error('a file upload must not go through fetch here');
+    }) as unknown as typeof fetch;
+
+    it('sends to the document route with the token and returns the parsed document', async () => {
+      const api = new SuaApi('http://api', noFetch);
+      api.setToken('tok-1');
+      const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+      const doc = await api.uploadDocument('ghana_card_front', async (url, headers) => {
+        seen.push({ url, headers });
+        return { status: 201, body: JSON.stringify({ id: 'd1', docType: 'ghana_card_front' }) };
+      });
+      expect(seen).toEqual([
+        { url: 'http://api/teachers/me/documents/ghana_card_front', headers: { authorization: 'Bearer tok-1' } },
+      ]);
+      expect(doc).toMatchObject({ id: 'd1' });
+    });
+
+    it('refreshes an expired sign-in once and sends the file again', async () => {
+      const api = new SuaApi('http://api', noFetch);
+      api.setToken('old');
+      api.setUnauthorizedHandler(async () => 'new');
+      const tokens: string[] = [];
+      await api.uploadDocument('ges_licence', async (_url, headers) => {
+        tokens.push(headers.authorization);
+        return tokens.length === 1 ? { status: 401, body: '' } : { status: 201, body: '{}' };
+      });
+      expect(tokens).toEqual(['Bearer old', 'Bearer new']);
+    });
+
+    it("surfaces the server's message as an ApiError", async () => {
+      const api = new SuaApi('http://api', noFetch);
+      const err = await api
+        .uploadDocument('ghana_card_front', async () => ({
+          status: 413,
+          body: JSON.stringify({ message: 'This file is 12 MB; the limit is 10 MB.' }),
+        }))
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).status).toBe(413);
+      expect((err as ApiError).message).toBe('This file is 12 MB; the limit is 10 MB.');
+    });
+
+    it('waits for the saved session before sending', async () => {
+      const api = new SuaApi('http://api', noFetch);
+      let release!: () => void;
+      api.holdRequestsUntil(new Promise<void>((r) => (release = r)));
+      let sentWith: string | undefined;
+      const upload = api.uploadDocument('ghana_card_back', async (_url, headers) => {
+        sentWith = headers.authorization;
+        return { status: 201, body: '{}' };
+      });
+      api.setToken('restored');
+      release();
+      await upload;
+      expect(sentWith).toBe('Bearer restored');
+    });
+  });
 });

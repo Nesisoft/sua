@@ -6,6 +6,7 @@ import { AppConfigService } from '../src/config/app-config.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp, RecordingOtpSender } from './utils/test-app';
+import { startFakeS3, stopFakeS3 } from './utils/fake-s3';
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
@@ -19,6 +20,8 @@ describe('teacher onboarding & verification (Phase 1)', () => {
   let adminRole: string;
 
   beforeAll(async () => {
+    // Documents are encrypted and stored by the API now, so uploading one needs storage.
+    await startFakeS3();
     await resetAndMigrate();
     const ctx = await createTestApp();
     app = ctx.app;
@@ -42,6 +45,7 @@ describe('teacher onboarding & verification (Phase 1)', () => {
 
   afterAll(async () => {
     await app.close();
+    await stopFakeS3();
   });
 
   async function registerUser(phone: string, role: 'teacher' | 'parent') {
@@ -90,16 +94,18 @@ describe('teacher onboarding & verification (Phase 1)', () => {
     await http.put('/teachers/me/ghana-card').set(auth(token)).send({ number: card }).expect(200);
     for (const docType of ['ghana_card_front', 'ghana_card_back', 'academic_certificate']) {
       await http
-        .post('/teachers/me/documents')
+        .post(`/teachers/me/documents/${docType}`)
         .set(auth(token))
-        .send({ docType, fileKey: `uploads/x/${docType}` })
+        .set('content-type', 'image/jpeg')
+        .send(Buffer.from(`fake ${docType}`))
         .expect(201);
     }
     if (withGes) {
       await http
-        .post('/teachers/me/documents')
+        .post('/teachers/me/documents/ges_licence')
         .set(auth(token))
-        .send({ docType: 'ges_licence', fileKey: 'uploads/x/ges_licence' })
+        .set('content-type', 'application/pdf')
+        .send(Buffer.from('%PDF-1.4 fake licence'))
         .expect(201);
     }
     await http
@@ -514,9 +520,10 @@ describe('teacher onboarding & verification (Phase 1)', () => {
 
     // Re-upload and resubmit.
     await http
-      .post('/teachers/me/documents')
+      .post('/teachers/me/documents/ghana_card_front')
       .set(auth(teacher.token))
-      .send({ docType: 'ghana_card_front', fileKey: 'uploads/x/front-v2' })
+      .set('content-type', 'image/jpeg')
+      .send(Buffer.from('a clearer photo'))
       .expect(201);
     await http.post('/teachers/me/submit').set(auth(teacher.token)).expect(200);
 

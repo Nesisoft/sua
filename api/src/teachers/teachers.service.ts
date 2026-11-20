@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,7 +10,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import {
   activePricingBand,
+  describeFileSize,
   formatMinor,
+  isUploadContentType,
+  UPLOAD_CONTENT_TYPES,
+  UPLOAD_MAX_BYTES,
   MIN_TEACHER_REFERENCES,
   serviceAreaSatisfied,
   REQUIRED_TEACHER_DOCUMENTS,
@@ -47,7 +52,7 @@ import {
   User,
   VerificationReview,
 } from '../database/entities';
-import { StorageService } from '../storage/storage.service';
+import { UploadQuotaService } from '../storage/upload-quota.service';
 import { AddTeacherDocumentDto } from './dto/add-teacher-document.dto';
 import { AddTeacherReferenceDto } from './dto/add-teacher-reference.dto';
 import { AddTeacherSubjectDto } from './dto/add-teacher-subject.dto';
@@ -56,6 +61,7 @@ import { SetGhanaCardDto } from './dto/set-ghana-card.dto';
 import { SignSafetyDeclarationDto } from './dto/sign-safety-declaration.dto';
 import { UpdateTeacherProfileDto } from './dto/update-teacher-profile.dto';
 import { ChildSafetyRenewalService } from './child-safety-renewal.service';
+import { DocumentFilesService } from './document-files.service';
 import { TeacherPhotoService } from './teacher-photo.service';
 import {
   buildPublicTeacherDto,
@@ -96,10 +102,11 @@ export class TeachersService {
     private readonly consents: ConsentService,
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
-    private readonly storage: StorageService,
     private readonly config: AppConfigService,
     private readonly photos: TeacherPhotoService,
     private readonly childSafety: ChildSafetyRenewalService,
+    private readonly files: DocumentFilesService,
+    private readonly uploadQuota: UploadQuotaService,
   ) {}
 
   // --- profile lifecycle ----------------------------------------------------
@@ -147,7 +154,7 @@ export class TeachersService {
 
   async getProfileDto(userId: string, origin?: string): Promise<TeacherProfileDto> {
     const profile = await this.ensureProfile(userId);
-    return buildTeacherProfileDto(await this.collectParts(profile, false, origin));
+    return buildTeacherProfileDto(await this.collectParts(profile, undefined, origin));
   }
 
   // --- Gate 1: profile + subjects ------------------------------------------
@@ -428,31 +435,87 @@ export class TeachersService {
     return { hasGhanaCard: true };
   }
 
-  async addDocument(userId: string, dto: AddTeacherDocumentDto): Promise<TeacherDocumentDto> {
-    await this.ensureProfile(userId);
-    // Re-uploading a still-pending document of the same type supersedes it; a new
-    // upload after an accept/reject keeps history as a fresh row.
-    const pending = await this.documents.findOne({
-      where: { teacherId: userId, docType: dto.docType, status: 'pending' },
-    });
-    let doc: TeacherDocument;
-    if (pending) {
-      pending.fileUrl = dto.fileKey;
-      pending.reviewNote = null;
-      pending.reviewedBy = null;
-      pending.reviewedAt = null;
-      doc = await this.documents.save(pending);
-    } else {
-      doc = await this.documents.save(
-        this.documents.create({ teacherId: userId, docType: dto.docType, fileUrl: dto.fileKey }),
+  /**
+   * The old two-step upload: a presigned link straight to storage, then this
+   * call with the key. Refused now, because the file it registers reached
+   * storage UNENCRYPTED — that path never passed through the API, so nothing
+   * could encrypt it. Builds of the tutor app from before this change call it,
+   * and the message tells the tutor what to do.
+   */
+  addDocument(_userId: string, _dto: AddTeacherDocumentDto): Promise<TeacherDocumentDto> {
+    return Promise.reject(
+      new GoneException(
+        'Please update the Sua Tutor app to upload documents. This version uploads them in a way Sua no longer accepts.',
+      ),
+    );
+  }
+
+  /**
+   * A verification document, sent to the API itself so it can be encrypted
+   * before it is stored (see `DocumentFilesService`).
+   *
+   * The same rules as an upload link: an allowlisted type, at most
+   * `UPLOAD_MAX_BYTES`, and one use of the tutor's daily upload allowance —
+   * counted only once the file has passed the checks, so a refused file costs
+   * nothing.
+   */
+  async uploadDocument(
+    userId: string,
+    docType: TeacherDocument['docType'],
+    contentType: string,
+    bytes: Buffer,
+  ): Promise<TeacherDocumentDto> {
+    const type = contentType.trim().toLowerCase();
+    if (!isUploadContentType(type)) {
+      throw new BadRequestException(
+        `Sua does not accept ${contentType || 'that kind of'} file here. Allowed: ${UPLOAD_CONTENT_TYPES.join(', ')}.`,
       );
     }
+    if (bytes.length < 1) {
+      throw new BadRequestException('The file was empty. Please choose it again.');
+    }
+    if (bytes.length > UPLOAD_MAX_BYTES) {
+      throw new BadRequestException(
+        `This file is ${describeFileSize(bytes.length)}; the limit is ${describeFileSize(UPLOAD_MAX_BYTES)}.`,
+      );
+    }
+    await this.ensureProfile(userId);
+    await this.uploadQuota.consume(userId);
+
+    const key = await this.files.store(userId, type, bytes);
+    let doc: TeacherDocument;
+    let superseded: string | null = null;
+    try {
+      // Re-uploading a still-pending document of the same type supersedes it; a
+      // new upload after an accept/reject keeps history as a fresh row.
+      const pending = await this.documents.findOne({
+        where: { teacherId: userId, docType, status: 'pending' },
+      });
+      if (pending) {
+        superseded = pending.fileUrl;
+        pending.fileUrl = key;
+        pending.reviewNote = null;
+        pending.reviewedBy = null;
+        pending.reviewedAt = null;
+        doc = await this.documents.save(pending);
+      } else {
+        doc = await this.documents.save(this.documents.create({ teacherId: userId, docType, fileUrl: key }));
+      }
+    } catch (err) {
+      // Nothing points at the file now; don't leave a tutor's ID in storage for nobody.
+      await this.files.remove(key);
+      throw err;
+    }
+    // The file it replaced is referenced by nothing any more. It used to stay in
+    // storage indefinitely — a superseded photo of someone's national ID.
+    if (superseded && superseded !== key) await this.files.remove(superseded);
+
     await this.audit.record({
       actorId: userId,
       action: 'teacher.document_added',
       entityType: 'teacher_documents',
       entityId: doc.id,
-      changes: { docType: dto.docType },
+      changes: { docType, encrypted: true },
     });
     return toTeacherDocumentDto(doc);
   }
@@ -650,12 +713,23 @@ export class TeachersService {
 
   // --- admin-facing detail (reused by AdminVerificationService) -------------
 
-  async getVerificationDetail(userId: string, origin?: string): Promise<VerificationDetailDto> {
+  /**
+   * `viewerId` is the admin asking: each document gets a link made out to them,
+   * and opening it records that they looked. Without a viewer and an origin (the
+   * detail returned after an action, which the console refetches anyway) there
+   * are no links at all.
+   */
+  async getVerificationDetail(
+    userId: string,
+    origin?: string,
+    viewerId?: string,
+  ): Promise<VerificationDetailDto> {
     const profile = await this.profiles.findOne({ where: { userId } });
     if (!profile) {
       throw new NotFoundException('Teacher profile not found');
     }
-    const parts = await this.collectParts(profile, true, origin);
+    const links = origin && viewerId ? { origin, viewerId } : undefined;
+    const parts = await this.collectParts(profile, links, origin);
     const reviews = await this.reviews.find({
       where: { teacherId: userId },
       order: { createdAt: 'ASC' },
@@ -732,7 +806,7 @@ export class TeachersService {
 
   private async collectParts(
     profile: TeacherProfile,
-    withDownloadUrls: boolean,
+    documentLinks: { origin: string; viewerId: string } | undefined,
     origin?: string,
   ): Promise<ProfileParts> {
     const userId = profile.userId;
@@ -753,16 +827,16 @@ export class TeachersService {
     const levelMeta = await this.loadLevelMeta(levelsRaw.map((l) => l.levelId));
     const levels = levelsRaw.map((l) => toTeacherLevelDto(l, levelMeta.get(l.levelId)));
 
-    let documents: TeacherDocumentDto[];
-    if (withDownloadUrls) {
-      documents = await Promise.all(
-        docs.map(async (d) =>
-          toTeacherDocumentDto(d, (await this.storage.getSignedDownloadUrl(d.fileUrl)).url),
-        ),
-      );
-    } else {
-      documents = docs.map((d) => toTeacherDocumentDto(d));
-    }
+    // Only an admin's detail carries links, and each goes through the API, which
+    // decrypts the file for that admin and records that they opened it.
+    const documents: TeacherDocumentDto[] = docs.map((d) =>
+      toTeacherDocumentDto(
+        d,
+        documentLinks
+          ? this.files.viewUrl(documentLinks.origin, d.id, documentLinks.viewerId)
+          : undefined,
+      ),
+    );
 
     return {
       profile,

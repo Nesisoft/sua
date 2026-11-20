@@ -1,16 +1,22 @@
 import * as ImagePicker from 'expo-image-picker';
 import { Platform } from 'react-native';
-import { UPLOAD_MAX_BYTES, describeFileSize, isUploadContentType } from '@sua/shared';
-import type { SuaApi } from '../api/client';
+import {
+  UPLOAD_MAX_BYTES,
+  describeFileSize,
+  isUploadContentType,
+  type TeacherDocumentDto,
+} from '@sua/shared';
+import type { FileSender, SuaApi } from '../api/client';
 
 /**
  * Abstracts KYC document capture so onboarding screens don't depend on a native
- * picker directly (mirrors how Phase 0 hid SMS behind OtpSender). The placeholder
- * requests a signed URL and PUTs a marker; the real uploader picks an image (or,
- * for certificates/licences, an image or PDF) and streams its bytes to the URL.
+ * picker directly (mirrors how Phase 0 hid SMS behind OtpSender). The real
+ * uploader picks an image (or, for certificates/licences, an image or PDF) and
+ * sends its bytes to the API, which encrypts the file before storing it — so
+ * uploading IS registering: there is no key to hand back afterwards.
  */
 export interface DocumentUploader {
-  upload(api: SuaApi, docType: string): Promise<string>;
+  upload(api: SuaApi, docType: string): Promise<TeacherDocumentDto>;
 }
 
 /** Doc types that may be a PDF *or* an image (scans); the rest are photos only. */
@@ -52,32 +58,101 @@ async function pickFile(docType: string): Promise<PickedFile> {
 }
 
 /**
- * PUT the picked file to a fresh presigned URL. On native the raw bytes are
- * streamed (never a Blob — React Native can't build one from a file's
+ * Refuse a file Sua will not take, in words, before anything is sent — rather
+ * than as a bare 400 after the picker has already closed. The server is still
+ * the gate; this only decides what the tutor reads.
+ */
+function assertAcceptable(file: PickedFile): void {
+  if (!isUploadContentType(file.contentType)) {
+    throw new Error(
+      `Sua can't accept a ${file.contentType} file. Please upload a photo (JPEG or PNG) or a PDF.`,
+    );
+  }
+}
+
+function assertSize(size: number): void {
+  if (!Number.isSafeInteger(size) || size < 1) {
+    throw new Error("We couldn't read that file. Please choose it again.");
+  }
+  if (size > UPLOAD_MAX_BYTES) {
+    throw new Error(
+      `This file is ${describeFileSize(size)}; the limit is ${describeFileSize(UPLOAD_MAX_BYTES)}. ` +
+        'Please choose a smaller file or take a new photo.',
+    );
+  }
+}
+
+/**
+ * Send a verification document to the API, which encrypts it before it is
+ * stored. Documents no longer go straight to storage on an upload link: the API
+ * never saw those bytes, so it could not encrypt them.
+ *
+ * Streamed on native (never a Blob — React Native can't build one from a file's
  * ArrayBuffer on device, the original "Creating blobs from 'ArrayBuffer'"
- * failure). On web the browser's fetch/blob path works.
+ * failure); fetch + Blob on web. Native uses two engines by picker source:
+ * image-picker files stream via the proven `expo-file-system/legacy`
+ * `uploadAsync`; document-picker files land in an app-level cache dir the legacy
+ * module can't read in Expo Go ("… isn't readable"), so they go through the new
+ * `File` API, whose native module reads arbitrary picked-file URIs.
+ *
+ * The client calls `send` again after refreshing an expired sign-in, so each
+ * engine reads the file afresh rather than reusing a consumed stream.
+ */
+async function sendDocument(api: SuaApi, docType: string, file: PickedFile): Promise<TeacherDocumentDto> {
+  assertAcceptable(file);
+  const contentType = file.contentType.trim().toLowerCase();
+
+  let send: FileSender;
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(file.uri)).blob();
+    assertSize(blob.size);
+    send = async (url, headers) => {
+      const res = await fetch(url, {
+        method: 'POST',
+        body: blob,
+        headers: { ...headers, 'content-type': contentType },
+      });
+      return { status: res.status, body: await res.text() };
+    };
+  } else {
+    assertSize(await nativeFileSize(file.uri));
+    if (file.viaDocumentPicker) {
+      send = async (url, headers) => {
+        const { File } = await import('expo-file-system');
+        const res = await new File(file.uri).upload(url, {
+          httpMethod: 'POST',
+          headers: { ...headers, 'content-type': contentType },
+        });
+        return { status: res.status, body: res.body };
+      };
+    } else {
+      send = async (url, headers) => {
+        const FileSystem = await import('expo-file-system/legacy');
+        const res = await FileSystem.uploadAsync(url, file.uri, {
+          httpMethod: 'POST',
+          uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+          headers: { ...headers, 'content-type': contentType },
+        });
+        return { status: res.status, body: res.body };
+      };
+    }
+  }
+  return api.uploadDocument(docType, send);
+}
+
+/**
+ * PUT a profile photo to a fresh presigned URL. Photos still take this route:
+ * an approved photo is shown to every family in search, so encrypting it would
+ * protect nothing, and the link keeps those bytes off the API.
  *
  * The header is the content type the SERVER returned, not the one we asked
  * with. The server signs the type into the URL and normalises it on the way
  * (lower-cased, trimmed), so echoing its answer is what makes the two agree
  * byte-for-byte — sending our own string would 403 on nothing worse than a
  * handset reporting `IMAGE/JPEG`.
- *
- * Native uses two engines by picker source: image-picker files stream via the
- * proven `expo-file-system/legacy` `uploadAsync`; document-picker files land in
- * an app-level cache dir the legacy module can't read in Expo Go
- * ("… isn't readable"), so they go through the new SDK-54 `File` API, whose
- * rewritten native module reads arbitrary picked-file URIs.
  */
 async function putToSignedUrl(api: SuaApi, file: PickedFile): Promise<string> {
-  // Checked here so an unsupported file says so in words, rather than surfacing
-  // as a bare 400 after the picker has already closed. The server is still the
-  // gate — this only decides what the tutor reads.
-  if (!isUploadContentType(file.contentType)) {
-    throw new Error(
-      `Sua can't accept a ${file.contentType} file. Please upload a photo (JPEG or PNG) or a PDF.`,
-    );
-  }
+  assertAcceptable(file);
 
   if (Platform.OS === 'web') {
     const blob = await (await fetch(file.uri)).blob();
@@ -92,22 +167,11 @@ async function putToSignedUrl(api: SuaApi, file: PickedFile): Promise<string> {
   // The size comes from the very file the PUT will stream, so the Content-Length
   // the HTTP stack puts on the wire is the one the server signed.
   const { url, key, contentType } = await requestLink(api, file.contentType, await nativeFileSize(file.uri));
-  const headers = { 'content-type': contentType };
-
-  if (file.viaDocumentPicker) {
-    const { File } = await import('expo-file-system');
-    const res = await new File(file.uri).upload(url, { httpMethod: 'PUT', headers });
-    if (res.status < 200 || res.status >= 300) {
-      throw new Error(`Upload failed (${res.status})`);
-    }
-    return key;
-  }
-
   const FileSystem = await import('expo-file-system/legacy');
   const res = await FileSystem.uploadAsync(url, file.uri, {
     httpMethod: 'PUT',
     uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-    headers,
+    headers: { 'content-type': contentType },
   });
   if (res.status < 200 || res.status >= 300) {
     throw new Error(`Upload failed (${res.status})`);
@@ -124,15 +188,7 @@ async function putToSignedUrl(api: SuaApi, file: PickedFile): Promise<string> {
  * words, before anything is sent, rather than as a bare 400.
  */
 async function requestLink(api: SuaApi, type: string, size: number) {
-  if (!Number.isSafeInteger(size) || size < 1) {
-    throw new Error("We couldn't read that file. Please choose it again.");
-  }
-  if (size > UPLOAD_MAX_BYTES) {
-    throw new Error(
-      `This file is ${describeFileSize(size)}; the limit is ${describeFileSize(UPLOAD_MAX_BYTES)}. ` +
-        'Please choose a smaller file or take a new photo.',
-    );
-  }
+  assertSize(size);
   return api.createUpload(type, size);
 }
 
@@ -152,11 +208,11 @@ async function nativeFileSize(uri: string): Promise<number> {
   }
 }
 
-/** Real uploader — image (Ghana Card) or image/PDF (certificate, licence) → signed URL → object key. */
+/** Real uploader — image (Ghana Card) or image/PDF (certificate, licence) → the API, which encrypts it. */
 export const imagePickerUploader: DocumentUploader = {
   async upload(api, docType) {
     const file = await pickFile(docType);
-    return putToSignedUrl(api, file);
+    return sendDocument(api, docType, file);
   },
 };
 

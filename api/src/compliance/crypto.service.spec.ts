@@ -42,4 +42,45 @@ describe('CryptoService', () => {
     expect(svc.blindIndex(' GHA-1 ')).toBe(svc.blindIndex('gha-1'));
     expect(svc.blindIndex('a')).not.toBe(svc.blindIndex('b'));
   });
+
+  describe('files', () => {
+    const file = Buffer.from('\xff\xd8 the front of a national ID card', 'latin1');
+    const ctx = 'sua:kyc-file:v1:kyc/u1/a';
+
+    it('round-trips a file and never contains its bytes', () => {
+      const env = svc.encryptBytes(file, ctx);
+      expect(env.subarray(0, 5).toString('ascii')).toBe('SUAF1');
+      expect(env.includes(Buffer.from('national ID'))).toBe(false);
+      expect(Buffer.compare(svc.decryptBytes(env, ctx), file)).toBe(0);
+    });
+
+    it('refuses a file under a different context (moved to another key)', () => {
+      const env = svc.encryptBytes(file, ctx);
+      expect(() => svc.decryptBytes(env, 'sua:kyc-file:v1:kyc/u2/b')).toThrow();
+    });
+
+    it('refuses an altered file', () => {
+      const env = svc.encryptBytes(file, ctx);
+      env[env.length - 1] ^= 0x01;
+      expect(() => svc.decryptBytes(env, ctx)).toThrow();
+    });
+
+    it('says plainly when a file is not one of ours', () => {
+      expect(() => svc.decryptBytes(file, ctx)).toThrow('Not an encrypted Sua file');
+      expect(() => svc.decryptBytes(Buffer.from('SUAF1'), ctx)).toThrow('Not an encrypted Sua file');
+    });
+
+    it('cannot be decrypted with a different key', () => {
+      const other = new CryptoService({
+        env: { FIELD_ENCRYPTION_KEY: 'a-different-field-key-0000000000', BLIND_INDEX_KEY: 'x'.repeat(32) },
+      } as AppConfigService);
+      expect(() => other.decryptBytes(svc.encryptBytes(file, ctx), ctx)).toThrow();
+    });
+  });
+
+  it('derives a separate MAC per purpose, so one kind of link cannot pass as another', () => {
+    expect(svc.mac('a', 'm').equals(svc.mac('a', 'm'))).toBe(true);
+    expect(svc.mac('a', 'm').equals(svc.mac('b', 'm'))).toBe(false);
+    expect(svc.mac('a', 'm').equals(svc.mac('a', 'n'))).toBe(false);
+  });
 });
