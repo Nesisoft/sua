@@ -22,6 +22,8 @@ const pausedKey = (contractId: string) => `escrow:paused:${contractId}`;
 const PAUSE_MARKER_TTL_SECONDS = 120 * 86_400;
 
 const REMINDER_DEDUP_TTL_SECONDS = 20 * 3_600; // once a day per contract+period+kind
+/** An earlier month's balance is asked about weekly: it does not get more urgent day to day. */
+const BALANCE_REMINDER_TTL_SECONDS = 7 * 86_400;
 
 /**
  * The monthly escrow billing loop — the thing that makes the revenue model
@@ -100,13 +102,19 @@ export class EscrowLifecycleService {
 
     const period = this.period(now);
     const bounds = this.escrow.monthBounds(period);
-    const [dueMinor, holds, unfunded, cap, creditMinor] = await Promise.all([
+    const [dueMinor, holds, unfunded, cap, creditMinor, owed] = await Promise.all([
       this.escrow.computeMonthAmount(contractId, bounds),
       this.holds.find({ where: { contractId } }),
       this.unfundedDelivered(contractId),
       this.exposureCap(contractId),
       this.escrow.creditMinor(contractId, now),
+      this.escrow.monthsOwed(contractId, period, now),
     ]);
+    // The same answer the Pay button charges (see `EscrowService.monthsOwed`).
+    const outstandingMinor = owed.months.find((m) => m.period === period)?.outstandingMinor ?? 0;
+    const earlierBalances = owed.months
+      .filter((m) => m.period < period && m.outstandingMinor > 0)
+      .map((m) => ({ period: m.period, amountMinor: m.outstandingMinor }));
 
     const monthHolds = holds.filter((h) => h.periodStart === bounds.startStr);
     const fundedMinor = sumMinor(monthHolds.map((h) => h.amountMinor));
@@ -139,15 +147,20 @@ export class EscrowLifecycleService {
       period,
       dueMinor,
       fundedMinor,
+      outstandingMinor,
+      earlierBalances,
       heldMinor,
       currency: contract.currency,
       creditMinor,
-      // Credit counts toward the month: a family owing 200 with 200 carried
-      // forward is paid up, and must not be chased or paused.
-      funded: dueMinor > 0 && fundedMinor + creditMinor >= dueMinor,
+      // Paid up when nothing is left to pay, however the money got there: paid
+      // for this month, carried forward as credit, or freed by a lesson that is no
+      // longer happening. Comparing "this month's lessons" with "the hold for this
+      // month" read a month paid partly with credit as unpaid, and the Pay button
+      // then charged the whole month again.
+      funded: dueMinor > 0 && outstandingMinor === 0,
       dueOn: dueOn ? dueOn.toISOString().slice(0, 10) : null,
       firstSessionOn: firstSessionOn ? firstSessionOn.toISOString() : null,
-      overdue: !!(dueMinor > 0 && fundedMinor < dueMinor && firstSessionOn && firstSessionOn < now),
+      overdue: !!(outstandingMinor > 0 && firstSessionOn && firstSessionOn < now),
       unfundedSessions: unfunded.length,
       unfundedMinor: sumMinor(unfunded.map((s) => s.amountMinor)),
       exposureCapSessions: cap,
@@ -217,10 +230,11 @@ export class EscrowLifecycleService {
         wardNames: wardsByContract.get(contract.id) ?? [],
       });
     }
-    // Worst first: paused, then overdue, then simply due — the order a parent
-    // should deal with them in.
-    const rank = (e: ContractEscrowDto) => (e.paused ? 0 : e.overdue ? 1 : !e.funded && e.dueMinor > 0 ? 2 : 3);
-    return out.sort((a, b) => rank(a) - rank(b) || b.dueMinor - a.dueMinor);
+    // Worst first: paused, then overdue (an earlier month still owing is overdue
+    // by definition), then simply due — the order a parent should deal with them in.
+    const rank = (e: ContractEscrowDto) =>
+      e.paused ? 0 : e.overdue || (e.earlierBalances?.length ?? 0) > 0 ? 1 : !e.funded && e.dueMinor > 0 ? 2 : 3;
+    return out.sort((a, b) => rank(a) - rank(b) || (b.outstandingMinor ?? 0) - (a.outstandingMinor ?? 0));
   }
 
   /**
@@ -230,11 +244,13 @@ export class EscrowLifecycleService {
   async sweep(now: Date = new Date()): Promise<{
     reminded: number;
     overdue: number;
+    balances: number;
     paused: number;
     resumed: number;
   }> {
     const live = await this.contracts.find({ where: { status: In(LIVE_CONTRACT_STATUSES) } });
     let reminded = 0;
+    let balances = 0;
     let overdue = 0;
     let paused = 0;
     let resumed = 0;
@@ -242,6 +258,25 @@ export class EscrowLifecycleService {
     for (const contract of live) {
       try {
         const status = await this.statusFor(contract.id, now);
+        // An earlier month still owing for lessons already taught: the tutor cannot
+        // be paid for them until it is settled (decision 2026-11, 1C). Asked about
+        // once a week per month, not daily — it is not getting any more urgent,
+        // and the card on Home carries it in between.
+        for (const balance of status.earlierBalances ?? []) {
+          if (await this.once(contract.id, balance.period, 'balance', BALANCE_REMINDER_TTL_SECONDS)) {
+            await this.notifications.record({
+              userId: contract.parentId,
+              template: 'escrow_balance_due',
+              payload: {
+                contractId: contract.id,
+                period: balance.period,
+                amountMinor: balance.amountMinor,
+                currency: contract.currency,
+              },
+            });
+            balances++;
+          }
+        }
         if (status.dueMinor <= 0) {
           // Nothing owed this month. A pause takes its upcoming lessons OFF the
           // timetable, so a family that has since paid for every lesson taught
@@ -260,7 +295,7 @@ export class EscrowLifecycleService {
               await this.notifications.record({
                 userId: contract.parentId,
                 template: 'escrow_overdue',
-                payload: { contractId: contract.id, period: status.period, amountMinor: status.dueMinor, currency: contract.currency },
+                payload: { contractId: contract.id, period: status.period, amountMinor: status.outstandingMinor, currency: contract.currency },
               });
               overdue++;
             }
@@ -268,7 +303,7 @@ export class EscrowLifecycleService {
             await this.notifications.record({
               userId: contract.parentId,
               template: 'escrow_funding_due',
-              payload: { contractId: contract.id, period: status.period, amountMinor: status.dueMinor, currency: contract.currency },
+              payload: { contractId: contract.id, period: status.period, amountMinor: status.outstandingMinor, currency: contract.currency },
             });
             reminded++;
           }
@@ -290,7 +325,7 @@ export class EscrowLifecycleService {
         );
       }
     }
-    return { reminded, overdue, paused, resumed };
+    return { reminded, overdue, balances, paused, resumed };
   }
 
   /**
@@ -363,12 +398,17 @@ export class EscrowLifecycleService {
   }
 
   /** Redis de-dupe so a daily sweep doesn't nag on every run. */
-  private async once(contractId: string, period: string, kind: string): Promise<boolean> {
+  private async once(
+    contractId: string,
+    period: string,
+    kind: string,
+    ttlSeconds = REMINDER_DEDUP_TTL_SECONDS,
+  ): Promise<boolean> {
     const fresh = await this.redis.client.set(
       `escrow:notify:${kind}:${contractId}:${period}`,
       '1',
       'EX',
-      REMINDER_DEDUP_TTL_SECONDS,
+      ttlSeconds,
       'NX',
     );
     return fresh !== null;
@@ -387,6 +427,8 @@ export class EscrowLifecycleService {
       if ((status.dueMinor > 0 && !status.funded) || shortfallMinor > 0) {
         out.push({
           shortfallMinor,
+          outstandingMinor: status.outstandingMinor ?? 0,
+          earlierBalanceMinor: sumMinor((status.earlierBalances ?? []).map((b) => b.amountMinor)),
           contractId: contract.id,
           parentId: contract.parentId,
           teacherId: contract.teacherId,

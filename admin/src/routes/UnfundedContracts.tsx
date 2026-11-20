@@ -23,7 +23,11 @@ export function UnfundedContracts() {
 
   const rows = q.data ?? [];
   const paused = rows.filter((r) => r.paused).length;
-  const owed = rows.reduce((n, r) => n + (r.dueMinor - r.fundedMinor), 0);
+  // What families still have to pay, after what was paid and any credit — the
+  // same figure their Pay button charges. "Due minus funded" missed credit, so it
+  // overstated what a family owed whenever money reached the month another way.
+  const stillOwed = (r: (typeof rows)[number]) => (r.outstandingMinor ?? 0) + (r.earlierBalanceMinor ?? 0);
+  const owed = rows.reduce((n, r) => n + stillOwed(r), 0);
   const atRisk = rows.reduce((n, r) => n + r.unfundedMinor, 0);
   const short = rows.reduce((n, r) => n + r.shortfallMinor, 0);
 
@@ -41,7 +45,11 @@ export function UnfundedContracts() {
 
       <div className="mb-6 grid gap-4 sm:grid-cols-4">
         <Stat label="Unfunded contracts" value={rows.length || '—'} />
-        <Stat label="Owed this month" value={rows.length ? money(owed) : '—'} hint="Due minus funded" />
+        <Stat
+          label="Still owed"
+          value={rows.length ? money(owed) : '—'}
+          hint="This month and earlier months, after credit"
+        />
         <Stat
           label="Tutor work at risk"
           value={rows.length ? money(atRisk) : '—'}
@@ -71,6 +79,7 @@ export function UnfundedContracts() {
                   <TableHead>Period</TableHead>
                   <TableHead className="text-right">Due</TableHead>
                   <TableHead className="text-right">Funded</TableHead>
+                  <TableHead className="text-right">Still owed</TableHead>
                   <TableHead className="text-right">Unpaid work</TableHead>
                   <TableHead className="text-right">Short by</TableHead>
                   <TableHead>State</TableHead>
@@ -88,6 +97,16 @@ export function UnfundedContracts() {
                     <TableCell className="whitespace-nowrap">{r.period}</TableCell>
                     <TableCell className="text-right tabular-nums">{money(r.dueMinor, r.currency)}</TableCell>
                     <TableCell className="text-right tabular-nums">{money(r.fundedMinor, r.currency)}</TableCell>
+                    <TableCell
+                      className="text-right tabular-nums"
+                      title={
+                        r.earlierBalanceMinor
+                          ? `This month ${money(r.outstandingMinor ?? 0, r.currency)} · earlier months ${money(r.earlierBalanceMinor, r.currency)}`
+                          : undefined
+                      }
+                    >
+                      {stillOwed(r) > 0 ? money(stillOwed(r), r.currency) : '—'}
+                    </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {r.unfundedSessions > 0
                         ? `${money(r.unfundedMinor, r.currency)} · ${r.unfundedSessions}`
@@ -110,6 +129,12 @@ export function UnfundedContracts() {
                         <Badge variant="destructive">Paused</Badge>
                       ) : r.overdue ? (
                         <Badge variant="secondary">Overdue</Badge>
+                      ) : (r.outstandingMinor ?? 0) === 0 && (r.earlierBalanceMinor ?? 0) > 0 ? (
+                        <Badge variant="secondary">Earlier month owing</Badge>
+                      ) : (r.outstandingMinor ?? 0) === 0 ? (
+                        // Listed only because escrow is short of a lesson it has to
+                        // cover; there is nothing the family can be asked for yet.
+                        <Badge variant="outline">Short</Badge>
                       ) : (
                         <Badge variant="outline">Due</Badge>
                       )}

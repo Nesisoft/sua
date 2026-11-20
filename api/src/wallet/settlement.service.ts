@@ -11,6 +11,7 @@ import {
   activeFeeRule,
   applyBps,
   splitCommission,
+  sumMinor,
   type ContractParty,
   type DisputeResolution,
   type RefundDto,
@@ -327,7 +328,7 @@ export class SettlementService {
      * case, which is what every pre-existing caller means.
      */
     from: SessionStatus = 'verified',
-  ): Promise<void> {
+  ): Promise<{ refundedMinor: number }> {
     if (session.status !== 'disputed') {
       throw new BadRequestException(`Session ${session.id} is not disputed`);
     }
@@ -335,42 +336,56 @@ export class SettlementService {
     const contract = await this.contracts.findOneByOrFail({ id: session.contractId });
 
     if (resolution === 'full_refund') {
+      // "Full refund" means the family pays nothing for this lesson: they get back
+      // whatever escrow actually holds for it (decision 2026-11, 7B). In a month
+      // paid in full that is the whole lesson. In a month paid SHORT it can be
+      // less, or nothing — and the ruling must still go through. Demanding the
+      // whole lesson used to make `allocateForSession` refuse, so the dispute
+      // could not be settled at all. Other lessons' claims on the same holds are
+      // left alone (`allocateHeldFor`), so this can never take money a lesson
+      // already taught is waiting on.
+      //
       // Recorded inside the transaction so the obligation and the money that backs
       // it land together; the parent is told after it commits, because a
       // notification write must never roll back settled money.
       let owed: Payment | null = null;
+      let refunded = 0;
       await this.dataSource.transaction(async (m) => {
         if (!(await this.lockIfStatus(m, session.id, 'disputed'))) return;
-        const draw = await this.escrow.allocateForSession(session, gross, m);
-        await this.ledger.post(
-          `dispute:refund:${disputeId}`,
-          [
-            { account: { type: 'escrow_holding' }, amountMinor: -gross },
-            { account: { type: 'refund_clearing' }, amountMinor: gross },
-          ],
-          { sessionId: session.id, description: 'Dispute full refund', currency: session.currency, manager: m },
-        );
-        for (const part of draw) {
-          await this.escrow.markRefunded(part.holdId, part.minor, m);
+        const draw = await this.escrow.allocateHeldFor(session, gross, m);
+        const refund = sumMinor(draw.map((part) => part.minor));
+        refunded = refund;
+        if (refund > 0) {
+          await this.ledger.post(
+            `dispute:refund:${disputeId}`,
+            [
+              { account: { type: 'escrow_holding' }, amountMinor: -refund },
+              { account: { type: 'refund_clearing' }, amountMinor: refund },
+            ],
+            { sessionId: session.id, description: 'Dispute full refund', currency: session.currency, manager: m },
+          );
+          for (const part of draw) {
+            await this.escrow.markRefunded(part.holdId, part.minor, m);
+          }
+          owed = await this.refunds.recordOwed(
+            {
+              parentId: contract.parentId,
+              amountMinor: refund,
+              currency: session.currency,
+              reason: 'dispute_full_refund',
+              sourceRef: `dispute:refund:${disputeId}`,
+              contractId: contract.id,
+            },
+            m,
+          );
         }
-        owed = await this.refunds.recordOwed(
-          {
-            parentId: contract.parentId,
-            amountMinor: gross,
-            currency: session.currency,
-            reason: 'dispute_full_refund',
-            sourceRef: `dispute:refund:${disputeId}`,
-            contractId: contract.id,
-          },
-          m,
-        );
         session.commissionMinor = 0;
         session.netToTeacherMinor = 0;
         session.settledAt = new Date();
         await this.events.transition(session, 'cancelled', { eventType: 'cancelled', manager: m });
       });
       await this.refunds.notifyOwed(owed);
-      return;
+      return { refundedMinor: refunded };
     }
 
     if (resolution === 'partial_refund') {
@@ -468,7 +483,7 @@ export class SettlementService {
         await this.events.transition(session, 'settled', { eventType: 'settled', manager: m });
       });
       await this.refunds.notifyOwed(owed);
-      return;
+      return { refundedMinor: refundMinor };
     }
 
     // teacher_favour | none → the tutor is paid what the session was always worth.
@@ -486,11 +501,12 @@ export class SettlementService {
         payload: { disputeId, restoredAfterDispute: true },
       });
       await this.settleNoAccess(session);
-      return;
+      return { refundedMinor: 0 };
     }
     session.verifiedAt = session.verifiedAt ?? new Date();
     await this.events.transition(session, 'verified', { eventType: 'verified' });
     await this.settleSession(session);
+    return { refundedMinor: 0 };
   }
 
   /** No-access compensation: release the configured % of the session rate to the teacher. */

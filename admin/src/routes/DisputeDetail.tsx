@@ -302,9 +302,18 @@ function SettlementSplit({
   const refund = Number.isFinite(typed) && typed > 0 ? Math.min(typed, preview.maxRefundMinor) : 0;
 
   let rows: Array<[string, string]>;
+  // A full refund returns what escrow actually holds for the lesson. In a month
+  // the family paid short that can be less than the lesson, or nothing.
+  const fullRefund = preview.fullRefundMinor ?? preview.sessionAmountMinor;
+  const shortNote =
+    resolution === 'full_refund' && fullRefund < preview.sessionAmountMinor
+      ? fullRefund === 0
+        ? `Nothing was paid in for this lesson, so nothing goes back. The lesson is still cancelled and the tutor is paid nothing for it.`
+        : `Only ${money(fullRefund)} of this ${money(preview.sessionAmountMinor)} lesson was paid in, so that is what goes back. The tutor is paid nothing for it.`
+      : null;
   if (resolution === 'full_refund') {
     rows = [
-      ['Family gets back', money(preview.sessionAmountMinor)],
+      ['Family gets back', money(fullRefund)],
       ['Tutor keeps', money(0)],
       ['Lesson', 'Cancelled'],
     ];
@@ -328,7 +337,7 @@ function SettlementSplit({
   return (
     <div className="rounded-md border border-border bg-muted/40 p-3 text-sm">
       <p className="mb-2 font-medium">This ruling moves</p>
-      {noAccess && (
+      {noAccess && resolution !== 'full_refund' && (
         <p className="mb-2 text-xs text-muted-foreground">
           Contested &ldquo;nobody was home&rdquo; claim. Only the compensation share (
           {money(preview.poolMinor)} of {money(preview.sessionAmountMinor)}) is in play — the rest of the
@@ -343,6 +352,7 @@ function SettlementSplit({
           </div>
         ))}
       </dl>
+      {shortNote && <p className="mt-2 text-xs text-muted-foreground">{shortNote}</p>}
     </div>
   );
 }

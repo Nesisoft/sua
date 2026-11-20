@@ -4,6 +4,7 @@ import {
   holdCovers,
   nextDay,
   orderHolds,
+  owedByMonth,
   planReserve,
   reserveByHold,
   spareMinor,
@@ -164,5 +165,57 @@ describe('escrow coverage', () => {
     expect([...a.entries()].sort()).toEqual([...b.entries()].sort());
     expect(a.get('old')).toBe(3000);
     expect(a.get('new')).toBe(7000);
+  });
+
+  // --- what each month still owes (decision 2026-11, 1C) ---------------------
+
+  it('reports the part of a lesson a short month cannot pay, on its day', () => {
+    // October was paid GH₵150 but has two GH₵100 lessons to pay for.
+    const oct = hold({ id: 'oct', amountMinor: 15000, periodStart: '2026-10-01', periodEnd: '2026-11-01' });
+    const plan = planReserve([oct], [
+      { day: '2026-10-05', minor: 10000 },
+      { day: '2026-10-12', minor: 10000 },
+    ]);
+    expect(plan.unmet).toEqual([{ day: '2026-10-12', minor: 5000 }]);
+  });
+
+  it('reports nothing unmet when finished surplus can pay the lesson in full', () => {
+    const sep = hold({ id: 'sep', amountMinor: 10000, periodStart: '2026-09-01', periodEnd: '2026-10-01' });
+    const plan = planReserve([sep], [{ day: '2026-10-05', minor: 10000 }]);
+    expect(plan.unmet).toEqual([]);
+    expect(plan.stretchedThrough).toBe('2026-10-05');
+  });
+
+  it('groups what is owed by month and puts credit towards the OLDEST month first', () => {
+    const sep = hold({ id: 'sep', amountMinor: 3000, periodStart: '2026-09-01', periodEnd: '2026-10-01' });
+    const oct = hold({ id: 'oct', amountMinor: 15000, periodStart: '2026-10-01', periodEnd: '2026-11-01' });
+    const plan = planReserve([sep, oct], [
+      { day: '2026-10-05', minor: 10000 },
+      { day: '2026-10-12', minor: 10000 },
+      { day: '2026-11-03', minor: 10000 },
+    ]);
+    // October is short 5000 (and the GH₵30 from September cannot pay a whole
+    // lesson, so it is NOT stretched); November has no money at all.
+    const { months, creditLeftMinor } = owedByMonth(plan, [sep, oct], '2026-11-02');
+    expect(months).toEqual([
+      { period: '2026-10', unmetMinor: 5000, creditAppliedMinor: 3000, outstandingMinor: 2000 },
+      { period: '2026-11', unmetMinor: 10000, creditAppliedMinor: 0, outstandingMinor: 10000 },
+    ]);
+    expect(creditLeftMinor).toBe(0);
+  });
+
+  it('counts only finished months as credit', () => {
+    // October's spare is not credit until October is over: it is still backing
+    // lessons that may yet happen this month.
+    const oct = hold({ id: 'oct', amountMinor: 20000, periodStart: '2026-10-01', periodEnd: '2026-11-01' });
+    const plan = planReserve([oct], [{ day: '2026-10-05', minor: 10000 }]);
+    expect(owedByMonth(plan, [oct], '2026-10-20').creditLeftMinor).toBe(0);
+    expect(owedByMonth(plan, [oct], '2026-11-01').creditLeftMinor).toBe(10000);
+  });
+
+  it('owes nothing when every lesson is covered', () => {
+    const oct = hold({ id: 'oct', amountMinor: 20000, periodStart: '2026-10-01', periodEnd: '2026-11-01' });
+    const plan = planReserve([oct], [{ day: '2026-10-05', minor: 20000 }]);
+    expect(owedByMonth(plan, [oct], '2026-10-06').months).toEqual([]);
   });
 });

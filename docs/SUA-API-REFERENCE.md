@@ -797,7 +797,11 @@ This month's escrow position for one contract (EscrowLifecycleService.statusForP
 ```ts
 ContractEscrowDto {
   contractId: string, period: string /* 'YYYY-MM' */, currency: string,
-  dueMinor: number, fundedMinor: number, heldMinor: number, funded: boolean,
+  dueMinor: number,                       // this month's lessons, in total
+  fundedMinor: number, heldMinor: number,
+  outstandingMinor: number,               // still to pay for this month — what Pay charges
+  earlierBalances: { period: string, amountMinor: number }[],  // earlier months owing for lessons taught
+  funded: boolean,                        // outstandingMinor === 0 (and there is something to pay for)
   dueOn: string|null, firstSessionOn: string|null, overdue: boolean,
   creditMinor: number,                    // paid for but never delivered, carried forward
   unfundedSessions: number, unfundedMinor: number,   // delivered with no funded hold — the tutor's exposure
@@ -807,7 +811,7 @@ ContractEscrowDto {
 }
 ```
 
-**Notes:** Open to **both** parties on purpose — a tutor needs to know whether the month behind their upcoming lessons is funded, not just the parent. It is a party-scoped read, so an admin is refused (they use `GET /admin/escrow/unfunded`). `paused` is derived from the same question settlement asks — is there a funded hold covering this session? — via the shared `pickCoveringHold`, so a flag can never drift out of step with the money. `contractStatus` is here because both parties read this endpoint, making it the one place a shared screen can tell whether an arrangement is live, ended, or frozen by a safeguarding review.
+**Notes:** Open to **both** parties on purpose — a tutor needs to know whether the month behind their upcoming lessons is funded, not just the parent. It is a party-scoped read, so an admin is refused (they use `GET /admin/escrow/unfunded`). `paused` is derived from the same question settlement asks — is there a funded hold covering this session? — via the shared `pickCoveringHold`, so a flag can never drift out of step with the money. `outstandingMinor` and `earlierBalances` come from `EscrowService.monthsOwed`, the same calculation the Pay button charges: every way money reaches a month counts (paid for it, credit carried forward, lessons no longer happening), and a month that is over owes only for work actually delivered. It replaced comparing the month's lessons with the hold for that exact month, which read a month paid partly with credit as unpaid and charged it again. A short month still does **not** pause lessons. `contractStatus` is here because both parties read this endpoint, making it the one place a shared screen can tell whether an arrangement is live, ended, or frozen by a safeguarding review.
 
 #### `POST` /contracts/:id/escrow/refund-credit
 
@@ -842,7 +846,7 @@ ContractEscrowDto[]  // one per trial/active contract the caller is a party to, 
                      // this list endpoint sets — a contract UUID is not actionable
 ```
 
-**Notes:** Ordered paused → overdue → due. Sua bills monthly in advance but nothing on any screen said so: funding sat behind Wallet → a booking → its detail, and the only nudge was a notification. **A tutor gets this too** — they have the same question about the month behind their lessons, and they are the one carrying the exposure the pause cap is built around. Ward names come from `contract_subjects` (the per-ward billing line under the per-session model, so it exists for anything that can be owed on), **not** `contract_wards`, which carries the multi-ward discount and is not always seeded. Counterpart names and wards are batched, never resolved per contract. The parent client turns this into one prompt (the most urgent thing to say) with a **Pay now** action; the tutor client only surfaces a contract once an unpaid lesson has actually been **taught** — a merely-due or even overdue month with nothing delivered costs the tutor nothing and is the family's own business.
+**Notes:** Ordered paused → overdue (or owing for an earlier month) → due. Sua bills monthly in advance but nothing on any screen said so: funding sat behind Wallet → a booking → its detail, and the only nudge was a notification. **A tutor gets this too** — they have the same question about the month behind their lessons, and they are the one carrying the exposure the pause cap is built around. Ward names come from `contract_subjects` (the per-ward billing line under the per-session model, so it exists for anything that can be owed on), **not** `contract_wards`, which carries the multi-ward discount and is not always seeded. Counterpart names and wards are batched, never resolved per contract. The parent client turns this into one prompt (the most urgent thing to say) with a **Pay now** action; the tutor client only surfaces a contract once an unpaid lesson has actually been **taught** — a merely-due or even overdue month with nothing delivered costs the tutor nothing and is the family's own business.
 
 #### `POST` /contracts/:contractId/amendments
 
@@ -1897,7 +1901,7 @@ Require a JWT with the `parent` role. Parent profile, wards (minors) + their sca
 | `POST` | `/sessions/:id/scan-open` | Parent scans the teacher's open QR nonce to open an in-person session, capturing GPS. |
 | `POST` | `/sessions/:id/close-code` | Parent mints a single-use HMAC close token (nonce) for the teacher to scan to close the session. |
 | `POST` | `/sessions/:id/student-join-code` | Parent issues a one-time, TTL'd code/link so an account-free student can join a virtual session. |
-| `POST` | `/contracts/:id/escrow/fund` | Initializes the monthly escrow prepayment for a contract by creating an escrow_funding payment row and a Paystack hosted-checkout transaction, returning the checkout URL for the parent to pay that month's total. |
+| `POST` | `/contracts/:id/escrow/fund` | Initializes an escrow payment for one month of a contract — this month, or an EARLIER month that still owes for lessons already taught — by creating an escrow_funding payment row and a Paystack hosted-checkout transaction, returning the checkout URL. |
 | `POST` | `/contracts/:contractId/review` | Submits the parent's review (1–5 rating + optional comment) for a contract that has at least one verified session, publishes it, and recomputes the teacher's denormalised rating_avg. |
 | `GET` | `/contracts/:contractId/review` | Returns the calling parent's own review for the given contract, or null if they have not reviewed it yet. |
 
@@ -2262,10 +2266,16 @@ body: { period?: string /* 'YYYY-MM', defaults to current month */ }; path: id (
 **Response:**
 
 ```ts
-FundEscrowResponse { paymentId: string, reference: string, authorizationUrl: string, amountMinor: number, periodStart: string, periodEnd: string }
+FundEscrowResponse {
+  paymentId: string|null, reference: string|null, authorizationUrl: string|null,  // null when credit covers it
+  amountMinor: number,            // what is charged now
+  creditAppliedMinor?: number,    // carried-forward credit put towards it
+  settled?: boolean,              // true when credit covered it and nothing is charged
+  periodStart: string, periodEnd: string
+}
 ```
 
-**Notes:** HTTP 200 (not 201). :id is validated as a UUID (ParseUUIDPipe). Verifies the contract belongs to the caller (403 if not, 404 if missing). Computes amountMinor as the sum of that calendar month's scheduled sessions' gross (integer pesewas); 400 'No sessions scheduled for that month to fund' if the amount is <= 0. Creates a Payment row (status initiated -> pending, provider Paystack, providerRef 'sua_<uuid>') carrying the escrow period in raw_response.escrow; the actual escrow_holds row + double-entry ledger posting (momo_clearing -X / escrow_holding +X) happen later in the signed Paystack webhook, idempotently. authorizationUrl is the Paystack hosted checkout link.
+**Notes:** HTTP 200 (not 201). :id is validated as a UUID (ParseUUIDPipe). Verifies the contract belongs to the caller (403 if not, 404 if missing). 400 'No sessions scheduled for that month to fund' if the month has no lessons at all. **Charges what the month still owes** (`EscrowService.monthsOwed`, the figure `GET /me/escrow` shows as `outstandingMinor` / `earlierBalances`), never the month's whole bill: paid-for money, carried-forward credit and lessons no longer happening all count. A month already covered is **409** ('This month is already paid for.' / 'Nothing is owed for that month.' for an earlier one); credit that covers it is applied with no charge (`settled: true`). An earlier month is charged only for lessons actually delivered, and its money tops up THAT month's hold, so each month's money stays in that month (decision 2026-11, 1C). Lessons are generated only from now on, so paying an earlier month never creates lessons in the past. A second tap while a charge for the same month is in flight returns the SAME checkout. Creates a Payment row (status initiated -> pending, provider Paystack, providerRef 'sua_<uuid>') carrying the escrow period in raw_response.escrow; the actual escrow_holds row + double-entry ledger posting (momo_clearing -X / escrow_holding +X) happen later in the signed Paystack webhook, idempotently. authorizationUrl is the Paystack hosted checkout link.
 
 ### Trust & safeguarding
 
@@ -2477,12 +2487,15 @@ Live contracts whose current month has not been paid for — the ops chase list 
 UnfundedContractDto[] {
   contractId, parentId, teacherId, period /* 'YYYY-MM' */,
   dueMinor, fundedMinor, currency,
+  outstandingMinor: number,      // still to pay for this month, after credit
+  earlierBalanceMinor: number,   // owed for earlier months' lessons, summed
   overdue: boolean, paused: boolean,
-  unfundedSessions: number, unfundedMinor: number
+  unfundedSessions: number, unfundedMinor: number,
+  shortfallMinor: number         // escrow short of the lessons it has to cover
 }
 ```
 
-**Notes:** Worst first — paused, then overdue, then the size of the hole. Sua bills monthly in advance, and before the escrow-billing lifecycle **nothing in the product ever asked a parent to pay** (`computeMonthAmount` had exactly one caller, the parent-initiated pull), so non-funding was the default failure mode and stayed invisible until settlement died. An unfunded month does **not** stop lessons — a family is not cut off over a late MoMo payment — but once the tutor's unpaid delivered work reaches `ESCROW_EXPOSURE_WEEKS × sessionsPerWeek` (default ~1 week) upcoming sessions pause until it is funded. `paused` is derived, never stored.
+**Notes:** Worst first — paused, then overdue, then the size of the hole. `outstandingMinor` and `earlierBalanceMinor` are the figures the family's Pay button charges; the console's "Still owed" sums them. Sua bills monthly in advance, and before the escrow-billing lifecycle **nothing in the product ever asked a parent to pay** (`computeMonthAmount` had exactly one caller, the parent-initiated pull), so non-funding was the default failure mode and stayed invisible until settlement died. An unfunded month does **not** stop lessons — a family is not cut off over a late MoMo payment — but once the tutor's unpaid delivered work reaches `ESCROW_EXPOSURE_WEEKS × sessionsPerWeek` (default ~1 week) upcoming sessions pause until it is funded. `paused` is derived, never stored.
 
 
 #### `GET` /admin/refunds
@@ -2953,10 +2966,12 @@ Returns a single dispute with its auto-snapshotted evidence.
 **Response:**
 
 ```ts
-DisputeDetailDto = DisputeDto & { evidence: DisputeEvidenceDto[] } where DisputeEvidenceDto = { id: string, evidenceType: string /* session_log|checkin|message|statement */, refId: string|null, snapshot: Record<string,unknown>, createdAt: string }
+DisputeDetailDto = DisputeDto & { evidence: DisputeEvidenceDto[], settlement: DisputeSettlementPreviewDto | null } where DisputeEvidenceDto = { id: string, evidenceType: string /* session_log|checkin|message|statement */, refId: string|null, snapshot: Record<string,unknown>, createdAt: string }
+// DisputeSettlementPreviewDto = { currency, sessionAmountMinor, statusAtDispute, poolMinor, maxRefundMinor,
+//   commissionBps, teacherFavourMinor, fullRefundMinor /* what a full_refund would actually return */ }
 ```
 
-**Notes:** 404 if the dispute is not found. Evidence ordered by createdAt ASC; snapshots are immutable evidence captured at dispute creation (session log, check-in events, masked messages, statements).
+**Notes:** 404 if the dispute is not found. `settlement` says what each ruling would move, computed by the same escrow calculation the ruling itself uses; `fullRefundMinor` is less than the lesson (or 0) when the month was paid short. Evidence ordered by createdAt ASC; snapshots are immutable evidence captured at dispute creation (session log, check-in events, masked messages, statements).
 
 #### `POST` /admin/disputes/:id/resolve
 
@@ -2976,7 +2991,7 @@ Rules on a dispute: applies the resolution to the ledger, closes the dispute, an
 DisputeDetailDto (the updated dispute with status 'resolved', its resolution/refundMinor/resolvedBy/rulingNote/resolvedAt set, plus evidence[])
 ```
 
-**Notes:** Returns HTTP 200 (not 201). refundMinor is integer pesewas, required and >0 for partial_refund (else 400); rulingNote max 2000 chars. 400 if the dispute is already closed (not in open/evidence_gathering/under_review). For a session-scoped dispute the session must be in 'disputed' status (else 400/404); settlement.settleDispute posts the double-entry ledger effect: full_refund cancels the session (refund = session.amountMinor), partial_refund refunds refundMinor and settles the remainder, teacher_favour/none settle normally. Contract-level disputes (no sessionId) apply no automatic ledger effect (ops-handled). Writes an audit_log 'dispute.resolved' entry and queues 'dispute_resolved' notifications to parent + teacher.
+**Notes:** Returns HTTP 200 (not 201). refundMinor is integer pesewas, required and >0 for partial_refund (else 400); rulingNote max 2000 chars. 400 if the dispute is already closed (not in open/evidence_gathering/under_review). For a session-scoped dispute the session must be in 'disputed' status (else 400/404); settlement.settleDispute posts the double-entry ledger effect: full_refund cancels the session and refunds **whatever escrow actually holds for that lesson** once every other unsettled lesson's claim is left alone — the whole lesson in a month paid in full, less or nothing in a month paid short, and it never fails for want of it (decision 2026-11, 7B); the dispute's `refundMinor` and the family's notification carry the amount that actually moved, partial_refund refunds refundMinor and settles the remainder, teacher_favour/none settle normally. Contract-level disputes (no sessionId) apply no automatic ledger effect (ops-handled). Writes an audit_log 'dispute.resolved' entry and queues 'dispute_resolved' notifications to parent + teacher.
 
 #### `GET` /admin/safeguarding-cases
 

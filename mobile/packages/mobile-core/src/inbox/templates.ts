@@ -37,6 +37,7 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   refund_paid: { title: 'Refund sent', icon: 'cash-check' },
   escrow_funding_due: { title: 'Payment due for next month', icon: 'calendar-clock' },
   escrow_overdue: { title: 'Payment overdue', icon: 'alert-circle-outline' },
+  escrow_balance_due: { title: 'An earlier month still has a balance', icon: 'cash-clock' },
   sessions_paused_unpaid: { title: 'Sessions paused — payment needed', icon: 'pause-circle-outline' },
   // Bookings and verification.
   booking_matched: { title: 'You have been matched', icon: 'account-check-outline' },

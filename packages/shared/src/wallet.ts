@@ -214,6 +214,19 @@ export interface ContractEscrowDto {
   dueMinor: number;
   /** Funded for THIS period. */
   fundedMinor: number;
+  /**
+   * What the family still has to pay for this month — the amount the Pay button
+   * charges. Counts every way money reaches the month: what was paid for it,
+   * credit carried forward, and lessons that will no longer happen. Optional only
+   * so an older API answers without it; a client falls back to `dueMinor`.
+   */
+  outstandingMinor?: number;
+  /**
+   * Earlier months with lessons already taught that escrow cannot pay for, oldest
+   * first — a month paid short, or never paid (decision 2026-11, 1C). Each is
+   * paid separately, so every month's money stays in that month.
+   */
+  earlierBalances?: EarlierBalanceDto[];
   /** Still held across all periods (funded, not yet released or refunded). */
   heldMinor: number;
   currency: string;
@@ -249,6 +262,13 @@ export interface ContractEscrowDto {
   wardNames?: string[];
 }
 
+/** An earlier month that still owes for lessons already taught. */
+export interface EarlierBalanceDto {
+  /** 'YYYY-MM' */
+  period: string;
+  amountMinor: number;
+}
+
 /** A row in the admin unfunded-contracts queue. */
 export interface UnfundedContractDto {
   contractId: string;
@@ -257,6 +277,10 @@ export interface UnfundedContractDto {
   period: string;
   dueMinor: number;
   fundedMinor: number;
+  /** Still to pay for this month (see `ContractEscrowDto.outstandingMinor`). */
+  outstandingMinor: number;
+  /** Owed for earlier months, summed (see `ContractEscrowDto.earlierBalances`). */
+  earlierBalanceMinor: number;
   currency: string;
   overdue: boolean;
   paused: boolean;

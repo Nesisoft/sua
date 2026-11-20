@@ -105,6 +105,15 @@ export interface ReservePlan {
    * refunded (`EscrowService.coverDeliveredWork`).
    */
   stretchedThrough: string | null;
+  /**
+   * Demand no hold can meet, per draw: the part of each lesson that escrow is
+   * short of, on the day it falls. Empty when everything is covered.
+   *
+   * This is the per-MONTH answer `shortfallMinor` only ever gave as one total:
+   * grouped by month it says which month a family still owes for, which is
+   * what they can be asked to pay (decision 2026-11, 1C).
+   */
+  unmet: EscrowDraw[];
 }
 
 export function planReserve(holds: EscrowHold[], draws: EscrowDraw[]): ReservePlan {
@@ -113,6 +122,7 @@ export function planReserve(holds: EscrowHold[], draws: EscrowDraw[]): ReservePl
     ordered.map((h) => [h.id, Math.max(0, h.amountMinor - h.releasedMinor - h.refundedMinor)]),
   );
   const reserved = new Map<string, number>();
+  const unmetDraws: EscrowDraw[] = [];
   let stretchedThrough: string | null = null;
 
   const take = (h: EscrowHold, unmet: number): number => {
@@ -143,7 +153,10 @@ export function planReserve(holds: EscrowHold[], draws: EscrowDraw[]): ReservePl
     // money back. All-or-nothing is what keeps this from stranding it.
     const stretchable = ordered.filter((h) => canStretchTo(h, draw.day));
     const spare = stretchable.reduce((sum, h) => sum + (capacity.get(h.id) ?? 0), 0);
-    if (spare < unmet) continue;
+    if (spare < unmet) {
+      unmetDraws.push({ day: draw.day, minor: unmet });
+      continue;
+    }
     for (const h of stretchable) {
       if (unmet <= 0) break;
       unmet -= take(h, unmet);
@@ -151,7 +164,7 @@ export function planReserve(holds: EscrowHold[], draws: EscrowDraw[]): ReservePl
     if (!stretchedThrough || draw.day > stretchedThrough) stretchedThrough = draw.day;
   }
 
-  return { reserved, stretchedThrough };
+  return { reserved, stretchedThrough, unmet: unmetDraws };
 }
 
 /**
@@ -185,4 +198,52 @@ export function spareMinor(hold: EscrowHold, reserved: Map<string, number>): num
     0,
     hold.amountMinor - hold.releasedMinor - hold.refundedMinor - (reserved.get(hold.id) ?? 0),
   );
+}
+
+/** What one month still owes, after any loose credit has been applied to it. */
+export interface MonthOwed {
+  /** 'YYYY-MM' */
+  period: string;
+  /** Lessons in this month that escrow cannot pay for, in full or in part. */
+  unmetMinor: number;
+  /** Credit from finished months put towards it. */
+  creditAppliedMinor: number;
+  /** What the family still has to pay for this month. */
+  outstandingMinor: number;
+}
+
+/**
+ * What each month still owes, oldest first, once the family's loose credit has
+ * been applied.
+ *
+ * Credit is money left in a hold whose period has ended — a lesson that never
+ * happened, say. It goes to the OLDEST unpaid month first, so the same money is
+ * never counted against two months at once.
+ *
+ * Takes the plan rather than building one, so the caller decides which lessons
+ * are in it (the lessons still to come in the month being paid for, as well as
+ * work already delivered) and the answer is about exactly those.
+ */
+export function owedByMonth(
+  plan: ReservePlan,
+  holds: EscrowHold[],
+  today: string,
+): { months: MonthOwed[]; creditLeftMinor: number } {
+  const unmetByMonth = new Map<string, number>();
+  for (const draw of plan.unmet) {
+    const period = draw.day.slice(0, 7);
+    unmetByMonth.set(period, (unmetByMonth.get(period) ?? 0) + draw.minor);
+  }
+  let credit = holds
+    .filter((h) => !!h.periodEnd && h.periodEnd <= today)
+    .reduce((sum, h) => sum + spareMinor(h, plan.reserved), 0);
+
+  const months: MonthOwed[] = [];
+  for (const period of [...unmetByMonth.keys()].sort()) {
+    const unmetMinor = unmetByMonth.get(period) ?? 0;
+    const creditAppliedMinor = Math.min(credit, unmetMinor);
+    credit -= creditAppliedMinor;
+    months.push({ period, unmetMinor, creditAppliedMinor, outstandingMinor: unmetMinor - creditAppliedMinor });
+  }
+  return { months, creditLeftMinor: credit };
 }
