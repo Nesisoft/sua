@@ -27,6 +27,7 @@ import {
   useConfirm,
   DataExportRow,
   DeleteAccountRow,
+  WithdrawConsentRow,
   useParentProfile,
   useToast,
 } from '@sua/mobile-core';
@@ -249,6 +250,11 @@ export default function Profile() {
       <SectionTitle>Privacy (Act 843)</SectionTitle>
       <Card>
         <DataExportRow />
+        <Divider />
+        <WithdrawConsentRow
+          onDeleted={() => router.replace('/(auth)/login')}
+          onGetHelp={() => router.push('/help')}
+        />
         <Divider />
         <DeleteAccountRow
           onDeleted={() => router.replace('/(auth)/login')}

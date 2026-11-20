@@ -558,7 +558,7 @@ Require a valid JWT. Several are shared by parents **and** teachers (messaging, 
 | `GET` | `/me/progress-summaries` | Every monthly progress report across the caller's own contracts (parent or tutor), newest period first. |
 | `GET` | `/contracts/:contractId/progress-summaries` | Lists the monthly progress summaries for one contract, visible to that contract's parent or teacher (or any admin), newest period first. |
 | `GET` | `/me/data-export` | Exports the calling user's Act 843 DSAR bundle — their user record, teacher/parent profile, wards, consents, plus the sessions/payments/reviews tied to their contracts — never including the Ghana Card ciphertext or blind index. |
-| `POST` | `/me/consents/:type/withdraw` | Withdraws the caller's currently-active consent of the given type by stamping withdrawnAt on all matching non-withdrawn consent rows, after validating :type against the CONSENT_TYPES vocabulary. |
+| `POST` | `/me/consents/:type/withdraw` | Withdraws a consent that can stand alone (`kyc_processing`). The Terms and Privacy Policy are refused with a route to closing the account, and children's data with a route to removing the child. |
 
 ### Identity & auth
 
@@ -1211,11 +1211,12 @@ Whether the caller still needs to accept a revised legal document (ReconsentServ
 ```ts
 ConsentStatusDto {
   upToDate: boolean,                       // true → the app proceeds straight to its tabs
-  outdated: OutdatedConsentDto[]           // [{ type: 'terms'|'privacy', title, currentVersion, acceptedVersion: string|null }]
+  outdated: OutdatedConsentDto[]           // [{ type: 'terms'|'privacy'|'child_data', title, currentVersion, acceptedVersion: string|null,
+                                           //    wards?: [{ wardId, firstName, acceptedVersion: string|null }] }]  // child_data only
 }
 ```
 
-**Notes:** Both apps call this once per launch and gate their tab stack on it. A consent is stored **per (type, version) and never updated in place** — the history of what someone agreed to is the record's whole point — so "outstanding" means the published version has moved past the newest one this user granted. Versions are ISO dates so the **max** is taken, not the newest row (an out-of-order backfill must not read as a downgrade); withdrawn consents do not count. `child_safety` is published but is deliberately **not** in this set: tutors sign it per version through verification (`safety_declarations`), so including it would put it in front of every parent too. The client gate **fails open** — while this is loading or failing, the app runs normally, because blocking a signed-in user behind a network call would turn a dropped connection into "the app is broken".
+**Notes:** Both apps call this once per launch and gate their tab stack on it. A consent is stored **per (type, version) and never updated in place** — the history of what someone agreed to is the record's whole point — so "outstanding" means the published version has moved past the newest one this user granted. Versions are ISO dates so the **max** is taken, not the newest row (an out-of-order backfill must not read as a downgrade); withdrawn consents do not count. **`child_data` is judged per child** (decision 3B): it is listed only for a parent with children, and only while at least one child's newest consent (`on_behalf_of_ward`) is behind `POLICY_VERSION_CHILD_DATA`; `wards` names those children, first names only, oldest child first. `child_safety` is published but is deliberately **not** in this set: tutors sign it per version through verification (`safety_declarations`), so including it would put it in front of every parent too. The client gate **fails open** — while this is loading or failing, the app runs normally, because blocking a signed-in user behind a network call would turn a dropped connection into "the app is broken".
 
 #### `POST` /me/consents/reaccept
 
@@ -1226,7 +1227,7 @@ Accepts the revised documents, writing a fresh consent row per type at the curre
 **Request:**
 
 ```ts
-{ types: ('terms'|'privacy')[] }  // non-empty
+{ types: ('terms'|'privacy'|'child_data')[] }  // non-empty
 ```
 
 **Response:**
@@ -1235,7 +1236,7 @@ Accepts the revised documents, writing a fresh consent row per type at the curre
 ConsentStatusDto  // the post-acceptance state, which the client seeds straight into its cache
 ```
 
-**Notes:** Returns 200 (@HttpCode). **Every outstanding type must be named** — accepting revised Terms while declining the revised Privacy Policy is not a state the product has, so a partial accept is **400**. Idempotent on retry. The response is the new status so the gate cannot flash back over the app the user just unlocked.
+**Notes:** Returns 200 (@HttpCode). **Every outstanding type must be named** — accepting revised Terms while declining the revised Privacy Policy is not a state the product has, so a partial accept is **400**. Idempotent on retry. Accepting `child_data` writes **one row per child listed in `wards`**, each naming that child, so the record says which child the agreement was for; the rows and the `user.consents_reaccepted` audit row commit in one transaction. The response is the new status so the gate cannot flash back over the app the user just unlocked.
 
 #### `GET` /me/account/deletion-check
 
@@ -1296,7 +1297,7 @@ DataExportDto = { generatedAt: string, user: { id: string, role: UserRole, phone
 
 #### `POST` /me/consents/:type/withdraw
 
-Withdraws the caller's currently-active consent of the given type by stamping withdrawnAt on all matching non-withdrawn consent rows. Only a type Sua actually collects (`COLLECTED_CONSENT_TYPES`) can be withdrawn.
+Withdraws the caller's currently-active consent of the given type by stamping withdrawnAt on all matching non-withdrawn consent rows. Only a consent that can stand on its own (`WITHDRAWABLE_CONSENT_TYPES`: `kyc_processing`) is withdrawn here.
 
 **Auth:** JWT (any authenticated user)
 
@@ -1312,7 +1313,7 @@ path: { type: 'terms'|'privacy'|'kyc_processing'|'child_data' }; no body
 { withdrawn: number }
 ```
 
-**Notes:** Returns HTTP 200 (explicit @HttpCode). 400 BadRequest if :type is not a known consent type, and 400 for `marketing` — a value the schema permits but Sua never asks for, so there is nothing to withdraw. `withdrawn` = number of consent rows updated; a type the caller never consented to, or a second tap, returns `{ withdrawn: 0 }`. A `compliance.consent_withdrawn` audit_log row (actor = the caller) is written only when at least one row was actually withdrawn.
+**Notes:** Returns HTTP 200 (explicit @HttpCode). 400 BadRequest if :type is not a known consent type, and 400 for `marketing` — a value the schema permits but Sua never asks for, so there is nothing to withdraw. **409 for `terms`/`privacy`** with `{ message, route: 'close_account' }` (decision 4B): Sua can't run an account without them, and a bare withdrawal only locked the app behind the re-consent gate, whose one exit was to accept again — closing the account (`POST /me/account/delete`) is the withdrawal, and erasure marks every consent withdrawn. **409 for `child_data`** with `{ message, route: 'remove_child' }` (decision 3B): a child's details can't be kept without it, so the route is removing the child (`DELETE /parents/me/wards/:id`, which ends that child's consent) or closing the account. `withdrawn` = number of consent rows updated; a type the caller never consented to, or a second tap, returns `{ withdrawn: 0 }`. A `compliance.consent_withdrawn` audit_log row (actor = the caller) is written only when at least one row was actually withdrawn.
 
 ---
 

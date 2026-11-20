@@ -6,7 +6,6 @@ import { useApi } from '../provider';
 import { useConsentStatus } from '../query/hooks';
 import { qk } from '../query/keys';
 import {
-  AlertNote,
   Body,
   Button,
   Card,
@@ -18,6 +17,8 @@ import {
 } from '../ui';
 import { PolicyDocument } from './index';
 import { HelpView } from '../support';
+import { useAccountClosure } from '../account';
+import { useToast } from '../ui/toast';
 
 /**
  * The launch gate for a material change to a published legal document.
@@ -47,6 +48,26 @@ export function ReconsentGate({ children }: { children: React.ReactNode }) {
   return <ReconsentScreen outdated={outstanding} />;
 }
 
+/**
+ * What changed in a given revision, keyed `type@version`. Version-specific on
+ * purpose: this card used to be one hardcoded paragraph about the 2026-09-10
+ * revision, which would have described the wrong change the first time any
+ * other document was revised. A revision with no entry here gets the generic
+ * line and the side-by-side "read the version you agreed to" buttons.
+ */
+const CHANGE_SUMMARIES: Record<string, string> = {
+  'terms@2026-09-10':
+    'When Sua confirms an in-person arrangement, the family can pin where lessons happen and the tutor can see it — along with each other’s phone number, so they can call about directions or a late arrival. Access ends when the arrangement does. Nothing is ever shown in search, and every time a tutor views a family’s location it is recorded.',
+  'privacy@2026-09-10':
+    'When Sua confirms an in-person arrangement, the family can pin where lessons happen and the tutor can see it — along with each other’s phone number, so they can call about directions or a late arrival. Access ends when the arrangement does. Nothing is ever shown in search, and every time a tutor views a family’s location it is recorded.',
+};
+
+/** "Ama", "Ama and Kojo", "Ama, Kojo and Esi". */
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -54,6 +75,7 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
   // `version` set = the earlier text this person accepted, not the new one.
   const [reading, setReading] = useState<{ type: PolicyType; version?: string } | null>(null);
   const [helping, setHelping] = useState(false);
+  const [declining, setDeclining] = useState(false);
 
   const accept = useMutation({
     mutationFn: () => api.reacceptConsents(outdated.map((o) => o.type)),
@@ -66,6 +88,14 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
   });
 
   const allTicked = outdated.every((o) => accepted[o.type]);
+  const onlyChildren = outdated.every((o) => o.type === 'child_data');
+  const summaries = [
+    ...new Set(
+      outdated
+        .map((o) => CHANGE_SUMMARIES[`${o.type}@${o.currentVersion}`])
+        .filter((t): t is string => !!t),
+    ),
+  ];
 
   // The gate replaces the ENTIRE app, so /help cannot be routed to from here.
   // Without this, its own "contact Sua support" line pointed at nothing and a
@@ -95,25 +125,36 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
     );
   }
 
+  if (declining) {
+    return (
+      <DeclineScreen
+        outdated={outdated}
+        onBack={() => setDeclining(false)}
+        onGetHelp={() => setHelping(true)}
+      />
+    );
+  }
+
   return (
     <Screen>
       <ScrollView contentContainerStyle={{ gap: 14, paddingBottom: 24 }}>
-        <H1>We’ve updated our terms</H1>
+        <H1>{onlyChildren ? 'We’ve updated how we look after your children’s details' : 'We’ve updated our terms'}</H1>
         <Body>
-          Sua has changed how in-person lessons work, so our Terms and Privacy
-          Policy have been rewritten. Please read and accept them to carry on.
+          {onlyChildren
+            ? 'Our Children’s Data Notice has changed. Please read it and accept it again for your children to carry on.'
+            : 'Please read the updated documents below and accept them to carry on.'}
         </Body>
 
         <Card>
           <Muted>What changed</Muted>
-          <Body>
-            When Sua confirms an in-person arrangement, the family can pin where
-            lessons happen and the tutor can see it — along with each other’s
-            phone number, so they can call about directions or a late arrival.
-            Access ends when the arrangement does. Nothing is ever shown in
-            search, and every time a tutor views a family’s location it is
-            recorded.
-          </Body>
+          {summaries.length > 0 ? (
+            summaries.map((text) => <Body key={text}>{text}</Body>)
+          ) : (
+            <Body>
+              Read the updated document below. You can also open the version you agreed to before
+              and compare the two.
+            </Body>
+          )}
         </Card>
 
         {outdated.map((doc) => (
@@ -123,7 +164,11 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
               onToggle={() =>
                 setAccepted((prev) => ({ ...prev, [doc.type]: !prev[doc.type] }))
               }
-              title={`I accept the updated ${doc.title}`}
+              title={
+                doc.type === 'child_data' && doc.wards?.length
+                  ? `I accept the updated ${doc.title} for ${joinNames(doc.wards.map((w) => w.firstName))}`
+                  : `I accept the updated ${doc.title}`
+              }
               description={`Version ${doc.currentVersion}`}
             />
             <Button
@@ -157,12 +202,105 @@ function ReconsentScreen({ outdated }: { outdated: OutdatedConsentDto[] }) {
           onPress={() => accept.mutate()}
         />
 
-        <AlertNote tone="info" icon="information">
-          If you would rather not accept, your existing arrangements and money are
-          unaffected — get in touch and we will help.
-        </AlertNote>
+        <Button title="I don’t agree" tone="ghost" onPress={() => setDeclining(true)} />
         <Button title="Get help" tone="ghost" onPress={() => setHelping(true)} />
       </ScrollView>
+    </Screen>
+  );
+}
+
+/**
+ * What declining actually means, said plainly (decisions 3B and 4B).
+ *
+ * Sua cannot run an account without the Terms and Privacy Policy, and cannot
+ * keep a child's details without the Children's Data Notice. So the honest
+ * choices are: close the account, or — for a child — remove that child. The
+ * gate replaces the whole app, so both are offered here rather than routed to.
+ */
+function DeclineScreen({
+  outdated,
+  onBack,
+  onGetHelp,
+}: {
+  outdated: OutdatedConsentDto[];
+  onBack: () => void;
+  onGetHelp: () => void;
+}) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const closure = useAccountClosure({ onGetHelp });
+  const terms = outdated.filter((o) => o.type !== 'child_data');
+  const children = outdated.find((o) => o.type === 'child_data')?.wards ?? [];
+
+  const removeChild = useMutation({
+    mutationFn: (wardId: string) => api.deleteWard(wardId),
+    onSuccess: async () => {
+      toast.success('Removed');
+      // The gate re-reads its answer: once no child is left outstanding (and
+      // nothing else is), it opens the app.
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.consentStatus }),
+        qc.invalidateQueries({ queryKey: qk.wards }),
+      ]);
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not remove this child'),
+  });
+
+  return (
+    <Screen>
+      <ScrollView contentContainerStyle={{ gap: 14, paddingBottom: 24 }}>
+        <H1>If you don’t agree</H1>
+
+        {terms.length > 0 ? (
+          <Card>
+            <Body>
+              Sua can’t run your account without your agreement to the{' '}
+              {joinNames(terms.map((t) => t.title))}. If you don’t agree, the way to stop is to close
+              your account.
+            </Body>
+            <Muted>
+              Your personal details are removed. Records of past payments and lessons are kept with
+              your details taken out, because the law requires them.
+            </Muted>
+          </Card>
+        ) : null}
+
+        {children.length > 0 ? (
+          <Card>
+            <Body>
+              Sua can’t keep a child’s details without your agreement. If you don’t agree for a child,
+              their details have to go, and any lessons for them end.
+            </Body>
+            <Muted>
+              A child with no bookings or lessons on record can be removed now. A child who has had
+              lessons stays on record until you close your account, or until Sua helps you end their
+              arrangements.
+            </Muted>
+            <View style={{ gap: 8 }}>
+              {children.map((w) => (
+                <Button
+                  key={w.wardId}
+                  title={`Remove ${w.firstName}`}
+                  tone="danger"
+                  loading={removeChild.isPending && removeChild.variables === w.wardId}
+                  onPress={() => removeChild.mutate(w.wardId)}
+                />
+              ))}
+            </View>
+          </Card>
+        ) : null}
+
+        <Button
+          title="Close my account"
+          tone="danger"
+          loading={closure.checking}
+          onPress={closure.begin}
+        />
+        <Button title="Get help" tone="ghost" onPress={onGetHelp} />
+        <Button title="Back" onPress={onBack} />
+      </ScrollView>
+      {closure.dialog}
     </Screen>
   );
 }

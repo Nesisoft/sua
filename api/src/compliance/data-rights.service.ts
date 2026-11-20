@@ -491,16 +491,27 @@ export class DataRightsService {
     // newest ROW, since consent rows are appended and a backfill inserted out
     // of order must not read as a downgrade (same rule as ReconsentService).
     const acceptedByUser = new Map<string, Map<string, string>>();
+    // `child_data` is judged PER CHILD, not per parent: a consent row names the
+    // child it was given for. Taking the parent's max across all their children
+    // reported a parent who added one child before a revision and one after as
+    // fully covered, while the first child had no current consent behind it.
+    const acceptedByWard = new Map<string, string>();
     for (const c of allConsents) {
       if (!c.granted || c.withdrawnAt) continue;
+      if (c.consentType === 'child_data') {
+        if (!c.onBehalfOfWard) continue;
+        const seen = acceptedByWard.get(c.onBehalfOfWard);
+        if (!seen || c.policyVersion > seen) acceptedByWard.set(c.onBehalfOfWard, c.policyVersion);
+        continue;
+      }
       const byType = acceptedByUser.get(c.userId) ?? new Map<string, string>();
       const seen = byType.get(c.consentType);
       if (!seen || c.policyVersion > seen) byType.set(c.consentType, c.policyVersion);
       acceptedByUser.set(c.userId, byType);
     }
-    const parentWardCounts = new Map<string, number>();
+    const wardIdsByParent = new Map<string, string[]>();
     for (const w of await this.wards.find()) {
-      parentWardCounts.set(w.parentId, (parentWardCounts.get(w.parentId) ?? 0) + 1);
+      wardIdsByParent.set(w.parentId, [...(wardIdsByParent.get(w.parentId) ?? []), w.id]);
     }
 
     const currentVersions = this.currentConsentVersions();
@@ -509,7 +520,18 @@ export class DataRightsService {
       const accepted = acceptedByUser.get(u.id) ?? new Map<string, string>();
       const required: ConsentType[] = ['terms', 'privacy'];
       if (u.role === 'teacher') required.push('kyc_processing');
-      if (u.role === 'parent' && (parentWardCounts.get(u.id) ?? 0) > 0) required.push('child_data');
+      const wardIds = u.role === 'parent' ? (wardIdsByParent.get(u.id) ?? []) : [];
+      if (wardIds.length > 0) {
+        required.push('child_data');
+        // The parent's child_data standing is their WEAKEST child's: missing if
+        // any child has none, otherwise the oldest version across their children.
+        const perChild = wardIds.map((id) => acceptedByWard.get(id));
+        if (perChild.every((v): v is string => v !== undefined)) {
+          accepted.set('child_data', [...perChild].sort()[0]!);
+        } else {
+          accepted.delete('child_data');
+        }
+      }
 
       const missing: ConsentType[] = [];
       const outdated: OutdatedConsentGapDto[] = [];

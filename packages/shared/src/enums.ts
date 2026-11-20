@@ -239,6 +239,24 @@ export const COLLECTED_CONSENT_TYPES = [
 ] as const satisfies readonly ConsentType[];
 export type CollectedConsentType = (typeof COLLECTED_CONSENT_TYPES)[number];
 
+/**
+ * Consents Sua cannot run an account without (decision 4B). Withdrawing one is
+ * therefore not a setting that leaves the account in place: on its own it only
+ * locked the app behind the re-consent gate, whose one exit was to accept again,
+ * so "withdraw" really meant "lock yourself out". The honest withdrawal is
+ * closing the account, which records the withdrawal itself. The API refuses a
+ * bare withdrawal of these and names that route instead.
+ */
+export const ACCOUNT_CONSENT_TYPES = ['terms', 'privacy'] as const satisfies readonly CollectedConsentType[];
+
+/**
+ * A consent that can be withdrawn on its own. `child_data` is not one: a child's
+ * details cannot be kept without it, so withdrawing it means removing the child
+ * (which ends that child's consent) or closing the account.
+ */
+export const WITHDRAWABLE_CONSENT_TYPES = ['kyc_processing'] as const satisfies readonly CollectedConsentType[];
+export type WithdrawableConsentType = (typeof WITHDRAWABLE_CONSENT_TYPES)[number];
+
 /** Categories for a welfare concern raised BY a tutor/parent ABOUT a child or household. */
 export const WELFARE_REPORT_CATEGORIES = ['welfare', 'safety', 'neglect', 'other'] as const;
 export type WelfareReportCategory = (typeof WELFARE_REPORT_CATEGORIES)[number];

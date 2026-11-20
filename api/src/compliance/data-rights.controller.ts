@@ -1,11 +1,17 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Ip, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
-import { COLLECTED_CONSENT_TYPES, CONSENT_TYPES, type ConsentType } from '@sua/shared';
+import {
+  ACCOUNT_CONSENT_TYPES,
+  COLLECTED_CONSENT_TYPES,
+  CONSENT_TYPES,
+  POLICY_TITLES,
+  type ConsentType,
+} from '@sua/shared';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { DataRightsService } from './data-rights.service';
 import { ReacceptConsentsDto } from './dto/reaccept-consents.dto';
 import { ReconsentService } from './reconsent.service';
@@ -56,6 +62,27 @@ export class DataRightsController {
       // A permitted value Sua never asks for (today: marketing). Answering 200
       // {withdrawn: 0} read as "done" for something that was never given.
       throw new BadRequestException(`Sua doesn't ask for ${type} consent, so there is nothing to withdraw.`);
+    }
+    // Decision 4B. Sua cannot run an account without these, so a bare
+    // withdrawal only locked the app behind the re-consent gate — whose one exit
+    // was to accept again. Closing the account IS the withdrawal (erasure marks
+    // every consent withdrawn), and the app leads there instead.
+    if ((ACCOUNT_CONSENT_TYPES as readonly string[]).includes(type)) {
+      throw new ConflictException({
+        message: `Sua can't run your account without your agreement to the ${POLICY_TITLES[type as 'terms' | 'privacy']}. To withdraw it, close your account.`,
+        route: 'close_account',
+      });
+    }
+    // Decision 3B. A child's details cannot be kept without this consent, so
+    // withdrawing it means removing the child (which ends their consent) or
+    // closing the account — not a state where the details stay and the consent
+    // is gone.
+    if (type === 'child_data') {
+      throw new ConflictException({
+        message:
+          "Sua can't keep a child's details without your agreement. To withdraw it, remove the child from the Children screen, or close your account.",
+        route: 'remove_child',
+      });
     }
     return this.dataRights.withdrawConsent(user.userId, type as ConsentType);
   }
