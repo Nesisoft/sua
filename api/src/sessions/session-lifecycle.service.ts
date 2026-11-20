@@ -22,6 +22,7 @@ import { RESOLVABLE_STUCK_STATUSES, type StuckSessionOutcome } from '@sua/shared
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
+import { assertWardDeviceCheckin } from '../parents/ward-device-switch';
 import {
     CheckinToken,
     Contract,
@@ -115,6 +116,8 @@ export class SessionLifecycleService {
         dto: WardScanDto,
         origin?: string,
     ): Promise<SessionDto> {
+        // Decision 5A: switched off for the pilot, before anything is looked up.
+        assertWardDeviceCheckin(this.config.env.WARD_DEVICE_CHECKIN_ENABLED);
         const session = await this.mustSession(sessionId);
         const device = await this.wardDevices.validateScanCredential(dto.wardDeviceId, dto.deviceSecret);
         if (!device || device.wardId !== session.wardId) {

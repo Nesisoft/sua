@@ -1891,7 +1891,7 @@ Require a JWT with the `parent` role. Parent profile, wards (minors) + their sca
 | `POST` | `/parents/me/wards` | Creates a ward (minor) for the parent after affirming Act 843 child-data consent, recording the consent (on-behalf-of-ward) and an audit entry. |
 | `PUT` | `/parents/me/wards/:id` | Partially updates one of the parent's own wards (ownership-scoped) and returns the refreshed ward. |
 | `DELETE` | `/parents/me/wards/:id` | Deletes one of the parent's own wards, refusing if it is referenced by any booking/contract. |
-| `POST` | `/parents/me/wards/:wardId/devices` | Issues a one-time pairing code for a ward's scanner device (WardDeviceService.create), storing only its blind-index hash and leaving the device inactive until paired. |
+| `POST` | `/parents/me/wards/:wardId/devices` | Issues a one-time pairing code for a ward's scanner device (WardDeviceService.create), storing only its blind-index hash and leaving the device inactive until paired. Switched off for the pilot (403). |
 | `GET` | `/parents/me/wards/:wardId/devices` | Lists all scanner devices paired/issued for a ward (WardDeviceService.list). |
 | `POST` | `/parents/me/wards/:wardId/devices/:deviceId/revoke` | Revokes a ward device (WardDeviceService.revoke), deactivating it and stamping revokedAt. |
 | `POST` | `/bookings` | Creates a draft booking and scaffolds a pending contract that persists the parent's per-(ward,subject) selections and schedules, snapshotting the teacher's current per-subject rates and computing the estimated total and booking fee. |
@@ -2030,7 +2030,7 @@ Issues a one-time pairing code for a ward's scanner device (WardDeviceService.cr
 CreateWardDeviceResponse { id: string, wardId: string, deviceLabel: string|null, isActive: boolean, authorisedAt: string, revokedAt: string|null, pairingCode: string }
 ```
 
-**Notes:** HTTP 201. pairingCode is returned ONCE (only time it is exposed); stored as a blind-index hash. Device created isActive=false. Writes audit_log 'parent.ward_device_issued'. Parent must own the ward or 404.
+**Notes:** **Switched off (decision 5A):** answers **403** "Checking in from a child's own device is switched off…" unless `WARD_DEVICE_CHECKIN_ENABLED=true`. It is false for the pilot: a lesson a child opened could not be closed by anyone present. Otherwise HTTP 201. pairingCode is returned ONCE (only time it is exposed); stored as a blind-index hash. Device created isActive=false. Writes audit_log 'parent.ward_device_issued'. Parent must own the ward or 404.
 
 #### `GET` /parents/me/wards/:wardId/devices
 
@@ -2324,8 +2324,8 @@ Called by a paired student/ward device or an account-free student link — **no 
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/ward-devices/pair` | A ward device redeems its one-time pairing code for a standing device secret (WardDeviceService.pair), activating the device. |
-| `POST` | `/sessions/:id/ward-scan-open` | A paired ward device opens an in-person session on the parent's behalf by scanning the teacher's open QR. |
+| `POST` | `/ward-devices/pair` | A ward device redeems its one-time pairing code for a standing device secret (WardDeviceService.pair), activating the device. Switched off for the pilot (403). |
+| `POST` | `/sessions/:id/ward-scan-open` | A paired ward device opens an in-person session on the parent's behalf by scanning the teacher's open QR. Switched off for the pilot (403). |
 | `POST` | `/sessions/student-join` | An account-free student redeems a one-time code (no login) to perform the parent-side virtual join, opening the session if the teacher has already joined. |
 
 ### Parents & wards
@@ -2348,7 +2348,7 @@ A ward device redeems its one-time pairing code for a standing device secret (Wa
 PairWardDeviceResponse { wardDeviceId: string, wardId: string, deviceSecret: string }
 ```
 
-**Notes:** HTTP 200. Single-use: 400 'Invalid or already-used pairing code' if the code is unknown, the device is already active, or it was revoked. On success replaces the stored code-hash with a hash of a freshly generated deviceSecret, sets isActive=true, and stores deviceLabel/pushToken if provided. deviceSecret is returned once and must be persisted on the device for scan credentials.
+**Notes:** **Switched off (decision 5A):** answers **403** "Checking in from a child's own device is switched off…" unless `WARD_DEVICE_CHECKIN_ENABLED=true`. It is false for the pilot: a lesson a child opened could not be closed by anyone present. Otherwise HTTP 200. Single-use: 400 'Invalid or already-used pairing code' if the code is unknown, the device is already active, or it was revoked. On success replaces the stored code-hash with a hash of a freshly generated deviceSecret, sets isActive=true, and stores deviceLabel/pushToken if provided. deviceSecret is returned once and must be persisted on the device for scan credentials.
 
 ### Sessions
 
@@ -2366,7 +2366,7 @@ WardScanDto extends ScanDto { nonce: string, lat?: number, lng?: number, deviceI
 
 **Response:** `SessionDto`
 
-**Notes:** WardSessionController (no JwtAuthGuard). HTTP 200. Validates the ward-device credential and that the device's wardId matches the session (401 otherwise); opens like scan-open and queues a ward_opened_session notification to the parent.
+**Notes:** WardSessionController (no JwtAuthGuard). **Switched off (decision 5A):** answers **403** "Checking in from a child's own device is switched off…" unless `WARD_DEVICE_CHECKIN_ENABLED=true`. It is false for the pilot: a lesson a child opened could not be closed by anyone present. Otherwise HTTP 200. Validates the ward-device credential and that the device's wardId matches the session (401 otherwise); opens like scan-open and queues a ward_opened_session notification to the parent.
 
 #### `POST` /sessions/student-join
 
@@ -2913,7 +2913,7 @@ One report, with the narrative decrypted (WelfareReportsService.getDetail).
 WelfareReportDetailDto extends WelfareReportDto { detail: string, resolutionNote: string|null }
 ```
 
-**Notes:** **The only endpoint anywhere that decrypts `detail`.** One report at a time, by design.
+**Notes:** **The only endpoint anywhere that decrypts `detail`.** One report at a time, by design. Each opening writes an `audit_log` row `welfare_report.opened` naming who opened which report — never what it says (the privacy policy says administrator access to safeguarding reports is logged).
 
 #### `POST` /admin/welfare-reports/:id/resolve
 

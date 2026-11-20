@@ -81,6 +81,12 @@ export const envSchema = z.object({
    * unsigned tutor at once.
    */
   CHILD_SAFETY_RESIGN_GRACE_DAYS: z.coerce.number().int().min(0).default(14),
+  /**
+   * Decision 5A: a child's own device cannot check a lesson in. Off by default
+   * and for the pilot — see `parents/ward-device-switch.ts` for why, and for
+   * what has to be decided before this is turned on.
+   */
+  WARD_DEVICE_CHECKIN_ENABLED: booleanFromString,
   POLICY_VERSION_CHILD_DATA: z.string().min(1).default('2026-01-01'),
   /**
    * Consent to process a tutor's Ghana Card, versioned SEPARATELY from the

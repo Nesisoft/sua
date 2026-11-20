@@ -1023,6 +1023,17 @@ describe('trust & operations (Phase 5)', () => {
       // Stored encrypted at rest, not as plaintext.
       const raw = await ds.query('SELECT detail FROM welfare_reports WHERE id = $1', [reportId]);
       expect(raw[0].detail).not.toContain('hungry');
+
+      // Opening it is logged — the privacy policy says so — and the log names
+      // who opened it, never what it says.
+      const opened = await ds.query(
+        `SELECT a.changes, u.role FROM audit_log a JOIN users u ON u.id = a.actor_id
+          WHERE a.action = 'welfare_report.opened' AND a.entity_id = $1`,
+        [reportId],
+      );
+      expect(opened).toHaveLength(1);
+      expect(opened[0].role).toBe('admin');
+      expect(JSON.stringify(opened[0].changes ?? null)).not.toContain('hungry');
     });
 
     it('resolves with an outcome', async () => {

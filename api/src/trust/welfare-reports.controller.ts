@@ -44,8 +44,8 @@ export class AdminWelfareReportsController {
 
   /** Decrypts the narrative — the only place it is exposed. */
   @Get(':id')
-  detail(@Param('id') id: string) {
-    return this.reports.getDetail(id);
+  detail(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.reports.getDetail(id, user.userId);
   }
 
   @Post(':id/resolve')

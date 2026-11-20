@@ -1,3 +1,5 @@
+import { AppConfigService } from '../config/app-config.service';
+import { assertWardDeviceCheckin } from './ward-device-switch';
 import {
   BadRequestException,
   Injectable,
@@ -24,6 +26,7 @@ export class WardDeviceService {
     @InjectRepository(Ward) private readonly wards: Repository<Ward>,
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
+    private readonly config: AppConfigService,
   ) {}
 
   /** Parent issues a pairing code for a ward's device (returned once). */
@@ -32,6 +35,7 @@ export class WardDeviceService {
     wardId: string,
     dto: CreateWardDeviceDto,
   ): Promise<CreateWardDeviceResponse> {
+    assertWardDeviceCheckin(this.config.env.WARD_DEVICE_CHECKIN_ENABLED);
     await this.mustOwnWard(parentId, wardId);
     const pairingCode = randomBytes(5).toString('hex'); // 10 hex chars, human-shareable
     const device = await this.devices.save(
@@ -77,6 +81,7 @@ export class WardDeviceService {
 
   /** A ward device redeems its pairing code for a standing device secret. */
   async pair(dto: PairWardDeviceDto): Promise<PairWardDeviceResponse> {
+    assertWardDeviceCheckin(this.config.env.WARD_DEVICE_CHECKIN_ENABLED);
     const device = await this.devices.findOne({
       where: { pairingToken: this.crypto.blindIndex(dto.pairingCode), revokedAt: IsNull() },
     });

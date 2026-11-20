@@ -1,3 +1,4 @@
+import { AppConfigService } from '../src/config/app-config.service';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
@@ -389,7 +390,39 @@ describe('session lifecycle (Phase 3)', () => {
     expect(resolved.status).toBe('no_access');
   });
 
-  it('lets a paired ward device open a session, notifying the parent', async () => {
+  /**
+   * Decision 5A: off for the pilot. A child's device could open a lesson nobody
+   * present could close, so pairing and the device check-in are refused at the
+   * server, not just hidden in the app.
+   */
+  it('refuses child-device pairing and check-in while it is switched off', async () => {
+    const created = await http
+      .post(`/parents/me/wards/${wardId}/devices`)
+      .set(auth(parentToken))
+      .send({ deviceLabel: 'Ward tablet' })
+      .expect(403);
+    expect(created.body.message).toMatch(/switched off/);
+    await http.post('/ward-devices/pair').send({ pairingCode: 'ABCD1234' }).expect(403);
+    const session = await insertSession();
+    await http
+      .post(`/sessions/${session.id}/ward-scan-open`)
+      .send({ nonce: 'x', wardDeviceId: session.id, deviceSecret: 'x' })
+      .expect(403);
+    // A parent can still see (and so revoke) anything paired before.
+    await http.get(`/parents/me/wards/${wardId}/devices`).set(auth(parentToken)).expect(200);
+  });
+
+  it('lets a paired ward device open a session, notifying the parent (when switched on)', async () => {
+    const env = app.get(AppConfigService).env as unknown as Record<string, unknown>;
+    env.WARD_DEVICE_CHECKIN_ENABLED = true;
+    try {
+      await pairedDeviceOpensSession();
+    } finally {
+      env.WARD_DEVICE_CHECKIN_ENABLED = false;
+    }
+  });
+
+  async function pairedDeviceOpensSession() {
     // parent issues a pairing code, device redeems it
     const created = await http
       .post(`/parents/me/wards/${wardId}/devices`)
@@ -427,7 +460,7 @@ describe('session lifecycle (Phase 3)', () => {
       .post(`/sessions/${another.id}/ward-scan-open`)
       .send({ nonce: 'x', wardDeviceId: paired.body.wardDeviceId, deviceSecret: 'wrong' })
       .expect(401);
-  });
+  }
 
   it('opens a virtual session by dual-tap and closes it', async () => {
     const session = await insertSession({ contractSubjectId: csVirtual, mode: 'virtual' });

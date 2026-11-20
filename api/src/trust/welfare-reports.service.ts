@@ -89,9 +89,21 @@ export class WelfareReportsService {
     return rows.map((r) => this.toDto(r, names.reporters.get(r.reporterId) ?? null, names.wards.get(r.wardId ?? '') ?? null));
   }
 
-  async getDetail(id: string): Promise<WelfareReportDetailDto> {
+  /**
+   * Decrypts the narrative, so each opening is recorded: the published privacy
+   * policy says administrator access to safeguarding reports is logged, and this
+   * is the only place a report's account can be read. The audit row names who
+   * opened which report, never what it says.
+   */
+  async getDetail(id: string, viewerId: string): Promise<WelfareReportDetailDto> {
     const report = await this.reports.findOne({ where: { id } });
     if (!report) throw new NotFoundException('Welfare report not found');
+    await this.audit.record({
+      actorId: viewerId,
+      action: 'welfare_report.opened',
+      entityType: 'welfare_reports',
+      entityId: report.id,
+    });
     const names = await this.namesFor([report]);
     return {
       ...this.toDto(report, names.reporters.get(report.reporterId) ?? null, names.wards.get(report.wardId ?? '') ?? null),
