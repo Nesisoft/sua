@@ -3,6 +3,7 @@ import {
   billingPrompt,
   billingUrgency,
   formatDueDate,
+  monthName,
   tutorBillingPrompt,
   tutorBillingUrgency,
 } from './prompt';
@@ -101,6 +102,64 @@ describe('billingPrompt', () => {
   it('only counts arrangements that actually owe something', () => {
     const p = billingPrompt([item(), item({ contractId: 'paid', funded: true, dueMinor: 0 })], money)!;
     expect(p.alsoDue).toBe(0);
+  });
+
+  // --- what is still owed, not the whole bill (decision 2026-11) --------------
+
+  it('asks for what is still owed this month, not the whole bill', () => {
+    // GH₵1200 of lessons, GH₵1000 of it already paid for (or carried forward).
+    const p = billingPrompt([item({ outstandingMinor: 20000 })], money)!;
+    expect(p.amountMinor).toBe(20000);
+    expect(p.title).toContain('GH₵200.00');
+    expect(p.title).not.toContain('GH₵1200.00');
+    expect(p.period).toBeUndefined();
+  });
+
+  it('says nothing about a month that is covered, however it was paid', () => {
+    expect(billingUrgency(item({ outstandingMinor: 0 }))).toBe('none');
+    expect(billingPrompt([item({ outstandingMinor: 0 })], money)).toBeNull();
+  });
+
+  it('falls back to the bill against an older API that does not send what is owed', () => {
+    expect(billingPrompt([item()], money)!.amountMinor).toBe(120000);
+  });
+
+  it("offers an earlier month's balance as its own payment, for that month", () => {
+    const p = billingPrompt(
+      [item({ outstandingMinor: 0, earlierBalances: [{ period: '2026-08', amountMinor: 5000 }] })],
+      money,
+    )!;
+    expect(p.urgency).toBe('earlier_balance');
+    expect(p.period).toBe('2026-08');
+    expect(p.amountMinor).toBe(5000);
+    expect(p.title).toBe('GH₵50.00 still owed for August');
+    expect(p.detail).toContain('Ama');
+    expect(p.detail).toMatch(/tutor is paid/);
+  });
+
+  it('puts an earlier balance after a pause or an overdue month, ahead of an ordinary one', () => {
+    const balance = { earlierBalances: [{ period: '2026-08', amountMinor: 5000 }] };
+    expect(billingPrompt([item({ ...balance, overdue: true })], money)!.urgency).toBe('overdue');
+    expect(billingPrompt([item({ ...balance, paused: true })], money)!.urgency).toBe('paused');
+    const p = billingPrompt([item({ ...balance })], money)!;
+    expect(p.urgency).toBe('earlier_balance');
+    // Two payments: the earlier balance and this month.
+    expect(p.alsoDue).toBe(1);
+    expect(p.totalDueMinor).toBe(125000);
+  });
+
+  it('offers to apply credit when lessons are paused but nothing is left to pay', () => {
+    const p = billingPrompt([item({ paused: true, outstandingMinor: 0 })], money)!;
+    expect(p.amountMinor).toBe(0);
+    expect(p.detail).toMatch(/credit/i);
+    expect(p.detail).not.toMatch(/GH₵0\.00/);
+  });
+
+  it('names a month from its period, without drifting a month', () => {
+    expect(monthName('2026-01')).toBe('January');
+    expect(monthName('2026-12')).toBe('December');
+    expect(monthName('2026-13')).toBeNull();
+    expect(monthName('nope')).toBeNull();
   });
 });
 

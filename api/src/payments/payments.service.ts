@@ -112,19 +112,66 @@ export class PaymentsService {
     // Materialise this month's sessions on demand (idempotent) so a freshly
     // admin-matched contract can be funded immediately — the rolling `generate`
     // scheduler sweep may not have run yet. No-ops for an unconfirmed contract.
-    await this.scheduling.generate(contractId, bounds.start, bounds.end);
+    //
+    // From NOW, never from the start of a month already under way or over: paying
+    // off an earlier month's balance must not conjure lessons on days that have
+    // passed. They would sit as `scheduled` in the past, be swept to a tutor
+    // no-show that never happened, and be billed for besides.
+    const now = new Date();
+    if (bounds.end > now) {
+      await this.scheduling.generate(contractId, bounds.start > now ? bounds.start : now, bounds.end);
+    }
     const amountMinor = await this.escrow.computeMonthAmount(contractId, bounds);
     if (amountMinor <= 0) {
       throw new BadRequestException(
         'No sessions scheduled for that month to fund. Confirm the contract has a weekly schedule.',
       );
     }
-    // Already paid for. A parent who is unsure whether their MoMo prompt landed
-    // taps again, and a second full month is roughly GHS 1,500-2,000 that only an
-    // admin refund plus a manual MoMo reversal can undo.
-    const funded = await this.escrow.holdForPeriod(contractId, bounds.startStr);
-    if (funded && funded.amountMinor >= amountMinor) {
-      throw new ConflictException('This month is already paid for.');
+    // What this month STILL needs, counting every way money reaches it: paid for
+    // it, carried forward as credit, or freed by a lesson that is no longer
+    // happening (`EscrowService.monthsOwed`, the same figure the app shows).
+    //
+    // It used to compare the month's lessons with the hold for this exact month,
+    // which missed credit: a month paid partly with credit read as unpaid, and a
+    // second tap charged the WHOLE month again. The same calculation also serves
+    // an earlier month funded short or never funded (decision 2026-11, 1C) — it
+    // charges only what that month's lessons still need, and the top-up lands in
+    // that month's hold (`recordFunded`).
+    const [owed, looseCredit] = await Promise.all([
+      this.escrow.monthsOwed(contractId, p),
+      this.escrow.creditMinor(contractId),
+    ]);
+    const month = owed.months.find((m) => m.period === p);
+    const dueMinor = month?.outstandingMinor ?? 0;
+    // Credit put towards what is owed: what was loose before this month's
+    // lessons were counted, less what is still loose after. Covers a lesson
+    // backed whole by carried-forward money as well as a part-payment.
+    const credit = Math.max(0, looseCredit - owed.creditLeftMinor);
+
+    if (dueMinor === 0) {
+      // Nothing left to pay. If that relies on money from a finished month, move
+      // that hold's period over this one now: until it moves, settlement cannot
+      // reach the money and the month's lessons cannot be paid out.
+      if (owed.needsCarryForward) await this.escrow.carryForward(contractId, bounds.endStr);
+      if (credit > 0) {
+        this.logger.log(`contract ${contractId} period ${p} covered by ${credit} of carried-forward credit`);
+        return {
+          paymentId: null,
+          reference: null,
+          authorizationUrl: null,
+          amountMinor: 0,
+          creditAppliedMinor: credit,
+          settled: true,
+          periodStart: bounds.startStr,
+          periodEnd: bounds.endStr,
+        };
+      }
+      // A parent unsure whether their MoMo prompt landed taps again, and a second
+      // month is roughly GHS 1,500-2,000 that only an admin refund plus a manual
+      // MoMo reversal can undo.
+      throw new ConflictException(
+        p < now.toISOString().slice(0, 7) ? 'Nothing is owed for that month.' : 'This month is already paid for.',
+      );
     }
 
     // A charge for this period is already in flight. Hand back the SAME checkout
@@ -149,31 +196,6 @@ export class PaymentsService {
         reference: pending.providerRef as string,
         authorizationUrl: pendingUrl,
         amountMinor: pending.amountMinor,
-        periodStart: bounds.startStr,
-        periodEnd: bounds.endStr,
-      };
-    }
-
-    // Money already paid for lessons that never happened is carried forward
-    // rather than refunded by default: no cash leaves, no manual MoMo reversal,
-    // and for a continuing arrangement it is what a family would want. The
-    // carry-forward re-periodises the old holds so the new month's sessions stay
-    // fully backed — reducing the ask without that would leave the last lessons
-    // of the month unable to settle.
-    const credit = await this.escrow.creditMinor(contractId);
-    const dueMinor = Math.max(0, amountMinor - credit);
-    if (dueMinor === 0) {
-      const carried = await this.escrow.carryForward(contractId, bounds.endStr);
-      this.logger.log(
-        `contract ${contractId} period ${p} covered entirely by ${carried} carried forward`,
-      );
-      return {
-        paymentId: null,
-        reference: null,
-        authorizationUrl: null,
-        amountMinor: 0,
-        creditAppliedMinor: amountMinor,
-        settled: true,
         periodStart: bounds.startStr,
         periodEnd: bounds.endStr,
       };
@@ -209,7 +231,7 @@ export class PaymentsService {
     await this.payments.save(payment);
     // Carry the surplus onto this period now, so the sessions it is meant to
     // back are covered the moment the (reduced) charge settles.
-    if (credit > 0) await this.escrow.carryForward(contractId, bounds.endStr);
+    if (owed.needsCarryForward) await this.escrow.carryForward(contractId, bounds.endStr);
     return {
       paymentId: payment.id,
       reference: init.reference,

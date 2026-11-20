@@ -6,13 +6,16 @@ import { Contract, EscrowHold, FeeRule, Payment, Session } from '../database/ent
 import {
   canStretchTo,
   holdCovers,
+  holdPeriodContains,
   nextDay,
   orderHolds,
+  owedByMonth,
   pickCoveringHold,
   planReserve,
   reserveByHold,
   spareMinor,
   type EscrowDraw,
+  type MonthOwed,
 } from './escrow-cover';
 import { LedgerService } from './ledger.service';
 import { RefundsService } from './refunds.service';
@@ -35,6 +38,22 @@ export const UNSETTLED_EARNING_STATUSES: SessionStatus[] = [
   'disputed',
   'no_access',
 ];
+
+/** Lessons that have not happened yet: what a month's funding must still cover. */
+const UPCOMING_STATUSES: SessionStatus[] = ['scheduled', 'reminded'];
+
+/** What every month of a contract still owes (see `EscrowService.monthsOwed`). */
+export interface ContractOwed {
+  months: MonthOwed[];
+  /** Loose credit left after it has been applied to every month that owes. */
+  creditLeftMinor: number;
+  /**
+   * True when the answer relies on carrying a finished month's money forward
+   * onto a later lesson. That money only becomes reachable by settlement once
+   * the hold's period actually moves (`carryForward`).
+   */
+  needsCarryForward: boolean;
+}
 
 export interface MonthBounds {
   start: Date;
@@ -186,6 +205,69 @@ export class EscrowService {
     return allocation;
   }
 
+  /**
+   * Take up to `upToMinor` for this session out of the holds covering its day,
+   * without touching what any OTHER unsettled lesson is relying on.
+   *
+   * A full refund (decision 2026-11, 7B) returns "whatever escrow actually holds
+   * for that lesson". `allocateForSession` is the wrong tool for that twice
+   * over: it demands the whole amount and refuses when the month was paid
+   * short, so the dispute could never be settled; and when it does succeed it
+   * takes the first money it finds in the month, which in a short month may be
+   * what another lesson already taught is waiting on.
+   *
+   * So the other lessons' claims are reserved first, through the same
+   * `planReserve` every refund path asks, and only what is left over in the
+   * holds covering this day is taken. That can be the whole lesson (a month
+   * paid in full), part of it, or nothing. Never throws for want of money.
+   * Rows are locked FOR UPDATE: the caller is about to increment them.
+   */
+  async allocateHeldFor(
+    session: Session,
+    upToMinor: number,
+    manager: EntityManager,
+  ): Promise<{ holdId: string; minor: number }[]> {
+    if (upToMinor <= 0) return [];
+    const day = session.scheduledStart.toISOString().slice(0, 10);
+    const holds = orderHolds(
+      await manager.getRepository(EscrowHold).find({
+        where: { contractId: session.contractId },
+        lock: { mode: 'pessimistic_write' },
+      }),
+    );
+    const others = await this.pendingDraws(session.contractId, manager, session.id);
+    const { reserved } = planReserve(holds, others);
+    const allocation: { holdId: string; minor: number }[] = [];
+    let unmet = upToMinor;
+    for (const h of holds) {
+      if (unmet <= 0) break;
+      if (!holdPeriodContains(h, day)) continue;
+      const take = Math.min(spareMinor(h, reserved), unmet);
+      if (take <= 0) continue;
+      allocation.push({ holdId: h.id, minor: take });
+      unmet -= take;
+    }
+    return allocation;
+  }
+
+  /**
+   * What `allocateHeldFor` would return, without locking or moving anything —
+   * for the admin's ruling preview, so the dialog says what a full refund will
+   * actually return before anyone presses it.
+   */
+  async heldFor(session: Session, upToMinor: number): Promise<number> {
+    if (upToMinor <= 0) return 0;
+    const day = session.scheduledStart.toISOString().slice(0, 10);
+    const holds = orderHolds(await this.holds.find({ where: { contractId: session.contractId } }));
+    const { reserved } = planReserve(holds, await this.pendingDraws(session.contractId, undefined, session.id));
+    let total = 0;
+    for (const h of holds) {
+      if (!holdPeriodContains(h, day)) continue;
+      total += spareMinor(h, reserved);
+    }
+    return Math.min(total, upToMinor);
+  }
+
   async markReleased(holdId: string, amountMinor: number, manager?: EntityManager): Promise<void> {
     await this.repo(manager).increment({ id: holdId }, 'releasedMinor', amountMinor);
   }
@@ -229,20 +311,55 @@ export class EscrowService {
    * reserve against exactly the same work, and a second copy of this list is how
    * one of them quietly stops protecting it.
    */
-  async pendingDraws(contractId: string, manager?: EntityManager): Promise<EscrowDraw[]> {
+  async pendingDraws(
+    contractId: string,
+    manager?: EntityManager,
+    /** Leave this session out: the caller is working out what is held for IT. */
+    exceptSessionId?: string,
+  ): Promise<EscrowDraw[]> {
     const repo = manager ? manager.getRepository(Session) : this.sessions;
-    const pending = await repo.find({
-      where: { contractId, status: In(UNSETTLED_EARNING_STATUSES) },
-    });
+    const pending = (
+      await repo.find({
+        where: { contractId, status: In(UNSETTLED_EARNING_STATUSES) },
+      })
+    ).filter((s) => s.id !== exceptSessionId);
     if (pending.length === 0) return [];
     const contract = await (manager ? manager.getRepository(Contract) : this.contracts).findOneByOrFail({
       id: contractId,
     });
     const rate = await this.noAccessRate(contract);
+    const contestedNoAccess = await this.disputedFromNoAccess(
+      pending.filter((s) => s.status === 'disputed').map((s) => s.id),
+      manager,
+    );
     return pending.map((s) => ({
       day: s.scheduledStart.toISOString().slice(0, 10),
-      minor: s.status === 'no_access' ? applyBps(s.amountMinor, rate) : s.amountMinor,
+      // A wasted trip draws only its compensation share — and so does one the
+      // family is CONTESTING: whichever way the ruling goes, no more than that
+      // share is ever paid to the tutor (`settleDispute`), and a full refund
+      // returns only what is left over. Holding back the whole lesson would ask
+      // the family to pay for a lesson nobody says happened.
+      minor:
+        s.status === 'no_access' || contestedNoAccess.has(s.id) ? applyBps(s.amountMinor, rate) : s.amountMinor,
     }));
+  }
+
+  /**
+   * Which of these disputed sessions were "nobody was home" claims when the
+   * dispute was raised. Read off the latest `dispute_opened` event — written in
+   * the same transition that changed the status, and the only record of it once
+   * the session reads `disputed`. One query for the lot.
+   */
+  private async disputedFromNoAccess(ids: string[], manager?: EntityManager): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows: { session_id: string; from: string | null }[] = await (manager ?? this.sessions.manager).query(
+      `SELECT DISTINCT ON (session_id) session_id, payload ->> 'from' AS "from"
+         FROM session_events
+        WHERE event_type = 'dispute_opened' AND session_id = ANY($1)
+        ORDER BY session_id, created_at DESC`,
+      [ids],
+    );
+    return new Set(rows.filter((r) => r.from === 'no_access').map((r) => r.session_id));
   }
 
   /**
@@ -302,6 +419,58 @@ export class EscrowService {
     const demanded = sumMinor(draws.map((d) => d.minor));
     const covered = [...reserved.values()].reduce((n, v) => n + v, 0);
     return Math.max(0, demanded - covered);
+  }
+
+  /**
+   * What each month of this contract still owes, with the lessons still to come
+   * in `period` included as well as work already delivered.
+   *
+   * THE ONE ANSWER to "how much does this family still have to pay?", used both
+   * by what the app shows and by what the Pay button charges, so the two can
+   * never disagree.
+   *
+   * It replaced a comparison of "this month's lessons" against "the hold for
+   * this month", which was wrong whenever money reached a month any other way.
+   * Credit carried forward from a previous month extends that month's hold
+   * rather than adding to this one, so a month paid partly with credit still
+   * read as unpaid, and the Pay button charged the WHOLE month a second time.
+   * Asking the reserve plan instead counts every hold that can actually pay for
+   * a lesson, however it got there.
+   *
+   * Only months up to and including `period` are reported. A month counts as
+   * owing only for lessons that escrow cannot cover; a lesson that was
+   * cancelled, expired or already settled is not counted.
+   */
+  async monthsOwed(contractId: string, period: string, now: Date = new Date()): Promise<ContractOwed> {
+    const bounds = this.monthBounds(period);
+    // The lessons still on the timetable count only for a month that is not over.
+    // A `scheduled` lesson left in a FINISHED month never happened — the timeout
+    // sweep is about to resolve it, usually to a no-show — so it must not be
+    // billed. A month that is over owes only for work actually delivered, which is
+    // what the earlier-month balance asks for.
+    const upcoming =
+      bounds.end > now
+        ? await this.sessions.find({
+            where: {
+              contractId,
+              status: In(UPCOMING_STATUSES),
+              scheduledStart: And(MoreThanOrEqual(bounds.start), LessThan(bounds.end)),
+            },
+          })
+        : [];
+    const draws = [
+      ...(await this.pendingDraws(contractId)),
+      ...upcoming.map((s) => ({ day: s.scheduledStart.toISOString().slice(0, 10), minor: s.amountMinor })),
+    ];
+    const holds = orderHolds(await this.holds.find({ where: { contractId } }));
+    const plan = planReserve(holds, draws);
+    const { months, creditLeftMinor } = owedByMonth(plan, holds, now.toISOString().slice(0, 10));
+    return {
+      months: months.filter((m) => m.period <= period),
+      creditLeftMinor,
+      needsCarryForward:
+        plan.stretchedThrough !== null || months.some((m) => m.creditAppliedMinor > 0),
+    };
   }
 
   /**

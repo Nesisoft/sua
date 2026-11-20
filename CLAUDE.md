@@ -4414,7 +4414,8 @@ sua/
   - **Verified:** `contract-cancel.e2e` **11 → 12**; probed — excluding short months from the queue fails
     exactly that one test. Full sweep: `pnpm -r typecheck` (6) · `pnpm lint` (6) · unit (api 158, shared 69,
     admin 43, mobile-core 71) · **full e2e 30 suites / 267 tests**.
-  - **⚠️ Flagged, NOT fixed — it needs a money-policy call.** The family is still never *asked* for a past
+  - **⚠️ Flagged, NOT fixed — it needs a money-policy call.** *(✅ decided since — 1C, an earlier month's balance is
+    its own payment; see "A short month can be paid off")* The family is still never *asked* for a past
     month's shortfall: `computeMonthAmount` bills the current month's sessions only, so the gap can be seen by
     ops but not self-served by the parent. Rolling an old shortfall into the next month's bill changes what a
     family is charged and when, so it is not something to slip in under "visibility".
@@ -4937,7 +4938,8 @@ sua/
     (6) · unit (api **396**, shared 89, admin **43**, mobile-core 75, scripts 16) · **full e2e 30 suites /
     307 tests** · `pnpm build`. Migration 0017 applied to dev (confirmed contracts backfilled to 3000, the
     unconfirmed scaffold left NULL).
-  - **⚠️ Left open, deliberately:** `full_refund` on a contested no-access still draws the **whole lesson**
+  - **⚠️ Left open, deliberately:** *(✅ decided since — 7B, a full refund returns what escrow holds for the lesson;
+    see "A short month can be paid off")* `full_refund` on a contested no-access still draws the **whole lesson**
     from escrow, so in an under-funded month — where only the compensation share is reserved — the draw can
     be refused. Pre-existing for `full_refund` on any session, not a regression, and changing it is a money
     decision about what "full refund" means when the family's own credit already covers part of it.
@@ -6929,3 +6931,79 @@ sua/
   - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · mobile-core **148** (was 120).
   - **Needs a phone:** the native file read/write and the launch timing behind the real splash, on a preview
     build.
+
+- **A short month can be paid off, a full refund never fails, and paying with credit no longer charges twice
+  (DONE).** Decisions 1C and 7B from the open-decisions write-up (approved 2026-11), plus a live double-charge bug
+  found doing them. **No migration.**
+  - **⚠️ The bug: a month paid partly with credit read as unpaid, and Pay charged the WHOLE month again.**
+    `statusFor` compared the month's lessons with the hold for that exact month, and the funding endpoint charged
+    `month amount − credit`. But credit carried forward EXTENDS the previous month's hold rather than adding to this
+    one, so once applied it vanished from both sides. Proved before fixing it: GH₵100 credit + GH₵100 paid on a
+    GH₵200 month read `funded: false`, and a second tap charged **GH₵200**. Reachable by any family with a cancelled
+    or no-show lesson behind them.
+  - **One calculation now answers "what does this family still owe?"**, both for what the app shows and what Pay
+    charges: `EscrowService.monthsOwed`. It runs the reserve plan (`planReserve`) over work already delivered plus,
+    for a month that is not over, the lessons still on its timetable, then `owedByMonth` groups what no hold can
+    cover by month and applies loose credit **oldest month first**. `planReserve` now also reports `unmet` per
+    lesson.
+    - A month that is over owes only for work actually delivered: a `scheduled` lesson left in it never happened.
+    - A cancelled, expired or settled lesson costs nothing.
+    - A "nobody was home" lesson costs its 30% share, and so does one the family is **contesting**: the most a
+      contested wasted trip can ever pay the tutor is that share. `pendingDraws` reads where a dispute came from
+      off the latest `dispute_opened` event (one batched query). It held back the whole lesson, which asked the
+      family to pay for a lesson nobody says happened.
+  - **`ContractEscrowDto` gains `outstandingMinor`** (still to pay this month) **and `earlierBalances`**
+    (`{period, amountMinor}[]`). `funded` is now `outstandingMinor === 0`, and `overdue` keys off it too.
+    `UnfundedContractDto` gains both, summed. All optional on the wire, so a client against an older API falls
+    back to `dueMinor`.
+  - **1C — an earlier month's balance is its own payment.** `POST /contracts/:id/escrow/fund {period}` charges
+    exactly what that month's delivered lessons still need. `recordFunded` already tops up a month's existing hold,
+    so the money lands in that month. A month with nothing owed is **409** "Nothing is owed for that month."
+    - **⚠️ Paying a past month must not generate lessons in it.** The endpoint called `generate` from the month's
+      start, which would have created `scheduled` lessons on past days. The timeout sweep would then have marked
+      them as tutor no-shows that never happened, and they would have been billed too. It now generates only from
+      now, and only for a month that is not over.
+    - The billing sweep sends **`escrow_balance_due`** (critical, SMS fallback, routed to Home) **at most weekly**
+      per month, not daily. The month is not getting more urgent, and the Home card carries it in between.
+    - **The pause rule is unchanged:** a short month still does not pause lessons.
+  - **7B — a full refund returns whatever escrow holds for the lesson.**
+    - **How:** `EscrowService.allocateHeldFor` reserves every OTHER unsettled lesson's claim first (`planReserve`
+      again), then takes what is left in the holds covering that day: the whole lesson, part of it, or nothing.
+    - **Why it changed:** it used `allocateForSession`, which demanded the whole lesson and **refused** in a month
+      paid short, so the dispute could not be settled at all. Where it did succeed, it could take money a lesson
+      already taught was waiting on.
+    - **Covers delivered lessons too, not only contested "nobody was home" claims** — same rule, strictly safer.
+      In a month paid in full nothing changes.
+    - `settleDispute` now returns what it refunded, and the dispute record and the family's `dispute_resolved`
+      message carry that, not the lesson's value.
+    - The admin dialog shows the new `DisputeSettlementPreviewDto.fullRefundMinor`, with a note when it is less
+      than the lesson.
+  - **Clients:**
+    - **Pay card:** the parent's card (`billingPrompt`) asks for what is still owed rather than the month's bill,
+      and offers each earlier balance as its own payment (`earlier_balance`, ranked after a pause or an overdue
+      month). It sends the `period`. "N other payments due" now counts payments, not arrangements.
+    - **Booking detail:** shows "GH₵X still to pay of GH₵Y" plus a "Pay October's balance" card.
+    - **Admin:** "Unfunded months" shows **Still owed**, and labels a row "Earlier month owing".
+  - **⚠️ Known and NOT changed: a month fully covered by credit is not applied until the family taps Pay.** The
+    card correctly says nothing is owed, but the previous month's hold only moves (`carryForward`) on that tap. Until
+    then those lessons cannot settle, and after the exposure cap they pause; the paused card then offers "Apply my
+    credit". This is unchanged from before. Moving holds automatically in the daily sweep was considered and
+    **rejected**: `carryForward` extends every finished hold, settlement draws oldest-first, and a new month's
+    lesson can then spend money an earlier month's lesson is still waiting on (realistic at month-end, when the last
+    lessons are still in their dispute window). The real fix is settlement drawing from a lesson's own month first.
+    That changes the core allocation order, so it is flagged for a decision rather than done here.
+  - **Verified:**
+    - **Tests:** new e2e `month-balance.e2e-spec` (11), `escrow-cover.spec` +5, and billing prompt +7. In
+      `wallet.e2e`, the fixture's "nobody was home" lesson is now seeded as scheduled and flipped after funding (the
+      real order), because a month is billed for what its lessons will draw.
+    - **Probes — seven, each failing its own tests:** old charge formula (5); whole-lesson refund (2); generate from
+      the month's start (1, once the test's arrangement was kept under the pause cap, since a paused arrangement
+      generates nothing and hid it); billing a finished month's timetable (1); no reminder dedupe (1); recording
+      the lesson's value as the refund (2); contested claim held at the whole lesson (1).
+    - **Browser, against a local API:** Home shows "GH₵50.00 still owed for October" and Pay sends
+      `{"period":"2026-10"}`. Booking detail reads "GH₵100.00 still to pay of GH₵200.00". The admin full-refund
+      preview reads "Family gets back GH₵30.00" with the short-month note. The unfunded page totals GH₵150 still
+      owed. Zero console errors.
+    - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api **689**, shared 97, admin 56, mobile-core **155**,
+      site 23, scripts 18) · **full e2e 40 suites / 446 tests**.
+

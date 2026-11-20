@@ -77,6 +77,8 @@ function parentHref(template: string, sessionId?: string, contractId?: string): 
   if (template.startsWith('dispute_')) return '/disputes';
   if (template.startsWith('refund_')) return '/refunds';
   if (template === 'sessions_resumed') return '/sessions';
+  // Home carries the card with the Pay button for that month.
+  if (template === 'escrow_balance_due') return '/';
   // Paused or ended arrangements: the Wallet list marks them and opens the one
   // screen carrying the actions (pay the month, or end it and be refunded).
   if (PARENT_WALLET_TEMPLATES.has(template)) return '/wallet';

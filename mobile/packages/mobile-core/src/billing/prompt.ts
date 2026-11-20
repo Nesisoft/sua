@@ -10,30 +10,97 @@ import type { ContractEscrowDto } from '@sua/shared';
  *
  * Pure, so it is unit-tested and both the card and any future surface agree.
  */
-export type BillingUrgency = 'paused' | 'overdue' | 'unpaid_sessions' | 'due' | 'none';
+export type BillingUrgency = 'paused' | 'overdue' | 'earlier_balance' | 'unpaid_sessions' | 'due' | 'none';
 
 export interface BillingPrompt {
   urgency: Exclude<BillingUrgency, 'none'>;
   /** The arrangement to act on — worst first. */
   item: ContractEscrowDto;
+  /** What the Pay button charges. 0 only when credit covers it and just needs applying. */
+  amountMinor: number;
+  /** 'YYYY-MM' of an EARLIER month being settled; absent for this month. */
+  period?: string;
   title: string;
   detail: string;
-  /** How many other arrangements also need paying. */
+  /** How many other payments are also due, across every arrangement. */
   alsoDue: number;
-  /** Total owed across every arrangement, for the "N others" line. */
+  /** Total owed across every payment, for the "N others" line. */
   totalDueMinor: number;
 }
 
-/** Ranks one arrangement. Lower is more urgent. */
+/**
+ * What is still to pay for this month.
+ *
+ * `outstandingMinor` counts every way money reaches the month (paid, carried
+ * forward as credit, lessons no longer happening). Showing the month's whole
+ * bill instead told a family who had paid part of it — or had credit — that
+ * they owed all of it, and the Pay button charged it again. Falls back to the
+ * bill only against an older API that does not send it.
+ */
+export function amountDue(item: ContractEscrowDto): number {
+  return item.outstandingMinor ?? item.dueMinor;
+}
+
+/** Ranks one arrangement's CURRENT month. Lower is more urgent. */
 export function billingUrgency(item: ContractEscrowDto): BillingUrgency {
   if (item.paused) return 'paused';
+  // Nothing left to pay this month (credit, or paid already): say nothing.
+  if (amountDue(item) <= 0) return 'none';
   if (item.overdue) return 'overdue';
   if (item.unfundedSessions > 0) return 'unpaid_sessions';
-  if (!item.funded && item.dueMinor > 0) return 'due';
+  if (!item.funded) return 'due';
   return 'none';
 }
 
-const ORDER: BillingUrgency[] = ['paused', 'overdue', 'unpaid_sessions', 'due', 'none'];
+const ORDER: BillingUrgency[] = ['paused', 'overdue', 'earlier_balance', 'unpaid_sessions', 'due', 'none'];
+
+const FULL_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/** 'YYYY-MM' → "October". Parsed by hand, like `formatDueDate`, so it cannot drift a month. */
+export function monthName(period: string): string | null {
+  const m = /^(\d{4})-(\d{2})$/.exec(period);
+  return m ? (FULL_MONTHS[Number(m[2]) - 1] ?? null) : null;
+}
+
+interface Ask {
+  urgency: Exclude<BillingUrgency, 'none'>;
+  item: ContractEscrowDto;
+  amountMinor: number;
+  period?: string;
+}
+
+/**
+ * Everything a parent could be asked to pay, one entry per payment: this month
+ * for each arrangement, and each earlier month still owing for lessons already
+ * taught (decision 2026-11, 1C). Each earlier month is its own payment so its
+ * money lands in that month.
+ */
+function asksFor(items: ContractEscrowDto[]): Ask[] {
+  const asks: Ask[] = [];
+  for (const item of items) {
+    const urgency = billingUrgency(item);
+    if (urgency !== 'none') asks.push({ urgency, item, amountMinor: Math.max(0, amountDue(item)) });
+    for (const balance of item.earlierBalances ?? []) {
+      if (balance.amountMinor > 0) {
+        asks.push({ urgency: 'earlier_balance', item, amountMinor: balance.amountMinor, period: balance.period });
+      }
+    }
+  }
+  return asks;
+}
 
 /** `GH₵1,234.00` → the caller passes its own formatter so this stays RN-free. */
 export type MoneyFormatter = (minor: number, currency?: string) => string;
@@ -64,22 +131,33 @@ export function billingPrompt(
   items: ContractEscrowDto[] | undefined,
   money: MoneyFormatter,
 ): BillingPrompt | null {
-  const owing = (items ?? []).filter((i) => billingUrgency(i) !== 'none');
-  if (owing.length === 0) return null;
+  const asks = asksFor(items ?? []);
+  if (asks.length === 0) return null;
 
-  const sorted = [...owing].sort(
-    (a, b) => ORDER.indexOf(billingUrgency(a)) - ORDER.indexOf(billingUrgency(b)) || b.dueMinor - a.dueMinor,
+  const sorted = [...asks].sort(
+    (a, b) => ORDER.indexOf(a.urgency) - ORDER.indexOf(b.urgency) || b.amountMinor - a.amountMinor,
   );
-  const item = sorted[0]!;
-  const urgency = billingUrgency(item) as BillingPrompt['urgency'];
+  const { item, urgency, amountMinor, period } = sorted[0]!;
   const who = item.wardNames?.length ? item.wardNames.join(' & ') : 'your child';
-  const amount = money(item.dueMinor, item.currency);
+  const amount = money(amountMinor, item.currency);
   const by = formatDueDate(item.dueOn);
+  const month = period ? (monthName(period) ?? 'an earlier month') : '';
 
   const copy: Record<BillingPrompt['urgency'], { title: string; detail: string }> = {
-    paused: {
-      title: 'Lessons are paused until you pay',
-      detail: `${who}'s lessons won't run until this month is paid. Pay ${amount} to resume them.`,
+    paused:
+      amountMinor > 0
+        ? {
+            title: 'Lessons are paused until you pay',
+            detail: `${who}'s lessons won't run until this month is paid. Pay ${amount} to resume them.`,
+          }
+        : {
+            // Credit covers the month but has not been applied to it yet.
+            title: 'Lessons are paused',
+            detail: `Your credit covers this month. Apply it to resume ${who}'s lessons.`,
+          },
+    earlier_balance: {
+      title: `${amount} still owed for ${month}`,
+      detail: `Some of ${who}'s ${month} lessons were taught but aren't fully paid for. Your tutor is paid for them once you settle this.`,
     },
     overdue: {
       title: `${amount} is overdue`,
@@ -103,9 +181,11 @@ export function billingPrompt(
   return {
     urgency,
     item,
+    amountMinor,
+    ...(period ? { period } : {}),
     ...copy[urgency],
-    alsoDue: owing.length - 1,
-    totalDueMinor: owing.reduce((sum, i) => sum + i.dueMinor, 0),
+    alsoDue: asks.length - 1,
+    totalDueMinor: asks.reduce((sum, a) => sum + a.amountMinor, 0),
   };
 }
 

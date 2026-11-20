@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import {
   AlertNote,
   AmendmentsPanel,
+  amountDue,
   MeetingPointCard,
   ReportConcernButton,
   Button,
@@ -20,6 +21,7 @@ import {
   fonts,
   humanize,
   money,
+  monthName,
   qk,
   styles,
   useApi,
@@ -48,16 +50,19 @@ export default function BookingDetail() {
   const booking = useBooking(id);
   const contractId = booking.data?.contractId ?? undefined;
   const esc = useContractEscrow(contractId);
+  // What is still to pay this month (see `amountDue`).
+  const stillToPay = esc.data ? Math.max(0, amountDue(esc.data)) : 0;
   const teacher = useTeacher(booking.data?.teacherId);
   const payments = usePayments();
 
   const fund = useMutation({
-    mutationFn: () => api.fundEscrow(contractId as string),
+    // `period` only for an EARLIER month's balance; without it, this month.
+    mutationFn: (period?: string) => api.fundEscrow(contractId as string, period ? { period } : {}),
     onSuccess: async (res) => {
       // Money carried forward from lessons that never happened can cover the
       // whole month, in which case there is nothing to pay and no checkout.
       if (res.settled || !res.authorizationUrl) {
-        toast.success('Covered by your credit — nothing to pay this month.');
+        toast.success('Covered by your credit — nothing to pay.');
         await qc.invalidateQueries({ queryKey: qk.wallet });
         return;
       }
@@ -409,8 +414,14 @@ export default function BookingDetail() {
                 <Text style={styles.h3}>{esc.data?.funded ? 'This month is paid' : 'Fund this month'}</Text>
                 <Muted>
                   {esc.data
-                    ? `${money(esc.data.dueMinor, esc.data.currency)} for ${esc.data.period}` +
-                      (esc.data.funded ? ' · paid' : esc.data.dueOn ? ` · due ${esc.data.dueOn}` : '')
+                    ? esc.data.funded
+                      ? `${money(esc.data.dueMinor, esc.data.currency)} for ${esc.data.period} · paid`
+                      : // What is still to pay — not the whole bill, which misread a month
+                        // paid partly (or with credit) as wholly unpaid.
+                        (stillToPay < esc.data.dueMinor
+                          ? `${money(stillToPay, esc.data.currency)} still to pay of ${money(esc.data.dueMinor, esc.data.currency)} for ${esc.data.period}`
+                          : `${money(esc.data.dueMinor, esc.data.currency)} for ${esc.data.period}`) +
+                        (esc.data.dueOn ? ` · due ${esc.data.dueOn}` : '')
                     : `≈ ${money(monthEscrow, b.currency)}`}{' '}
                   · released to your tutor per verified session.
                 </Muted>
@@ -449,10 +460,39 @@ export default function BookingDetail() {
               </AlertNote>
             ) : null}
 
-            {!esc.data?.funded && (
-              <Button title="Fund with MoMo / card" primary icon="lock" loading={fund.isPending} onPress={() => fund.mutate()} />
-            )}
+            {!esc.data?.funded && (stillToPay > 0 || !esc.data) ? (
+              <Button title="Fund with MoMo / card" primary icon="lock" loading={fund.isPending} onPress={() => fund.mutate(undefined)} />
+            ) : esc.data?.paused ? (
+              // Credit covers the month but has not been applied to it yet.
+              <Button title="Apply my credit" primary icon="cash-refund" loading={fund.isPending} onPress={() => fund.mutate(undefined)} />
+            ) : null}
           </Card>
+
+          {/* An earlier month still owing for lessons already taught (decision
+              2026-11, 1C). Paid separately, so the money lands in that month. */}
+          {(esc.data?.earlierBalances ?? []).map((balance) => (
+            <Card key={balance.period} style={{ gap: 10 }}>
+              <View style={styles.row}>
+                <IconTile icon="cash-clock" tone="accent" />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.h3}>
+                    {money(balance.amountMinor, esc.data?.currency)} still owed for {monthName(balance.period) ?? balance.period}
+                  </Text>
+                  <Muted>
+                    Some lessons that month were taught but aren’t fully paid for. Your tutor is paid for
+                    them once you settle this.
+                  </Muted>
+                </View>
+              </View>
+              <Button
+                title={`Pay ${monthName(balance.period) ?? 'that month'}’s balance`}
+                primary
+                icon="lock"
+                loading={fund.isPending}
+                onPress={() => fund.mutate(balance.period)}
+              />
+            </Card>
+          ))}
 
           {/* amendments (shared panel) */}
           <AmendmentsPanel contractId={contractId} />

@@ -133,6 +133,7 @@ describe('money engine (Phase 4)', () => {
   let teacherId: string;
   let contractId: string;
   let csId: string;
+  let noAccessSessionId: string;
 
   const balanceOf = async (type: string, ownerId: string | null): Promise<number> => {
     const acct = await ds
@@ -251,11 +252,17 @@ describe('money engine (Phase 4)', () => {
       amountMinor: 10000,
       currency: 'GHS',
     };
-    await sRepo.save([
+    // The third lesson is still ahead when the month is paid for, and only then
+    // does the tutor find nobody home (flipped at the start of the settle test).
+    // That is the real order of events, and it matters: a month is billed for
+    // what its lessons will draw, so a lesson ALREADY at `no_access` would be
+    // charged only its compensation share, not the whole lesson.
+    const [, , third] = await sRepo.save([
       sRepo.create({ ...base, status: 'logged' }),
       sRepo.create({ ...base, status: 'logged' }),
-      sRepo.create({ ...base, status: 'no_access' }),
+      sRepo.create({ ...base, status: 'scheduled' }),
     ]);
+    noAccessSessionId = third.id;
   });
 
   afterAll(async () => {
@@ -391,6 +398,8 @@ describe('money engine (Phase 4)', () => {
   });
 
   it('settles verified sessions and no-access escrow → wallet − commission', async () => {
+    // The tutor arrived to find nobody home (see the fixture).
+    await ds.getRepository(Session).update(noAccessSessionId, { status: 'no_access' });
     const settled = await http.post('/admin/scheduler/settle').set(auth(adminToken)).expect(200);
     expect(settled.body.verified).toBe(2);
     expect(settled.body.settled).toBe(3); // 2 verified + 1 no_access

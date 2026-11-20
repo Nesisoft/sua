@@ -5,9 +5,11 @@ export * from './app-identity';
 export * from './discovery/visibility';
 export { PaymentDueCard, UnpaidWorkCard } from './billing';
 export {
+  amountDue,
   billingPrompt,
   billingUrgency,
   formatDueDate,
+  monthName,
   tutorBillingPrompt,
   tutorBillingUrgency,
 } from './billing/prompt';

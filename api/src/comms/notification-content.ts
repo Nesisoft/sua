@@ -446,6 +446,21 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         : `Sua: this month${forMonth} is unpaid. Pay in the Sua app.`,
     };
   },
+  escrow_balance_due: (p) => {
+    const amt = money(p);
+    const month = monthName(p);
+    const ofMonth = month ? `${month}` : 'an earlier month';
+    return {
+      title: `${month ? month : 'An earlier month'} still has a balance`,
+      body: amt
+        ? `${amt} is still owed for lessons already taught in ${ofMonth}. Your tutor is paid for them once it is settled. Pay it in the app.`
+        : `Some lessons already taught in ${ofMonth} are not paid for yet. Your tutor is paid for them once it is settled. Pay in the app.`,
+      // One SMS segment: `GH₵` forces UCS-2, which allows 70 characters.
+      sms: amt
+        ? `Sua: ${amt} owed for ${month ? `${month} lessons` : 'earlier lessons'}. Pay in the Sua app.`
+        : `Sua: ${month ? `${month} lessons are` : 'earlier lessons are'} not fully paid. Pay in the Sua app.`,
+    };
+  },
   sessions_paused_unpaid: (p) => {
     const month = monthName(p);
     const forMonth = month ? ` for ${month}` : '';

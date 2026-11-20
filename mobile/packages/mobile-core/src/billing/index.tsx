@@ -18,10 +18,11 @@ export * from './prompt';
 
 const TONE: Record<
   BillingPrompt['urgency'],
-  { danger: boolean; icon: 'alert-octagon' | 'alert' | 'calendar-clock' }
+  { danger: boolean; icon: 'alert-octagon' | 'alert' | 'calendar-clock' | 'cash-clock' }
 > = {
   paused: { danger: true, icon: 'alert-octagon' },
   overdue: { danger: true, icon: 'alert' },
+  earlier_balance: { danger: true, icon: 'cash-clock' },
   unpaid_sessions: { danger: false, icon: 'alert' },
   due: { danger: false, icon: 'calendar-clock' },
 };
@@ -44,12 +45,15 @@ export function PaymentDueCard({ onOpenDetail }: { onOpenDetail?: (contractId: s
   const prompt = billingPrompt(escrow.data, money);
 
   const fund = useMutation({
-    mutationFn: (contractId: string) => api.fundEscrow(contractId),
+    // `period` is set only for an EARLIER month's balance; without it the API
+    // charges this month.
+    mutationFn: ({ contractId, period }: { contractId: string; period?: string }) =>
+      api.fundEscrow(contractId, period ? { period } : {}),
     onSuccess: async (res) => {
       // Money carried forward from lessons that never happened can cover the
       // whole month, in which case there is no checkout to open.
       if (res.settled || !res.authorizationUrl) {
-        toast.success('Covered by your credit — nothing to pay this month.');
+        toast.success('Covered by your credit — nothing to pay.');
         await qc.invalidateQueries({ queryKey: qk.wallet });
         return;
       }
@@ -82,15 +86,19 @@ export function PaymentDueCard({ onOpenDetail }: { onOpenDetail?: (contractId: s
           </View>
         </View>
         <Button
-          title={`Pay ${money(prompt.item.dueMinor, prompt.item.currency)} now`}
+          title={
+            prompt.amountMinor > 0
+              ? `Pay ${money(prompt.amountMinor, prompt.item.currency)} now`
+              : 'Apply my credit'
+          }
           primary
           icon="cash-fast"
           loading={fund.isPending}
-          onPress={() => fund.mutate(prompt.item.contractId)}
+          onPress={() => fund.mutate({ contractId: prompt.item.contractId, period: prompt.period })}
         />
         {prompt.alsoDue > 0 ? (
           <Muted style={{ fontSize: 12 }}>
-            {prompt.alsoDue} other {prompt.alsoDue === 1 ? 'arrangement needs' : 'arrangements need'} paying ·{' '}
+            {prompt.alsoDue} other {prompt.alsoDue === 1 ? 'payment' : 'payments'} due ·{' '}
             {money(prompt.totalDueMinor)} in total
           </Muted>
         ) : null}

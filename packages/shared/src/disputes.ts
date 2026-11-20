@@ -70,6 +70,14 @@ export interface DisputeSettlementPreviewDto {
   commissionBps: number;
   /** What the tutor receives if the ruling goes their way (`teacher_favour` / `none`). */
   teacherFavourMinor: number;
+  /**
+   * What a `full_refund` would actually return to the family: whatever escrow
+   * holds for this lesson once every other unsettled lesson's claim is left
+   * alone. The whole lesson in a month paid in full; less, or nothing, in a
+   * month paid short (decision 2026-11, 7B). Optional only so an older API
+   * answers without it; the console then falls back to the lesson's value.
+   */
+  fullRefundMinor?: number;
 }
 
 export interface DisputeDetailDto extends DisputeDto {

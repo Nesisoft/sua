@@ -147,6 +147,7 @@ export const NOTIFICATION_TEMPLATES = [
   'photo_rejected',
   'escrow_funding_due',
   'escrow_overdue',
+  'escrow_balance_due',
   'sessions_paused_unpaid',
   'payment_received',
   'session_earned',
@@ -230,6 +231,9 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   // stop, and both sides must know the moment they do.
   'escrow_funding_due',
   'escrow_overdue',
+  // An earlier month still owes for lessons already taught: the tutor cannot be
+  // paid for them until the family settles it. Sent at most weekly per month.
+  'escrow_balance_due',
   'sessions_paused_unpaid',
   // Money leaving or arriving, and the decisions that gate someone earning at
   // all. `session_earned` is deliberately NOT here — it fires per session and

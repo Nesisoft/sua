@@ -224,19 +224,18 @@ export class DisputesService {
       if (session.status !== 'disputed') {
         throw new BadRequestException('Session is not in dispute');
       }
-      await this.settlement.settleDispute(
+      // What actually went back to the family, as settled — not the lesson's
+      // value: a full refund in a month paid short returns only what escrow held
+      // for it (decision 2026-11, 7B), and the record and the family's message
+      // must say the amount that really moved.
+      const { refundedMinor } = await this.settlement.settleDispute(
         session,
         dto.resolution,
         dispute.id,
         dto.refundMinor ?? 0,
         await this.disputedFrom(dispute.id, session.id),
       );
-      refundApplied =
-        dto.resolution === 'full_refund'
-          ? session.amountMinor
-          : dto.resolution === 'partial_refund'
-            ? (dto.refundMinor ?? 0)
-            : 0;
+      refundApplied = refundedMinor;
     } else {
       // Contract-level dispute: no automatic ledger effect (ops-handled).
       refundApplied = dto.refundMinor ?? 0;
@@ -342,6 +341,9 @@ export class DisputesService {
     const contract = await this.contracts.findOneByOrFail({ id: d.contractId });
     const statusAtDispute = await this.disputedFrom(d.id, session.id);
     const gross = session.amountMinor;
+    // Asked of the same escrow calculation the ruling itself draws through, so
+    // the dialog cannot promise a different refund from the one that happens.
+    const fullRefundMinor = await this.escrow.heldFor(session, gross);
 
     if (statusAtDispute === 'no_access') {
       // Only the compensation share ever leaves escrow for a wasted trip, and
@@ -355,6 +357,7 @@ export class DisputesService {
         maxRefundMinor: pool,
         commissionBps: 0,
         teacherFavourMinor: pool,
+        fullRefundMinor,
       };
     }
     return {
@@ -366,6 +369,7 @@ export class DisputesService {
       maxRefundMinor: Math.max(0, gross - 1),
       commissionBps: contract.commissionBps,
       teacherFavourMinor: splitCommission(gross, contract.commissionBps).netMinor,
+      fullRefundMinor,
     };
   }
 
