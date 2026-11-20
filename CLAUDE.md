@@ -7242,3 +7242,14 @@ sua/
     next revision rather than bumping `POLICY_VERSION_KYC_PROCESSING`, which would send every tutor back to re-save their
     card. Recorded in the draft's review note 7. **Still needs a phone:** one document upload from a rebuilt preview
     build (image and PDF), since the upload engines are native.
+  - **Production, 2026-11-20:** live from 12:56 UTC (#207). The dry run of `kyc-encrypt.cli.js` reported **0** documents
+    stored unencrypted, so nothing was applied and the go-live step is ticked.
+  - **Found by that run's boot warning, and fixed the same day:** Render had `POLICY_VERSION_CHILD_DATA=2026-09-10`
+    while the Children's Data Notice declares **2026-01-01** (its wording has never changed), most likely copied across
+    when Terms and Privacy were bumped. Consents for new children were being stamped with a version that has no
+    document, and since the re-consent change (3B) any child consented at 2026-01-01 counted as behind, so a parent
+    could be asked to re-accept a notice nothing had changed in. The user set it back to `2026-01-01` on Render, and
+    `GET /policies/child_data` now serves 2026-01-01. Nobody is asked anything as a result: a consent stamped 2026-09-10
+    sorts as newer than the current version, and the gate's test is `!accepted || accepted < current`.
+    **Rule: move a `POLICY_VERSION_*` value only when that document is revised, and never copy one across from
+    another document.** The boot warning (`policy text declares version X but records are stamped Y`) is the check.
