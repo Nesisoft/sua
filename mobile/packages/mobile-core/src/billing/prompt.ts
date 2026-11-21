@@ -10,7 +10,33 @@ import type { ContractEscrowDto } from '@sua/shared';
  *
  * Pure, so it is unit-tested and both the card and any future surface agree.
  */
-export type BillingUrgency = 'paused' | 'overdue' | 'earlier_balance' | 'unpaid_sessions' | 'due' | 'none';
+export type BillingUrgency =
+  | 'paused'
+  | 'next_unpaid'
+  | 'overdue'
+  | 'earlier_balance'
+  | 'unpaid_sessions'
+  | 'due'
+  | 'none';
+
+/**
+ * How far ahead a lesson that is not paid for becomes the thing to say. Every
+ * lesson is paid for before it happens (decision 2026-11): one still unpaid at
+ * `callOffAt` is called off, so the warning has to land while there is time.
+ */
+export const NEXT_LESSON_WARNING_MS = 48 * 3_600_000;
+
+/** The call-off time has come and gone (the sweep has not reached it yet). */
+function cutoffPassed(item: ContractEscrowDto, now: Date): boolean {
+  return !!item.callOffAt && new Date(item.callOffAt).getTime() <= now.getTime();
+}
+
+/** The next lesson is not paid for and is called off soon if it stays that way. */
+function nextLessonAtRisk(item: ContractEscrowDto, now: Date): boolean {
+  if (item.nextLessonPaid !== false || !item.callOffAt) return false;
+  const left = new Date(item.callOffAt).getTime() - now.getTime();
+  return Number.isFinite(left) && left <= NEXT_LESSON_WARNING_MS;
+}
 
 export interface BillingPrompt {
   urgency: Exclude<BillingUrgency, 'none'>;
@@ -41,18 +67,27 @@ export function amountDue(item: ContractEscrowDto): number {
   return item.outstandingMinor ?? item.dueMinor;
 }
 
-/** Ranks one arrangement's CURRENT month. Lower is more urgent. */
-export function billingUrgency(item: ContractEscrowDto): BillingUrgency {
+/** Ranks one arrangement's month to pay. Lower is more urgent. */
+export function billingUrgency(item: ContractEscrowDto, now: Date = new Date()): BillingUrgency {
   if (item.paused) return 'paused';
   // Nothing left to pay this month (credit, or paid already): say nothing.
   if (amountDue(item) <= 0) return 'none';
+  if (nextLessonAtRisk(item, now)) return 'next_unpaid';
   if (item.overdue) return 'overdue';
   if (item.unfundedSessions > 0) return 'unpaid_sessions';
   if (!item.funded) return 'due';
   return 'none';
 }
 
-const ORDER: BillingUrgency[] = ['paused', 'overdue', 'earlier_balance', 'unpaid_sessions', 'due', 'none'];
+const ORDER: BillingUrgency[] = [
+  'paused',
+  'next_unpaid',
+  'overdue',
+  'earlier_balance',
+  'unpaid_sessions',
+  'due',
+  'none',
+];
 
 const FULL_MONTHS = [
   'January',
@@ -88,10 +123,10 @@ interface Ask {
  * taught (decision 2026-11, 1C). Each earlier month is its own payment so its
  * money lands in that month.
  */
-function asksFor(items: ContractEscrowDto[]): Ask[] {
+function asksFor(items: ContractEscrowDto[], now: Date): Ask[] {
   const asks: Ask[] = [];
   for (const item of items) {
-    const urgency = billingUrgency(item);
+    const urgency = billingUrgency(item, now);
     if (urgency !== 'none') asks.push({ urgency, item, amountMinor: Math.max(0, amountDue(item)) });
     for (const balance of item.earlierBalances ?? []) {
       if (balance.amountMinor > 0) {
@@ -124,14 +159,35 @@ export function formatDueDate(iso: string | null | undefined): string | null {
 }
 
 /**
+ * A deadline as "1:00pm on 12 Sep", or "1:00pm today" / "1:00pm tomorrow".
+ *
+ * Read in UTC on purpose: that is Ghana's time all year (no daylight saving),
+ * and every user is in Ghana — the same reason the server's notifications name
+ * Africa/Accra. Reading the device zone instead would print a different hour on
+ * a phone set to anything else.
+ */
+export function formatDeadline(iso: string | null | undefined, now: Date = new Date()): string | null {
+  if (!iso) return null;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  const h = at.getUTCHours();
+  const clock = `${h % 12 === 0 ? 12 : h % 12}:${String(at.getUTCMinutes()).padStart(2, '0')}${h < 12 ? 'am' : 'pm'}`;
+  const day = at.toISOString().slice(0, 10);
+  if (day === now.toISOString().slice(0, 10)) return `${clock} today`;
+  if (day === new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10)) return `${clock} tomorrow`;
+  return `${clock} on ${formatDueDate(day)}`;
+}
+
+/**
  * The single most urgent thing to say, or null when nothing is owed.
  * `money` is injected so this file never imports React Native.
  */
 export function billingPrompt(
   items: ContractEscrowDto[] | undefined,
   money: MoneyFormatter,
+  now: Date = new Date(),
 ): BillingPrompt | null {
-  const asks = asksFor(items ?? []);
+  const asks = asksFor(items ?? [], now);
   if (asks.length === 0) return null;
 
   const sorted = [...asks].sort(
@@ -143,38 +199,50 @@ export function billingPrompt(
   const by = formatDueDate(item.dueOn);
   const month = period ? (monthName(period) ?? 'an earlier month') : '';
 
+  const ends = formatDueDate(item.endsOn);
+  // Past the cut-off but not yet swept (it runs every few minutes): there is no
+  // deadline left to name, only "now".
+  const callOff = cutoffPassed(item, now) ? null : formatDeadline(item.callOffAt, now);
   const copy: Record<BillingPrompt['urgency'], { title: string; detail: string }> = {
     paused:
       amountMinor > 0
         ? {
-            title: 'Lessons are paused until you pay',
-            detail: `${who}'s lessons won't run until this month is paid. Pay ${amount} to resume them.`,
+            title: 'Lessons are off until you pay',
+            detail: `${who}'s lessons aren't going ahead because they haven't been paid for. Pay ${amount} and the next one goes ahead.${ends ? ` If nothing is paid by ${ends}, the arrangement ends.` : ''}`,
           }
         : {
             // Credit covers the month but has not been applied to it yet.
-            title: 'Lessons are paused',
-            detail: `Your credit covers this month. Apply it to resume ${who}'s lessons.`,
+            title: 'Lessons are off for now',
+            detail: `Your credit covers this month. Apply it so ${who}'s next lesson goes ahead.`,
           },
+    next_unpaid: {
+      title: `Pay ${amount} for ${who}'s next lesson`,
+      detail: callOff
+        ? `Lessons only go ahead once they're paid for. If it isn't paid by ${callOff}, the lesson is called off.`
+        : cutoffPassed(item, now)
+          ? `It's about to be called off because it isn't paid for. Pay now for the next one to go ahead.`
+          : `Lessons only go ahead once they're paid for — pay before the next one.`,
+    },
     earlier_balance: {
       title: `${amount} still owed for ${month}`,
       detail: `Some of ${who}'s ${month} lessons were taught but aren't fully paid for. Your tutor is paid for them once you settle this.`,
     },
     overdue: {
       title: `${amount} is overdue`,
-      detail: `This month's lessons for ${who} aren't paid for yet. Pay now so they keep running.`,
+      detail: `This month's lessons for ${who} aren't paid for yet. Lessons only go ahead once they're paid for.`,
     },
     unpaid_sessions: {
       title: `${amount} due for this month`,
       detail:
         item.unfundedSessions === 1
-          ? `1 lesson has already been taught unpaid. Lessons keep running for a short while, then pause.`
-          : `${item.unfundedSessions} lessons have already been taught unpaid. Lessons keep running for a short while, then pause.`,
+          ? `1 lesson was taught before it was paid for. New lessons only go ahead once they're paid for.`
+          : `${item.unfundedSessions} lessons were taught before they were paid for. New lessons only go ahead once they're paid for.`,
     },
     due: {
       title: `${amount} due for this month`,
       detail: by
-        ? `Pay by ${by} so ${who}'s lessons aren't interrupted.`
-        : `Pay for ${who}'s lessons this month so they aren't interrupted.`,
+        ? `Pay by ${by} so ${who}'s lessons go ahead.`
+        : `Lessons only go ahead once they're paid for — pay for ${who}'s lessons this month.`,
     },
   };
 
@@ -192,83 +260,79 @@ export function billingPrompt(
 // --- the tutor's side of the same month --------------------------------------
 
 /**
- * What a TUTOR needs to be told about an unpaid month.
+ * What a TUTOR needs to be told about a family's payments.
  *
- * `GET /me/escrow` has always served both parties, but the only surface built on
- * it was the parent's "pay now" card — so the tutor, who is the one actually
- * carrying the exposure, learned nothing until the cap tripped and their
- * upcoming lessons were cancelled out from under them. They had already taught
- * the unpaid ones by then.
+ * Every lesson is paid for before it happens (decision 2026-11), so what matters
+ * to a tutor is whether their NEXT lesson is going ahead: one still unpaid near
+ * its start is called off, and they must know before they set off. Nothing
+ * further out is surfaced — a month that is merely due is the family's own
+ * business and costs the tutor nothing.
  *
  * Deliberately NOT the parent's prompt with different words. A tutor cannot pay
- * this, so there is no CTA to give them; what they need is how much unpaid work
- * they are carrying and when lessons stop.
+ * this, so there is no CTA to give them.
  */
-export type TutorBillingUrgency = 'paused' | 'at_risk' | 'unpaid_work' | 'none';
+export type TutorBillingUrgency = 'paused' | 'next_unpaid' | 'unpaid_work' | 'none';
 
 export interface TutorBillingPrompt {
   urgency: Exclude<TutorBillingUrgency, 'none'>;
   item: ContractEscrowDto;
   title: string;
   detail: string;
-  /** How many OTHER arrangements are also unpaid. */
+  /** How many OTHER arrangements also need the tutor's attention. */
   alsoAffected: number;
-  /** What the tutor has taught unpaid across every arrangement. */
+  /** What the tutor taught before it was paid for, across every arrangement. */
   totalUnpaidMinor: number;
 }
 
-/**
- * Only two things reach the tutor: work they have delivered unpaid, and lessons
- * that have stopped.
- *
- * A month that is merely due, or even overdue, with nothing delivered against it
- * is the family's own business and costs the tutor nothing — surfacing it would
- * tell a tutor their client is late on a bill they have no part in, which is
- * friction bought for no benefit. The moment an unpaid lesson has actually been
- * TAUGHT, it is the tutor's business.
- */
-export function tutorBillingUrgency(item: ContractEscrowDto): TutorBillingUrgency {
+export function tutorBillingUrgency(item: ContractEscrowDto, now: Date = new Date()): TutorBillingUrgency {
   if (item.paused) return 'paused';
-  if (item.unfundedSessions <= 0) return 'none';
-  // The cap is per contract (it scales with that contract's weekly cadence), so
-  // "one lesson left" is only meaningful against this row's own number.
-  return item.unfundedSessions >= item.exposureCapSessions - 1 ? 'at_risk' : 'unpaid_work';
+  if (nextLessonAtRisk(item, now)) return 'next_unpaid';
+  // Work taught before the paid-before rule, still unpaid.
+  if (item.unfundedSessions > 0) return 'unpaid_work';
+  return 'none';
 }
 
-const TUTOR_ORDER: TutorBillingUrgency[] = ['paused', 'at_risk', 'unpaid_work', 'none'];
+const TUTOR_ORDER: TutorBillingUrgency[] = ['paused', 'next_unpaid', 'unpaid_work', 'none'];
 
 /** The single most urgent thing to tell the tutor, or null when there is nothing. */
 export function tutorBillingPrompt(
   items: ContractEscrowDto[] | undefined,
   money: MoneyFormatter,
+  now: Date = new Date(),
 ): TutorBillingPrompt | null {
-  const affected = (items ?? []).filter((i) => tutorBillingUrgency(i) !== 'none');
+  const affected = (items ?? []).filter((i) => tutorBillingUrgency(i, now) !== 'none');
   if (affected.length === 0) return null;
 
   const sorted = [...affected].sort(
     (a, b) =>
-      TUTOR_ORDER.indexOf(tutorBillingUrgency(a)) - TUTOR_ORDER.indexOf(tutorBillingUrgency(b)) ||
+      TUTOR_ORDER.indexOf(tutorBillingUrgency(a, now)) - TUTOR_ORDER.indexOf(tutorBillingUrgency(b, now)) ||
       b.unfundedMinor - a.unfundedMinor,
   );
   const item = sorted[0]!;
-  const urgency = tutorBillingUrgency(item) as TutorBillingPrompt['urgency'];
+  const urgency = tutorBillingUrgency(item, now) as TutorBillingPrompt['urgency'];
   const who = item.counterpartName ?? 'this family';
   const n = item.unfundedSessions;
   const lessons = `${n} ${n === 1 ? 'lesson' : 'lessons'}`;
   const worth = money(item.unfundedMinor, item.currency);
+  const ends = formatDueDate(item.endsOn);
+  const callOff = cutoffPassed(item, now) ? null : formatDeadline(item.callOffAt, now);
 
   const copy: Record<TutorBillingPrompt['urgency'], { title: string; detail: string }> = {
     paused: {
-      title: 'These lessons are paused',
-      detail: `${who} hasn't paid for this month, so upcoming lessons are on hold until they do. You'll still be paid for everything you've already taught.`,
+      title: `Lessons with ${who} are off for now`,
+      detail: `${who} hasn't paid, so lessons are called off until they do — please don't travel to them.${ends ? ` If nothing is paid by ${ends}, the arrangement ends.` : ''} You're paid for everything you've already taught.`,
     },
-    at_risk: {
-      title: `${lessons} taught unpaid`,
-      detail: `${who} hasn't paid for this month. Upcoming lessons pause at ${item.exposureCapSessions}, so they may stop shortly. You'll be paid the ${worth} once it's settled.`,
+    next_unpaid: {
+      title: `Your next lesson with ${who} isn't paid for yet`,
+      detail: callOff
+        ? `If it isn't paid by ${callOff}, it's called off and we'll tell you before you need to set off.`
+        : cutoffPassed(item, now)
+          ? `It's about to be called off because it isn't paid for — please don't set off unless we tell you it's paid.`
+          : `If it isn't paid for in time, it's called off and we'll tell you before you need to set off.`,
     },
     unpaid_work: {
       title: `${lessons} taught unpaid`,
-      detail: `${who} hasn't paid for this month yet. You'll be paid the ${worth} when they do — lessons carry on for now.`,
+      detail: `${who} hasn't paid for ${n === 1 ? 'a lesson' : 'lessons'} you taught. You'll be paid the ${worth} when they do.`,
     },
   };
 

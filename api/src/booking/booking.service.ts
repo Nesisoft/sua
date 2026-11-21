@@ -13,6 +13,7 @@ import {
   slotWithinWindows,
   wardDiscountBps,
   weeksForMonths,
+  ROLLING_BOOKING_MONTHS,
   type BookingDetailDto,
   type BookingDto,
   type BookingLineDto,
@@ -86,11 +87,9 @@ export class BookingService {
     }
     const currency = (dto.currency ?? 'GHS').toUpperCase();
     const feeRule = await this.currentFeeRule(currency);
-    if (dto.durationMonths < feeRule.minContractMonths) {
-      throw new BadRequestException(
-        `Minimum contract length is ${feeRule.minContractMonths} months`,
-      );
-    }
+    // Arrangements roll month to month (decision 2026-11): no minimum term, so
+    // `fee_rules.min_contract_months` is no longer enforced and whatever an older
+    // build sends for `durationMonths` is ignored.
 
     // Per-session model: each line is ONE session (per ward, per level) covering
     // 1–3 subjects. Accept subjectIds[] (preferred) or a legacy single subjectId.
@@ -143,7 +142,7 @@ export class BookingService {
       throw new BadRequestException('Unknown subject in booking');
     }
 
-    const weeks = weeksForMonths(dto.durationMonths);
+    const weeks = weeksForMonths(ROLLING_BOOKING_MONTHS);
     const resolved = normalized.map(({ line, subjectIds }) => {
       const ward = wardById.get(line.wardId)!;
       if (ward.levelId == null) {
@@ -187,7 +186,7 @@ export class BookingService {
         teacherId: dto.teacherId,
         status: 'draft',
         currency,
-        durationMonths: dto.durationMonths,
+        durationMonths: ROLLING_BOOKING_MONTHS,
         estimatedTotalMinor: estimatedTotal,
         bookingFeeMinor: bookingFee,
       }),

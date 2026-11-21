@@ -103,6 +103,11 @@ export class SchedulerJobsService {
     return this.escrowLifecycle.sweep(now);
   }
 
+  /** Call off lessons about to start that nobody has paid for (decision 2026-11). */
+  callOffUnpaid(now = new Date()): Promise<{ calledOff: number; arrangements: number }> {
+    return this.escrowLifecycle.callOffUnpaid(now);
+  }
+
   advanceContracts(
     now = new Date(),
   ): Promise<{ toTrial: number; toActive: number; toCompleted: number }> {
@@ -139,5 +144,9 @@ export const JOBS: Record<
   retention: { everyMs: DAY, run: (j, now) => j.retentionPurge(now) },
   'advance-contracts': { everyMs: DAY, run: (j, now) => j.advanceContracts(now) },
   'escrow-billing': { everyMs: DAY, run: (j, now) => j.escrowBilling(now) },
+  // Often, because it decides whether a tutor sets off: a lesson still unpaid
+  // LESSON_PAYMENT_CUTOFF_HOURS before it starts is called off. Database only at
+  // idle — no Redis — so the frequency costs nothing on the metered Redis.
+  'call-off-unpaid': { everyMs: 10 * MINUTE, run: (j, now) => j.callOffUnpaid(now) },
   'child-safety-renewal': { everyMs: DAY, run: (j, now) => j.childSafetyRenewal(now) },
 };

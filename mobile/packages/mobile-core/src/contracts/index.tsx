@@ -6,7 +6,8 @@ import type { ContractAmendmentDto, DeliveryMode } from '@sua/shared';
 import { useApi, useAuth } from '../provider';
 import { useToast } from '../ui/toast';
 import { qk } from '../query/keys';
-import { useAmendments, useContractEscrow, useSessions, useSubjects } from '../query/hooks';
+import { useAmendments, useContractEscrow, useContractStop, useSessions, useSubjects } from '../query/hooks';
+import { formatDueDate } from '../billing/prompt';
 import { AlertNote, Button, Card, Chip, Field, IconTile, Label, Muted, SectionTitle, StatusBadge } from '../ui';
 import { colors, fonts, styles } from '../theme';
 import { money } from '../utils/format';
@@ -40,6 +41,9 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const myId = useAuth((s) => s.session?.userId);
+  const myRole = useAuth((s) => s.session?.role);
+  const stop = useContractStop(contractId);
+  const [stopOpen, setStopOpen] = useState(false);
   const amendments = useAmendments(contractId);
   const escrow = useContractEscrow(contractId);
   const sessions = useSessions();
@@ -128,6 +132,19 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
     onError: (err) => toast.error(messageOf(err)),
   });
 
+  const stopMutation = useMutation({
+    mutationFn: (undo: boolean) => (undo ? api.undoContractStop(contractId) : api.stopContract(contractId)),
+    onSuccess: async (res, undo) => {
+      setStopOpen(false);
+      qc.setQueryData(qk.contractStop(contractId), res);
+      await run(
+        async () => {},
+        undo ? 'The arrangement carries on' : `Stopping after ${formatDueDate(res.stopsOn) ?? 'this month'}`,
+      );
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
   const list = amendments.data ?? [];
   const cancellationOpen = list.some((a) => a.amendmentType === 'contract_cancellation' && a.status === 'proposed');
 
@@ -160,9 +177,22 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
         <AlertNote tone="info" icon="information-outline">Changes can be proposed once sessions are scheduled.</AlertNote>
       )}
 
+      {!frozen ? (
+        <StopAfterThisMonth
+          stopsOn={stop.data?.stopsOn ?? null}
+          requestedBy={stop.data?.requestedBy ?? null}
+          canStop={!!stop.data?.canStop}
+          canUndo={!!stop.data?.canUndo}
+          mine={!!stop.data?.requestedBy && stop.data.requestedBy === myRole}
+          busy={stopMutation.isPending}
+          onStop={() => setStopOpen(true)}
+          onUndo={() => stopMutation.mutate(true)}
+        />
+      ) : null}
+
       {!cancellationOpen && (
         <Button
-          title={frozen ? 'End this arrangement' : 'Request to end this contract'}
+          title={frozen ? 'End this arrangement' : 'Ask to end it now'}
           tone="danger"
           icon="close-circle-outline"
           onPress={() => setCancelOpen(true)}
@@ -209,16 +239,17 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
                 ? 'This ends it straight away — nobody else has to agree. Lessons that already went ahead are paid ' +
                   'to your tutor, and everything left for lessons that have not happened comes back to you in ' +
                   'full, with no cancellation fee. It cannot be undone.'
-                : 'The other party must approve before it takes effect. Future sessions stop. Lessons already ' +
-                  'taught are paid to your tutor first, and the rest of your escrow is refunded per Sua’s ' +
-                  'cancellation policy — a late cancellation may carry a one-session fee.'}
+                : 'The other party must agree before it takes effect. Then future lessons stop, lessons already ' +
+                  'taught are paid for, and every lesson that has not happened is refunded in full — there is ' +
+                  'no cancellation fee. To finish at the end of the month without asking, use “Stop after this ' +
+                  'month” instead.'}
             </Muted>
             <Field label="Reason (optional)" value={cancelReason} onChangeText={setCancelReason} placeholder="Tell them why" />
           </Dialog.Content>
           <Dialog.Actions>
-            <Button title={frozen ? 'Keep waiting' : 'Keep contract'} tone="ghost" compact full={false} onPress={() => setCancelOpen(false)} />
+            <Button title={frozen ? 'Keep waiting' : 'Keep going'} tone="ghost" compact full={false} onPress={() => setCancelOpen(false)} />
             <Button
-              title={frozen ? 'End and refund' : 'Request cancellation'}
+              title={frozen ? 'End and refund' : 'Ask to end now'}
               tone="danger"
               compact
               full={false}
@@ -228,8 +259,78 @@ export function AmendmentsPanel({ contractId }: { contractId: string }) {
           </Dialog.Actions>
         </Dialog>
       </Portal>
+
+      <Portal>
+        <Dialog visible={stopOpen} onDismiss={() => setStopOpen(false)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
+          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>Stop after this month?</Dialog.Title>
+          <Dialog.Content style={{ gap: 14 }}>
+            <Muted>
+              {myRole === 'parent'
+                ? 'Lessons carry on until the end of this month. Then the arrangement ends, and any money not ' +
+                  'used is refunded to you. Your tutor is told — nobody has to agree, and you can change your ' +
+                  'mind until then.'
+                : 'Lessons carry on until the end of this month. Then the arrangement ends, and you are paid for ' +
+                  'every lesson you taught. The family is told — nobody has to agree, and you can change your ' +
+                  'mind until then.'}
+            </Muted>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button title="Keep going" tone="ghost" compact full={false} onPress={() => setStopOpen(false)} />
+            <Button
+              title="Stop after this month"
+              tone="danger"
+              compact
+              full={false}
+              loading={stopMutation.isPending}
+              onPress={() => stopMutation.mutate(false)}
+            />
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
     </>
   );
+}
+
+/**
+ * Arrangements roll month to month (decision 2026-11). Either side may stop at
+ * the end of the month without asking; the one who chose it can change their
+ * mind until then.
+ */
+function StopAfterThisMonth({
+  stopsOn,
+  requestedBy,
+  canStop,
+  canUndo,
+  mine,
+  busy,
+  onStop,
+  onUndo,
+}: {
+  stopsOn: string | null;
+  requestedBy: 'parent' | 'teacher' | null;
+  canStop: boolean;
+  canUndo: boolean;
+  mine: boolean;
+  busy: boolean;
+  onStop: () => void;
+  onUndo: () => void;
+}) {
+  const day = formatDueDate(stopsOn);
+  if (stopsOn && day) {
+    const who = requestedBy ? (mine ? 'You chose to stop it.' : `The ${requestedBy === 'parent' ? 'family' : 'tutor'} chose to stop it.`) : '';
+    return (
+      <View style={{ gap: 8 }}>
+        <AlertNote tone="warn" icon="calendar-end">
+          {`This arrangement ends after ${day}. ${who} Lessons carry on until then, and any money not used is refunded.`.trim()}
+        </AlertNote>
+        {canUndo ? (
+          <Button title="Keep going instead" tone="ghost" icon="restore" loading={busy} onPress={onUndo} />
+        ) : null}
+      </View>
+    );
+  }
+  if (!canStop) return null;
+  return <Button title="Stop after this month" tone="ghost" icon="calendar-end" onPress={onStop} />;
 }
 
 function AmendmentCard({

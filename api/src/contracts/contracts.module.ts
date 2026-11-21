@@ -17,6 +17,8 @@ import { WalletModule } from '../wallet/wallet.module';
 import { AdminContractsController } from './admin-contracts.controller';
 import { AmendmentsController } from './amendments.controller';
 import { AmendmentsService } from './amendments.service';
+import { ContractStopController } from './contract-stop.controller';
+import { ContractStopService } from './contract-stop.service';
 import { ContractLifecycleService } from './contract-lifecycle.service';
 import { MeetingLinkController } from './meeting-link.controller';
 import { MeetingLinkService } from './meeting-link.service';
@@ -46,13 +48,14 @@ import { MeetingPointService } from './meeting-point.service';
     CommsModule,
   ],
   controllers: [
+    ContractStopController,
     MeetingLinkController,
     AmendmentsController,
     AdminContractsController,
     MeetingPointController,
     AdminMeetingPointController,
   ],
-  providers: [AmendmentsService, ContractLifecycleService, MeetingLinkService, MeetingPointService],
+  providers: [AmendmentsService, ContractLifecycleService, ContractStopService, MeetingLinkService, MeetingPointService],
   exports: [ContractLifecycleService, MeetingPointService],
 })
 export class ContractsModule {}

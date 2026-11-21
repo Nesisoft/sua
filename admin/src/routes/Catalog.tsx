@@ -187,8 +187,6 @@ export function Catalog() {
                       <Field label="2nd-ward discount" value={bpsPct(f.ward2DiscountBps)} />
                       <Field label="3rd+-ward discount" value={bpsPct(f.ward3plusDiscountBps)} />
                       <Field label="No-access fee" value={bpsPct(f.noAccessFeeBps)} />
-                      <Field label="Trial days" value={String(f.trialDays)} />
-                      <Field label="Min contract" value={`${f.minContractMonths} months`} />
                       <Field label="Escrow auto-release" value={`${f.escrowAutoreleaseHours}h`} />
                       <Field label="Dispute window" value={`${f.disputeWindowHours}h`} />
                     </div>
@@ -435,8 +433,8 @@ function FeeRuleDialog({ entity, currencies, onClose }: { entity?: CatalogFeeRul
   const [ward2, setWard2] = useState(entity ? toPct(entity.ward2DiscountBps) : '10');
   const [ward3, setWard3] = useState(entity ? toPct(entity.ward3plusDiscountBps) : '15');
   const [noAccess, setNoAccess] = useState(entity ? toPct(entity.noAccessFeeBps) : '30');
-  const [trial, setTrial] = useState(entity ? String(entity.trialDays) : '14');
-  const [minMonths, setMinMonths] = useState(entity ? String(entity.minContractMonths) : '3');
+  // No trial days or minimum term: arrangements roll month to month (decision
+  // 2026-11). The columns stay in the schema, unused, and are left untouched.
   const [escrowH, setEscrowH] = useState(entity ? String(entity.escrowAutoreleaseHours) : '72');
   const [disputeH, setDisputeH] = useState(entity ? String(entity.disputeWindowHours) : '48');
   const [close, setClose] = useState(entity?.effectiveTo ?? '');
@@ -449,8 +447,6 @@ function FeeRuleDialog({ entity, currencies, onClose }: { entity?: CatalogFeeRul
     ward2DiscountBps: toBps(ward2),
     ward3plusDiscountBps: toBps(ward3),
     noAccessFeeBps: toBps(noAccess),
-    trialDays: Number(trial),
-    minContractMonths: Number(minMonths),
     escrowAutoreleaseHours: Number(escrowH),
     disputeWindowHours: Number(disputeH),
   };
@@ -475,8 +471,6 @@ function FeeRuleDialog({ entity, currencies, onClose }: { entity?: CatalogFeeRul
         <Row label="2nd-ward discount %"><Input value={ward2} onChange={(e) => setWard2(e.target.value)} inputMode="decimal" /></Row>
         <Row label="3rd+-ward discount %"><Input value={ward3} onChange={(e) => setWard3(e.target.value)} inputMode="decimal" /></Row>
         <Row label="No-access fee %"><Input value={noAccess} onChange={(e) => setNoAccess(e.target.value)} inputMode="decimal" /></Row>
-        <Row label="Trial days"><Input value={trial} onChange={(e) => setTrial(e.target.value)} inputMode="numeric" /></Row>
-        <Row label="Min contract (months)"><Input value={minMonths} onChange={(e) => setMinMonths(e.target.value)} inputMode="numeric" /></Row>
         <Row label="Escrow auto-release (h)"><Input value={escrowH} onChange={(e) => setEscrowH(e.target.value)} inputMode="numeric" /></Row>
         <Row label="Dispute window (h)"><Input value={disputeH} onChange={(e) => setDisputeH(e.target.value)} inputMode="numeric" /></Row>
       </div>

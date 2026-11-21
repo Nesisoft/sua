@@ -73,11 +73,14 @@ export class CreateBookingDto {
   @IsUUID()
   teacherId!: string;
 
-  // Lower bound is enforced against fee_rules.min_contract_months in the service.
+  // Ignored since arrangements became rolling monthly (decision 2026-11): every
+  // booking is stored as one month and carries on until someone stops it. Still
+  // accepted so an installed build that sends 3/6/12 is not refused.
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Max(36)
-  durationMonths!: number;
+  durationMonths?: number;
 
   @IsOptional()
   @IsString()

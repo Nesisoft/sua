@@ -11,6 +11,13 @@ import type { BookingStatus, ContractStatus, DeliveryMode } from './enums';
 /** 52 weeks / 12 months — used to convert a contract's duration to billable weeks. */
 export const WEEKS_PER_MONTH = 52 / 12;
 
+/**
+ * Every booking is one month, rolling (decision 2026-11): an arrangement carries
+ * on month to month with no minimum term until someone stops it. The estimate a
+ * booking shows, and the booking fee worked out from it, cover one month.
+ */
+export const ROLLING_BOOKING_MONTHS = 1;
+
 /** Billable weeks for a whole-month contract duration (rounded to the nearest week). */
 export function weeksForMonths(durationMonths: number): number {
   return Math.round(durationMonths * WEEKS_PER_MONTH);
@@ -78,7 +85,8 @@ export interface BookingLineRequest {
 
 export interface CreateBookingRequest {
   teacherId: string;
-  durationMonths: number;
+  /** Ignored by the server since bookings became rolling monthly; omit it. */
+  durationMonths?: number;
   currency?: string;
   lines: BookingLineRequest[];
 }

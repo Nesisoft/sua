@@ -102,7 +102,7 @@ export function BookingDetail() {
       </Button>
       <PageHeader
         title="Booking match"
-        description={`${b.durationMonths} month${b.durationMonths === 1 ? '' : 's'} · ${b.lines.length} line${b.lines.length === 1 ? '' : 's'}`}
+        description={`${b.durationMonths > 1 ? `${b.durationMonths}-month term` : 'Month to month'} · ${b.lines.length} line${b.lines.length === 1 ? '' : 's'}`}
         actions={
           <Badge variant={statusVariant(b.status)} className="capitalize">
             {humanize(b.status)}
@@ -180,7 +180,7 @@ export function BookingDetail() {
             <CardContent className="space-y-2 pt-0 text-sm">
               <Row label="Parent" value={b.parentName ?? <IdTag id={b.parentId} />} />
               <Row label="Teacher" value={b.teacherName ?? <IdTag id={b.teacherId} />} />
-              <Row label="Duration" value={`${b.durationMonths} month${b.durationMonths === 1 ? '' : 's'}`} />
+              <Row label="Plan" value={b.durationMonths > 1 ? `${b.durationMonths}-month term` : 'Month to month'} />
               <Row label="Estimated total" value={money(b.estimatedTotalMinor, b.currency)} />
               <Row label="Booking fee" value={money(b.bookingFeeMinor, b.currency)} />
               {b.contractStatus && (
@@ -220,8 +220,8 @@ export function BookingDetail() {
               </CardHeader>
               <CardContent className="space-y-2 pt-0">
                 <p className="text-xs text-muted-foreground">
-                  Force-cancels this contract (bypasses counter-party approval). Future sessions stop; unused escrow is
-                  refunded, minus a one-session penalty only when attributed to the parent after the trial window.
+                  Force-cancels this contract (bypasses counter-party approval). Future sessions stop; everything not owed
+                  for lessons already taught is refunded, with no penalty.
                 </p>
                 <Button variant="ghost" className="w-full text-destructive" disabled={busy} onClick={() => setCancelOpen(true)}>
                   Cancel contract
@@ -302,9 +302,8 @@ export function BookingDetail() {
           <DialogHeader>
             <DialogTitle>Cancel contract</DialogTitle>
             <DialogDescription>
-              Force-cancels the contract. “On behalf of” drives the money rule: a parent-attributed cancel after the
-              trial window carries a one-session penalty (paid to the teacher); teacher-attributed or within-trial
-              carries none. Delivered sessions stay settled.
+              Force-cancels the contract on behalf of one side. There is no penalty either way: everything not owed
+              for lessons already taught is refunded. Delivered sessions stay settled.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">

@@ -22,6 +22,8 @@ import {
   humanize,
   money,
   monthName,
+  formatDeadline,
+  formatDueDate,
   qk,
   styles,
   useApi,
@@ -56,7 +58,8 @@ export default function BookingDetail() {
   const payments = usePayments();
 
   const fund = useMutation({
-    // `period` only for an EARLIER month's balance; without it, this month.
+    // The month being paid: an earlier month's balance, or the month the
+    // escrow position reports — near a month's end, the NEXT month.
     mutationFn: (period?: string) => api.fundEscrow(contractId as string, period ? { period } : {}),
     onSuccess: async (res) => {
       // Money carried forward from lessons that never happened can cover the
@@ -237,7 +240,9 @@ export default function BookingDetail() {
       <Card>
         <View style={styles.rowBetween}>
           <View style={{ gap: 2 }}>
-            <Muted>Plan total · {b.durationMonths} months</Muted>
+            {/* Rolling monthly (decision 2026-11): a new booking is one month and
+                carries on. Older bookings were for a term. */}
+            <Muted>{b.durationMonths > 1 ? `Plan total · ${b.durationMonths} months` : 'About each month · month to month'}</Muted>
             <Text style={{ fontFamily: fonts.display, fontSize: 26, color: colors.brand, letterSpacing: -0.5 }}>
               {money(b.estimatedTotalMinor, b.currency)}
             </Text>
@@ -406,12 +411,16 @@ export default function BookingDetail() {
       {isActive && contractId ? (
         <>
           {/* escrow */}
-          <SectionTitle>This month’s escrow</SectionTitle>
+          <SectionTitle>
+            {esc.data && esc.data.period !== new Date().toISOString().slice(0, 7)
+              ? `Paying for ${monthName(esc.data.period) ?? 'next month'}`
+              : 'This month’s escrow'}
+          </SectionTitle>
           <Card>
             <View style={styles.row}>
               <IconTile icon={esc.data?.funded ? 'shield-check' : 'shield-alert'} tone={esc.data?.funded ? 'brand' : 'accent'} />
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.h3}>{esc.data?.funded ? 'This month is paid' : 'Fund this month'}</Text>
+                <Text style={styles.h3}>{esc.data?.funded ? 'This month is paid' : 'Pay for this month'}</Text>
                 <Muted>
                   {esc.data
                     ? esc.data.funded
@@ -423,7 +432,7 @@ export default function BookingDetail() {
                           : `${money(esc.data.dueMinor, esc.data.currency)} for ${esc.data.period}`) +
                         (esc.data.dueOn ? ` · due ${esc.data.dueOn}` : '')
                     : `≈ ${money(monthEscrow, b.currency)}`}{' '}
-                  · released to your tutor per verified session.
+                  · a lesson goes ahead once it’s paid for, and your tutor is paid after it.
                 </Muted>
               </View>
             </View>
@@ -448,23 +457,37 @@ export default function BookingDetail() {
               </>
             ) : null}
 
-            {esc.data && !esc.data.funded && esc.data.paused ? (
-              <AlertNote tone="danger" icon="pause-circle">
-                Sessions are paused until this month is paid. Fund it and they resume straight away.
+            {/* Every lesson is paid for before it happens (decision 2026-11). */}
+            {esc.data && esc.data.paused ? (
+              <AlertNote tone="danger" icon="calendar-remove">
+                Lessons are off because they haven’t been paid for. Pay and the next one goes ahead.
+                {esc.data.endsOn && formatDueDate(esc.data.endsOn)
+                  ? ` If nothing is paid by ${formatDueDate(esc.data.endsOn)}, the arrangement ends and any money left is refunded.`
+                  : ''}
               </AlertNote>
-            ) : esc.data && !esc.data.funded && esc.data.unfundedSessions > 0 ? (
+            ) : esc.data && esc.data.nextLessonPaid === false ? (
               <AlertNote tone="warn" icon="clock-alert-outline">
-                {esc.data.unfundedSessions} lesson{esc.data.unfundedSessions === 1 ? ' has' : 's have'} already
-                been taught without payment. Lessons continue for up to{' '}
-                {esc.data.exposureCapSessions} unpaid, then pause.
+                {/* Past the cut-off but not yet swept (it runs every few minutes):
+                    never name a deadline that has already gone. */}
+                {esc.data.callOffAt && new Date(esc.data.callOffAt).getTime() <= Date.now()
+                  ? 'Your next lesson isn’t paid for, so it’s about to be called off. Pay now for the one after to go ahead.'
+                  : `Your next lesson isn’t paid for yet. Pay ${
+                      formatDeadline(esc.data.callOffAt) ? `before ${formatDeadline(esc.data.callOffAt)}` : 'before it'
+                    } or it’s called off.`}
+              </AlertNote>
+            ) : null}
+            {esc.data && esc.data.unfundedSessions > 0 ? (
+              <AlertNote tone="warn" icon="cash-clock">
+                {esc.data.unfundedSessions} lesson{esc.data.unfundedSessions === 1 ? ' was' : 's were'} taught before
+                {esc.data.unfundedSessions === 1 ? ' it was' : ' they were'} paid for.
               </AlertNote>
             ) : null}
 
             {!esc.data?.funded && (stillToPay > 0 || !esc.data) ? (
-              <Button title="Fund with MoMo / card" primary icon="lock" loading={fund.isPending} onPress={() => fund.mutate(undefined)} />
+              <Button title="Pay with MoMo / card" primary icon="lock" loading={fund.isPending} onPress={() => fund.mutate(esc.data?.period)} />
             ) : esc.data?.paused ? (
               // Credit covers the month but has not been applied to it yet.
-              <Button title="Apply my credit" primary icon="cash-refund" loading={fund.isPending} onPress={() => fund.mutate(undefined)} />
+              <Button title="Apply my credit" primary icon="cash-refund" loading={fund.isPending} onPress={() => fund.mutate(esc.data?.period)} />
             ) : null}
           </Card>
 

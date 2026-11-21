@@ -88,6 +88,12 @@ export class AdminSchedulerController {
     return this.jobs.escrowBilling();
   }
 
+  @Post('call-off-unpaid')
+  @HttpCode(HttpStatus.OK)
+  callOffUnpaid(): Promise<{ calledOff: number; arrangements: number }> {
+    return this.jobs.callOffUnpaid();
+  }
+
   @Post('advance-contracts')
   @HttpCode(HttpStatus.OK)
   advanceContracts(): Promise<{ toTrial: number; toActive: number; toCompleted: number }> {

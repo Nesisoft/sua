@@ -20,6 +20,7 @@ import type {
   PolicyType,
   ReconsentPolicyType,
   ContractEscrowDto,
+  ContractStopDto,
   WelfareReportDto,
   ContractAmendmentDto,
   ConversationListItem,
@@ -705,6 +706,21 @@ export class SuaApi {
 
   getContractEscrow(contractId: string): Promise<ContractEscrowDto> {
     return this.request('GET', `/contracts/${contractId}/escrow`);
+  }
+
+  /** Whether a rolling arrangement is stopping after this month, and who chose it. */
+  getContractStop(contractId: string): Promise<ContractStopDto> {
+    return this.request('GET', `/contracts/${contractId}/stop`);
+  }
+
+  /** Stop after this month — either party, no approval needed. */
+  stopContract(contractId: string): Promise<ContractStopDto> {
+    return this.request('POST', `/contracts/${contractId}/stop`);
+  }
+
+  /** The one who chose to stop changes their mind. */
+  undoContractStop(contractId: string): Promise<ContractStopDto> {
+    return this.request('DELETE', `/contracts/${contractId}/stop`);
   }
 
   /** Ask for carried-forward credit back instead of it covering next month. */

@@ -126,12 +126,14 @@ export const envSchema = z.object({
     .transform((v) => v.toLowerCase() === 'true'),
 
   // Monthly escrow billing. Parents are asked ESCROW_DUE_LEAD_DAYS before the
-  // month's first session. If the month goes unfunded, lessons CONTINUE (a family
-  // is not cut off over a late MoMo payment) until the tutor's unpaid delivered
-  // work reaches ESCROW_EXPOSURE_WEEKS of their weekly cadence — the cap that
-  // stops the tutor carrying open-ended credit risk.
+  // month's first session. Every lesson is paid for before it happens (decision
+  // 2026-11): one still unpaid LESSON_PAYMENT_CUTOFF_HOURS before it starts is
+  // called off and both sides are told, so the tutor does not travel to it. An
+  // arrangement whose lessons have been called off for UNPAID_ARRANGEMENT_END_DAYS
+  // with nothing paid ends, and any money left is refunded.
   ESCROW_DUE_LEAD_DAYS: z.coerce.number().int().min(0).default(3),
-  ESCROW_EXPOSURE_WEEKS: z.coerce.number().int().positive().default(1),
+  LESSON_PAYMENT_CUTOFF_HOURS: z.coerce.number().int().min(0).max(72).default(3),
+  UNPAID_ARRANGEMENT_END_DAYS: z.coerce.number().int().positive().default(14),
 
   // Payouts (Phase 4): attempts before a payout drops to the manual fallback queue.
   PAYOUT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(4),

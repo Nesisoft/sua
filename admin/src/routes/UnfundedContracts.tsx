@@ -35,7 +35,7 @@ export function UnfundedContracts() {
     <>
       <PageHeader
         title="Unfunded months"
-        description="Live contracts that owe money — this month unpaid, or an earlier month funded short. Lessons keep running until the tutor's unpaid delivered work hits the exposure cap, then pause until the parent funds. A short month does NOT pause anything: it is listed so you can chase it before settlement refuses the lesson."
+        description="Live contracts that owe money — this month unpaid, or an earlier month funded short. Every lesson is paid for before it happens: one still unpaid 3 hours before it starts is called off, and an arrangement whose lessons have been called off for 14 days with nothing paid ends (unused money refunded). “Lessons off” means lessons are being called off right now."
         actions={
           <Button variant="outline" onClick={() => q.refetch()} disabled={q.isFetching}>
             Refresh
@@ -53,7 +53,7 @@ export function UnfundedContracts() {
         <Stat
           label="Tutor work at risk"
           value={rows.length ? money(atRisk) : '—'}
-          hint={`${paused} contract${paused === 1 ? '' : 's'} paused`}
+          hint={`${paused} with lessons off`}
         />
         <Stat
           label="Can’t be paid yet"
@@ -126,7 +126,7 @@ export function UnfundedContracts() {
                     </TableCell>
                     <TableCell>
                       {r.paused ? (
-                        <Badge variant="destructive">Paused</Badge>
+                        <Badge variant="destructive">Lessons off</Badge>
                       ) : r.overdue ? (
                         <Badge variant="secondary">Overdue</Badge>
                       ) : (r.outstandingMinor ?? 0) === 0 && (r.earlierBalanceMinor ?? 0) > 0 ? (

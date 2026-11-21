@@ -22,6 +22,7 @@ import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
 import { Booking, Contract, ParentProfile, Payment, User } from '../database/entities';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
+import { EscrowLifecycleService } from '../wallet/escrow-lifecycle.service';
 import { EscrowService } from '../wallet/escrow.service';
 import { PayoutService } from '../wallet/payout.service';
 import { NotificationsService } from '../comms/notifications.service';
@@ -64,6 +65,7 @@ export class PaymentsService {
     @InjectRepository(ParentProfile) private readonly parentProfiles: Repository<ParentProfile>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly escrow: EscrowService,
+    private readonly escrowLifecycle: EscrowLifecycleService,
     private readonly ledger: LedgerService,
     private readonly scheduling: SessionSchedulingService,
     private readonly config: AppConfigService,
@@ -575,6 +577,7 @@ export class PaymentsService {
       }
     } else if (payment.paymentType === 'escrow_funding') {
       await this.escrow.recordFunded(payment); // posts momo → escrow + creates the hold
+      await this.tellTutorLessonsAreBack(payment.contractId);
     }
     await this.audit.record({
       actorId: payment.parentId,
@@ -583,6 +586,28 @@ export class PaymentsService {
       entityId: payment.id,
       changes: { type: payment.paymentType },
     });
+  }
+
+  /**
+   * A family paying after lessons were called off for not being paid for: the
+   * tutor was told not to travel, so they need telling the next lesson is on.
+   * Only while that run is still going — an ordinary payment needs no message.
+   */
+  private async tellTutorLessonsAreBack(contractId: string | null): Promise<void> {
+    if (!contractId) return;
+    try {
+      if (!(await this.escrowLifecycle.unpaidRun(contractId))) return;
+      const contract = await this.contracts.findOne({ where: { id: contractId } });
+      if (!contract) return;
+      await this.notifications.record({
+        userId: contract.teacherId,
+        template: 'sessions_resumed',
+        payload: { contractId },
+      });
+    } catch (err) {
+      // Never let a courtesy message undo a payment that has been recorded.
+      this.logger.warn(`could not tell the tutor lessons are back on ${contractId}: ${String(err)}`);
+    }
   }
 
   /**

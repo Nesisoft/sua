@@ -48,9 +48,16 @@ function teacherHref(template: string, sessionId?: string, contractId?: string):
   if (template === 'review_received') return '/reviews';
   if (template === 'progress_summary_ready') return '/progress';
   if (template.startsWith('dispute_')) return '/disputes';
-  if ((template === 'amendment_proposed' || template === 'contract_cancelled') && contractId)
+  if (
+    (template === 'amendment_proposed' ||
+      template === 'contract_cancelled' ||
+      template === 'contract_stopping' ||
+      template === 'contract_stop_withdrawn') &&
+    contractId
+  )
     return `/amendments/${contractId}`;
   if (sessionId) return `/session/${sessionId}`;
+  if (template === 'contract_ended' || template === 'contract_ended_unpaid') return '/sessions';
   // Money and timetable alerts carry a contractId, not a session, so send the
   // tutor where they can actually see the effect.
   if (template.startsWith('payout_') || template === 'session_earned') return '/wallet';
@@ -69,6 +76,8 @@ const PARENT_WALLET_TEMPLATES = new Set([
   'sessions_paused_unpaid',
   'escrow_funding_due',
   'escrow_overdue',
+  'contract_ended',
+  'contract_ended_unpaid',
 ]);
 
 function parentHref(template: string, sessionId?: string, contractId?: string): string | null {
@@ -80,10 +89,19 @@ function parentHref(template: string, sessionId?: string, contractId?: string): 
   if (template === 'sessions_resumed') return '/sessions';
   // Home carries the card with the Pay button for that month.
   if (template === 'escrow_balance_due') return '/';
+  // A lesson called off for not being paid for: the next one goes ahead once
+  // it is, and Home is where the Pay button is.
+  if (template === 'lesson_called_off_unpaid') return '/';
   // Paused or ended arrangements: the Wallet list marks them and opens the one
   // screen carrying the actions (pay the month, or end it and be refunded).
   if (PARENT_WALLET_TEMPLATES.has(template)) return '/wallet';
-  if ((template === 'amendment_proposed' || template === 'contract_cancelled') && contractId)
+  if (
+    (template === 'amendment_proposed' ||
+      template === 'contract_cancelled' ||
+      template === 'contract_stopping' ||
+      template === 'contract_stop_withdrawn') &&
+    contractId
+  )
     return `/amendments/${contractId}`;
   // The pin is a CONTRACT fact, so the session screen is not where this gets
   // fixed. Send them to the picker.

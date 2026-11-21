@@ -216,7 +216,9 @@ export function planReserve(holds: EscrowHold[], draws: EscrowDraw[]): ReservePl
     const stretchable = ordered.filter((h) => canStretchTo(h, draw.day));
     const spare = stretchable.reduce((sum, h) => sum + (capacity.get(h.id) ?? 0), 0);
     if (spare < unmet) {
-      unmetDraws.push({ day: draw.day, minor: unmet });
+      // Keeps the draw's id: "is THIS lesson paid for" is asked of it
+      // (`EscrowService.unpaidUpcoming`).
+      unmetDraws.push({ ...draw, minor: unmet });
       continue;
     }
     for (const h of stretchable) {

@@ -1,50 +1,66 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { And, DataSource, In, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
 import { sumMinor, type ContractEscrowDto, type UnfundedContractDto } from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AppConfigService } from '../config/app-config.service';
 import { Contract, ContractSubject, EscrowHold, Session, User, Ward } from '../database/entities';
 import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
-import { SessionSchedulingService } from '../sessions/session-scheduling.service';
 import { pickCoveringHold } from './escrow-cover';
 import { EscrowService } from './escrow.service';
+import { SettlementService } from './settlement.service';
 
 /** Statuses where a session has been delivered but not yet paid out. */
 const DELIVERED_UNSETTLED = ['closed', 'logged', 'verified'] as const;
-/** Sessions that can still be pulled if a contract is paused for non-payment. */
-const FUTURE = ['scheduled', 'reminded'] as const;
+/** Lessons that have not happened yet. */
+const UPCOMING = ['scheduled', 'reminded'] as const;
+/**
+ * A lesson that went ahead, in any state. One of these after a called-off lesson
+ * ends the run: the family paid, and lessons are happening again.
+ */
+const WENT_AHEAD = [
+  'teacher_arrived',
+  'open',
+  'closed',
+  'logged',
+  'verified',
+  'disputed',
+  'settled',
+  'no_access',
+] as const;
 
-/** Set when the billing sweep pauses a contract; cleared when its lessons are put back. */
-const pausedKey = (contractId: string) => `escrow:paused:${contractId}`;
-/** Long enough to outlast any realistic gap between pausing and paying. */
-const PAUSE_MARKER_TTL_SECONDS = 120 * 86_400;
+/** `session_events.payload.cause` on a lesson called off because it was not paid for. */
+export const NOT_PAID_CAUSE = 'not_paid';
 
 const REMINDER_DEDUP_TTL_SECONDS = 20 * 3_600; // once a day per contract+period+kind
 /** An earlier month's balance is asked about weekly: it does not get more urgent day to day. */
 const BALANCE_REMINDER_TTL_SECONDS = 7 * 86_400;
 
+const DAY_MS = 86_400_000;
+/** How far ahead to look for the next month a family must pay — past the 28 days generated. */
+const BILLING_LOOKAHEAD_DAYS = 35;
+
 /**
- * The monthly escrow billing loop — the thing that makes the revenue model
- * actually run.
+ * The monthly billing loop.
  *
- * Sua's model is monthly prepay, but nothing in the product ever ASKED a parent
- * to pay: `computeMonthAmount` had exactly one caller, the parent-initiated pull.
- * So non-funding was the default failure mode, invisible until settlement died.
+ * Every lesson is paid for before it happens (decision 2026-11). Arrangements
+ * roll month to month; a family is asked to pay ESCROW_DUE_LEAD_DAYS before the
+ * month's first lesson, may pay any time after, and a lesson still unpaid
+ * LESSON_PAYMENT_CUTOFF_HOURS before it starts is called off — both sides told,
+ * so the tutor does not travel to it, and the family is not billed for it. If
+ * lessons keep being called off for UNPAID_ARRANGEMENT_END_DAYS with nothing
+ * paid, the arrangement ends and any money left is refunded.
  *
- * The policy (decided 2026-08):
- *  - Ask ESCROW_DUE_LEAD_DAYS before the month's first session, then chase.
- *  - If the month goes unfunded, lessons CONTINUE. A family is not cut off over a
- *    late MoMo payment, and the child keeps learning.
- *  - But the tutor does not carry open-ended credit risk: once their unpaid
- *    delivered work reaches ESCROW_EXPOSURE_WEEKS of the contract's own weekly
- *    cadence, upcoming sessions pause until the month is funded.
+ * This replaces the earlier rule (2026-08): lessons carried on unpaid until the
+ * tutor had about a week of unpaid work behind them, then paused. A tutor now
+ * never teaches a lesson nobody has paid for.
  *
- * "Paused" is DERIVED, never stored. There is no non-safeguarding suspended
- * contract state in the schema, and inventing one would let the flag drift out of
- * step with the money. Everything keys off the same question settlement asks:
- * is there a funded hold covering this session?
+ * "Paid for" is the same question settlement asks: does the shared plan
+ * (`planReserve`) meet the whole lesson, money covering lessons in date order?
+ * "Paused" and the end date are DERIVED, never stored: from the lessons called
+ * off (a `cancelled` event whose payload says `cause: 'not_paid'`) and what has
+ * happened since.
  */
 /** Contracts the billing loop acts on: confirmed and not yet finished. */
 const LIVE_CONTRACT_STATUSES = ['trial', 'active'] as const;
@@ -61,30 +77,23 @@ export class EscrowLifecycleService {
     @InjectRepository(Ward) private readonly wards: Repository<Ward>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly escrow: EscrowService,
+    private readonly settlement: SettlementService,
     private readonly notifications: NotificationsService,
     private readonly events: SessionEventsService,
-    private readonly scheduling: SessionSchedulingService,
     private readonly redis: RedisService,
     private readonly config: AppConfigService,
+    private readonly dataSource: DataSource,
   ) {}
 
   private period(d: Date): string {
     return d.toISOString().slice(0, 7);
   }
 
-  /**
-   * How many sessions of unpaid delivered work this contract may accrue before
-   * upcoming sessions pause. Scaled to the contract's own cadence so the promise
-   * reads the same for everyone — "about a week" — whether they sit once or five
-   * times a week.
-   */
-  async exposureCap(contractId: string): Promise<number> {
-    const lines = await this.lines.find({ where: { contractId } });
-    const perWeek = lines.reduce((n, l) => n + (l.sessionsPerWeek ?? 0), 0);
-    return Math.max(1, perWeek * this.config.env.ESCROW_EXPOSURE_WEEKS);
+  private cutoffMs(): number {
+    return this.config.env.LESSON_PAYMENT_CUTOFF_HOURS * 3_600_000;
   }
 
-  /** Delivered sessions with no funded hold behind them — the tutor's exposure. */
+  /** Delivered sessions with no funded hold behind them. */
   async unfundedDelivered(contractId: string): Promise<Session[]> {
     const [delivered, holds] = await Promise.all([
       this.sessions.find({ where: { contractId, status: In([...DELIVERED_UNSETTLED]) } }),
@@ -95,21 +104,97 @@ export class EscrowLifecycleService {
     );
   }
 
+  /**
+   * The current run of lessons called off for not being paid for: when the
+   * first of them was, and so when the arrangement ends if nothing changes.
+   * Null when there is none — nothing called off, or a lesson has gone ahead
+   * since (the family paid).
+   */
+  async unpaidRun(contractId: string): Promise<{ firstAt: Date; endsOn: string } | null> {
+    const row = await this.sessions
+      .createQueryBuilder('s')
+      .select('MIN(s.scheduled_start)', 'firstAt')
+      .where('s.contract_id = :contractId', { contractId })
+      .andWhere("s.status = 'cancelled'")
+      .andWhere(
+        `EXISTS (SELECT 1 FROM session_events e WHERE e.session_id = s.id
+           AND e.event_type = 'cancelled' AND e.payload->>'cause' = :cause)`,
+        { cause: NOT_PAID_CAUSE },
+      )
+      .andWhere(
+        `s.scheduled_start > COALESCE((SELECT MAX(d.scheduled_start) FROM sessions d
+           WHERE d.contract_id = :contractId AND d.status IN (:...wentAhead)), '-infinity'::timestamptz)`,
+        { wentAhead: [...WENT_AHEAD] },
+      )
+      .getRawOne<{ firstAt: Date | string | null }>();
+    if (!row?.firstAt) return null;
+    const firstAt = new Date(row.firstAt);
+    const endsOn = new Date(firstAt.getTime() + this.config.env.UNPAID_ARRANGEMENT_END_DAYS * DAY_MS)
+      .toISOString()
+      .slice(0, 10);
+    return { firstAt, endsOn };
+  }
+
+  /**
+   * The month a family is asked to pay: this month while anything in it is
+   * still owed, otherwise the month of the next lesson the money does not
+   * cover. Every lesson is paid for before it happens, and near a month's end
+   * the next lesson is often in the NEXT month — asking only about this month
+   * would say "all paid" right up to the day it is called off.
+   */
+  private async billingPeriod(contractId: string, now: Date): Promise<string> {
+    const current = this.period(now);
+    const owed = await this.escrow.monthsOwed(contractId, current, now);
+    if ((owed.months.find((m) => m.period === current)?.outstandingMinor ?? 0) > 0) return current;
+    const horizon = new Date(now.getTime() + BILLING_LOOKAHEAD_DAYS * DAY_MS);
+    const unpaid = await this.escrow.unpaidUpcoming(contractId, now, horizon);
+    const first = unpaid.reduce<Session | null>(
+      (a, b) => (!a || b.scheduledStart < a.scheduledStart ? b : a),
+      null,
+    );
+    const firstPeriod = first ? this.period(first.scheduledStart) : null;
+    return firstPeriod && firstPeriod > current ? firstPeriod : current;
+  }
+
+  /** The next lesson on the timetable and whether the money in covers it. */
+  private async nextLesson(
+    contractId: string,
+    now: Date,
+  ): Promise<{ session: Session; paid: boolean } | null> {
+    const session = await this.sessions.findOne({
+      where: { contractId, status: In([...UPCOMING]), scheduledStart: MoreThan(now) },
+      order: { scheduledStart: 'ASC' },
+    });
+    if (!session) return null;
+    // A minute past it, not the instant itself: Postgres keeps microseconds and
+    // a JS Date only milliseconds, so a window ending exactly at the start read
+    // back here can stop just short of the row and leave the lesson out — which
+    // reads as "paid". A later lesson in that minute cannot take money from this
+    // one (money covers lessons in date order).
+    const until = new Date(session.scheduledStart.getTime() + 60_000);
+    const unpaid = await this.escrow.unpaidUpcoming(contractId, now, until);
+    return { session, paid: !unpaid.some((s) => s.id === session.id) };
+  }
+
   /** Full billing picture for one contract, for both parties and for ops. */
   async statusFor(contractId: string, now: Date = new Date()): Promise<ContractEscrowDto> {
     const contract = await this.contracts.findOne({ where: { id: contractId } });
     if (!contract) throw new NotFoundException('Contract not found');
 
-    const period = this.period(now);
+    const period = await this.billingPeriod(contractId, now);
     const bounds = this.escrow.monthBounds(period);
-    const [dueMinor, holds, unfunded, cap, creditMinor, owed] = await Promise.all([
+    const [dueMinor, holds, unfunded, creditMinor, owed, next, run] = await Promise.all([
       this.escrow.computeMonthAmount(contractId, bounds),
       this.holds.find({ where: { contractId } }),
       this.unfundedDelivered(contractId),
-      this.exposureCap(contractId),
       this.escrow.creditMinor(contractId, now),
       this.escrow.monthsOwed(contractId, period, now),
+      this.nextLesson(contractId, now),
+      this.unpaidRun(contractId),
     ]);
+    // Lessons are off while a run of call-offs is going and the next lesson is
+    // not paid for either. Paying lets the next one go ahead.
+    const paused = !!run && (!next || !next.paid);
     // The same answer the Pay button charges (see `EscrowService.monthsOwed`).
     const outstandingMinor = owed.months.find((m) => m.period === period)?.outstandingMinor ?? 0;
     const earlierBalances = owed.months
@@ -163,8 +248,11 @@ export class EscrowLifecycleService {
       overdue: !!(outstandingMinor > 0 && firstSessionOn && firstSessionOn < now),
       unfundedSessions: unfunded.length,
       unfundedMinor: sumMinor(unfunded.map((s) => s.amountMinor)),
-      exposureCapSessions: cap,
-      paused: unfunded.length >= cap,
+      nextLessonAt: next ? next.session.scheduledStart.toISOString() : null,
+      nextLessonPaid: next ? next.paid : null,
+      callOffAt: next ? new Date(next.session.scheduledStart.getTime() - this.cutoffMs()).toISOString() : null,
+      paused,
+      endsOn: paused && run ? run.endsOn : null,
       contractStatus: contract.status,
     };
   }
@@ -238,15 +326,16 @@ export class EscrowLifecycleService {
   }
 
   /**
-   * One pass of the billing loop over every live contract: remind, chase, and
-   * pause or resume against the exposure cap.
+   * One daily pass of the billing loop over every live contract: apply credit,
+   * remind, chase, and end an arrangement that has gone unpaid too long.
+   * Calling off an unpaid lesson is time-critical, so it runs on its own,
+   * more often (`callOffUnpaid`).
    */
   async sweep(now: Date = new Date()): Promise<{
     reminded: number;
     overdue: number;
     balances: number;
-    paused: number;
-    resumed: number;
+    ended: number;
     creditApplied: number;
   }> {
     const live = await this.contracts.find({ where: { status: In(LIVE_CONTRACT_STATUSES) } });
@@ -254,15 +343,18 @@ export class EscrowLifecycleService {
     let reminded = 0;
     let balances = 0;
     let overdue = 0;
-    let paused = 0;
-    let resumed = 0;
+    let ended = 0;
 
     for (const contract of live) {
       try {
         // First, so everything below sees the month as it really stands: credit
-        // that covers lessons counts as paying for them (and lifts a pause it
-        // would otherwise cause) only once its hold has moved over the month.
+        // that covers lessons counts as paying for them only once its hold has
+        // moved over the month.
         if (await this.escrow.applyCredit(contract.id, now)) creditApplied++;
+        if (await this.endIfUnpaid(contract, now)) {
+          ended++;
+          continue;
+        }
         const status = await this.statusFor(contract.id, now);
         // An earlier month still owing for lessons already taught: the tutor cannot
         // be paid for them until it is settled (decision 2026-11, 1C). Asked about
@@ -283,45 +375,27 @@ export class EscrowLifecycleService {
             balances++;
           }
         }
-        if (status.dueMinor <= 0) {
-          // Nothing owed this month. A pause takes its upcoming lessons OFF the
-          // timetable, so a family that has since paid for every lesson taught
-          // lands exactly here — and must still get its lessons back.
-          if (!status.paused) resumed += (await this.resume(contract, now)) ? 1 : 0;
-          continue;
-        }
+        if (status.dueMinor <= 0 || status.funded) continue;
 
-        if (!status.funded) {
-          const leadMs = this.config.env.ESCROW_DUE_LEAD_DAYS * 86_400_000;
-          const firstSession = status.firstSessionOn ? new Date(status.firstSessionOn) : null;
-          const isOverdue = status.overdue;
-          const dueSoon = !!firstSession && firstSession.getTime() - now.getTime() <= leadMs;
-          if (isOverdue) {
-            if (await this.once(contract.id, status.period, 'overdue')) {
-              await this.notifications.record({
-                userId: contract.parentId,
-                template: 'escrow_overdue',
-                payload: { contractId: contract.id, period: status.period, amountMinor: status.outstandingMinor, currency: contract.currency },
-              });
-              overdue++;
-            }
-          } else if (dueSoon && (await this.once(contract.id, status.period, 'due'))) {
+        const leadMs = this.config.env.ESCROW_DUE_LEAD_DAYS * DAY_MS;
+        const firstSession = status.firstSessionOn ? new Date(status.firstSessionOn) : null;
+        const dueSoon = !!firstSession && firstSession.getTime() - now.getTime() <= leadMs;
+        if (status.overdue) {
+          if (await this.once(contract.id, status.period, 'overdue')) {
             await this.notifications.record({
               userId: contract.parentId,
-              template: 'escrow_funding_due',
+              template: 'escrow_overdue',
               payload: { contractId: contract.id, period: status.period, amountMinor: status.outstandingMinor, currency: contract.currency },
             });
-            reminded++;
+            overdue++;
           }
-        }
-
-        if (status.paused) {
-          paused += (await this.pause(contract, status.period, now)) ? 1 : 0;
-        } else {
-          // Lessons run below the exposure cap whether or not the month is paid,
-          // so the moment the contract is no longer paused, its lessons return —
-          // the same predicate the hourly generate sweep uses to stop or allow them.
-          resumed += (await this.resume(contract, now)) ? 1 : 0;
+        } else if (dueSoon && (await this.once(contract.id, status.period, 'due'))) {
+          await this.notifications.record({
+            userId: contract.parentId,
+            template: 'escrow_funding_due',
+            payload: { contractId: contract.id, period: status.period, amountMinor: status.outstandingMinor, currency: contract.currency },
+          });
+          reminded++;
         }
       } catch (err) {
         // One bad contract must never stop the billing loop for everyone else
@@ -331,75 +405,114 @@ export class EscrowLifecycleService {
         );
       }
     }
-    return { reminded, overdue, balances, paused, resumed, creditApplied };
+    return { reminded, overdue, balances, ended, creditApplied };
   }
 
   /**
-   * Take upcoming lessons off the timetable once the tutor's unpaid work hits
-   * the cap.
+   * Call off every lesson starting within LESSON_PAYMENT_CUTOFF_HOURS that is
+   * still not paid for, and tell both sides — the tutor so they do not travel,
+   * the family so they know the lesson is off and what happens next.
    *
-   * Upcoming lessons are REMOVED, not cancelled (`removeUpcoming`): a cancelled
-   * row blocks its slot from ever being generated again, which is how paying
-   * used to bring back only the lessons past the four weeks already on the
-   * timetable. Removing them also stops the family being billed for lessons that
-   * are not happening. A lesson whose start has already passed is history, so it
-   * is still cancelled as before.
+   * Runs every few minutes (`call-off-unpaid`). A called-off lesson is
+   * `cancelled` with `cause: 'not_paid'` on its event, so it costs the family
+   * nothing and counts towards the end date. Each lesson is re-read under a row
+   * lock: a tutor checking in at the same moment must not be overwritten.
    */
-  private async pause(contract: Contract, period: string, now: Date): Promise<boolean> {
-    const removed = await this.scheduling.removeUpcoming(contract.id, now);
-    const stale = await this.sessions.find({
-      where: { contractId: contract.id, status: In([...FUTURE]) },
+  async callOffUnpaid(now: Date = new Date()): Promise<{ calledOff: number; arrangements: number }> {
+    const until = new Date(now.getTime() + this.cutoffMs());
+    const soon = await this.sessions.find({
+      where: { status: In([...UPCOMING]), scheduledStart: And(MoreThan(now), LessThanOrEqual(until)) },
+      select: { id: true, contractId: true },
     });
-    for (const session of stale) {
-      await this.events.transition(session, 'cancelled', {
-        eventType: 'cancelled',
-        payload: { reason: 'Paused — month not funded' },
-      });
+    const contractIds = [...new Set(soon.map((s) => s.contractId))];
+    if (contractIds.length === 0) return { calledOff: 0, arrangements: 0 };
+    const live = await this.contracts.find({
+      where: { id: In(contractIds), status: In(LIVE_CONTRACT_STATUSES) },
+    });
+
+    let calledOff = 0;
+    let arrangements = 0;
+    for (const contract of live) {
+      try {
+        // Credit left in a finished month counts as paying; moving its hold now
+        // means settlement can reach the money once the lesson has happened.
+        await this.escrow.applyCredit(contract.id, now);
+        const unpaid = await this.escrow.unpaidUpcoming(contract.id, now, until);
+        if (unpaid.length === 0) continue;
+        const runBefore = await this.unpaidRun(contract.id);
+
+        const off: Session[] = [];
+        for (const candidate of unpaid) {
+          const done = await this.dataSource.transaction(async (m) => {
+            const locked = await m.findOne(Session, {
+              where: { id: candidate.id },
+              lock: { mode: 'pessimistic_write' },
+            });
+            if (!locked || !(UPCOMING as readonly string[]).includes(locked.status)) return null;
+            return this.events.transition(locked, 'cancelled', {
+              eventType: 'cancelled',
+              manager: m,
+              payload: { cause: NOT_PAID_CAUSE, reason: 'Not paid for before the lesson' },
+            });
+          });
+          if (done) off.push(done);
+        }
+        if (off.length === 0) continue;
+        calledOff += off.length;
+        arrangements++;
+
+        const first = off.reduce((a, b) => (a.scheduledStart <= b.scheduledStart ? a : b));
+        const endsOn =
+          runBefore?.endsOn ??
+          new Date(first.scheduledStart.getTime() + this.config.env.UNPAID_ARRANGEMENT_END_DAYS * DAY_MS)
+            .toISOString()
+            .slice(0, 10);
+        // First name only: this goes out over SMS in clear.
+        const ward = first.wardId ? await this.wards.findOne({ where: { id: first.wardId } }) : null;
+        const payload = {
+          contractId: contract.id,
+          sessionId: first.id,
+          scheduledStart: first.scheduledStart.toISOString(),
+          lessons: off.length,
+          endsOn,
+          wardName: ward?.fullName?.split(' ')[0] || null,
+        };
+        await this.notifications.recordMany([
+          { userId: contract.parentId, template: 'lesson_called_off_unpaid', payload: { ...payload, audience: 'parent' } },
+          { userId: contract.teacherId, template: 'lesson_called_off_unpaid', payload: { ...payload, audience: 'teacher' } },
+        ]);
+      } catch (err) {
+        this.logger.warn(
+          `call-off failed for contract ${contract.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
-    if (removed + stale.length === 0) return false;
-    // Remembered so the lessons are put back, and the family told, once the
-    // contract is no longer paused. Losing the marker costs only the message:
-    // the hourly generate sweep restores the lessons on its own.
-    await this.redis.client.set(pausedKey(contract.id), period, 'EX', PAUSE_MARKER_TTL_SECONDS);
-    // Both sides need to know: the family so they can pay, the tutor so they do
-    // not travel to a lesson that is no longer happening.
-    await this.notifications.recordMany([
-      {
-        userId: contract.parentId,
-        template: 'sessions_paused_unpaid',
-        payload: { contractId: contract.id, period },
-      },
-      {
-        userId: contract.teacherId,
-        template: 'sessions_paused_unpaid',
-        payload: { contractId: contract.id, period },
-      },
-    ]);
-    this.logger.warn(`contract ${contract.id} paused for non-payment (period ${period})`);
-    return true;
+    if (calledOff) this.logger.log(`called off ${calledOff} unpaid lesson(s) on ${arrangements} arrangement(s)`);
+    return { calledOff, arrangements };
   }
 
   /**
-   * Put the timetable back once the contract is no longer paused.
-   *
-   * Only for a contract this sweep actually paused (the marker): a contract
-   * with no upcoming lessons for any other reason — newly confirmed, near its
-   * end — must not be told its lessons have "resumed".
+   * End an arrangement whose lessons have been called off for not being paid
+   * for since UNPAID_ARRANGEMENT_END_DAYS ago, when the next lesson is not paid
+   * for either. Everything not owed for lessons already taught is refunded —
+   * there is no penalty for ending (decision 2026-11). Both sides are told.
    */
-  private async resume(contract: Contract, now: Date): Promise<boolean> {
-    let wasPaused: string | null;
-    try {
-      wasPaused = await this.redis.client.get(pausedKey(contract.id));
-    } catch {
-      return false; // the hourly generate sweep restores the lessons regardless
-    }
-    if (!wasPaused) return false;
-    await this.scheduling.generate(contract.id, now, new Date(now.getTime() + 28 * 86_400_000));
-    await this.redis.client.del(pausedKey(contract.id));
+  async endIfUnpaid(contract: Contract, now: Date = new Date()): Promise<boolean> {
+    const run = await this.unpaidRun(contract.id);
+    if (!run || run.endsOn > now.toISOString().slice(0, 10)) return false;
+    const next = await this.nextLesson(contract.id, now);
+    if (next?.paid) return false;
+    const result = await this.settlement.settleContractCancellation(contract, {
+      cancelledBy: null,
+      penaltyMinor: 0,
+      reason: 'Ended — lessons not paid for',
+    });
+    const payload = { contractId: contract.id, refundedMinor: result.refundedMinor, currency: contract.currency };
     await this.notifications.recordMany([
-      { userId: contract.parentId, template: 'sessions_resumed', payload: { contractId: contract.id } },
-      { userId: contract.teacherId, template: 'sessions_resumed', payload: { contractId: contract.id } },
+      { userId: contract.parentId, template: 'contract_ended_unpaid', payload: { ...payload, audience: 'parent' } },
+      { userId: contract.teacherId, template: 'contract_ended_unpaid', payload: { ...payload, audience: 'teacher' } },
     ]);
+    this.logger.warn(`contract ${contract.id} ended: lessons not paid for since ${run.firstAt.toISOString()}`);
     return true;
   }
 

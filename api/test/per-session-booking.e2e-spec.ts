@@ -242,8 +242,9 @@ describe('per-session / per-level booking', () => {
       })
       .expect(201);
 
-    // 9000/hr × 2h × 2/wk × 13 weeks = 468000 — one charge per session, NOT × 3 subjects.
-    expect(booking.body.estimatedTotalMinor).toBe(468000);
+    // 9000/hr × 2h × 2/wk × 4 weeks (one month — rolling monthly) = 144000 —
+    // one charge per session, NOT × 3 subjects.
+    expect(booking.body.estimatedTotalMinor).toBe(144000);
     expect(booking.body.lines).toHaveLength(1);
     expect(booking.body.lines[0].levelId).toBe(3);
     expect(booking.body.lines[0].hourlyRateMinor).toBe(9000);

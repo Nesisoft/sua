@@ -39,6 +39,12 @@ export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   escrow_overdue: { title: 'Payment overdue', icon: 'alert-circle-outline' },
   escrow_balance_due: { title: 'An earlier month still has a balance', icon: 'cash-clock' },
   sessions_paused_unpaid: { title: 'Sessions paused — payment needed', icon: 'pause-circle-outline' },
+  // Every lesson is paid for before it happens (decision 2026-11).
+  lesson_called_off_unpaid: { title: 'Lesson called off — not paid for', icon: 'calendar-remove-outline' },
+  contract_ended_unpaid: { title: 'Arrangement ended — not paid for', icon: 'file-remove-outline' },
+  contract_ended: { title: 'Arrangement finished', icon: 'flag-checkered' },
+  contract_stopping: { title: 'Arrangement stopping', icon: 'calendar-end' },
+  contract_stop_withdrawn: { title: 'Arrangement carrying on', icon: 'calendar-check-outline' },
   // Bookings and verification.
   booking_matched: { title: 'You have been matched', icon: 'account-check-outline' },
   booking_rejected: { title: 'We couldn’t match you', icon: 'account-remove-outline' },
