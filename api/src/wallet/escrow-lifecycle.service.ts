@@ -247,8 +247,10 @@ export class EscrowLifecycleService {
     balances: number;
     paused: number;
     resumed: number;
+    creditApplied: number;
   }> {
     const live = await this.contracts.find({ where: { status: In(LIVE_CONTRACT_STATUSES) } });
+    let creditApplied = 0;
     let reminded = 0;
     let balances = 0;
     let overdue = 0;
@@ -257,6 +259,10 @@ export class EscrowLifecycleService {
 
     for (const contract of live) {
       try {
+        // First, so everything below sees the month as it really stands: credit
+        // that covers lessons counts as paying for them (and lifts a pause it
+        // would otherwise cause) only once its hold has moved over the month.
+        if (await this.escrow.applyCredit(contract.id, now)) creditApplied++;
         const status = await this.statusFor(contract.id, now);
         // An earlier month still owing for lessons already taught: the tutor cannot
         // be paid for them until it is settled (decision 2026-11, 1C). Asked about
@@ -325,7 +331,7 @@ export class EscrowLifecycleService {
         );
       }
     }
-    return { reminded, overdue, balances, paused, resumed };
+    return { reminded, overdue, balances, paused, resumed, creditApplied };
   }
 
   /**
