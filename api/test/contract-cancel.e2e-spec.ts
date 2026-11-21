@@ -538,7 +538,10 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
     return rec.body.ok === true && rec.body.accounts.every((a: { driftMinor: number }) => a.driftMinor === 0);
   }
 
-  it('parent cancels AFTER trial → penalty to teacher + refund of the rest; delivered stay settled', async () => {
+  // No penalty for ending since arrangements roll month to month (decision
+  // 2026-11): the one-lesson fee a family used to pay for ending after the trial
+  // went with the trial.
+  it('parent cancels a contract confirmed under the old trial → no penalty, every untaught lesson refunded; delivered stay settled', async () => {
     const { contractId, futureIds } = await setupContract({ trialEndsOn: day(-1), delivered: 2, future: 2 });
 
     const before = {
@@ -570,11 +573,12 @@ describe('contract cancellation & admin session cancel (Phase D)', () => {
       expect((await ds.getRepository(Session).findOneByOrFail({ id })).status).toBe('cancelled');
     }
 
-    // futureGross 20000: penalty 10000 → net 8500 + commission 1500; refund 10000.
-    expect(await balanceOf('teacher_wallet', teacherId)).toBe(before.wallet + 8500);
-    expect(await balanceOf('platform_revenue', null)).toBe(before.revenue + 1500);
+    // futureGross 20000, all refunded: the tutor and Sua take nothing for an
+    // ending. (It was 10000 to the family, 8500 to the tutor, 1500 to Sua.)
+    expect(await balanceOf('teacher_wallet', teacherId)).toBe(before.wallet);
+    expect(await balanceOf('platform_revenue', null)).toBe(before.revenue);
     expect(await balanceOf('escrow_holding', null)).toBe(before.escrow - 20000);
-    expect(await balanceOf('refund_clearing', null)).toBe(before.refund + 10000);
+    expect(await balanceOf('refund_clearing', null)).toBe(before.refund + 20000);
     expect(await reconciles()).toBe(true);
   });
 

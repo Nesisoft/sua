@@ -216,6 +216,16 @@ export function useContractEscrow(contractId: string | undefined) {
   });
 }
 
+/** Whether a rolling arrangement is stopping after this month, and who chose it. */
+export function useContractStop(contractId: string | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.contractStop(contractId ?? ''),
+    queryFn: () => api.getContractStop(contractId as string),
+    enabled: !!contractId,
+  });
+}
+
 /**
  * A published legal document — the current one, or an earlier `version`.
  * Public — works before sign-in.

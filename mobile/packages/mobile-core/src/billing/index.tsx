@@ -21,6 +21,7 @@ const TONE: Record<
   { danger: boolean; icon: 'alert-octagon' | 'alert' | 'calendar-clock' | 'cash-clock' }
 > = {
   paused: { danger: true, icon: 'alert-octagon' },
+  next_unpaid: { danger: true, icon: 'calendar-clock' },
   overdue: { danger: true, icon: 'alert' },
   earlier_balance: { danger: true, icon: 'cash-clock' },
   unpaid_sessions: { danger: false, icon: 'alert' },
@@ -45,8 +46,9 @@ export function PaymentDueCard({ onOpenDetail }: { onOpenDetail?: (contractId: s
   const prompt = billingPrompt(escrow.data, money);
 
   const fund = useMutation({
-    // `period` is set only for an EARLIER month's balance; without it the API
-    // charges this month.
+    // Always the month the prompt is about: an earlier month's balance, or the
+    // month the next unpaid lesson falls in — which near a month's end is the
+    // NEXT month, not this one.
     mutationFn: ({ contractId, period }: { contractId: string; period?: string }) =>
       api.fundEscrow(contractId, period ? { period } : {}),
     onSuccess: async (res) => {
@@ -94,7 +96,9 @@ export function PaymentDueCard({ onOpenDetail }: { onOpenDetail?: (contractId: s
           primary
           icon="cash-fast"
           loading={fund.isPending}
-          onPress={() => fund.mutate({ contractId: prompt.item.contractId, period: prompt.period })}
+          onPress={() =>
+            fund.mutate({ contractId: prompt.item.contractId, period: prompt.period ?? prompt.item.period })
+          }
         />
         {prompt.alsoDue > 0 ? (
           <Muted style={{ fontSize: 12 }}>
@@ -112,17 +116,16 @@ const TUTOR_TONE: Record<
   { danger: boolean; icon: 'alert-octagon' | 'alert' | 'cash-clock' }
 > = {
   paused: { danger: true, icon: 'alert-octagon' },
-  at_risk: { danger: true, icon: 'alert' },
+  next_unpaid: { danger: false, icon: 'alert' },
   unpaid_work: { danger: false, icon: 'cash-clock' },
 };
 
 /**
- * "You have taught N lessons this month that aren't paid for."
+ * "Your next lesson with X isn't paid for yet" / "Lessons with X are off".
  *
- * The tutor is the one carrying the exposure the pause cap is built around, and
- * the only surface over `GET /me/escrow` was the parent's "pay now" card — so
- * the first a tutor knew was their upcoming lessons being cancelled, after they
- * had already taught the unpaid ones.
+ * Every lesson is paid for before it happens (decision 2026-11): one still
+ * unpaid near its start is called off, so the tutor needs to know whether their
+ * next lesson is going ahead before they set off.
  *
  * There is no CTA because there is nothing for them to pay. `onMessage` opens
  * the thread with the family, which is the only useful action; it is optional so
@@ -163,8 +166,8 @@ export function UnpaidWorkCard({
         ) : null}
         {prompt.alsoAffected > 0 ? (
           <Muted style={{ fontSize: 12 }}>
-            {prompt.alsoAffected} other {prompt.alsoAffected === 1 ? 'family is' : 'families are'} also
-            behind · {money(prompt.totalUnpaidMinor)} unpaid in total
+            {prompt.alsoAffected} other {prompt.alsoAffected === 1 ? 'family needs' : 'families need'} a look too
+            {prompt.totalUnpaidMinor > 0 ? ` · ${money(prompt.totalUnpaidMinor)} taught unpaid in total` : ''}
           </Muted>
         ) : null}
       </View>

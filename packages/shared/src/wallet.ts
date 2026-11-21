@@ -237,13 +237,34 @@ export interface ContractEscrowDto {
   overdue: boolean;
   /** Paid for but never delivered — carried forward against the next month. */
   creditMinor: number;
-  /** Delivered sessions with no funded hold behind them — the tutor's exposure. */
+  /**
+   * Delivered sessions with no funded hold behind them. Since every lesson is paid
+   * for before it happens (decision 2026-11) this only counts work from before
+   * that rule, or a lesson whose payment was later refunded.
+   */
   unfundedSessions: number;
   unfundedMinor: number;
-  /** How many unpaid delivered sessions are tolerated before sessions pause. */
-  exposureCapSessions: number;
-  /** Derived, never stored: upcoming sessions are paused until the month is funded. */
+  /**
+   * The next lesson still on the timetable (ISO), whether the money already in
+   * covers it, and when it is called off if it is still unpaid then
+   * (`LESSON_PAYMENT_CUTOFF_HOURS` before it starts). All null when nothing is
+   * coming up. Optional so an older API can answer without them.
+   */
+  nextLessonAt?: string | null;
+  nextLessonPaid?: boolean | null;
+  callOffAt?: string | null;
+  /**
+   * Derived, never stored: lessons are being called off because they are not
+   * paid for, and the next one is not paid for either. Paying lets the next
+   * lesson go ahead.
+   */
   paused: boolean;
+  /**
+   * While `paused`: the day the arrangement ends if nothing is paid —
+   * `UNPAID_ARRANGEMENT_END_DAYS` after the first lesson that was called off.
+   * Null otherwise.
+   */
+  endsOn?: string | null;
   /**
    * The contract's own status. Both parties can read this endpoint, so it is the
    * one place a shared screen can tell whether an arrangement is live, ended, or
@@ -289,11 +310,9 @@ export interface UnfundedContractDto {
   /**
    * How much MORE escrow is needed before every outstanding lesson can be paid.
    *
-   * A superset of `unfundedMinor`: that counts only lessons NO hold covers,
-   * which is what drives the pause. This also counts a lesson whose hold holds
-   * less than its value — funded as far as the pause rule is concerned, but
-   * unpayable, and invisible until settlement refuses it. Reported so ops can
-   * chase it; it deliberately does NOT change when lessons pause.
+   * A superset of `unfundedMinor`: that counts only lessons NO hold covers. This
+   * also counts a lesson whose hold holds less than its value — unpayable, and
+   * invisible until settlement refuses it. Reported so ops can chase it.
    */
   shortfallMinor: number;
 }

@@ -121,6 +121,7 @@ export const SCHEDULER_JOBS = [
   'settle',
   'auto-payouts',
   'escrow-billing',
+  'call-off-unpaid',
   'dispatch-notifications',
   'progress',
   'monitor',

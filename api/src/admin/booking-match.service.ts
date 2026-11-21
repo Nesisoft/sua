@@ -89,12 +89,14 @@ export class BookingMatchService {
     contract.noAccessFeeBps = feeRule.noAccessFeeBps;
     contract.confirmedBy = adminId;
     contract.startDate = startDate;
-    contract.trialEndsOn = addDays(startDate, feeRule.trialDays);
-    contract.endDate = addMonths(startDate, booking.durationMonths);
-    // Match confirmed → the contract enters its trial window (architecture §5.2).
-    // The scheduler advances trial→active once trial_ends_on passes, and
-    // active→completed once end_date passes (ContractLifecycleService).
-    contract.status = 'trial';
+    // Rolling monthly (decision 2026-11): no trial and no term. The arrangement
+    // carries on month to month — every lesson paid for before it happens — until
+    // someone stops it, which is when `end_date` is set
+    // (ContractStopService / ContractLifecycleService). A NULL end is open-ended
+    // to the session generator and is never "completed" by the lifecycle sweep.
+    contract.trialEndsOn = null;
+    contract.endDate = null;
+    contract.status = 'active';
     await this.contracts.save(contract);
 
     booking.status = 'contract_created';
@@ -103,8 +105,8 @@ export class BookingMatchService {
     // Both sides need telling. A tutor's first signal of a new family used to be
     // a session reminder 24h before they were due at a stranger's house.
     await this.notifications.recordMany([
-      { userId: booking.parentId, template: 'booking_matched', payload: { bookingId, contractId: contract.id } },
-      { userId: booking.teacherId, template: 'booking_matched', payload: { bookingId, contractId: contract.id } },
+      { userId: booking.parentId, template: 'booking_matched', payload: { bookingId, contractId: contract.id, audience: 'parent' } },
+      { userId: booking.teacherId, template: 'booking_matched', payload: { bookingId, contractId: contract.id, audience: 'teacher' } },
       // Confirmation is the exact moment the two parties' phone numbers — and,
       // for in-person, the family's location — become visible to each other.
       // The parent agreed to that when they booked, but it is never done
@@ -197,16 +199,4 @@ export class BookingMatchService {
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
-}
-
-function addDays(isoDate: string, days: number): string {
-  const d = new Date(`${isoDate}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-function addMonths(isoDate: string, months: number): string {
-  const d = new Date(`${isoDate}T00:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() + months);
-  return d.toISOString().slice(0, 10);
 }

@@ -8,6 +8,7 @@ export {
   amountDue,
   billingPrompt,
   billingUrgency,
+  formatDeadline,
   formatDueDate,
   monthName,
   tutorBillingPrompt,

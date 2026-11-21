@@ -43,6 +43,7 @@ import {
   slotWithinWindows,
   wardDiscountBps,
   weeksForMonths,
+  ROLLING_BOOKING_MONTHS,
   type DeliveryMode,
 } from '@sua/shared';
 import { messageOf } from '../../src/errors';
@@ -117,7 +118,6 @@ export default function Booking() {
   const [weekdays, setWeekdays] = useState<number[]>([1, 3, 5]); // Mon/Wed/Fri default
   const [startTime, setStartTime] = useState('16:00'); // 4pm default
   const [hours, setHours] = useState(2);
-  const [months, setMonths] = useState(3);
   // Siblings already added to this booking. The fields above are the line being
   // edited; these are the ones already settled. The server takes one line per
   // ward and applies the sibling discount by the order they arrive in, so the
@@ -209,7 +209,8 @@ export default function Booking() {
   );
   const teachesLevel = rate != null;
 
-  // Booking fee mirrors the backend: clamp(applyBps(full-term total, pct), min, max) using the active GHS rule.
+  // Booking fee mirrors the backend: clamp(applyBps(one month's total, pct), min, max) using the active GHS rule.
+  // Arrangements roll month to month (decision 2026-11), so the estimate is one month.
   // The rule in force today — the booking fee AND the sibling discount are both
   // read off it, so they cannot disagree about which schedule applies.
   const activeRule = useMemo(() => {
@@ -220,14 +221,14 @@ export default function Booking() {
   }, [feeRules.data]);
 
   const bookingFee = useMemo(() => {
-    const total = rate != null ? estimateLineMinor(rate, hours, days, weeksForMonths(months)) : 0;
+    const total = rate != null ? estimateLineMinor(rate, hours, days, weeksForMonths(ROLLING_BOOKING_MONTHS)) : 0;
     if (!activeRule) return FALLBACK_FEE_MINOR;
     return clampMinor(
       applyBps(total, activeRule.bookingFeePctBps),
       activeRule.bookingFeeMinMinor,
       activeRule.bookingFeeMaxMinor,
     );
-  }, [rate, hours, days, months, activeRule]);
+  }, [rate, hours, days, activeRule]);
 
   // Whole-fee credit model (mirrors the backend): credit applies only when it
   // fully covers the fee; a smaller balance is kept for a booking it can cover.
@@ -359,7 +360,6 @@ export default function Booking() {
       // they arrive in, so this order is the discount order.
       const booking = await api.createBooking({
         teacherId,
-        durationMonths: months,
         lines: allLines.map((l) => ({
           wardId: l.wardId,
           subjectIds: l.subjectIds,
@@ -647,14 +647,9 @@ export default function Booking() {
             </>
           )}
 
-          <View style={{ gap: 8 }}>
-            <Label>Duration (min. 3 months)</Label>
-            <View style={styles.row}>
-              {[3, 6, 12].map((m) => (
-                <Chip key={m} label={`${m} months`} active={months === m} onPress={() => setMonths(m)} />
-              ))}
-            </View>
-          </View>
+          <AlertNote tone="info" icon="calendar-sync">
+            Month to month — no minimum. Stop at the end of any month, and money for lessons you don’t use is refunded.
+          </AlertNote>
         </>
       )}
 
@@ -719,7 +714,7 @@ export default function Booking() {
           )}
 
           <Card style={{ gap: 10 }}>
-            <SummaryRow label="Term" value={`${months} months`} />
+            <SummaryRow label="Plan" value="Month to month" />
             <SummaryRow
               label={allLines.length > 1 ? `First month — ${allLines.length} children` : 'First month — escrow'}
               value={money(monthTotal)}
@@ -738,7 +733,8 @@ export default function Booking() {
           )}
 
           <AlertNote tone="info" icon="shield-check">
-            You pay one month at a time — not the whole term. Escrow releases to the teacher per verified session.
+            You pay one month at a time, before the lessons — a lesson goes ahead once it’s paid for. Sua holds the
+            money and pays your tutor after each lesson is confirmed.
           </AlertNote>
         </>
       )}

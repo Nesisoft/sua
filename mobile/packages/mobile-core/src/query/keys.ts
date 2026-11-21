@@ -40,6 +40,8 @@ export const qk = {
   // per-contract read with one invalidation.
   myEscrow: ['wallet', 'escrow', 'me'] as const,
   contractEscrow: (contractId: string) => ['wallet', 'escrow', contractId] as const,
+  // Under ['wallet'] too: stopping changes what is refunded and when.
+  contractStop: (contractId: string) => ['wallet', 'stop', contractId] as const,
   payments: ['payments'] as const,
   meetingPoint: (contractId: string) => ['meeting-point', contractId] as const,
   consentStatus: ['me', 'consent-status'] as const,

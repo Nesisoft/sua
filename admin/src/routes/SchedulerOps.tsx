@@ -66,7 +66,13 @@ const JOB_INFO: Record<SchedulerJob, JobInfo> = {
   'escrow-billing': {
     title: 'Escrow billing',
     description:
-      'Remind and chase families for the month, pause lessons once a tutor’s unpaid work hits the exposure cap, and resume them when it is funded.',
+      'Apply credit, remind and chase families for the month, and end an arrangement whose lessons have gone unpaid for 14 days (unused money refunded).',
+    danger: true,
+  },
+  'call-off-unpaid': {
+    title: 'Call off unpaid lessons',
+    description:
+      'Call off lessons starting within the payment cut-off that nobody has paid for, and tell the family and the tutor (so the tutor does not travel).',
     danger: true,
   },
   'dispatch-notifications': {

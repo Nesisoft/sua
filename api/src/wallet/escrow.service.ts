@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { And, EntityManager, In, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
+import { And, EntityManager, In, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
 import { activeFeeRule, applyBps, sumMinor, type RefundReason, type SessionStatus } from '@sua/shared';
 import { Contract, EscrowHold, FeeRule, Payment, Session } from '../database/entities';
 import {
@@ -661,6 +661,40 @@ export class EscrowService {
     if (!owed.needsCarryForward) return false;
     await this.carryForward(contractId, this.monthBounds(period).endStr, now);
     return true;
+  }
+
+  /**
+   * The lessons starting in `(now, until]` that are NOT paid for.
+   *
+   * "Every lesson is paid for before it happens" (decision 2026-11) asked
+   * through the same plan settlement pays from: money covers lessons in date
+   * order, work already delivered first, so a lesson is paid for exactly when
+   * the plan meets all of it. Lessons after `until` cannot take money from one
+   * before it (`drawOrder`), so they are left out; every lesson still on the
+   * timetable up to `until` is included, a late-running one too, since it may
+   * yet happen and would come first.
+   *
+   * Surplus from a finished month counts as paid: it is the family's credit.
+   * Settlement reaches it once its period moves (`applyCredit`, nightly).
+   */
+  async unpaidUpcoming(contractId: string, now: Date, until: Date): Promise<Session[]> {
+    const upcoming = await this.sessions.find({
+      where: { contractId, status: In(UPCOMING_STATUSES), scheduledStart: LessThanOrEqual(until) },
+    });
+    const inWindow = upcoming.filter((s) => s.scheduledStart > now);
+    if (inWindow.length === 0) return [];
+    const draws = [
+      ...(await this.pendingDraws(contractId)),
+      ...upcoming.map((s) => ({
+        id: s.id,
+        at: s.scheduledStart.toISOString(),
+        day: s.scheduledStart.toISOString().slice(0, 10),
+        minor: s.amountMinor,
+      })),
+    ];
+    const holds = orderHolds(await this.holds.find({ where: { contractId } }));
+    const unmet = new Set(planReserve(holds, draws).unmet.map((d) => d.id));
+    return inWindow.filter((s) => unmet.has(s.id));
   }
 
   /**

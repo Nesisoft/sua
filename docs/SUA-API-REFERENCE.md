@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **224 endpoints across 58 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **228 endpoints across 59 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -50,11 +50,11 @@ Standard NestJS error envelope:
 ## Contents
 
 - [Public — no authentication](#public-no-authentication) — 27 endpoints
-- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 42 endpoints
+- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 45 endpoints
 - [Teacher](#teacher) — 31 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 98 endpoints
+- [Admin & operations](#admin-operations) — 99 endpoints
 
 ---
 
@@ -274,7 +274,7 @@ Lists platform fee-rule configuration (booking fee, commission, discounts, trial
 **Response:**
 
 ```ts
-FeeRule[] — { id: string /* uuid, PK */, currency: string /* char(3) */, bookingFeeMinMinor: number /* bigint */, bookingFeeMaxMinor: number /* bigint */, bookingFeePctBps: number /* int, default 0 */, commissionBps: number /* int, default 1500 */, ward2DiscountBps: number /* int, default 1000 */, ward3plusDiscountBps: number /* int, default 1500 */, noAccessFeeBps: number /* int, default 4000 */, trialDays: number /* int, default 14 */, minContractMonths: number /* int, default 3 */, escrowAutoreleaseHours: number /* int, default 72 */, disputeWindowHours: number /* int, default 48 */, effectiveFrom: string /* date */, effectiveTo: string | null /* date */ }
+FeeRule[] — { id: string /* uuid, PK */, currency: string /* char(3) */, bookingFeeMinMinor: number /* bigint */, bookingFeeMaxMinor: number /* bigint */, bookingFeePctBps: number /* int, default 0 */, commissionBps: number /* int, default 1500 */, ward2DiscountBps: number /* int, default 1000 */, ward3plusDiscountBps: number /* int, default 1500 */, noAccessFeeBps: number /* int, default 4000 */, trialDays: number /* int, default 14 — unused since rolling monthly */, minContractMonths: number /* int, default 3 — unused since rolling monthly */, escrowAutoreleaseHours: number /* int, default 72 */, disputeWindowHours: number /* int, default 48 */, effectiveFrom: string /* date */, effectiveTo: string | null /* date */ }
 ```
 
 **Notes:** Minor-unit fee bounds are integer pesewas; all rates are basis points (bps). Clients compute the exact booking fee via clampMinor(applyBps(total, bookingFeePctBps), min, max). Commission default 1500 bps (15%). Returns all rows including expired/future (no effective-date filter). No pagination.
@@ -826,14 +826,17 @@ ContractEscrowDto {
   funded: boolean,                        // outstandingMinor === 0 (and there is something to pay for)
   dueOn: string|null, firstSessionOn: string|null, overdue: boolean,
   creditMinor: number,                    // paid for but never delivered, carried forward
-  unfundedSessions: number, unfundedMinor: number,   // delivered with no funded hold — the tutor's exposure
-  exposureCapSessions: number,            // unpaid delivered lessons tolerated before sessions pause
-  paused: boolean,                        // DERIVED, never stored
+  unfundedSessions: number, unfundedMinor: number,   // delivered with no funded hold (work from before paid-before)
+  nextLessonAt: string|null,              // the next lesson on the timetable
+  nextLessonPaid: boolean|null,           // does the money in cover it (money covers lessons in date order)
+  callOffAt: string|null,                 // when it is called off if still unpaid (LESSON_PAYMENT_CUTOFF_HOURS before)
+  paused: boolean,                        // DERIVED: lessons are being called off and the next is unpaid too
+  endsOn: string|null,                    // while paused: the day the arrangement ends if nothing is paid
   contractStatus: ContractStatus
 }
 ```
 
-**Notes:** Open to **both** parties on purpose — a tutor needs to know whether the month behind their upcoming lessons is funded, not just the parent. It is a party-scoped read, so an admin is refused (they use `GET /admin/escrow/unfunded`). `paused` is derived from the same question settlement asks — is there a funded hold covering this session? — via the shared `pickCoveringHold`, so a flag can never drift out of step with the money. `outstandingMinor` and `earlierBalances` come from `EscrowService.monthsOwed`, the same calculation the Pay button charges: every way money reaches a month counts (paid for it, credit carried forward, lessons no longer happening), and a month that is over owes only for work actually delivered. It replaced comparing the month's lessons with the hold for that exact month, which read a month paid partly with credit as unpaid and charged it again. A short month still does **not** pause lessons. `contractStatus` is here because both parties read this endpoint, making it the one place a shared screen can tell whether an arrangement is live, ended, or frozen by a safeguarding review.
+**Notes:** Open to **both** parties on purpose — a tutor needs to know whether the month behind their upcoming lessons is funded, not just the parent. It is a party-scoped read, so an admin is refused (they use `GET /admin/escrow/unfunded`). Every lesson is paid for before it happens (decision 2026-11): `nextLessonPaid` asks the same plan settlement pays from (`EscrowService.unpaidUpcoming`), and a lesson still unpaid at `callOffAt` is called off. `paused` and `endsOn` are derived from the lessons called off for not being paid for (a `cancelled` event with `payload.cause = 'not_paid'`) and what has happened since, so they can never drift out of step with the money. `outstandingMinor` and `earlierBalances` come from `EscrowService.monthsOwed`, the same calculation the Pay button charges: every way money reaches a month counts (paid for it, credit carried forward, lessons no longer happening), and a month that is over owes only for work actually delivered. It replaced comparing the month's lessons with the hold for that exact month, which read a month paid partly with credit as unpaid and charged it again. A short month still does **not** pause lessons. `contractStatus` is here because both parties read this endpoint, making it the one place a shared screen can tell whether an arrangement is live, ended, or frozen by a safeguarding review.
 
 #### `POST` /contracts/:id/escrow/refund-credit
 
@@ -868,7 +871,61 @@ ContractEscrowDto[]  // one per trial/active contract the caller is a party to, 
                      // this list endpoint sets — a contract UUID is not actionable
 ```
 
-**Notes:** Ordered paused → overdue (or owing for an earlier month) → due. Sua bills monthly in advance but nothing on any screen said so: funding sat behind Wallet → a booking → its detail, and the only nudge was a notification. **A tutor gets this too** — they have the same question about the month behind their lessons, and they are the one carrying the exposure the pause cap is built around. Ward names come from `contract_subjects` (the per-ward billing line under the per-session model, so it exists for anything that can be owed on), **not** `contract_wards`, which carries the multi-ward discount and is not always seeded. Counterpart names and wards are batched, never resolved per contract. The parent client turns this into one prompt (the most urgent thing to say) with a **Pay now** action; the tutor client only surfaces a contract once an unpaid lesson has actually been **taught** — a merely-due or even overdue month with nothing delivered costs the tutor nothing and is the family's own business.
+**Notes:** Ordered paused → overdue (or owing for an earlier month) → due. Sua bills monthly in advance but nothing on any screen said so: funding sat behind Wallet → a booking → its detail, and the only nudge was a notification. **A tutor gets this too** — they have the same question about the month behind their lessons, and whether their next lesson is going ahead. Ward names come from `contract_subjects` (the per-ward billing line under the per-session model, so it exists for anything that can be owed on), **not** `contract_wards`, which carries the multi-ward discount and is not always seeded. Counterpart names and wards are batched, never resolved per contract. The parent client turns this into one prompt (the most urgent thing to say) with a **Pay now** action; the tutor client only surfaces a contract once an unpaid lesson has actually been **taught** — a merely-due or even overdue month with nothing delivered costs the tutor nothing and is the family's own business.
+
+#### `GET` /contracts/:id/stop
+
+Whether a rolling arrangement is stopping, and what this caller may do about it (ContractStopService.status).
+
+**Auth:** JWT + roles `parent`, `teacher` — party-scoped; anyone else **403**
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ContractStopDto {
+  contractId: string,
+  stopsOn: string|null,                 // 'YYYY-MM-DD' the arrangement ends, or null while it rolls on
+  requestedBy: 'parent'|'teacher'|null, // who chose "stop after this month"
+  canStop: boolean,                     // this caller may choose it now
+  canUndo: boolean                      // this caller chose it, and the day has not passed
+}
+```
+
+**Notes:** Arrangements roll month to month with no term (decision 2026-11). The decision is `contracts.end_date`; who chose it and what it replaced come from the audit trail (`contract.stop_scheduled` / `contract.stop_withdrawn`), so the setting and its history cannot disagree and no column was invented for it.
+
+#### `POST` /contracts/:id/stop
+
+Stop after this month — either party, no approval needed (ContractStopService.stop).
+
+**Auth:** JWT + roles `parent`, `teacher` — party-scoped; anyone else **403**
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ContractStopDto
+```
+
+**Notes:** Sets `end_date` to the last day of the current month. Lessons carry on until then; lessons after it are taken off the timetable now (deleted, so an undo can bring them back), so nobody is billed or reminded for them. The day after, the lifecycle sweep ends the arrangement and refunds any money not used (`advance-contracts`). The other side is told (`contract_stopping`, critical). **409** when the arrangement is not running or already ends by then. Stopping straight away is still the request-and-agree `contract_cancellation`, which is now always penalty-free.
+
+#### `DELETE` /contracts/:id/stop
+
+The one who chose to stop changes their mind (ContractStopService.undo).
+
+**Auth:** JWT + roles `parent`, `teacher` — party-scoped; anyone else **403**
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+ContractStopDto
+```
+
+**Notes:** Restores the end date the stop replaced (null for a rolling arrangement) and regenerates the next 28 days of lessons. Only the party who chose the stop, and only before its day has passed — the other side gets **409**. The other side is told (`contract_stop_withdrawn`).
 
 #### `POST` /contracts/:contractId/amendments
 
@@ -888,7 +945,7 @@ Proposes a mutual contract amendment (mode_change | schedule_change | rate_chang
 ContractAmendmentDto { id: string, contractId: string, contractSubjectId: string|null, requestedBy: string, amendmentType: 'mode_change'|'schedule_change'|'rate_change'|'ward_add', changePayload: Record<string,unknown>, status: 'proposed'|'approved'|'rejected'|'applied'|'cancelled', respondedBy: string|null, respondedAt: string|null (ISO), appliedAt: string|null (ISO), createdAt: string (ISO) }
 ```
 
-**Notes:** 201 Created. Subject-level changes require the contract to be 'trial' or 'active' (else 400); caller must be a party (else 403). ward_add is rejected at validation (deferred). Per-type required fields: mode_change→mode (and must differ from current), rate_change→hourlyRateMinor (validated against the active pricing_bands row for the subject's level/currency), schedule_change→>=1 slot. **contract_cancellation** (Phase D) takes no contractSubjectId (optional `reason`); allowed on a **confirmed** contract in 'pending'|'trial'|'active' (rejects a second open cancellation). On the counter-party's approval the contract is cancelled: future scheduled/reminded sessions are cancelled and their escrow refunded to refund_clearing — **minus a 1-session penalty** (Σ rate×hours across subject lines, split teacher_wallet net + platform_revenue commission) **only when the parent cancels after `trial_ends_on`**; a teacher-initiated or within-trial cancel carries no penalty. Delivered (settled/verified/logged) sessions are untouched. Records an 'amendment_proposed' notification to the counter-party and an 'amendment.proposed' audit_log entry. Amendment is created with status='proposed'.
+**Notes:** 201 Created. Subject-level changes require the contract to be 'trial' or 'active' (else 400); caller must be a party (else 403). ward_add is rejected at validation (deferred). Per-type required fields: mode_change→mode (and must differ from current), rate_change→hourlyRateMinor (validated against the active pricing_bands row for the subject's level/currency), schedule_change→>=1 slot. **contract_cancellation** (Phase D) takes no contractSubjectId (optional `reason`); allowed on a **confirmed** contract in 'pending'|'trial'|'active' (rejects a second open cancellation). On the counter-party's approval the contract is cancelled: future scheduled/reminded sessions are cancelled and every pesewa not owed for delivered work is refunded to refund_clearing. **No penalty**, whoever cancels and whenever (decision 2026-11 — the one-lesson fee for a family cancelling after the trial went with the trial). To stop at the end of the month without asking, see `POST /contracts/:id/stop`. Delivered (settled/verified/logged) sessions are untouched. Records an 'amendment_proposed' notification to the counter-party and an 'amendment.proposed' audit_log entry. Amendment is created with status='proposed'.
 
 #### `GET` /contracts/:contractId/amendments
 
@@ -2115,7 +2172,7 @@ Creates a draft booking and scaffolds a pending contract that persists the paren
 **Request:**
 
 ```ts
-{ teacherId: string(uuid), durationMonths: int 1..36, currency?: string(len 3), lines: Array<{ wardId: string(uuid), subjectId: string(uuid), mode: 'in_person'|'virtual', hoursPerSession: number 0.25..8 (<=2dp), sessionsPerWeek: int 1..14, schedule?: Array<{ weekday: int 0..6, startTime: string 'HH:MM' 24h, durationMinutes: int 15..480 }> }> (min 1) }
+{ teacherId: string(uuid), durationMonths?: int 1..36 /* ignored: rolling monthly */, currency?: string(len 3), lines: Array<{ wardId: string(uuid), subjectId: string(uuid), mode: 'in_person'|'virtual', hoursPerSession: number 0.25..8 (<=2dp), sessionsPerWeek: int 1..14, schedule?: Array<{ weekday: int 0..6, startTime: string 'HH:MM' 24h, durationMinutes: int 15..480 }> }> (min 1) }
 ```
 
 **Response:**
@@ -2124,7 +2181,7 @@ Creates a draft booking and scaffolds a pending contract that persists the paren
 BookingDetailDto { id, parentId, teacherId: string; status: BookingStatus; currency: string; durationMonths: number; estimatedTotalMinor: number; bookingFeeMinor: number; contractId: string|null; contractStatus: ContractStatus|null; createdAt: string(ISO); lines: BookingLineDto[] { wardId, subjectId, subjectName, mode: DeliveryMode, hourlyRateMinor, hoursPerSession, sessionsPerWeek }; wardDiscounts: WardDiscountPreview[] { wardId, wardIndex, discountBps }; projectedDiscountMinor: number }
 ```
 
-**Notes:** 201 Created. Money in integer pesewas. Validates: teacher approved + acceptingBookings + user status 'active'; durationMonths >= fee_rules.min_contract_months; no duplicate (ward,subject) lines; all wards belong to the parent; teacher offers each subject in the requested mode. **Availability:** the teacher must have set availability windows; each line's `schedule` slots (≥1) must fit inside a window and must not double-book the teacher (an existing overlapping slot on any of the teacher's live contracts, or another slot within the same booking) → 400 otherwise. estimated_total = Sigma rate*hours*sessions/wk*weeks (weeks=round(months*52/12)); booking_fee=clamp(applyBps(total, bookingFeePctBps), min, max). Creates a 'draft' Booking + 'pending' Contract with contract_wards/subjects/schedules; multi-ward discount_bps snapshotted (10%/15% by ward index). Writes a 'booking.created' audit_log. No ledger postings here (Phase 4).
+**Notes:** 201 Created. Money in integer pesewas. Validates: teacher approved + acceptingBookings + user status 'active'. Rolling monthly (decision 2026-11): `durationMonths` is ignored and stored as 1, and `fee_rules.min_contract_months` is no longer enforced; no duplicate (ward,subject) lines; all wards belong to the parent; teacher offers each subject in the requested mode. **Availability:** the teacher must have set availability windows; each line's `schedule` slots (≥1) must fit inside a window and must not double-book the teacher (an existing overlapping slot on any of the teacher's live contracts, or another slot within the same booking) → 400 otherwise. estimated_total = ONE month: Sigma rate*hours*sessions/wk*weeks (weeks=round(52/12)=4); booking_fee=clamp(applyBps(total, bookingFeePctBps), min, max). Creates a 'draft' Booking + 'pending' Contract with contract_wards/subjects/schedules; multi-ward discount_bps snapshotted (10%/15% by ward index). Writes a 'booking.created' audit_log. No ledger postings here (Phase 4).
 
 #### `GET` /bookings
 
@@ -2453,7 +2510,7 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `POST` | `/admin/payouts/:id/release-manual` | Undoes a hand-payment claim nobody acted on, handing the payout back to automatic sending. |
 | `POST` | `/admin/payouts/:id/cancel` | Cancels a withdrawal after an investigation; the money returns to the tutor's available balance. The reason stays internal. |
 | `POST` | `/admin/contracts/:id/escrow-refund` | Refunds all unreleased escrow for a contract into refund_clearing (e.g |
-| `POST` | `/admin/contracts/:id/cancel` | Admin force-cancels a contract (bypasses counter-party approval). Body `{ initiatedBy: 'parent'\|'teacher', reason? }` drives the penalty rule; runs the same settlement as an approved contract_cancellation. Returns the recorded (applied) ContractAmendmentDto. |
+| `POST` | `/admin/contracts/:id/cancel` | Admin force-cancels a contract (bypasses counter-party approval). Body `{ initiatedBy: 'parent'\|'teacher', reason? }` (no penalty either way since decision 2026-11); runs the same settlement as an approved contract_cancellation. Returns the recorded (applied) ContractAmendmentDto. |
 | `GET` | `/admin/sessions` | Lists sessions (newest-scheduled first, max 200) with optional `?status=` + `?contractId=` filters. Returns SessionDto[]. |
 | `POST` | `/admin/sessions/:id/cancel` | Admin cancels a single `scheduled`/`reminded` session (`→ cancelled`); a delivered/in-progress/settled session is rejected (400). No escrow move. Body `{ reason? }`. Returns the updated SessionDto. |
 | `POST` | `/admin/sessions/:id/resolve` | Resolves a lesson delivered but never written up (`open`/`closed` only). `settle` → `verified` (the sweep then pays it, so the family keeps its dispute window); `refund` → `cancelled`, freeing the escrow. Body `{ outcome, note }` — the note is mandatory (≥10). Returns the updated SessionDto. |
@@ -2496,7 +2553,7 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `POST` | `/admin/scheduler/progress` | Generates due monthly per-ward progress summaries by rolling up the just-ended month's verified sessions and logs (ProgressSummaryService.generateDue). |
 | `POST` | `/admin/scheduler/monitor` | Detects stuck 'open' sessions (past STUCK_SESSION_HOURS) and failed payouts, emitting Redis-deduped admin alerts (MonitoringService.runAll). |
 | `POST` | `/admin/scheduler/retention` | Scrubs transient check-in GPS (sessions.open_lat/open_lng) from settled sessions older than the retention window (RetentionService.purgeDue). |
-| `POST` | `/admin/scheduler/advance-contracts` | Advances the contract lifecycle (§5.2): `trial → active` once trial_ends_on passes, `active → completed` once end_date passes. Returns `{ toActive, toCompleted }` (ContractLifecycleService.advanceDue). |
+| `POST` | `/admin/scheduler/advance-contracts` | Advances the contract lifecycle (§5.2): `trial → active` once trial_ends_on passes (or at once with none), `trial`/`active` → `completed` once end_date passes, refunding unused money. Returns `{ toTrial, toActive, toCompleted }` (ContractLifecycleService.advanceDue). |
 
 ### Identity & auth
 
@@ -3424,7 +3481,7 @@ Confirms the match: sets commission bps + start/trial/end dates on the scaffolde
 
 **Response:** `BookingDetailDto — same shape as GET /admin/bookings/:id (refetched after confirm)`
 
-**Notes:** Returns HTTP 200 (not 201). :id is a UUID. Requires booking status 'matching' or 'matched' (else 400) and an existing contract scaffold (else 404). commissionBps defaults to the active fee_rules.commission_bps for the booking currency; startDate defaults to today; trialEndsOn = startDate + feeRule.trialDays; endDate = startDate + booking.durationMonths. Contract stays 'pending' (trial begins when sessions start in Phase 3). Sets contract.confirmedBy = admin. Writes audit_log 'admin.match_confirmed'.
+**Notes:** Returns HTTP 200 (not 201). :id is a UUID. Requires booking status 'matching' or 'matched' (else 400) and an existing contract scaffold (else 404). commissionBps defaults to the active fee_rules.commission_bps for the booking currency; startDate defaults to today. Rolling monthly (decision 2026-11): the contract starts `active` with trialEndsOn and endDate null — it carries on until someone stops it. The parent's `booking_matched` asks them to pay for the first month before the first lesson. Sets contract.confirmedBy = admin. Writes audit_log 'admin.match_confirmed'.
 
 #### `POST` /admin/bookings/:id/reject
 
@@ -3568,7 +3625,7 @@ Force-cancels a contract, bypassing counter-party approval (AmendmentsService.ad
 
 **Response:** the applied `ContractAmendmentDto`
 
-**Notes:** Returns 200 (@HttpCode). Records an `applied` `contract_cancellation` amendment row and runs the same `settleContractCancellation` as the mutual path: future `scheduled`/`reminded` sessions are cancelled and undelivered escrow is refunded, **minus a one-session penalty only when `initiatedBy` is `parent` and the cancellation is after `trial_ends_on`** — a within-trial parent cancel or a teacher-initiated one carries no penalty. Delivered-but-unsettled sessions are deliberately untouched: they keep settling through the status-based sweeps.
+**Notes:** Returns 200 (@HttpCode). Records an `applied` `contract_cancellation` amendment row and runs the same `settleContractCancellation` as the mutual path: future `scheduled`/`reminded` sessions are cancelled and everything not owed for delivered work is refunded, with **no penalty** whoever `initiatedBy` names (decision 2026-11). Delivered-but-unsettled sessions are deliberately untouched: they keep settling through the status-based sweeps.
 
 #### `GET` /admin/contracts/:contractId/meeting-point-access
 
@@ -4059,10 +4116,26 @@ Runs the monthly billing sweep on demand (EscrowLifecycleService.sweep).
 **Response:**
 
 ```ts
-{ reminded: number, overdue: number, balances: number, paused: number, resumed: number, creditApplied: number }
+{ reminded: number, overdue: number, balances: number, ended: number, creditApplied: number }
 ```
 
-**Notes:** Returns 200 (@HttpCode). Apply credit → remind → chase → pause → resume. First, credit left in a finished month is applied to this month (`creditApplied` counts the arrangements it moved), so a month covered by credit is paid out without the family tapping Pay. Sua bills monthly in advance and nothing in the product asked a parent to pay until this existed. An unfunded month does **not** stop lessons; once the tutor's unpaid delivered work reaches `ESCROW_EXPOSURE_WEEKS × sessionsPerWeek` (default ~1 week, min 1) upcoming sessions are cancelled and **both** parties are told (`sessions_paused_unpaid`, critical) — the family so they can pay, the tutor so they do not travel to a lesson that is not happening. Funding regenerates the timetable (`sessions_resumed`). Reminders are Redis-deduped per contract+period+kind so a daily sweep cannot nag. The same pause check also runs inside `generate` (which fires hourly against this job's daily cadence), or the two would fight and churn sessions every day. Also runs as a scheduled daily job.
+**Notes:** Returns 200 (@HttpCode). Apply credit → end what has gone unpaid → remind → chase. First, credit left in a finished month is applied to this month (`creditApplied` counts the arrangements it moved), so a month covered by credit is paid out without the family tapping Pay. Every lesson is paid for before it happens (decision 2026-11): an unpaid lesson is called off near its start by `call-off-unpaid`, and an arrangement whose lessons have been called off for `UNPAID_ARRANGEMENT_END_DAYS` (default 14) with the next lesson still unpaid **ends** (`ended`): everything not owed for lessons already taught is refunded, with no penalty, and both sides are told (`contract_ended_unpaid`, critical). This replaced the 2026-08 exposure cap, under which lessons carried on unpaid until the tutor had about a week of unpaid work, then paused. Reminders are Redis-deduped per contract+period+kind so a daily sweep cannot nag. Also runs as a scheduled daily job.
+
+#### `POST` /admin/scheduler/call-off-unpaid
+
+Calls off lessons about to start that nobody has paid for (EscrowLifecycleService.callOffUnpaid, decision 2026-11).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ calledOff: number, arrangements: number }
+```
+
+**Notes:** Returns 200 (@HttpCode). A lesson starting within `LESSON_PAYMENT_CUTOFF_HOURS` (default 3) that the money in does not fully cover — money covers lessons in date order, work already delivered first, the same plan settlement pays from — is set `cancelled` with `payload.cause = 'not_paid'` on its event, so it costs the family nothing and counts towards the end date. Each lesson is re-read under a row lock, so a tutor checking in at the same moment is never overwritten. **Both** parties are told (`lesson_called_off_unpaid`, critical): the tutor so they do not travel, the family with the date the arrangement ends if nothing is paid. Credit left in a finished month counts as paid. Database only at idle, so it runs every 10 minutes as a scheduled job at no Redis cost.
 
 #### `POST` /admin/scheduler/advance-contracts
 
@@ -4078,7 +4151,7 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 { toTrial: number, toActive: number, toCompleted: number }
 ```
 
-**Notes:** Returns 200 (@HttpCode). Implements architecture §5.2: `pending → trial` (self-healing for a **confirmed** contract still stuck at `pending`; an unconfirmed scaffold with `confirmed_by IS NULL` is left alone), `trial → active` once `trial_ends_on < today`, and `active → completed` once `end_date < today`. Idempotent. `BookingMatchService.confirm` now enters `trial` directly, so the first step is the safety net for contracts confirmed before that; before this existed a confirmed contract stayed `pending` forever, which also meant subject-level amendments (gated on `trial`/`active`) never opened in the happy path. Also runs as a scheduled daily job.
+**Notes:** Returns 200 (@HttpCode). Since arrangements became rolling monthly (decision 2026-11), `BookingMatchService.confirm` starts a contract `active` with no `trial_ends_on` and no `end_date`. The steps still serve contracts confirmed under the old term model and any arrangement someone chose to stop: `pending → trial` (self-healing for a **confirmed** contract still stuck at `pending`; an unconfirmed scaffold is left alone), `trial → active` once `trial_ends_on < today` or straight away when it has none, and `trial`/`active` → `completed` once `end_date < today` — **settled as it ends** (`SettlementService.settleContractCancellation` with `endAs: 'completed'`, no penalty): everything not owed for lessons already taught is refunded and both sides are told (`contract_ended`). A bare status update used to leave that money in escrow with nobody's name on it. Each contract ends in its own transaction, so one failure cannot stop the rest. Also runs as a scheduled daily job.
 
 #### `POST` /admin/scheduler/child-safety-renewal
 
@@ -4098,4 +4171,4 @@ Reminds approved tutors to re-sign a revised Child Safety policy (ChildSafetyRen
 
 ---
 
-_**224 endpoints across 58 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**228 endpoints across 59 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

@@ -6,8 +6,6 @@ import {
   Contract,
   ContractSchedule,
   ContractSubject,
-  EscrowHold,
-  Notification,
   Session,
   Subject,
   TeacherProfile,
@@ -17,7 +15,6 @@ import {
 import { UsersService } from '../src/identity/users/users.service';
 import { TokenService } from '../src/identity/token/token.service';
 import { SessionSchedulingService } from '../src/sessions/session-scheduling.service';
-import { EscrowLifecycleService } from '../src/wallet/escrow-lifecycle.service';
 import { resetAndMigrate } from './utils/reset-db';
 import { createTestApp } from './utils/test-app';
 
@@ -28,10 +25,12 @@ const DAY = 86_400_000;
  * Paused lessons come back.
  *
  * `generate` skips any slot that already has a session row in ANY status. The
- * non-payment pause and the safeguarding freeze used to mark upcoming lessons
- * `cancelled`, so paying (or being cleared) regenerated only the slots past the
- * four weeks already on the timetable: the very next month of lessons stayed
- * gone. The old test of this asserted `upcoming >= 0`, which cannot fail.
+ * safeguarding freeze used to mark upcoming lessons `cancelled`, so being
+ * cleared regenerated only the slots past the four weeks already on the
+ * timetable: the very next month of lessons stayed gone. The old test of this
+ * asserted `upcoming >= 0`, which cannot fail. (The non-payment pause these
+ * tests also covered is gone: since decision 2026-11 an unpaid lesson is called
+ * off on its own — see `paid-before.e2e-spec`.)
  *
  * These tests use a contract with a real weekly timetable, record the exact
  * slots it produces, and require the SAME slots after the pause lifts.
@@ -168,68 +167,6 @@ describe('paused lessons come back', () => {
     const now = new Date();
     return [now, new Date(now.getTime() + 28 * DAY)] as const;
   };
-
-  it('puts every lesson back once a family that was paused for non-payment pays', async () => {
-    const { contract, line, teacher, parent, ward } = await liveContract(1);
-    await scheduling.generate(contract.id, ...window());
-    const before = await upcomingSlots(contract.id);
-    expect(before.length).toBeGreaterThanOrEqual(6);
-
-    // Two lessons taught and not paid for — the cap for a twice-weekly contract.
-    for (const daysAgo of [1, 2]) {
-      const start = new Date(Date.now() - daysAgo * DAY - 3 * 3_600_000);
-      await ds.getRepository(Session).save(
-        ds.getRepository(Session).create({
-          contractId: contract.id,
-          contractSubjectId: line.id,
-          teacherId: teacher.id,
-          wardId: ward.id,
-          mode: 'in_person',
-          status: 'logged' as never,
-          scheduledStart: start,
-          scheduledEnd: new Date(start.getTime() + 3_600_000),
-          amountMinor: 10000,
-          currency: 'GHS',
-        }),
-      );
-    }
-
-    const lifecycle = app.get(EscrowLifecycleService);
-    const paused = await lifecycle.sweep(new Date());
-    expect(paused.paused).toBe(1);
-    expect(await upcomingSlots(contract.id)).toEqual([]);
-    // REMOVED, not cancelled: a cancelled row would block its slot for good.
-    expect(await cancelledUpcoming(contract.id)).toBe(0);
-
-    // The hourly sweep must not put them back while the family still owes.
-    await scheduling.generateForActiveContracts(...window());
-    expect(await upcomingSlots(contract.id)).toEqual([]);
-
-    // The family pays for the work already done.
-    await ds.getRepository(EscrowHold).save(
-      ds.getRepository(EscrowHold).create({ contractId: contract.id, amountMinor: 1_000_000, currency: 'GHS' }),
-    );
-    const resumed = await lifecycle.sweep(new Date());
-    expect(resumed.resumed).toBe(1);
-    // The SAME lessons, not merely some: the old code brought back only the
-    // slots past the four weeks already generated.
-    expect(await upcomingSlots(contract.id)).toEqual(before);
-
-    for (const userId of [parent.id, teacher.id]) {
-      const notes = await ds.getRepository(Notification).find({ where: { userId } });
-      expect(notes.filter((n) => n.template === 'sessions_resumed')).toHaveLength(1);
-    }
-    // Told once, not on every daily sweep.
-    expect((await lifecycle.sweep(new Date())).resumed).toBe(0);
-  });
-
-  it('never tells a family its lessons "resumed" when they were never paused', async () => {
-    const { parent } = await liveContract(2);
-    // Nothing on the timetable yet — as for a contract confirmed minutes ago.
-    await app.get(EscrowLifecycleService).sweep(new Date());
-    const notes = await ds.getRepository(Notification).find({ where: { userId: parent.id } });
-    expect(notes.some((n) => n.template === 'sessions_resumed')).toBe(false);
-  });
 
   it('puts every lesson back when a frozen tutor is reinstated', async () => {
     const { contract, teacher, parent } = await liveContract(3);

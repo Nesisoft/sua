@@ -55,6 +55,7 @@ const NEVER: Record<string, string> = {
   booking: 'money',
   myEscrow: 'money',
   contractEscrow: 'money',
+  contractStop: 'money — when an arrangement ends and money is refunded',
   payments: 'money',
   meetingPoint: 'a home location and a phone number',
   consentStatus: 'a stale "up to date" must never close the re-consent gate',

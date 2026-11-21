@@ -179,17 +179,6 @@ describe('discovery & booking (Phase 2)', () => {
       .send({ fullName: 'Abena', age: 15, levelId: 3, acceptChildDataConsent: true })
       .expect(201);
 
-    // min-contract-months enforced
-    await http
-      .post('/bookings')
-      .set(auth(ptoken))
-      .send({
-        teacherId,
-        durationMonths: 2,
-        lines: [{ wardId: ward.body.id, subjectId, mode: 'in_person', hoursPerSession: 1, sessionsPerWeek: 2 }],
-      })
-      .expect(400);
-
     const booking = await http
       .post('/bookings')
       .set(auth(ptoken))
@@ -211,8 +200,11 @@ describe('discovery & booking (Phase 2)', () => {
         ],
       })
       .expect(201);
-    // 9000 × 1h × 2/wk × 13 weeks = 234000; fee clamps to the GHS 80 minimum (pct_bps=0)
-    expect(booking.body.estimatedTotalMinor).toBe(234000);
+    // Rolling monthly (decision 2026-11): an older build still sends a 3-month
+    // term, which is accepted and ignored. The estimate is ONE month:
+    // 9000 × 1h × 2/wk × 4 weeks = 72000; fee clamps to the GHS 80 minimum (pct_bps=0).
+    expect(booking.body.durationMonths).toBe(1);
+    expect(booking.body.estimatedTotalMinor).toBe(72000);
     expect(booking.body.bookingFeeMinor).toBe(8000);
     expect(booking.body.contractId).toEqual(expect.any(String));
     expect(booking.body.contractStatus).toBe('pending');
@@ -264,18 +256,19 @@ describe('discovery & booking (Phase 2)', () => {
       .send({})
       .expect(200);
     expect(confirmed.body.status).toBe('contract_created');
-    // Match confirmation enters the contract into its trial window (§5.2).
-    expect(confirmed.body.contractStatus).toBe('trial');
+    // Rolling monthly (decision 2026-11): confirmation starts the arrangement
+    // straight away, with no trial and no end date.
+    expect(confirmed.body.contractStatus).toBe('active');
 
     const contract = await ds
       .getRepository(Contract)
       .findOneByOrFail({ bookingId });
-    expect(contract.status).toBe('trial');
+    expect(contract.status).toBe('active');
     expect(contract.confirmedBy).toEqual(expect.any(String)); // the admin who confirmed
     expect(contract.commissionBps).toBe(1500);
     expect(contract.startDate).toEqual(expect.any(String));
-    expect(contract.trialEndsOn).toEqual(expect.any(String));
-    expect(contract.endDate).toEqual(expect.any(String));
+    expect(contract.trialEndsOn).toBeNull();
+    expect(contract.endDate).toBeNull();
 
     // Both sides hear about the match. Before this, a tutor's first signal of a new
     // family was a reminder 24h before they were due at a stranger's house.

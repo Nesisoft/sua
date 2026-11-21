@@ -9,6 +9,7 @@ import {
   EscrowHold,
   Notification,
   Session,
+  SessionEvent,
   Subject,
   TeacherProfile,
   User,
@@ -203,8 +204,15 @@ describe('monthly escrow billing (roadmap #2)', () => {
       .expect(200);
     expect(res.body.dueMinor).toBe(10000);
     expect(res.body.funded).toBe(false);
-    expect(res.body.exposureCapSessions).toBe(2); // 2 sessions/week × 1 week
+    // Nothing paid, so the next lesson is not paid for — and is called off if it
+    // still is not, LESSON_PAYMENT_CUTOFF_HOURS before it starts.
+    expect(res.body.nextLessonPaid).toBe(false);
+    expect(new Date(res.body.callOffAt).getTime()).toBe(
+      new Date(res.body.nextLessonAt).getTime() - 3 * 3_600_000,
+    );
+    // Nothing has been called off yet, so lessons are not off.
     expect(res.body.paused).toBe(false);
+    expect(res.body.endsOn).toBeNull();
     // Due 3 days before the month's first session (ESCROW_DUE_LEAD_DAYS).
     expect(res.body.dueOn).toBeTruthy();
   });
@@ -242,7 +250,7 @@ describe('monthly escrow billing (roadmap #2)', () => {
     expect(row.counterpartName).not.toBe(theirRow.counterpartName);
     // What the tutor is actually owed, so their side can say so without guessing.
     expect(theirRow.unfundedSessions).toEqual(expect.any(Number));
-    expect(theirRow.exposureCapSessions).toBeGreaterThan(0);
+    expect(theirRow.nextLessonPaid).toBe(false);
 
     // Staff are not a party to anyone's contracts.
     await http.get('/me/escrow').set(auth(adminToken)).expect(403);
@@ -282,51 +290,61 @@ describe('monthly escrow billing (roadmap #2)', () => {
     expect(again.reminded).toBe(0);
   });
 
-  it('keeps lessons running while the month is unpaid, below the cap', async () => {
-    // One delivered-but-unfunded session: under the cap of 2.
+  it('leaves an unpaid lesson on the timetable until it is close', async () => {
+    // Lessons delivered before the paid-before rule, never paid for: what the
+    // tests below build on.
     await seedSession('logged', dayFromNow(-1));
     const res = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
     expect(res.body.unfundedSessions).toBe(1);
     expect(res.body.paused).toBe(false);
 
-    const sweep = await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
-    expect(sweep.body.paused).toBe(0);
+    // The next lesson is days away: the family can still pay, so it stays.
+    const sweep = await http.post('/admin/scheduler/call-off-unpaid').set(auth(adminToken)).expect(200);
+    expect(sweep.body.calledOff).toBe(0);
     const upcoming = await ds
       .getRepository(Session)
       .count({ where: { contractId, status: In(['scheduled', 'reminded']) } });
-    expect(upcoming).toBeGreaterThan(0); // the family is NOT cut off
+    expect(upcoming).toBeGreaterThan(0);
   });
 
-  it('pauses upcoming sessions once the tutor hits the exposure cap', async () => {
-    await seedSession('logged', dayFromNow(-2)); // second unpaid delivered → at the cap
+  it('calls off an unpaid lesson about to start, and tells both sides', async () => {
+    await seedSession('logged', dayFromNow(-2));
+    const soon = await seedSession('scheduled', new Date(Date.now() + 3_600_000));
 
-    const before = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
-    expect(before.body.unfundedSessions).toBe(2);
-    expect(before.body.paused).toBe(true);
+    const sweep = await http.post('/admin/scheduler/call-off-unpaid').set(auth(adminToken)).expect(200);
+    expect(sweep.body.calledOff).toBe(1);
+    expect((await ds.getRepository(Session).findOneByOrFail({ id: soon.id })).status).toBe('cancelled');
+    const event = await ds.getRepository(SessionEvent).findOneOrFail({
+      where: { sessionId: soon.id, eventType: 'cancelled' as never },
+    });
+    expect(event.payload).toMatchObject({ cause: 'not_paid' });
+    // Calling off is not repeated.
+    expect((await http.post('/admin/scheduler/call-off-unpaid').set(auth(adminToken)).expect(200)).body.calledOff).toBe(0);
 
+    // BOTH sides are told — the tutor must not travel to it.
+    const endsOn = new Date(soon.scheduledStart.getTime() + 14 * 86_400_000).toISOString().slice(0, 10);
+    for (const [userId, audience] of [
+      [parentId, 'parent'],
+      [teacherId, 'teacher'],
+    ] as const) {
+      const notes = await ds.getRepository(Notification).find({ where: { userId } });
+      const note = notes.find((n) => n.template === 'lesson_called_off_unpaid');
+      expect(note?.payload).toMatchObject({ contractId, sessionId: soon.id, endsOn, audience });
+    }
+
+    // Lessons are off until the family pays, and the end date is shown.
+    const status = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
+    expect(status.body.paused).toBe(true);
+    expect(status.body.endsOn).toBe(endsOn);
+  });
+
+  it('does not end the arrangement before the end date, nor bring the lesson back', async () => {
     const sweep = await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
-    expect(sweep.body.paused).toBe(1);
-
-    const upcoming = await ds
-      .getRepository(Session)
-      .count({ where: { contractId, status: In(['scheduled', 'reminded']) } });
-    expect(upcoming).toBe(0);
-
-    // BOTH sides are told — the tutor must not travel to a cancelled lesson.
-    const parentNotes = await ds.getRepository(Notification).find({ where: { userId: parentId } });
-    const teacherNotes = await ds.getRepository(Notification).find({ where: { userId: teacherId } });
-    expect(parentNotes.some((n) => n.template === 'sessions_paused_unpaid')).toBe(true);
-    expect(teacherNotes.some((n) => n.template === 'sessions_paused_unpaid')).toBe(true);
-  });
-
-  it('does not let the generate sweep undo the pause', async () => {
-    // The two run on different schedules; without a shared guard the hourly
-    // generate would put the cancelled sessions straight back.
+    expect(sweep.body.ended).toBe(0);
     await http.post('/admin/scheduler/generate').set(auth(adminToken)).expect(200);
-    const upcoming = await ds
-      .getRepository(Session)
-      .count({ where: { contractId, status: In(['scheduled', 'reminded']) } });
-    expect(upcoming).toBe(0);
+    const offNow = await ds.getRepository(Session).count({ where: { contractId, status: 'cancelled' as never } });
+    expect(offNow).toBe(1);
+    expect((await ds.getRepository(Contract).findOneByOrFail({ id: contractId })).status).toBe('active');
   });
 
   it('shows the contract on the admin unfunded queue, worst first', async () => {
@@ -344,7 +362,7 @@ describe('monthly escrow billing (roadmap #2)', () => {
     // without this it is simply stranded.
     //
     // By this point the contract already carries TWO delivered-but-unpaid
-    // lessons (seeded above to trip the exposure cap), each GH₵100. Under
+    // lessons (seeded above, from before the paid-before rule), each GH₵100. Under
     // decision 2026-09 the leftover pays for delivered work before it is the
     // family's to take back, so GH₵100 of the GH₵120 covers the first of them
     // and only GH₵20 is genuinely spare. The second lesson gets nothing: a
@@ -555,7 +573,7 @@ describe('monthly escrow billing (roadmap #2)', () => {
       .expect(403);
   });
 
-  it('resumes the timetable once the month is funded', async () => {
+  it('lets lessons go ahead again once the month is paid', async () => {
     const bounds = new Date();
     const periodStart = new Date(Date.UTC(bounds.getUTCFullYear(), bounds.getUTCMonth(), 1));
     const periodEnd = new Date(Date.UTC(bounds.getUTCFullYear(), bounds.getUTCMonth() + 1, 1));
@@ -571,12 +589,12 @@ describe('monthly escrow billing (roadmap #2)', () => {
     );
 
     const status = await http.get(`/contracts/${contractId}/escrow`).set(auth(parentToken)).expect(200);
-    expect(status.body.paused).toBe(false); // the hold now covers the delivered work
+    // The hold covers the delivered work and the next lesson: it goes ahead.
+    expect(status.body.paused).toBe(false);
+    expect(status.body.nextLessonPaid).toBe(true);
+    expect(status.body.endsOn).toBeNull();
 
     await http.post('/admin/scheduler/escrow-billing').set(auth(adminToken)).expect(200);
-    // This contract has no weekly timetable, so nothing is regenerated here.
-    // That the SAME lessons come back is proven in paused-lessons.e2e-spec,
-    // against a contract that has one (this line used to assert `>= 0`).
     const queue = await http.get('/admin/escrow/unfunded').set(auth(adminToken)).expect(200);
     expect(queue.body.find((r: { contractId: string }) => r.contractId === contractId)).toBeFalsy();
   });

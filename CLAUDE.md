@@ -41,7 +41,8 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
   app's iOS token is an APNs token FCM cannot use). See "iOS push sent to Apple directly".
 - Auth: **phone-first OTP + JWT** (access + refresh) with role guards. No email/password as the primary path.
 - Money: **integer minor units (pesewas) + ISO currency code. NEVER floats.** Every money movement is ONE balanced double-entry ledger transaction (entries sum to zero).
-- Escrow: **monthly** cadence — one `escrow_holds` row per contract per calendar month.
+- Escrow: **monthly** cadence — one `escrow_holds` row per contract per calendar month. Arrangements **roll month to
+  month** with no term or trial, and **every lesson is paid for before it happens** (decision 2026-11).
 - Commission: 15% (1500 bps), configurable via `fee_rules`. It is **snapshotted per contract** at confirmation,
   and so are the dispute window, the auto-release window (`0014`) and the no-access compensation rate (`0017`):
   editing a fee rule never re-prices a live contract.
@@ -786,7 +787,8 @@ sua/
       `contract-cancel` (admin list filter + parent 403). Verified: admin `test`(25)/`typecheck`/`lint`/`build` +
       api `typecheck` + `contract-cancel` e2e green.
 
-- **Contract lifecycle advance (pending→trial→active→completed) — DONE.** Fixed the latent gap where a confirmed
+- **Contract lifecycle advance (pending→trial→active→completed) — DONE.** *(superseded for new contracts: confirm
+  starts them `active` with no trial or end date — see "Rolling monthly arrangements")* Fixed the latent gap where a confirmed
   contract stayed `pending` forever (only safeguarding ever set `trial`/`active`), which also meant Phase-7
   subject-level amendments (gated on `trial`/`active`) never opened in the happy path. Implements architecture
   **§5.2** with **no schema migration**. Decisions:
@@ -1972,7 +1974,8 @@ sua/
     build clean. **Migration 0010 not yet applied to the running dev DB** (the Sua compose stack was down) — it
     applies on the next `db:migrate`; additive, safe.
 
-- **Pre-pilot roadmap — #2 monthly escrow billing lifecycle (DONE).** The last of the top five, and the one that
+- **Pre-pilot roadmap — #2 monthly escrow billing lifecycle (DONE).** *(the exposure-cap pause is superseded: unpaid
+  lessons are called off before they start — see "Rolling monthly arrangements")* The last of the top five, and the one that
   makes the revenue model actually run. Sua's model is monthly prepay, but **nothing in the product ever ASKED a
   parent to pay** — `computeMonthAmount` had exactly one caller, the parent-initiated pull — so non-funding was
   the default failure mode, invisible until settlement died. **No schema change.** Policy decided by the user
@@ -7309,3 +7312,62 @@ sua/
     both rely on knowing exactly which lessons the money covers, in date order. That is now the same answer
     everywhere: the plan.
 
+- **Rolling monthly arrangements, every lesson paid for before it happens (DONE; built on PR #209).** Approved
+  2026-11. **No migration**: existing columns are reused.
+  - **No term, no trial.** A booking is one month (`ROLLING_BOOKING_MONTHS`). `durationMonths` is ignored and stored
+    as 1, so an older build sending 3/6/12 still works. `fee_rules.min_contract_months` and `trial_days` are no longer
+    used. Confirming a match starts the contract `active` with `trial_ends_on` and `end_date` NULL.
+  - **No cancellation fee for anyone.** Ending an arrangement refunds every lesson not taught.
+  - **Paid before it happens.**
+    - A lesson is paid for when the shared plan (`planReserve`, delivered work first, then upcoming lessons in date
+      order) covers all of it: `EscrowService.unpaidUpcoming`.
+    - The new `call-off-unpaid` job runs every 10 minutes, Postgres only. A lesson still unpaid
+      `LESSON_PAYMENT_CUTOFF_HOURS` (3) before it starts is cancelled with `payload.cause = 'not_paid'` and both sides
+      are told (`lesson_called_off_unpaid`).
+    - This **replaces the exposure-cap pause**: `ESCROW_EXPOSURE_WEEKS`, `pause`/`resume` and `generate`'s
+      non-payment guard are gone.
+  - **Ends after 14 days unpaid** (`UNPAID_ARRANGEMENT_END_DAYS`). The daily billing sweep ends an arrangement once
+    14 days have passed since the first called-off lesson, if no lesson has gone ahead since and the next lesson is
+    still unpaid. Money left is refunded and both sides are told (`contract_ended_unpaid`). "Paused" and the end date
+    are derived from the called-off events, never stored.
+  - **Stop after this month** (`GET|POST|DELETE /contracts/:id/stop`, `ContractStopService`).
+    - Either side can choose it, without the other agreeing. It sets `end_date` to the month's last day and deletes
+      later lessons, so an undo can bring them back.
+    - Who chose it lives in `audit_log`. Only they can undo it, and only before that day.
+    - When the end date passes, the lifecycle sweep settles the arrangement as `completed` and refunds unused money
+      (`settleContractCancellation` with `endAs: 'completed'`). It used to be a bare status update that left the money
+      in escrow.
+  - **The month to pay** is this month while anything in it is owed. Otherwise it is the month of the next unpaid
+    lesson, so near a month's end the family is asked to pay for next month in time. The app always sends that
+    `period` when paying.
+  - A family paying after lessons were called off tells the tutor (`sessions_resumed`).
+  - Five new templates. `lesson_called_off_unpaid`, `contract_ended_unpaid` and `contract_stopping` are critical.
+    Copy is per reader through `payload.audience`.
+  - `ContractEscrowDto` gains `nextLessonAt`, `nextLessonPaid`, `callOffAt` and `endsOn`. `exposureCapSessions` is
+    removed.
+  - **Clients.**
+    - The booking wizard drops the 3/6/12 picker.
+    - The parent's Pay card and the arrangement screen warn about an unpaid next lesson with its deadline, and say
+      when lessons are off and the arrangement's end date. They never name a deadline that has already passed.
+    - The tutor's card says whether the next lesson is going ahead, and not to travel when it is off.
+    - The shared panel has "Stop after this month" and "Keep going instead".
+    - The admin console drops trial days and minimum term, and the Unfunded page shows "Lessons off".
+  - **⚠️ The browser pass found a bug every test missed.** Postgres keeps microseconds and a JS `Date` only
+    milliseconds. A window ending exactly at a lesson's start, read back through a `Date`, stopped just short of the
+    row and reported the lesson **paid with nothing paid**. The window is now padded by a minute, and a test stores a
+    microsecond timestamp.
+  - **Terms:** `docs/legal/drafts/terms-of-service.DRAFT.md`, not published. Review it with the Privacy Policy draft
+    and publish both together, so people re-accept only once.
+  - **Verified:**
+    - New `paid-before.e2e` (11). `escrow-billing`, `booking`, `contract-cancel` and `per-session-booking` updated.
+      Billing prompt tests rewritten.
+    - **Ten probes, each failing exactly its own tests.** They removed or broke: nothing unpaid; ending even when
+      paid; the run never resetting; no 14-day grace; the lifecycle not settling; anyone undoing a stop; always
+      billing the current month; telling the tutor on every payment; leaving lessons after a stop; and the
+      microsecond pad.
+    - Browser, both apps against a local API: the parent's Home, arrangement screen, stop and undo; the tutor's Home;
+      the wizard. Zero console errors. The admin console was checked by typecheck and tests only.
+    - Sweep: `pnpm -r typecheck` · `pnpm lint` · unit (api 731, shared 97, admin 57, mobile-core 163, site 23,
+      scripts 18) · **full e2e 45 suites / 491 tests** · `pnpm build`.
+  - **Render:** nothing to set. The two new variables default to 3 and 14. `ESCROW_EXPOSURE_WEEKS` can be deleted
+    from the dashboard, and is ignored if left.

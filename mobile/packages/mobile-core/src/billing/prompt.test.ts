@@ -2,6 +2,7 @@ import type { ContractEscrowDto } from '@sua/shared';
 import {
   billingPrompt,
   billingUrgency,
+  formatDeadline,
   formatDueDate,
   monthName,
   tutorBillingPrompt,
@@ -26,7 +27,6 @@ function item(over: Partial<ContractEscrowDto> = {}): ContractEscrowDto {
     unfundedSessions: 0,
     unfundedMinor: 0,
     contractStatus: 'active',
-    exposureCapSessions: 2,
     paused: false,
     wardNames: ['Ama'],
     ...over,
@@ -69,18 +69,31 @@ describe('billingPrompt', () => {
     expect(p.totalDueMinor).toBe(170000);
   });
 
-  it('warns that lessons will stop once work has been done unpaid', () => {
+  it('says lessons taught before they were paid for, and that new ones need paying first', () => {
     const one = billingPrompt([item({ unfundedSessions: 1 })], money)!;
-    expect(one.detail).toMatch(/^1 lesson has/);
+    expect(one.detail).toMatch(/^1 lesson was taught/);
     const many = billingPrompt([item({ unfundedSessions: 3 })], money)!;
-    expect(many.detail).toMatch(/^3 lessons have/);
-    expect(many.detail).toMatch(/then pause/);
+    expect(many.detail).toMatch(/^3 lessons were taught/);
+    expect(many.detail).toMatch(/only go ahead once they're paid for/);
   });
 
-  it('names the paused case as blocking, since that is what the parent feels', () => {
-    const p = billingPrompt([item({ paused: true })], money)!;
-    expect(p.title).toMatch(/paused/i);
-    expect(p.detail).toMatch(/resume/i);
+  it('names lessons being off as blocking, with the day the arrangement ends', () => {
+    const p = billingPrompt([item({ paused: true, endsOn: '2026-10-03' })], money)!;
+    expect(p.title).toMatch(/off until you pay/i);
+    expect(p.detail).toMatch(/next one goes ahead/);
+    expect(p.detail).toContain('3 Oct');
+  });
+
+  it('warns about an unpaid next lesson while there is still time to pay', () => {
+    const now = new Date('2026-09-14T09:00:00Z');
+    const soon = item({ nextLessonPaid: false, callOffAt: '2026-09-15T13:00:00Z' });
+    expect(billingUrgency(soon, now)).toBe('next_unpaid');
+    const p = billingPrompt([soon], money, now)!;
+    expect(p.urgency).toBe('next_unpaid');
+    expect(p.detail).toContain('1:00pm tomorrow');
+    // Days away, it is simply due; paid for, nothing changes.
+    expect(billingUrgency(item({ nextLessonPaid: false, callOffAt: '2026-09-20T13:00:00Z' }), now)).toBe('due');
+    expect(billingUrgency(item({ nextLessonPaid: true, callOffAt: '2026-09-15T13:00:00Z' }), now)).toBe('due');
   });
 
   it('still reads sensibly with no ward name or no due date', () => {
@@ -148,6 +161,25 @@ describe('billingPrompt', () => {
     expect(p.totalDueMinor).toBe(125000);
   });
 
+  it('never names a deadline that has already passed', () => {
+    const now = new Date('2026-09-14T11:00:00Z');
+    const late = item({ nextLessonPaid: false, callOffAt: '2026-09-14T10:00:00Z' });
+    const p = billingPrompt([late], money, now)!;
+    expect(p.urgency).toBe('next_unpaid');
+    expect(p.detail).toMatch(/about to be called off/);
+    expect(p.detail).not.toMatch(/10:00am/);
+    expect(tutorBillingPrompt([late], money, now)?.detail).toMatch(/don't set off/);
+  });
+
+  it('reads a deadline in Ghana time, whatever the device is set to', () => {
+    const now = new Date('2026-09-14T09:00:00Z');
+    expect(formatDeadline('2026-09-14T00:05:00Z', now)).toBe('12:05am today');
+    expect(formatDeadline('2026-09-15T13:00:00Z', now)).toBe('1:00pm tomorrow');
+    expect(formatDeadline('2026-09-20T12:30:00Z', now)).toBe('12:30pm on 20 Sep');
+    expect(formatDeadline(null, now)).toBeNull();
+    expect(formatDeadline('junk', now)).toBeNull();
+  });
+
   it('offers to apply credit when lessons are paused but nothing is left to pay', () => {
     const p = billingPrompt([item({ paused: true, outstandingMinor: 0 })], money)!;
     expect(p.amountMinor).toBe(0);
@@ -175,9 +207,9 @@ describe('tutorBillingPrompt', () => {
     expect(tutorBillingPrompt(undefined, money)).toBeNull();
   });
 
-  it('speaks up the moment an unpaid lesson has actually been taught', () => {
+  it('speaks up about lessons taught before they were paid for', () => {
     const p = tutorBillingPrompt(
-      [item({ unfundedSessions: 1, unfundedMinor: 18000, exposureCapSessions: 4, counterpartName: 'Ama Mensah' })],
+      [item({ unfundedSessions: 1, unfundedMinor: 18000, counterpartName: 'Ama Mensah' })],
       money,
     );
     expect(p?.urgency).toBe('unpaid_work');
@@ -187,26 +219,36 @@ describe('tutorBillingPrompt', () => {
     expect(p?.detail).toContain('Ama Mensah');
   });
 
-  it('warns before the cap trips, not after', () => {
-    // The whole defect: the first a tutor knew was their sessions being cancelled,
-    // by which point the unpaid lessons were already taught.
-    expect(tutorBillingUrgency(item({ unfundedSessions: 1, exposureCapSessions: 2 }))).toBe('at_risk');
-    expect(tutorBillingUrgency(item({ unfundedSessions: 1, exposureCapSessions: 4 }))).toBe('unpaid_work');
-    const p = tutorBillingPrompt([item({ unfundedSessions: 3, unfundedMinor: 54000, exposureCapSessions: 4 })], money);
-    expect(p?.urgency).toBe('at_risk');
-    expect(p?.detail).toContain('pause at 4');
+  it('tells the tutor their next lesson is not paid for yet, before they would set off', () => {
+    // Every lesson is paid for before it happens: an unpaid one near its start is
+    // called off, so this is the tutor's business in a way a due month is not.
+    const now = new Date('2026-09-14T09:00:00Z');
+    const p = tutorBillingPrompt(
+      [item({ nextLessonPaid: false, callOffAt: '2026-09-14T13:00:00Z', counterpartName: 'Ama Mensah' })],
+      money,
+      now,
+    );
+    expect(p?.urgency).toBe('next_unpaid');
+    expect(p?.title).toContain('Ama Mensah');
+    expect(p?.detail).toContain('1:00pm today');
+    // Days away: nothing to say yet.
+    expect(
+      tutorBillingUrgency(item({ nextLessonPaid: false, callOffAt: '2026-09-20T13:00:00Z' }), now),
+    ).toBe('none');
   });
 
-  it('reassures that already-taught work is still paid when lessons pause', () => {
-    const p = tutorBillingPrompt([item({ paused: true, unfundedSessions: 4, unfundedMinor: 72000 })], money);
+  it('tells the tutor not to travel when lessons are off, and that taught work is still paid', () => {
+    const p = tutorBillingPrompt([item({ paused: true, endsOn: '2026-10-03', counterpartName: 'Ama Mensah' })], money);
     expect(p?.urgency).toBe('paused');
+    expect(p?.detail).toMatch(/don't travel/);
+    expect(p?.detail).toContain('3 Oct');
     expect(p?.detail).toContain('already taught');
   });
 
   it('leads with the worst family and totals the rest', () => {
     const p = tutorBillingPrompt(
       [
-        item({ contractId: 'a', unfundedSessions: 1, unfundedMinor: 18000, exposureCapSessions: 4 }),
+        item({ contractId: 'a', unfundedSessions: 1, unfundedMinor: 18000 }),
         item({ contractId: 'b', paused: true, unfundedSessions: 4, unfundedMinor: 72000 }),
       ],
       money,

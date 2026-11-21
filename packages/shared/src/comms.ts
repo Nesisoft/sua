@@ -149,6 +149,11 @@ export const NOTIFICATION_TEMPLATES = [
   'escrow_overdue',
   'escrow_balance_due',
   'sessions_paused_unpaid',
+  'lesson_called_off_unpaid',
+  'contract_ended_unpaid',
+  'contract_ended',
+  'contract_stopping',
+  'contract_stop_withdrawn',
   'payment_received',
   'session_earned',
   'payout_paid',
@@ -237,6 +242,13 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   // paid for them until the family settles it. Sent at most weekly per month.
   'escrow_balance_due',
   'sessions_paused_unpaid',
+  // Every lesson is paid for before it happens (decision 2026-11): a tutor must
+  // learn a lesson is off before they set out, and a family that it is off and
+  // when the arrangement ends if nothing is paid.
+  'lesson_called_off_unpaid',
+  'contract_ended_unpaid',
+  // The other side is stopping after this month: plans change on both sides.
+  'contract_stopping',
   // Money leaving or arriving, and the decisions that gate someone earning at
   // all. `session_earned` is deliberately NOT here — it fires per session and
   // the tutor sees it in their wallet; SMS-ing every lesson would burn the

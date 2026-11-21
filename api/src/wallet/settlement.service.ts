@@ -660,10 +660,20 @@ export class SettlementService {
    * platform commission, capped at the refundable base. One balanced ledger
    * transaction, idempotent on the `contract:cancel:<id>` reference; a no-op if
    * the contract is already terminal.
+   *
+   * `endAs: 'completed'` is a rolling arrangement reaching the end date someone
+   * chose for it ("stop after this month"): the same money rule — everything not
+   * owed for delivered work goes back to the family — but it is recorded as
+   * finished, not cancelled, and names no canceller.
    */
   async settleContractCancellation(
     contract: Contract,
-    opts: { cancelledBy: ContractParty; penaltyMinor: number; reason?: string },
+    opts: {
+      cancelledBy: ContractParty | null;
+      penaltyMinor: number;
+      reason?: string;
+      endAs?: 'cancelled' | 'completed';
+    },
   ): Promise<ContractCancellationResult> {
     // Captured inside the transaction, notified after it commits — a notification
     // write must never be able to roll back money that has already moved.
@@ -781,11 +791,15 @@ export class SettlementService {
         }
       }
 
-      // 5. Cancel the contract.
-      locked.status = 'cancelled';
-      locked.cancelledBy = opts.cancelledBy;
-      locked.cancelledAt = new Date();
-      locked.cancelReason = opts.reason ?? `Cancelled by ${opts.cancelledBy}`;
+      // 5. End the contract.
+      if (opts.endAs === 'completed') {
+        locked.status = 'completed';
+      } else {
+        locked.status = 'cancelled';
+        locked.cancelledBy = opts.cancelledBy;
+        locked.cancelledAt = new Date();
+        locked.cancelReason = opts.reason ?? `Cancelled by ${opts.cancelledBy ?? 'Sua'}`;
+      }
       await m.save(Contract, locked);
 
       return { refundedMinor: refundToParent, penaltyMinor: penaltyEff, cancelledSessions: future.length };

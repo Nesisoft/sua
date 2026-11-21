@@ -87,7 +87,7 @@ export interface RespondAmendmentRequest {
 
 /** Admin-forced contract cancellation (bypasses counter-party approval). */
 export interface AdminCancelContractRequest {
-  /** Which party the cancellation is on behalf of — drives the penalty rule. */
+  /** Which party the cancellation is on behalf of. (No penalty since decision 2026-11.) */
   initiatedBy: CancellationInitiator;
   reason?: string;
 }
@@ -95,4 +95,22 @@ export interface AdminCancelContractRequest {
 /** Admin cancellation of a single scheduled/reminded session. */
 export interface AdminCancelSessionRequest {
   reason?: string;
+}
+
+/**
+ * "Stop after this month" on a rolling arrangement (decision 2026-11). Either
+ * party may choose it, with no approval: lessons carry on to the end of the
+ * month, then the arrangement ends and any money not used is refunded. The one
+ * who chose it can change their mind until that day.
+ */
+export interface ContractStopDto {
+  contractId: string;
+  /** The day the arrangement ends ('YYYY-MM-DD'), or null while it rolls on. */
+  stopsOn: string | null;
+  /** Who chose to stop it, when it was stopped this way. */
+  requestedBy: 'parent' | 'teacher' | null;
+  /** This caller may choose to stop it after this month. */
+  canStop: boolean;
+  /** This caller chose the stop and it has not happened yet. */
+  canUndo: boolean;
 }

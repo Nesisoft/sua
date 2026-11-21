@@ -435,8 +435,8 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
     return {
       title: 'Payment due',
       body: amt
-        ? `${amt} is due${forMonth}. Pay in the app to keep your child’s lessons running without interruption.`
-        : `Your next month of lessons${forMonth} is due. Pay in the app to keep them running.`,
+        ? `${amt} is due${forMonth}. Lessons only go ahead once they are paid for — pay in the app before the first one.`
+        : `Your next month of lessons${forMonth} is due. Lessons only go ahead once they are paid for.`,
       sms: amt
         ? `Sua: ${amt} due${forMonth}. Pay in the Sua app.`
         : `Sua: next month's lessons${forMonth} are due. Pay in the Sua app.`,
@@ -449,8 +449,8 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
     return {
       title: 'Payment overdue',
       body: amt
-        ? `${amt}${forMonth} is overdue. Lessons are still running, but please pay soon so they are not paused.`
-        : `This month${forMonth} has not been paid for. Lessons are still running, but please pay soon.`,
+        ? `${amt}${forMonth} is overdue. Lessons only go ahead once they are paid for, so please pay before the next one.`
+        : `This month${forMonth} has not been paid for. Lessons only go ahead once they are paid for.`,
       sms: amt
         ? `Sua: ${amt}${forMonth} is overdue. Pay in the Sua app.`
         : `Sua: this month${forMonth} is unpaid. Pay in the Sua app.`,
@@ -595,15 +595,87 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
   },
 
   // --- booking, contract, verification --------------------------------------
-  booking_matched: {
-    title: 'You have been matched',
-    body: 'A Sua tutoring arrangement has been confirmed. Open the app to see the schedule and who you will be working with.',
-    sms: 'Sua: your tutoring arrangement is confirmed. Open Sua to see the schedule and who you are matched with.',
-  },
+  // `audience` says who is reading: only the family has anything to pay.
+  booking_matched: (p) =>
+    str(p, 'audience') === 'parent'
+      ? {
+          title: 'You have been matched',
+          body: 'Your tutoring arrangement is confirmed. Lessons go ahead once they are paid for — open the app to see the schedule and pay for the first month.',
+          sms: 'Sua: your tutoring arrangement is confirmed. Pay for the first month in the Sua app before the first lesson.',
+        }
+      : {
+          title: 'You have been matched',
+          body: 'A Sua tutoring arrangement has been confirmed. Open the app to see the schedule and who you will be working with.',
+          sms: 'Sua: your tutoring arrangement is confirmed. Open Sua to see the schedule and who you are matched with.',
+        },
   booking_rejected: {
     title: 'We could not match you',
     body: 'Sua could not find a suitable tutor for your booking. Your booking fee is credited to your account for your next booking.',
     sms: 'Sua: we could not find a suitable tutor. Your booking fee is credited for your next booking.',
+  },
+  // A lesson still unpaid LESSON_PAYMENT_CUTOFF_HOURS before it starts is called
+  // off (decision 2026-11). The tutor must not travel; the family learns what to
+  // do and when the arrangement ends if they do nothing.
+  lesson_called_off_unpaid: (p, now) => {
+    const when = whenPhrase(str(p, 'scheduledStart'), now);
+    const at = when ? ` ${when}` : '';
+    if (str(p, 'audience') === 'teacher') {
+      return {
+        title: 'Lesson called off — not paid for',
+        body: `${lesson(p)}${at} is called off because it has not been paid for. Please don’t travel. If the family pays, the next lesson goes ahead as normal.`,
+        sms: `Sua: ${lessonMid(p).replace(/^your/, 'the')}${at} is off - not paid for. Please don't travel.`,
+      };
+    }
+    const ends = dayPhrase(p, 'endsOn');
+    return {
+      title: 'Lesson called off — payment needed',
+      body: `${lesson(p)}${at} won’t go ahead because it wasn’t paid for in time. Pay in the app and the next lesson goes ahead.${ends ? ` If nothing is paid by ${ends}, the arrangement ends and any money left is refunded.` : ''}`,
+      sms: `Sua: ${lessonMid(p)}${at} is off - not paid for. Pay in the app for the next one.${ends ? ` Ends ${ends} if unpaid.` : ''}`,
+    };
+  },
+  contract_ended_unpaid: (p) =>
+    str(p, 'audience') === 'teacher'
+      ? {
+          title: 'Arrangement ended',
+          body: 'A tutoring arrangement has ended because its lessons were not paid for. You will still be paid for every lesson you taught.',
+          sms: 'Sua: an arrangement ended because its lessons were not paid for. You will be paid for every lesson you taught.',
+        }
+      : {
+          title: 'Arrangement ended — not paid for',
+          body: 'Your tutoring arrangement has ended because its lessons were not paid for. Any money left in it is being refunded to you. You can book again any time.',
+          sms: 'Sua: your arrangement ended because its lessons were not paid for. Any money left is being refunded.',
+        },
+  // A rolling arrangement reaching the end date someone chose for it.
+  contract_ended: (p) =>
+    str(p, 'audience') === 'teacher'
+      ? {
+          title: 'Arrangement finished',
+          body: 'A tutoring arrangement has reached the end date chosen for it. You will still be paid for every lesson you taught.',
+          sms: 'Sua: an arrangement has finished. You will be paid for every lesson you taught.',
+        }
+      : {
+          title: 'Arrangement finished',
+          body: 'Your tutoring arrangement has reached the end date chosen for it. Any money not used is being refunded to you.',
+          sms: 'Sua: your arrangement has finished. Any money not used is being refunded.',
+        },
+  // To the OTHER party when someone chooses to stop after this month.
+  contract_stopping: (p) => {
+    const who = str(p, 'counterpartName') ?? 'The other party';
+    const day = dayPhrase(p, 'endDate');
+    const until = day ? `after ${day}` : 'at the end of this month';
+    return {
+      title: 'Arrangement stopping',
+      body: `${who} has chosen to stop the arrangement ${until}. Lessons carry on until then${str(p, 'audience') === 'parent' ? ', and any money not used is refunded' : ''}.`,
+      sms: `Sua: ${who} is stopping the arrangement ${until}. Lessons carry on until then.`,
+    };
+  },
+  contract_stop_withdrawn: (p) => {
+    const who = str(p, 'counterpartName') ?? 'The other party';
+    return {
+      title: 'Arrangement carrying on',
+      body: `${who} has decided to carry on. The arrangement continues month to month as before.`,
+      sms: `Sua: ${who} has decided to carry on. Your arrangement continues as before.`,
+    };
   },
   contract_cancelled: {
     title: 'Arrangement ended',

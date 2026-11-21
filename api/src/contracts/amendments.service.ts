@@ -8,10 +8,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
 import {
   activePricingBand,
-  estimateLineMinor,
   formatMinor,
   SYSTEM_SENTINEL_USER_ID,
-  type CancellationInitiator,
   type ContractAmendmentDto,
   type ContractParty,
 } from '@sua/shared';
@@ -337,40 +335,24 @@ export class AmendmentsService {
     return toAmendmentDto(amendment);
   }
 
-  /** Compute the penalty + settle the cancellation (shared by approve + admin force). */
+  /**
+   * Settle the cancellation (shared by approve + admin force).
+   *
+   * Never a penalty (decision 2026-11): arrangements roll month to month and
+   * every lesson is paid for before it happens, so ending one — whoever ends it,
+   * whenever — refunds every lesson not yet taught. The old one-lesson fee for a
+   * family ending after the trial went with the trial.
+   */
   private async applyCancellation(
     contract: Contract,
     initiatedBy: ContractParty,
     reason?: string,
   ): Promise<void> {
-    const penaltyMinor = await this.cancellationPenalty(contract, initiatedBy);
     await this.settlement.settleContractCancellation(contract, {
       cancelledBy: initiatedBy,
-      penaltyMinor,
+      penaltyMinor: 0,
       reason,
     });
-  }
-
-  /**
-   * Raw 1-session penalty: only when the PARENT cancels AFTER the trial window.
-   * A teacher-initiated cancel, or a parent cancel within `trial_ends_on`
-   * (free trial), carries no penalty. Penalty = Σ (rate × hours) across the
-   * contract's subject lines. SettlementService caps it at the refundable escrow.
-   */
-  private async cancellationPenalty(
-    contract: Contract,
-    initiatedBy: CancellationInitiator | ContractParty,
-  ): Promise<number> {
-    const today = new Date().toISOString().slice(0, 10);
-    const withinTrial = !contract.trialEndsOn || today <= contract.trialEndsOn;
-    if (initiatedBy !== 'parent' || withinTrial) {
-      return 0;
-    }
-    const subjects = await this.contractSubjects.find({ where: { contractId: contract.id } });
-    return subjects.reduce(
-      (sum, cs) => sum + estimateLineMinor(cs.hourlyRateMinor, cs.hoursPerSession, 1, 1),
-      0,
-    );
   }
 
   private async assertCancellable(contract: Contract): Promise<void> {

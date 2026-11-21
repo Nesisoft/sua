@@ -173,12 +173,15 @@ services:
       - key: STORAGE_FORCE_PATH_STYLE
         value: "false"
 
-      # Monthly escrow billing: how far ahead a parent is asked to pay, and how
-      # much unpaid delivered work a tutor absorbs before sessions pause.
+      # Monthly escrow billing: how far ahead a parent is asked to pay, how long
+      # before a lesson it must be paid for or it is called off, and how long an
+      # unpaid arrangement lasts before it ends.
       - key: ESCROW_DUE_LEAD_DAYS
         value: "3"
-      - key: ESCROW_EXPOSURE_WEEKS
-        value: "1"
+      - key: LESSON_PAYMENT_CUTOFF_HOURS
+        value: "3"
+      - key: UNPAID_ARRANGEMENT_END_DAYS
+        value: "14"
 
       # Ops alert: a refund owed to a family this long is flagged. Sending one is
       # a manual mobile-money transfer, so nothing moves until someone acts.

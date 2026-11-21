@@ -26,7 +26,7 @@ The document's own §3 gap analysis caught seven issues and §5–9 resolved mos
 The document defines the booking fee clearly (platform revenue) and says teacher earnings "accumulate in a wallet after each verified session." But it never says **where the session money comes from**. §7.6 mentions "no refund of remaining **prepaid** sessions" and §8.1 lists "prepaid session credits" — so a prepayment model is *intended* but never specified. Without it, the wallet has no funding source.
 
 **Decision (adopted) — escrow-per-billing-cycle:**
-- Parent prepays **one calendar month at a time** (decided), billed at the start of each cycle within the minimum 3-month contract — not the whole contract up front. This lowers the cash barrier and limits refund exposure. One `escrow_holds` row per contract per month.
+- Parent prepays **one calendar month at a time** (decided), before the month's lessons. Arrangements roll month to month with no minimum term (decision 2026-11), and every lesson is paid for before it happens. One `escrow_holds` row per contract per month.
 - Prepaid funds sit in a platform **escrow holding** account (`escrow_holds`), not in the teacher's wallet.
 - On each **verified** session, the per-session amount is released from escrow to the teacher wallet, minus commission. This is modelled in the ledger as one balanced transaction (escrow → teacher wallet + platform revenue).
 - Undelivered sessions at cycle end are rolled forward or refunded per the cancellation rules.
@@ -152,11 +152,16 @@ Every transition writes an immutable row to `session_events`. The absence of a l
 ### 5.2 Contract lifecycle
 
 ```
-pending ──(admin confirms match, commission set)──► trial (2 weeks)
-   trial ──(trial passes)──► active ──(term ends)──► completed
-   trial / active ──(cancellation rules)──► cancelled
+pending ──(admin confirms match, commission set)──► active   (rolling monthly: no trial, no end date)
+   active ──(someone chose "stop after this month"; that day passes)──► completed   (unused money refunded)
+   active ──(both agree to end now | 14 days of lessons called off unpaid)──► cancelled   (no penalty)
    active ──(3+ complaints / safeguarding)──► suspended ──► active | cancelled
 ```
+
+Rolling monthly since decision 2026-11. Contracts confirmed earlier under the old model
+went `pending → trial (2 weeks) → active → completed` at the end of their term; the
+lifecycle sweep still serves them. Every lesson is paid for before it happens: one still
+unpaid `LESSON_PAYMENT_CUTOFF_HOURS` (3) before it starts is called off.
 
 ### 5.3 Teacher verification (three-gate)
 
