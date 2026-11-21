@@ -678,6 +678,19 @@ export class EscrowService {
    * Settlement reaches it once its period moves (`applyCredit`, nightly).
    */
   async unpaidUpcoming(contractId: string, now: Date, until: Date): Promise<Session[]> {
+    return (await this.unmetUpcoming(contractId, now, until)).map((u) => u.session);
+  }
+
+  /**
+   * `unpaidUpcoming` with how much of each lesson the money does not reach, in
+   * date order. A lesson half-covered by a part payment is still unpaid, and
+   * `unmetMinor` says by how much.
+   */
+  async unmetUpcoming(
+    contractId: string,
+    now: Date,
+    until: Date,
+  ): Promise<Array<{ session: Session; unmetMinor: number }>> {
     const upcoming = await this.sessions.find({
       where: { contractId, status: In(UPCOMING_STATUSES), scheduledStart: LessThanOrEqual(until) },
     });
@@ -693,8 +706,11 @@ export class EscrowService {
       })),
     ];
     const holds = orderHolds(await this.holds.find({ where: { contractId } }));
-    const unmet = new Set(planReserve(holds, draws).unmet.map((d) => d.id));
-    return inWindow.filter((s) => unmet.has(s.id));
+    const unmet = new Map(planReserve(holds, draws).unmet.map((d) => [d.id, d.minor]));
+    return inWindow
+      .filter((s) => unmet.has(s.id))
+      .sort((a, b) => a.scheduledStart.getTime() - b.scheduledStart.getTime() || a.id.localeCompare(b.id))
+      .map((session) => ({ session, unmetMinor: unmet.get(session.id) as number }));
   }
 
   /**

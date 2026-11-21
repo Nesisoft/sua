@@ -329,3 +329,23 @@ describe('holidays', () => {
     expect(out.title).toBe('No lesson on a public holiday');
   });
 });
+
+describe('the rest of a month paid in two halves', () => {
+  it('asks for the rest, not the month, and stays one SMS segment', () => {
+    const out = renderNotification('escrow_funding_due', { ...RICH, rest: true }, NOW);
+    expect(out.title).toMatch(/rest/i);
+    expect(out.body).toMatch(/The rest of September's lessons/);
+    expect(`${out.title} ${out.body} ${out.sms}`).not.toMatch(ARTIFACTS);
+    expect(smsSegments(out.sms).segments).toBe(1);
+  });
+
+  it('reads as before when it is the first payment', () => {
+    const out = renderNotification('escrow_funding_due', RICH, NOW);
+    expect(out.title).toBe('Payment due');
+  });
+
+  it('is readable with nothing else in the payload', () => {
+    const out = renderNotification('escrow_funding_due', { rest: true }, NOW);
+    expect(`${out.title} ${out.body} ${out.sms}`).not.toMatch(ARTIFACTS);
+  });
+});

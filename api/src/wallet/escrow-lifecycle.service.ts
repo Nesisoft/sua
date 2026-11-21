@@ -1,10 +1,23 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { And, DataSource, In, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
-import { sumMinor, type ContractEscrowDto, type UnfundedContractDto } from '@sua/shared';
+import {
+  halfOfMinor,
+  sumMinor,
+  type ContractEscrowDto,
+  type UnfundedContractDto,
+} from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AppConfigService } from '../config/app-config.service';
-import { Contract, ContractSubject, EscrowHold, Session, User, Ward } from '../database/entities';
+import {
+  Contract,
+  ContractSubject,
+  EscrowHold,
+  Payment,
+  Session,
+  User,
+  Ward,
+} from '../database/entities';
 import { RedisService } from '../redis/redis.service';
 import { SessionEventsService } from '../sessions/session-events.service';
 import { pickCoveringHold } from './escrow-cover';
@@ -76,6 +89,7 @@ export class EscrowLifecycleService {
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
     @InjectRepository(Ward) private readonly wards: Repository<Ward>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(Payment) private readonly payments: Repository<Payment>,
     private readonly escrow: EscrowService,
     private readonly settlement: SettlementService,
     private readonly notifications: NotificationsService,
@@ -176,6 +190,110 @@ export class EscrowLifecycleService {
     return { session, paid: !unpaid.some((s) => s.id === session.id) };
   }
 
+  /**
+   * The successful payments made for one month: how many, and when the last one
+   * landed. Failed and abandoned attempts are not payments.
+   */
+  private async monthPayments(
+    contractId: string,
+    periodStart: string,
+  ): Promise<{ count: number; lastAt: Date | null }> {
+    const row = await this.payments
+      .createQueryBuilder('p')
+      .select('COUNT(*)', 'count')
+      .addSelect('MAX(p.updated_at)', 'lastAt')
+      .where('p.contract_id = :contractId', { contractId })
+      .andWhere("p.payment_type = 'escrow_funding'")
+      .andWhere("p.status = 'success'")
+      .andWhere("p.raw_response->'escrow'->>'periodStart' = :periodStart", { periodStart })
+      .getRawOne<{ count: string; lastAt: Date | string | null }>();
+    return { count: Number(row?.count ?? 0), lastAt: row?.lastAt ? new Date(row.lastAt) : null };
+  }
+
+  /**
+   * How a family may pay `period` (decision 2026-11): in full, or — as the
+   * month's FIRST payment only — in two halves. Half is half of what is still
+   * owed, rounded up, and is offered only when it pays for at least the next
+   * unpaid lesson in full: money covers lessons in date order, so a half that
+   * cannot reach the first one would pay for nothing that happens. Never for a
+   * month already over: those lessons were taught, and are paid in one go.
+   *
+   * After any payment the only choice is the rest (everything still owed), so a
+   * month takes at most two payments — unless its bill grows afterwards (a new
+   * timetable adds lessons), when one more is accepted rather than calling the
+   * new lessons off.
+   */
+  async payOptions(
+    contractId: string,
+    period: string,
+    outstandingMinor: number,
+    now: Date = new Date(),
+  ): Promise<{
+    halfMinor: number | null;
+    /** Why half is not on offer, in words a parent can act on. Null when it is. */
+    halfRefusal: string | null;
+    paymentsMade: number;
+    lastPaidAt: Date | null;
+    firstUncovered: Session | null;
+  }> {
+    const bounds = this.escrow.monthBounds(period);
+    const [made, unmet] = await Promise.all([
+      this.monthPayments(contractId, bounds.startStr),
+      bounds.end > now
+        ? this.escrow.unmetUpcoming(contractId, now, bounds.end)
+        : Promise.resolve([] as Array<{ session: Session; unmetMinor: number }>),
+    ]);
+    const inMonth = unmet.filter((u) => u.session.scheduledStart >= bounds.start);
+    const first = inMonth[0] ?? null;
+    const half = halfOfMinor(outstandingMinor);
+    let halfRefusal: string | null = null;
+    if (outstandingMinor <= 0) halfRefusal = 'Nothing is owed for that month.';
+    else if (period < this.period(now)) halfRefusal = "An earlier month's balance is paid in one go.";
+    else if (made.count > 0) halfRefusal = 'Part of this month is paid already — please pay the rest.';
+    else if (!first || half < first.unmetMinor) {
+      halfRefusal = "Half of this month wouldn't pay for its next lesson, so it can't be split.";
+    }
+    return {
+      halfMinor: halfRefusal ? null : half,
+      halfRefusal,
+      paymentsMade: made.count,
+      lastPaidAt: made.lastAt,
+      firstUncovered: first?.session ?? null,
+    };
+  }
+
+  /**
+   * Money is still owed for the month and a lesson in it has been called off for
+   * that since the family last paid for it. It used to mean "the month's first
+   * lesson has passed", which a family paying in two halves meets the moment
+   * their first (paid) lesson happens — they would be chased as overdue for
+   * doing exactly what was offered.
+   */
+  private async calledOffSince(
+    contractId: string,
+    bounds: { start: Date; end: Date },
+    since: Date | null,
+  ): Promise<boolean> {
+    const hit = await this.sessions
+      .createQueryBuilder('s')
+      .select('1')
+      .where('s.contract_id = :contractId', { contractId })
+      .andWhere("s.status = 'cancelled'")
+      .andWhere('s.scheduled_start >= :start AND s.scheduled_start < :end', {
+        start: bounds.start,
+        end: bounds.end,
+      })
+      .andWhere(
+        `EXISTS (SELECT 1 FROM session_events e WHERE e.session_id = s.id
+           AND e.event_type = 'cancelled' AND e.payload->>'cause' = :cause
+           AND e.created_at > COALESCE(CAST(:since AS timestamptz), '-infinity'::timestamptz))`,
+        { cause: NOT_PAID_CAUSE, since: since ? since.toISOString() : null },
+      )
+      .limit(1)
+      .getRawOne();
+    return !!hit;
+  }
+
   /** Full billing picture for one contract, for both parties and for ops. */
   async statusFor(contractId: string, now: Date = new Date()): Promise<ContractEscrowDto> {
     const contract = await this.contracts.findOne({ where: { id: contractId } });
@@ -200,6 +318,7 @@ export class EscrowLifecycleService {
     const earlierBalances = owed.months
       .filter((m) => m.period < period && m.outstandingMinor > 0)
       .map((m) => ({ period: m.period, amountMinor: m.outstandingMinor }));
+    const options = await this.payOptions(contractId, period, outstandingMinor, now);
 
     const monthHolds = holds.filter((h) => h.periodStart === bounds.startStr);
     const fundedMinor = sumMinor(monthHolds.map((h) => h.amountMinor));
@@ -223,9 +342,18 @@ export class EscrowLifecycleService {
       .getOne();
 
     const firstSessionOn = (monthFirst ?? firstSession)?.scheduledStart ?? null;
-    const dueOn = firstSessionOn
-      ? new Date(firstSessionOn.getTime() - this.config.env.ESCROW_DUE_LEAD_DAYS * 86_400_000)
+    // Due a few days before the first lesson the money in does not reach: the
+    // month's first lesson when nothing is paid, and after a half payment (or
+    // credit) the lesson the rest pays for. Falls back to the month's first
+    // lesson when no upcoming lesson is short — the bill is then for work
+    // already taught.
+    const firstUncoveredAt = options.firstUncovered?.scheduledStart ?? null;
+    const dueFrom = firstUncoveredAt ?? firstSessionOn;
+    const dueOn = dueFrom
+      ? new Date(dueFrom.getTime() - this.config.env.ESCROW_DUE_LEAD_DAYS * 86_400_000)
       : null;
+    const overdue =
+      outstandingMinor > 0 && (await this.calledOffSince(contractId, bounds, options.lastPaidAt));
 
     return {
       contractId,
@@ -244,8 +372,11 @@ export class EscrowLifecycleService {
       // then charged the whole month again.
       funded: dueMinor > 0 && outstandingMinor === 0,
       dueOn: dueOn ? dueOn.toISOString().slice(0, 10) : null,
+      halfMinor: options.halfMinor,
+      paidInPart: options.paymentsMade > 0 && outstandingMinor > 0,
+      firstUncoveredAt: firstUncoveredAt ? firstUncoveredAt.toISOString() : null,
       firstSessionOn: firstSessionOn ? firstSessionOn.toISOString() : null,
-      overdue: !!(outstandingMinor > 0 && firstSessionOn && firstSessionOn < now),
+      overdue,
       unfundedSessions: unfunded.length,
       unfundedMinor: sumMinor(unfunded.map((s) => s.amountMinor)),
       nextLessonAt: next ? next.session.scheduledStart.toISOString() : null,
@@ -378,8 +509,14 @@ export class EscrowLifecycleService {
         if (status.dueMinor <= 0 || status.funded) continue;
 
         const leadMs = this.config.env.ESCROW_DUE_LEAD_DAYS * DAY_MS;
-        const firstSession = status.firstSessionOn ? new Date(status.firstSessionOn) : null;
+        // Measured to the first lesson the money does not cover, as `dueOn` is.
+        const dueFrom = status.firstUncoveredAt ?? status.firstSessionOn;
+        const firstSession = dueFrom ? new Date(dueFrom) : null;
         const dueSoon = !!firstSession && firstSession.getTime() - now.getTime() <= leadMs;
+        // The rest of a month paid in part has its own once-a-day key: the
+        // month's `due` key was spent asking for the first payment, and sharing it
+        // would mean no reminder ever went out for the rest.
+        const rest = !!status.paidInPart;
         if (status.overdue) {
           if (await this.once(contract.id, status.period, 'overdue')) {
             await this.notifications.record({
@@ -389,11 +526,17 @@ export class EscrowLifecycleService {
             });
             overdue++;
           }
-        } else if (dueSoon && (await this.once(contract.id, status.period, 'due'))) {
+        } else if (dueSoon && (await this.once(contract.id, status.period, rest ? 'rest' : 'due'))) {
           await this.notifications.record({
             userId: contract.parentId,
             template: 'escrow_funding_due',
-            payload: { contractId: contract.id, period: status.period, amountMinor: status.outstandingMinor, currency: contract.currency },
+            payload: {
+              contractId: contract.id,
+              period: status.period,
+              amountMinor: status.outstandingMinor,
+              currency: contract.currency,
+              ...(rest ? { rest: true } : {}),
+            },
           });
           reminded++;
         }

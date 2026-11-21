@@ -165,9 +165,25 @@ export interface UpdatePayoutPreferenceRequest {
   momoChannel?: PaymentChannel;
 }
 
+/**
+ * How much of a month to pay (decision 2026-11). A month can be paid in two
+ * halves: `half` is offered only as the month's first payment, and only when it
+ * pays for at least the next unpaid lesson in full. After any payment the
+ * choice is the rest, which is `full` — everything still owed.
+ */
+export const ESCROW_PAYMENT_PARTS = ['full', 'half'] as const;
+export type EscrowPaymentPart = (typeof ESCROW_PAYMENT_PARTS)[number];
+
+/** Half of what is still owed, rounded UP so two halves never fall a pesewa short. */
+export function halfOfMinor(outstandingMinor: number): number {
+  return Math.ceil(outstandingMinor / 2);
+}
+
 export interface FundEscrowRequest {
   /** Calendar month to fund, 'YYYY-MM'. Defaults to the current month. */
   period?: string;
+  /** Defaults to `full`. */
+  part?: EscrowPaymentPart;
 }
 
 export interface FundEscrowResponse {
@@ -181,6 +197,8 @@ export interface FundEscrowResponse {
   creditAppliedMinor?: number;
   /** True when nothing needs paying — credit covered the whole month. */
   settled?: boolean;
+  /** What this charge is: the whole of what is owed, or half of it. */
+  part?: EscrowPaymentPart;
   periodStart: string;
   periodEnd: string;
 }
@@ -231,9 +249,28 @@ export interface ContractEscrowDto {
   heldMinor: number;
   currency: string;
   funded: boolean;
-  /** When the parent is asked to pay: lead days before the month's first session. */
+  /**
+   * When the parent is asked to pay: lead days before the first lesson the money
+   * in does not cover (the month's first lesson when nothing is paid; after a
+   * half payment, the lesson the rest pays for).
+   */
   dueOn: string | null;
+  /**
+   * What "Pay half" charges — set only while it is on offer: no payment made for
+   * the month yet, and half pays for at least the next unpaid lesson in full.
+   * Null otherwise. Optional so an older API answers without it.
+   */
+  halfMinor?: number | null;
+  /** A payment is in for this month and some of it is still owed: the choice is "Pay the rest". */
+  paidInPart?: boolean;
+  /** The first lesson this month the money in does not cover (ISO), or null. */
+  firstUncoveredAt?: string | null;
   firstSessionOn: string | null;
+  /**
+   * Money is still owed and a lesson this month has been called off for it since
+   * the family last paid. Not "the month has started": a family that paid half
+   * has had lessons this month, and owes the rest only before the next one.
+   */
   overdue: boolean;
   /** Paid for but never delivered — carried forward against the next month. */
   creditMinor: number;

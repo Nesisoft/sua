@@ -7371,3 +7371,60 @@ sua/
       scripts 18) · **full e2e 45 suites / 491 tests** · `pnpm build`.
   - **Render:** nothing to set. The two new variables default to 3 and 14. `ESCROW_EXPOSURE_WEEKS` can be deleted
     from the dashboard, and is ignored if left.
+
+- **A month can be paid in two halves (DONE).** Approved 2026-11, the last of three PRs (after #209 and #210). **No
+  migration, no new endpoint.**
+  - **The rules** (`EscrowLifecycleService.payOptions`):
+    - `POST /contracts/:id/escrow/fund` takes `part: 'full' | 'half'` (default full). Half is ceil(what is still owed
+      ÷ 2) (`halfOfMinor` in `@sua/shared`), so two halves never fall a pesewa short.
+    - Half is offered only as the month's **first** successful payment, and only when it pays for at least the next
+      unpaid lesson in full. One lesson in the month means no half. Never for an earlier month's balance. Otherwise
+      409 with the reason.
+    - After any payment the only choice is the rest (`full`). A month is paid in at most two payments, unless its bill
+      grows later (a schedule change adds lessons), when one more is accepted rather than calling those lessons off.
+    - Failed and abandoned attempts don't count: only `success` escrow payments whose `raw_response.escrow.periodStart`
+      is that month. The part is recorded in `raw_response.escrow.part`.
+  - **Money covers lessons in date order (#210), so a half pays the month's first lessons.** New
+    `EscrowService.unmetUpcoming` returns how much of each unpaid lesson the money does not reach, in date order.
+    `unpaidUpcoming` is now a thin wrapper over it.
+  - **A pending checkout is reused only for the same month AND the same amount.** It used to reuse any pending checkout
+    for the month, so "Pay half" with a full checkout pending would have handed back the full charge. If two checkouts
+    both succeed, the extra lands in the month's hold and comes back as credit, as before.
+  - **`dueOn` = lead days before the first lesson the money does not cover** (`ContractEscrowDto.firstUncoveredAt`).
+    That is the month's first lesson when nothing is paid, and the lesson the rest pays for after a half.
+  - **⚠️ `overdue` had to change, or every half-payer would have been chased.** It meant "money owed and the month's
+    first lesson has passed", which is true the moment a half-payer's first (paid) lesson happens. It now means "money
+    owed and a lesson this month was called off for non-payment since the last payment". That is the same moment as
+    before for a family that paid nothing (the first lesson is called off at the cut-off), and never for one following
+    the plan. It is also no longer overdue right after a late payer pays half.
+  - **Reminder for the rest:** the billing sweep sends `escrow_funding_due` with `payload.rest = true` under its own
+    once-a-day key, `rest`. The month's `due` key was already spent asking for the first payment, so sharing it would
+    mean no reminder ever went out. The copy reads "The rest of December's lessons, GH₵X, is due" and stays one SMS
+    segment.
+  - **`ContractEscrowDto` gains** `halfMinor` (null unless offered), `paidInPart` and `firstUncoveredAt`.
+  - **Parent app:**
+    - The Pay card and the arrangement screen show **Pay half now (GH₵Y)** next to the full button, then **Pay the rest
+      (GH₵Z)** with "Pay by 13 Dec — Esi's lessons from 16 Dec go ahead once it's in".
+    - The due title now names the month ("GH₵400.00 due for December"); it said "this month" even when the month was
+      the next one.
+  - **Terms draft** carries the clause. It is still unpublished and goes out with the Privacy draft.
+  - **Verified:**
+    - New `two-part-payment.e2e-spec` (7): ceil and date order; a second half refused; the rest; overdue stays false
+      after a paid lesson but is still true after a call-off, until the family pays; one-lesson and earlier-month
+      refusals; failed attempts don't count; reuse by amount; the rest reminder once; an unknown part 400.
+    - **Five probes, each failing its own test(s):**
+      - reuse any amount → 1;
+      - the old overdue → 3 (the overdue chase then replaces the reminder for the rest);
+      - no `rest` key → 1;
+      - half after a payment → 1;
+      - floor instead of ceil → 1.
+    - Renderer spec +3, billing prompt +4.
+    - **Browser** (parent web build against a local API and a stub gateway): the Home card offered half and sent
+      `{"period":"2026-12","part":"half"}`. After the signed webhook it read "GH₵200.00 left to pay for December · Pay by
+      13 Dec — Esi's lessons from 16 Dec go ahead once it's in". The arrangement screen paid the rest (`part` omitted, so
+      full), and the card then went away. An unpaid arrangement's screen offers half. No page errors.
+    - Sweep: `pnpm -r typecheck` · `pnpm lint` · unit (api 734, shared 97, admin 57, mobile-core 167, site 23,
+      scripts 18) · **full e2e 46 suites / 498 tests** · `pnpm build`.
+  - **⚠️ A local e2e trap:** the e2e fake S3 listens on **127.0.0.1:9100**. Anything else on that port (I had put a
+    payment-gateway stub there for the browser check) fails every storage suite with `EADDRINUSE`. The failure shows as
+    a cascade of unrelated-looking 500s and `Cannot read properties of undefined (reading 'close')`.

@@ -432,6 +432,18 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
     const amt = money(p);
     const month = monthName(p);
     const forMonth = month ? ` for ${month}` : '';
+    // The rest of a month paid in two halves (decision 2026-11).
+    if (p.rest === true) {
+      return {
+        title: 'The rest is due',
+        body: amt
+          ? `The rest of ${month ? `${month}'s` : "this month's"} lessons, ${amt}, is due. Lessons only go ahead once they are paid for — pay in the app before the next one.`
+          : `The rest of ${month ? `${month}'s` : "this month's"} lessons is due. Lessons only go ahead once they are paid for.`,
+        sms: amt
+          ? `Sua: ${amt} still due${forMonth}. Pay in the Sua app.`
+          : `Sua: the rest of your lessons${forMonth} is due. Pay in the Sua app.`,
+      };
+    }
     return {
       title: 'Payment due',
       body: amt

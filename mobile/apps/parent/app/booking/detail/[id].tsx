@@ -34,7 +34,7 @@ import {
   useTeacher,
   useToast,
 } from '@sua/mobile-core';
-import { estimateLineMinor, weeksForMonths } from '@sua/shared';
+import { estimateLineMinor, weeksForMonths, type EscrowPaymentPart } from '@sua/shared';
 import { messageOf } from '../../../src/errors';
 
 const ACTIVE = ['trial', 'active'];
@@ -60,7 +60,8 @@ export default function BookingDetail() {
   const fund = useMutation({
     // The month being paid: an earlier month's balance, or the month the
     // escrow position reports — near a month's end, the NEXT month.
-    mutationFn: (period?: string) => api.fundEscrow(contractId as string, period ? { period } : {}),
+    mutationFn: ({ period, part }: { period?: string; part?: EscrowPaymentPart } = {}) =>
+      api.fundEscrow(contractId as string, { ...(period ? { period } : {}), ...(part ? { part } : {}) }),
     onSuccess: async (res) => {
       // Money carried forward from lessons that never happened can cover the
       // whole month, in which case there is nothing to pay and no checkout.
@@ -484,10 +485,45 @@ export default function BookingDetail() {
             ) : null}
 
             {!esc.data?.funded && (stillToPay > 0 || !esc.data) ? (
-              <Button title="Pay with MoMo / card" primary icon="lock" loading={fund.isPending} onPress={() => fund.mutate(esc.data?.period)} />
+              <View style={{ gap: 8 }}>
+                <Button
+                  title={
+                    esc.data?.paidInPart
+                      ? `Pay the rest (${money(stillToPay, esc.data.currency)})`
+                      : 'Pay with MoMo / card'
+                  }
+                  primary
+                  icon="lock"
+                  loading={fund.isPending && fund.variables?.part !== 'half'}
+                  disabled={fund.isPending}
+                  onPress={() => fund.mutate({ period: esc.data?.period })}
+                />
+                {/* A month can be paid in two halves: half now, the rest a few days
+                    before the first lesson the half doesn't reach (decision 2026-11). */}
+                {esc.data?.halfMinor && esc.data.halfMinor < stillToPay ? (
+                  <>
+                    <Button
+                      title={`Pay half now (${money(esc.data.halfMinor, esc.data.currency)})`}
+                      icon="circle-half-full"
+                      loading={fund.isPending && fund.variables?.part === 'half'}
+                      disabled={fund.isPending}
+                      onPress={() => fund.mutate({ period: esc.data?.period, part: 'half' })}
+                    />
+                    <Muted style={{ fontSize: 12 }}>
+                      The rest is due 3 days before the first lesson the half doesn't cover.
+                    </Muted>
+                  </>
+                ) : null}
+                {esc.data?.paidInPart && formatDueDate(esc.data.firstUncoveredAt) ? (
+                  <Muted style={{ fontSize: 12 }}>
+                    Part of this month is paid. Pay the rest by {formatDueDate(esc.data.dueOn)} so the lessons from{' '}
+                    {formatDueDate(esc.data.firstUncoveredAt)} go ahead.
+                  </Muted>
+                ) : null}
+              </View>
             ) : esc.data?.paused ? (
               // Credit covers the month but has not been applied to it yet.
-              <Button title="Apply my credit" primary icon="cash-refund" loading={fund.isPending} onPress={() => fund.mutate(esc.data?.period)} />
+              <Button title="Apply my credit" primary icon="cash-refund" loading={fund.isPending} onPress={() => fund.mutate({ period: esc.data?.period })} />
             ) : null}
           </Card>
 
@@ -512,7 +548,7 @@ export default function BookingDetail() {
                 primary
                 icon="lock"
                 loading={fund.isPending}
-                onPress={() => fund.mutate(balance.period)}
+                onPress={() => fund.mutate({ period: balance.period })}
               />
             </Card>
           ))}

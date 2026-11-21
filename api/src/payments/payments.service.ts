@@ -12,6 +12,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { In, Repository } from 'typeorm';
 import type {
+  EscrowPaymentPart,
   FundEscrowResponse,
   PayBookingResponse,
   PaymentDto,
@@ -103,6 +104,8 @@ export class PaymentsService {
     period?: string,
     /** Public origin of the request, so the gateway can send the browser back. */
     origin?: string,
+    /** `half` pays half of what is owed, as the month's first payment (decision 2026-11). */
+    part: EscrowPaymentPart = 'full',
   ): Promise<FundEscrowResponse> {
     const contract = await this.contracts.findOne({ where: { id: contractId } });
     if (!contract) throw new NotFoundException('Contract not found');
@@ -176,11 +179,27 @@ export class PaymentsService {
       );
     }
 
-    // A charge for this period is already in flight. Hand back the SAME checkout
-    // rather than opening a second one — the parent resumes where they left off,
-    // and if that charge already succeeded, `POST /me/payments/:id/reconcile`
-    // settles it without any new money moving.
-    const pending = await this.payments.findOne({
+    // Half of what is owed, as the month's first payment only, and only when it
+    // pays for at least the next unpaid lesson (`EscrowLifecycleService.payOptions`).
+    // After any payment the choice is the rest, which is everything still owed.
+    let chargeMinor = dueMinor;
+    if (part === 'half') {
+      const options = await this.escrowLifecycle.payOptions(contractId, p, dueMinor, now);
+      if (options.halfMinor === null) {
+        throw new ConflictException(options.halfRefusal ?? 'This month cannot be paid in halves.');
+      }
+      chargeMinor = options.halfMinor;
+    }
+
+    // A charge for this month AND this amount is already in flight: hand back the
+    // SAME checkout rather than opening a second one — the parent resumes where
+    // they left off, and if that charge already succeeded,
+    // `POST /me/payments/:id/reconcile` settles it without any new money moving.
+    // The amount matters since a month can be paid in halves: tapping "Pay half"
+    // with a full checkout pending must not hand back the full charge. A
+    // different amount opens a new checkout; if both later succeed, the extra
+    // lands in the month's hold and comes back as credit.
+    const pendings = await this.payments.find({
       where: {
         contractId,
         paymentType: 'escrow_funding',
@@ -188,16 +207,19 @@ export class PaymentsService {
       },
       order: { createdAt: 'DESC' },
     });
-    const pendingPeriod = (pending?.rawResponse?.escrow as { periodStart?: string } | undefined)
-      ?.periodStart;
-    const pendingUrl = (pending?.rawResponse as { authorizationUrl?: string } | undefined)
-      ?.authorizationUrl;
-    if (pending && pendingPeriod === bounds.startStr && pendingUrl) {
+    const pending = pendings.find(
+      (row) =>
+        (row.rawResponse?.escrow as { periodStart?: string } | undefined)?.periodStart === bounds.startStr &&
+        row.amountMinor === chargeMinor &&
+        !!(row.rawResponse as { authorizationUrl?: string } | null)?.authorizationUrl,
+    );
+    if (pending) {
       return {
         paymentId: pending.id,
         reference: pending.providerRef as string,
-        authorizationUrl: pendingUrl,
+        authorizationUrl: (pending.rawResponse as { authorizationUrl: string }).authorizationUrl,
         amountMinor: pending.amountMinor,
+        part,
         periodStart: bounds.startStr,
         periodEnd: bounds.endStr,
       };
@@ -210,17 +232,17 @@ export class PaymentsService {
         contractId,
         paymentType: 'escrow_funding',
         channel: 'card',
-        amountMinor: dueMinor,
+        amountMinor: chargeMinor,
         currency: contract.currency,
         status: 'initiated',
         provider: this.provider.name,
         providerRef: reference,
-        rawResponse: { escrow: { periodStart: bounds.startStr, periodEnd: bounds.endStr } },
+        rawResponse: { escrow: { periodStart: bounds.startStr, periodEnd: bounds.endStr, part } },
       }),
     );
     const init = await this.provider.initialize({
       reference,
-      amountMinor: dueMinor,
+      amountMinor: chargeMinor,
       currency: contract.currency,
       email: this.emailFor(parent),
       metadata: { contractId, paymentId: payment.id, kind: 'escrow_funding' },
@@ -238,8 +260,9 @@ export class PaymentsService {
       paymentId: payment.id,
       reference: init.reference,
       authorizationUrl: init.authorizationUrl,
-      amountMinor: dueMinor,
+      amountMinor: chargeMinor,
       creditAppliedMinor: credit,
+      part,
       periodStart: bounds.startStr,
       periodEnd: bounds.endStr,
     };

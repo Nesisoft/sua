@@ -195,6 +195,55 @@ describe('billingPrompt', () => {
   });
 });
 
+describe('billingPrompt: paying a month in two halves', () => {
+  const now = new Date('2026-09-01T09:00:00Z');
+
+  it('offers half alongside the whole when the server says the month can be split', () => {
+    const p = billingPrompt([item({ outstandingMinor: 120000, halfMinor: 60000 })], money, now)!;
+    expect(p.amountMinor).toBe(120000);
+    expect(p.halfMinor).toBe(60000);
+    expect(p.rest).toBeUndefined();
+  });
+
+  it('never offers half for an earlier month, against an older API, or when it equals the bill', () => {
+    const earlier = billingPrompt(
+      [item({ funded: true, dueMinor: 0, outstandingMinor: 0, halfMinor: 5000, earlierBalances: [{ period: '2026-08', amountMinor: 30000 }] })],
+      money,
+      now,
+    )!;
+    expect(earlier.urgency).toBe('earlier_balance');
+    expect(earlier.halfMinor).toBeUndefined();
+    expect(billingPrompt([item({ outstandingMinor: 120000 })], money, now)!.halfMinor).toBeUndefined();
+    expect(billingPrompt([item({ outstandingMinor: 1, halfMinor: 1 })], money, now)!.halfMinor).toBeUndefined();
+  });
+
+  it('names the month it is asking for — near a month end that is the next one', () => {
+    expect(billingPrompt([item({ period: '2026-12', outstandingMinor: 40000 })], money, now)!.title).toBe(
+      'GH₵400.00 due for December',
+    );
+  });
+
+  it('asks for the rest by its own date once part of the month is paid', () => {
+    const p = billingPrompt(
+      [
+        item({
+          outstandingMinor: 60000,
+          halfMinor: null,
+          paidInPart: true,
+          dueOn: '2026-09-13',
+          firstUncoveredAt: '2026-09-16T16:00:00Z',
+        }),
+      ],
+      money,
+      now,
+    )!;
+    expect(p.rest).toBe(true);
+    expect(p.halfMinor).toBeUndefined();
+    expect(p.title).toBe('GH₵600.00 left to pay for September');
+    expect(p.detail).toBe("Pay by 13 Sep — Ama's lessons from 16 Sep go ahead once it's in.");
+  });
+});
+
 describe('tutorBillingPrompt', () => {
   it('says nothing to the tutor about a month that is merely due, or even overdue', () => {
     // The tutor cannot pay this and has lost nothing yet. Surfacing it would tell

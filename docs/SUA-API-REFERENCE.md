@@ -824,7 +824,12 @@ ContractEscrowDto {
   outstandingMinor: number,               // still to pay for this month — what Pay charges
   earlierBalances: { period: string, amountMinor: number }[],  // earlier months owing for lessons taught
   funded: boolean,                        // outstandingMinor === 0 (and there is something to pay for)
-  dueOn: string|null, firstSessionOn: string|null, overdue: boolean,
+  dueOn: string|null,                     // lead days before the first lesson the money does not cover
+  firstSessionOn: string|null,
+  overdue: boolean,                       // money owed AND a lesson this month called off for it since the last payment
+  halfMinor: number|null,                 // what "pay half" charges, only while it is on offer
+  paidInPart: boolean,                    // a payment is in for the month and some is still owed: pay the rest
+  firstUncoveredAt: string|null,          // the first lesson this month the money does not cover
   creditMinor: number,                    // paid for but never delivered, carried forward
   unfundedSessions: number, unfundedMinor: number,   // delivered with no funded hold (work from before paid-before)
   nextLessonAt: string|null,              // the next lesson on the timetable
@@ -2362,7 +2367,10 @@ Initializes the monthly escrow prepayment for a contract by creating an escrow_f
 **Request:**
 
 ```ts
-body: { period?: string /* 'YYYY-MM', defaults to current month */ }; path: id (contract UUID)
+body: {
+  period?: string,        /* 'YYYY-MM', defaults to current month */
+  part?: 'full' | 'half', /* defaults to 'full' */
+}; path: id (contract UUID)
 ```
 
 **Response:**
@@ -2373,11 +2381,12 @@ FundEscrowResponse {
   amountMinor: number,            // what is charged now
   creditAppliedMinor?: number,    // carried-forward credit put towards it
   settled?: boolean,              // true when credit covered it and nothing is charged
+  part?: 'full' | 'half',         // what this charge is
   periodStart: string, periodEnd: string
 }
 ```
 
-**Notes:** HTTP 200 (not 201). :id is validated as a UUID (ParseUUIDPipe). Verifies the contract belongs to the caller (403 if not, 404 if missing). 400 'No sessions scheduled for that month to fund' if the month has no lessons at all. **Charges what the month still owes** (`EscrowService.monthsOwed`, the figure `GET /me/escrow` shows as `outstandingMinor` / `earlierBalances`), never the month's whole bill: paid-for money, carried-forward credit and lessons no longer happening all count. A month already covered is **409** ('This month is already paid for.' / 'Nothing is owed for that month.' for an earlier one); credit that covers it is applied with no charge (`settled: true`). An earlier month is charged only for lessons actually delivered, and its money tops up THAT month's hold, so each month's money stays in that month (decision 2026-11, 1C). Lessons are generated only from now on, so paying an earlier month never creates lessons in the past. A second tap while a charge for the same month is in flight returns the SAME checkout. Creates a Payment row (status initiated -> pending, provider Paystack, providerRef 'sua_<uuid>') carrying the escrow period in raw_response.escrow; the actual escrow_holds row + double-entry ledger posting (momo_clearing -X / escrow_holding +X) happen later in the signed Paystack webhook, idempotently. authorizationUrl is the Paystack hosted checkout link.
+**Notes:** HTTP 200 (not 201). :id is validated as a UUID (ParseUUIDPipe). Verifies the contract belongs to the caller (403 if not, 404 if missing). 400 'No sessions scheduled for that month to fund' if the month has no lessons at all. **Charges what the month still owes** (`EscrowService.monthsOwed`, the figure `GET /me/escrow` shows as `outstandingMinor` / `earlierBalances`), never the month's whole bill: paid-for money, carried-forward credit and lessons no longer happening all count. A month already covered is **409** ('This month is already paid for.' / 'Nothing is owed for that month.' for an earlier one); credit that covers it is applied with no charge (`settled: true`). An earlier month is charged only for lessons actually delivered, and its money tops up THAT month's hold, so each month's money stays in that month (decision 2026-11, 1C). Lessons are generated only from now on, so paying an earlier month never creates lessons in the past. **Two halves (decision 2026-11):** `part: 'half'` charges half of what is still owed, rounded up. It is allowed only as the month's FIRST successful payment, only when it pays for at least the next unpaid lesson in full, and never for an earlier month — otherwise **409** with the reason (the status's `halfMinor` is null in exactly these cases). After any payment the choice is the rest, `part: 'full'`. Failed or abandoned attempts are not payments. A second tap while a charge for the same month **and the same amount** is in flight returns the SAME checkout; a different amount opens a new one. Creates a Payment row (status initiated -> pending, provider Paystack, providerRef 'sua_<uuid>') carrying the escrow period in raw_response.escrow; the actual escrow_holds row + double-entry ledger posting (momo_clearing -X / escrow_holding +X) happen later in the signed Paystack webhook, idempotently. authorizationUrl is the Paystack hosted checkout link.
 
 ### Trust & safeguarding
 

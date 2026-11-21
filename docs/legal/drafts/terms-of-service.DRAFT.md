@@ -23,10 +23,8 @@
 > 5. Add a `terms@<date>` entry to `CHANGE_SUMMARIES` in
 >    `mobile/packages/mobile-core/src/legal/reconsent.tsx` (draft wording at the end).
 >
-> If the optional two-part payment (paying a month in two halves) ships before this is
-> published, add one bullet to section 5: "You can pay a month in **two halves**. The
-> first half pays for the month's first lessons, in date order; the rest is due 3 days
-> before the first lesson it does not cover."
+> Two-part payment (paying a month in two halves) has shipped, so section 5 below
+> already carries it.
 
 ## What changed, and why
 
@@ -94,6 +92,7 @@ The booking fee is **non-refundable** once paid. If you cancel a booking before 
 Lessons are paid for **a month at a time, in advance**, and the money is held in **escrow**. It is not the tutor's until a lesson has been delivered and confirmed.
 
 - You are asked to pay a few days before the month's first lesson.
+- You can pay a month in **two halves**. The first half pays for the month's first lessons, in date order; the rest is due 3 days before the first lesson the first half does not cover. A month is paid in at most two payments.
 - **Every lesson is paid for before it happens.** Money you have paid covers your lessons in date order. A lesson is not paid for if the money in does not cover it.
 - After a lesson is logged, there is a short window in which you can raise a problem. If you do not, the money is released to the tutor.
 - **Sua takes a commission** from each released payment. The rate is fixed when your arrangement is confirmed and does not change during it.
