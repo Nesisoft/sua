@@ -1,4 +1,5 @@
 import { Linking, Text, View } from 'react-native';
+import type { EscrowPaymentPart } from '@sua/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, Card, IconTile, Muted } from '../ui';
 import { useToast } from '../ui/toast';
@@ -49,8 +50,8 @@ export function PaymentDueCard({ onOpenDetail }: { onOpenDetail?: (contractId: s
     // Always the month the prompt is about: an earlier month's balance, or the
     // month the next unpaid lesson falls in — which near a month's end is the
     // NEXT month, not this one.
-    mutationFn: ({ contractId, period }: { contractId: string; period?: string }) =>
-      api.fundEscrow(contractId, period ? { period } : {}),
+    mutationFn: ({ contractId, period, part }: { contractId: string; period?: string; part?: EscrowPaymentPart }) =>
+      api.fundEscrow(contractId, { ...(period ? { period } : {}), ...(part ? { part } : {}) }),
     onSuccess: async (res) => {
       // Money carried forward from lessons that never happened can cover the
       // whole month, in which case there is no checkout to open.
@@ -89,17 +90,40 @@ export function PaymentDueCard({ onOpenDetail }: { onOpenDetail?: (contractId: s
         </View>
         <Button
           title={
-            prompt.amountMinor > 0
-              ? `Pay ${money(prompt.amountMinor, prompt.item.currency)} now`
-              : 'Apply my credit'
+            prompt.amountMinor <= 0
+              ? 'Apply my credit'
+              : prompt.rest
+                ? `Pay the rest (${money(prompt.amountMinor, prompt.item.currency)})`
+                : `Pay ${money(prompt.amountMinor, prompt.item.currency)} now`
           }
           primary
           icon="cash-fast"
-          loading={fund.isPending}
+          loading={fund.isPending && fund.variables?.part !== 'half'}
+          disabled={fund.isPending}
           onPress={() =>
             fund.mutate({ contractId: prompt.item.contractId, period: prompt.period ?? prompt.item.period })
           }
         />
+        {prompt.halfMinor ? (
+          <View style={{ gap: 4 }}>
+            <Button
+              title={`Pay half now (${money(prompt.halfMinor, prompt.item.currency)})`}
+              icon="circle-half-full"
+              loading={fund.isPending && fund.variables?.part === 'half'}
+              disabled={fund.isPending}
+              onPress={() =>
+                fund.mutate({
+                  contractId: prompt.item.contractId,
+                  period: prompt.period ?? prompt.item.period,
+                  part: 'half',
+                })
+              }
+            />
+            <Muted style={{ fontSize: 12 }}>
+              The rest is due 3 days before the first lesson the half doesn't cover.
+            </Muted>
+          </View>
+        ) : null}
         {prompt.alsoDue > 0 ? (
           <Muted style={{ fontSize: 12 }}>
             {prompt.alsoDue} other {prompt.alsoDue === 1 ? 'payment' : 'payments'} due ·{' '}

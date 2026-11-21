@@ -65,7 +65,7 @@ export class EscrowController {
     @Body() dto: FundEscrowDto,
     @Req() req: Request,
   ) {
-    return this.payments.initializeEscrowFunding(id, user.userId, dto.period, requestOrigin(req));
+    return this.payments.initializeEscrowFunding(id, user.userId, dto.period, requestOrigin(req), dto.part);
   }
 }
 

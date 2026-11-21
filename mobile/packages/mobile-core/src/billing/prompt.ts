@@ -46,6 +46,14 @@ export interface BillingPrompt {
   amountMinor: number;
   /** 'YYYY-MM' of an EARLIER month being settled; absent for this month. */
   period?: string;
+  /**
+   * What "Pay half now" charges — set only when the month can be split: no
+   * payment made for it yet, and half pays for at least the next lesson
+   * (decision 2026-11). Never for an earlier month's balance.
+   */
+  halfMinor?: number;
+  /** Part of the month is paid: the button pays the rest. */
+  rest?: boolean;
   title: string;
   detail: string;
   /** How many other payments are also due, across every arrangement. */
@@ -115,6 +123,8 @@ interface Ask {
   item: ContractEscrowDto;
   amountMinor: number;
   period?: string;
+  halfMinor?: number;
+  rest?: boolean;
 }
 
 /**
@@ -127,7 +137,19 @@ function asksFor(items: ContractEscrowDto[], now: Date): Ask[] {
   const asks: Ask[] = [];
   for (const item of items) {
     const urgency = billingUrgency(item, now);
-    if (urgency !== 'none') asks.push({ urgency, item, amountMinor: Math.max(0, amountDue(item)) });
+    if (urgency !== 'none') {
+      const amountMinor = Math.max(0, amountDue(item));
+      const half = item.halfMinor;
+      asks.push({
+        urgency,
+        item,
+        amountMinor,
+        // Offered only while the server says it is, and only when it is less
+        // than the whole: a half equal to the bill is not a choice.
+        ...(typeof half === 'number' && half > 0 && half < amountMinor ? { halfMinor: half } : {}),
+        ...(item.paidInPart && amountMinor > 0 ? { rest: true } : {}),
+      });
+    }
     for (const balance of item.earlierBalances ?? []) {
       if (balance.amountMinor > 0) {
         asks.push({ urgency: 'earlier_balance', item, amountMinor: balance.amountMinor, period: balance.period });
@@ -193,13 +215,14 @@ export function billingPrompt(
   const sorted = [...asks].sort(
     (a, b) => ORDER.indexOf(a.urgency) - ORDER.indexOf(b.urgency) || b.amountMinor - a.amountMinor,
   );
-  const { item, urgency, amountMinor, period } = sorted[0]!;
+  const { item, urgency, amountMinor, period, halfMinor, rest } = sorted[0]!;
   const who = item.wardNames?.length ? item.wardNames.join(' & ') : 'your child';
   const amount = money(amountMinor, item.currency);
   const by = formatDueDate(item.dueOn);
   const month = period ? (monthName(period) ?? 'an earlier month') : '';
 
   const ends = formatDueDate(item.endsOn);
+  const restFrom = formatDueDate(item.firstUncoveredAt);
   // Past the cut-off but not yet swept (it runs every few minutes): there is no
   // deadline left to name, only "now".
   const callOff = cutoffPassed(item, now) ? null : formatDeadline(item.callOffAt, now);
@@ -232,18 +255,27 @@ export function billingPrompt(
       detail: `This month's lessons for ${who} aren't paid for yet. Lessons only go ahead once they're paid for.`,
     },
     unpaid_sessions: {
-      title: `${amount} due for this month`,
+      title: `${amount} due for ${monthName(item.period) ?? 'this month'}`,
       detail:
         item.unfundedSessions === 1
           ? `1 lesson was taught before it was paid for. New lessons only go ahead once they're paid for.`
           : `${item.unfundedSessions} lessons were taught before they were paid for. New lessons only go ahead once they're paid for.`,
     },
-    due: {
-      title: `${amount} due for this month`,
-      detail: by
-        ? `Pay by ${by} so ${who}'s lessons go ahead.`
-        : `Lessons only go ahead once they're paid for — pay for ${who}'s lessons this month.`,
-    },
+    due: rest
+      ? {
+          // The rest of a month paid in two halves: due a few days before the
+          // first lesson the first payment does not reach.
+          title: `${amount} left to pay for ${monthName(item.period) ?? 'this month'}`,
+          detail: by
+            ? `Pay by ${by}${restFrom ? ` — ${who}'s lessons from ${restFrom} go ahead once it's in` : ''}.`
+            : `Lessons only go ahead once they're paid for — pay the rest before the next one.`,
+        }
+      : {
+          title: `${amount} due for ${monthName(item.period) ?? 'this month'}`,
+          detail: by
+            ? `Pay by ${by} so ${who}'s lessons go ahead.`
+            : `Lessons only go ahead once they're paid for — pay for ${who}'s lessons this month.`,
+        },
   };
 
   return {
@@ -251,6 +283,8 @@ export function billingPrompt(
     item,
     amountMinor,
     ...(period ? { period } : {}),
+    ...(halfMinor ? { halfMinor } : {}),
+    ...(rest ? { rest } : {}),
     ...copy[urgency],
     alsoDue: asks.length - 1,
     totalDueMinor: asks.reduce((sum, a) => sum + a.amountMinor, 0),
