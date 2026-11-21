@@ -5,7 +5,6 @@ import { activeFeeRule, applyBps, sumMinor, type RefundReason, type SessionStatu
 import { Contract, EscrowHold, FeeRule, Payment, Session } from '../database/entities';
 import {
   canStretchTo,
-  holdCovers,
   holdPeriodContains,
   nextDay,
   orderHolds,
@@ -106,10 +105,15 @@ export class EscrowService {
     const existing = escrow.periodStart
       ? await this.holdForPeriod(payment.contractId as string, escrow.periodStart)
       : null;
+    // A top-up adds to the amount and touches nothing else. Saving the row read
+    // above would write back its released amount and period too, undoing a
+    // settlement that drew from it meanwhile, or a period the nightly billing
+    // run had just moved.
+    if (existing) {
+      await this.holds.increment({ id: existing.id }, 'amountMinor', payment.amountMinor);
+    }
     const hold = existing
-      ? await this.holds.save(
-          Object.assign(existing, { amountMinor: existing.amountMinor + payment.amountMinor }),
-        )
+      ? await this.holds.findOneByOrFail({ id: existing.id })
       : await this.holds.save(
           this.holds.create({
             contractId: payment.contractId as string,
@@ -155,21 +159,29 @@ export class EscrowService {
   }
 
   /**
-   * Split `amountMinor` across every hold whose period covers this session.
+   * Which holds pay `amountMinor` for this session, and how much from each.
    *
-   * `escrow_holds` carries `CHECK (released_minor + refunded_minor <=
-   * amount_minor)`, so a hold can never be drawn past its balance — and holds
-   * overlap in normal operation, because carrying credit forward extends an old
-   * hold over the new month. Taking the whole draw from the first covering hold
-   * therefore does not merely mis-attribute it: when that hold holds less than
-   * one lesson's value (a carried-forward `no_access` remainder, say) the write
-   * violates the constraint, the settlement rolls back, and the sweep retries it
-   * to quarantine. The tutor is never paid for a lesson the family fully funded.
+   * Exactly what the shared plan (`planReserve`) gives this lesson, with every
+   * other unsettled lesson on the contract in the plan beside it. That is the
+   * whole point: it is the same calculation every refund reserves against, so
+   * what settlement takes and what a refund holds back can never disagree.
    *
-   * So the draw cascades, oldest period first — the order `orderHolds` fixes and
-   * `reserveByHold` reserves in, so what settlement takes and what a refund
-   * protects are the same calculation. Rows are locked FOR UPDATE: the caller is
-   * about to increment them.
+   * It used to take the oldest money covering the day, ignoring other lessons.
+   * Carrying credit forward stretches an old month's hold over the new month,
+   * money for a lesson still settling in the old month included. So a new
+   * month's lesson that settled first could drain it, and the earlier lesson
+   * then failed every settle sweep until it was quarantined. In the plan the
+   * earlier lesson has the first claim, and the later one is paid from the
+   * money that is actually free (usually its own month's).
+   *
+   * Only money in a hold whose period already covers the lesson's day can be
+   * taken. Money the plan finds by stretching a finished period forward is
+   * reachable only once that period has moved (`carryForward`, applied by the
+   * nightly billing run; `coverDeliveredWork` at cancellation).
+   *
+   * Throws when the plan cannot pay the lesson in full. Rows are locked FOR
+   * UPDATE: the caller is about to increment them, and a concurrent settlement
+   * on the same contract must see this one's draw before it plans its own.
    */
   async allocateForSession(
     session: Session,
@@ -177,32 +189,34 @@ export class EscrowService {
     manager: EntityManager,
   ): Promise<{ holdId: string; minor: number }[]> {
     if (amountMinor <= 0) return [];
-    const day = session.scheduledStart.toISOString().slice(0, 10);
     const holds = orderHolds(
       await manager.getRepository(EscrowHold).find({
         where: { contractId: session.contractId },
         lock: { mode: 'pessimistic_write' },
       }),
     );
-    const allocation: { holdId: string; minor: number }[] = [];
-    let unmet = amountMinor;
-    for (const h of holds) {
-      if (unmet <= 0) break;
-      if (!holdCovers(h, day)) continue;
-      const take = Math.min(h.amountMinor - h.releasedMinor - h.refundedMinor, unmet);
-      allocation.push({ holdId: h.id, minor: take });
-      unmet -= take;
-    }
-    if (unmet > 0) {
+    const others = await this.pendingDraws(session.contractId, manager, session.id);
+    // This lesson at the amount actually being paid out, which can differ from
+    // what `pendingDraws` would say (a dispute paying out only a share, say).
+    const self: EscrowDraw = {
+      id: session.id,
+      at: session.scheduledStart.toISOString(),
+      day: session.scheduledStart.toISOString().slice(0, 10),
+      minor: amountMinor,
+    };
+    const plan = planReserve(holds, [...others, self]);
+    const parts = (plan.allocations.get(session.id) ?? []).filter((p) => !p.stretched);
+    const covered = sumMinor(parts.map((p) => p.minor));
+    if (covered < amountMinor) {
       // Distinguished deliberately: an unfunded month is the family's to pay,
       // a short one is an ops question about how it came to be under-funded.
       throw new BadRequestException(
-        allocation.length === 0
+        parts.length === 0
           ? 'No funded escrow covers this session'
           : 'The escrow covering this session is short of its value',
       );
     }
-    return allocation;
+    return parts.map((p) => ({ holdId: p.holdId, minor: p.minor }));
   }
 
   /**
@@ -333,6 +347,8 @@ export class EscrowService {
       manager,
     );
     return pending.map((s) => ({
+      id: s.id,
+      at: s.scheduledStart.toISOString(),
       day: s.scheduledStart.toISOString().slice(0, 10),
       // A wasted trip draws only its compensation share — and so does one the
       // family is CONTESTING: whichever way the ruling goes, no more than that
@@ -460,7 +476,12 @@ export class EscrowService {
         : [];
     const draws = [
       ...(await this.pendingDraws(contractId)),
-      ...upcoming.map((s) => ({ day: s.scheduledStart.toISOString().slice(0, 10), minor: s.amountMinor })),
+      ...upcoming.map((s) => ({
+        id: s.id,
+        at: s.scheduledStart.toISOString(),
+        day: s.scheduledStart.toISOString().slice(0, 10),
+        minor: s.amountMinor,
+      })),
     ];
     const holds = orderHolds(await this.holds.find({ where: { contractId } }));
     const plan = planReserve(holds, draws);
@@ -601,12 +622,45 @@ export class EscrowService {
       // Only what is loose comes off the family's next bill; the rest is the
       // tutor's, and billing it off would spend it twice.
       carried += spare;
-      if (!hold.periodEnd || hold.periodEnd < toPeriodEnd) {
-        hold.periodEnd = toPeriodEnd;
-        await this.holds.save(hold);
-      }
+      // Only the period, and only ever lengthened. Saving the whole row would
+      // write back the `released_minor` read above, undoing a settlement that
+      // drew from this hold in between; and this now runs every night as well
+      // as when a parent taps Pay, so the window is real.
+      await this.holds
+        .createQueryBuilder()
+        .update(EscrowHold)
+        .set({ periodEnd: toPeriodEnd })
+        .where('id = :id AND period_end < :to', { id: hold.id, to: toPeriodEnd })
+        .execute();
     }
     return carried;
+  }
+
+  /**
+   * Apply credit from finished months to this month, without waiting for the
+   * family to tap Pay.
+   *
+   * Credit only becomes spendable once the old hold's period is moved over the
+   * new month (`carryForward`). That used to happen only when the parent tapped
+   * Pay, so a month covered entirely by credit, where the app rightly says
+   * nothing is owed, never moved: its lessons failed every settle sweep, and
+   * after the exposure cap they paused. Run nightly by the billing sweep, so
+   * the credit is in place before any of the month's lessons settles.
+   *
+   * Applied whenever the month needs it, part-credit included: then the
+   * credit pays for the month's first lessons, the same way a payment would.
+   * Safe since settlement follows the plan (`allocateForSession`): moving a
+   * hold that still holds money for an earlier lesson can no longer let a
+   * later lesson take it.
+   *
+   * Returns true when it moved anything.
+   */
+  async applyCredit(contractId: string, now: Date = new Date()): Promise<boolean> {
+    const period = now.toISOString().slice(0, 7);
+    const owed = await this.monthsOwed(contractId, period, now);
+    if (!owed.needsCarryForward) return false;
+    await this.carryForward(contractId, this.monthBounds(period).endStr, now);
+    return true;
   }
 
   /**

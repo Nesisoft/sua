@@ -4059,10 +4059,10 @@ Runs the monthly billing sweep on demand (EscrowLifecycleService.sweep).
 **Response:**
 
 ```ts
-{ reminded: number, overdue: number, paused: number, resumed: number }
+{ reminded: number, overdue: number, balances: number, paused: number, resumed: number, creditApplied: number }
 ```
 
-**Notes:** Returns 200 (@HttpCode). Remind → chase → pause → resume. Sua bills monthly in advance and nothing in the product asked a parent to pay until this existed. An unfunded month does **not** stop lessons; once the tutor's unpaid delivered work reaches `ESCROW_EXPOSURE_WEEKS × sessionsPerWeek` (default ~1 week, min 1) upcoming sessions are cancelled and **both** parties are told (`sessions_paused_unpaid`, critical) — the family so they can pay, the tutor so they do not travel to a lesson that is not happening. Funding regenerates the timetable (`sessions_resumed`). Reminders are Redis-deduped per contract+period+kind so a daily sweep cannot nag. The same pause check also runs inside `generate` (which fires hourly against this job's daily cadence), or the two would fight and churn sessions every day. Also runs as a scheduled daily job.
+**Notes:** Returns 200 (@HttpCode). Apply credit → remind → chase → pause → resume. First, credit left in a finished month is applied to this month (`creditApplied` counts the arrangements it moved), so a month covered by credit is paid out without the family tapping Pay. Sua bills monthly in advance and nothing in the product asked a parent to pay until this existed. An unfunded month does **not** stop lessons; once the tutor's unpaid delivered work reaches `ESCROW_EXPOSURE_WEEKS × sessionsPerWeek` (default ~1 week, min 1) upcoming sessions are cancelled and **both** parties are told (`sessions_paused_unpaid`, critical) — the family so they can pay, the tutor so they do not travel to a lesson that is not happening. Funding regenerates the timetable (`sessions_resumed`). Reminders are Redis-deduped per contract+period+kind so a daily sweep cannot nag. The same pause check also runs inside `generate` (which fires hourly against this job's daily cadence), or the two would fight and churn sessions every day. Also runs as a scheduled daily job.
 
 #### `POST` /admin/scheduler/advance-contracts
 

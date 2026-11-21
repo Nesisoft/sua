@@ -34,18 +34,31 @@ export function pickCoveringHold(holds: EscrowHold[], day: string): EscrowHold |
 }
 
 /**
- * Deterministic hold order, oldest period first.
+ * Deterministic hold order: the hold whose period ENDS soonest first.
  *
- * `pickCoveringHold` returns the FIRST covering hold, and the queries that feed
- * it are unordered — so Postgres may hand back a different order on two reads of
- * the same rows. Anything that reasons about which hold will pay a session (a
- * cancellation reserving money against it, say) must therefore sort first, or it
- * can protect one hold while settlement later draws from another.
+ * Every question about which hold pays which lesson walks holds in this order —
+ * the plan below, settlement (which takes exactly what the plan gives it), the
+ * refunds' reserve and the full-refund draw. Queries return rows unordered, so
+ * without one fixed order two reads of the same rows could disagree about
+ * which hold a lesson draws from.
  *
- * A null period sorts first: it is an open-ended hold and covers every day.
+ * Soonest-ending first, because a hold that ends sooner can back fewer of the
+ * lessons still to come. Take October's money (extended to December) before
+ * November's month-only hold for a November lesson, and a December lesson finds
+ * nothing left: October's was spent on a lesson November's could have paid.
+ * Drawing from the hold with the least future left is what lets every lesson
+ * that CAN be paid for be paid for.
+ *
+ * Ties (the usual case: carrying credit forward stretches an old hold to the
+ * same month end as the new month's own) go to the older period, then the id.
+ * A null end is open-ended and sorts last; a null start sorts first among ties.
  */
 export function orderHolds(holds: EscrowHold[]): EscrowHold[] {
   return [...holds].sort((a, b) => {
+    // '~' sorts after every digit, so an open-ended hold comes last.
+    const ae = a.periodEnd ?? '~';
+    const be = b.periodEnd ?? '~';
+    if (ae !== be) return ae < be ? -1 : 1;
     const ap = a.periodStart ?? '';
     const bp = b.periodStart ?? '';
     if (ap !== bp) return ap < bp ? -1 : 1;
@@ -57,18 +70,51 @@ export function orderHolds(holds: EscrowHold[]): EscrowHold[] {
 export interface EscrowDraw {
   day: string;
   minor: number;
+  /** The session's id. Needed to read this draw's share back out of a plan. */
+  id?: string;
+  /** Its scheduled start (ISO), to order two lessons on the same day. */
+  at?: string;
+}
+
+/** Part of one draw, taken from one hold. */
+export interface PlannedPart {
+  holdId: string;
+  minor: number;
+  /**
+   * True when this comes from a FINISHED period stretched forward onto the
+   * lesson. Settlement can only take it once the hold's period has actually
+   * moved over the lesson's day (`carryForward`, `coverDeliveredWork`).
+   */
+  stretched: boolean;
+}
+
+/**
+ * The order lessons get their claim on the money: earlier lessons first.
+ *
+ * Fixed by the lesson, never by who is asking. Settling a lesson builds the
+ * plan with that lesson in it, so if a tie between two lessons on the same day
+ * went to whichever came first in the list, each would reserve the money for
+ * the other when it was settled, and neither would ever be paid.
+ */
+function drawOrder(a: EscrowDraw, b: EscrowDraw): number {
+  if (a.day !== b.day) return a.day < b.day ? -1 : 1;
+  const at = a.at ?? '';
+  const bt = b.at ?? '';
+  if (at !== bt) return at < bt ? -1 : 1;
+  const ai = a.id ?? '';
+  const bi = b.id ?? '';
+  return ai < bi ? -1 : ai > bi ? 1 : 0;
 }
 
 /**
  * How much of each hold is already spoken for by work that has not settled yet.
  *
  * Periods overlap in normal operation — carrying credit forward EXTENDS an old
- * hold over the new month — and settlement walks them in `orderHolds` order,
- * taking the first with any balance left and spilling the next lesson into the
- * hold behind it. So a reserve cannot simply charge every session to the first
- * hold that covers its day: the overflow is real money the holds behind it will
- * pay, and treating them as spare hands the family escrow the tutor has already
- * earned.
+ * hold over the new month — so a lesson's day can be covered by more than one
+ * hold, and one hold can hold less than a lesson. A reserve therefore cannot
+ * simply charge every session to the first hold that covers its day: the
+ * overflow is real money the holds behind it will pay, and treating them as
+ * spare hands the family escrow the tutor has already earned.
  *
  * Demand therefore cascades: take what each covering hold can still give, carry
  * the remainder to the next.
@@ -114,6 +160,16 @@ export interface ReservePlan {
    * what they can be asked to pay (decision 2026-11, 1C).
    */
   unmet: EscrowDraw[];
+  /**
+   * Which holds each draw with an `id` is given, and how much from each.
+   *
+   * Settlement takes exactly this (`EscrowService.allocateForSession`), so what
+   * a lesson is paid out of and what every refund holds back for it are the
+   * same answer by construction. Before, settlement took the oldest money it
+   * could find, and a later lesson could drain a hold an earlier, still
+   * unsettled lesson depended on, which then never settled.
+   */
+  allocations: Map<string, PlannedPart[]>;
 }
 
 export function planReserve(holds: EscrowHold[], draws: EscrowDraw[]): ReservePlan {
@@ -123,25 +179,31 @@ export function planReserve(holds: EscrowHold[], draws: EscrowDraw[]): ReservePl
   );
   const reserved = new Map<string, number>();
   const unmetDraws: EscrowDraw[] = [];
+  const allocations = new Map<string, PlannedPart[]>();
   let stretchedThrough: string | null = null;
 
-  const take = (h: EscrowHold, unmet: number): number => {
+  const take = (h: EscrowHold, unmet: number, draw: EscrowDraw, stretched: boolean): number => {
     const left = capacity.get(h.id) ?? 0;
     if (left <= 0) return 0;
     const took = Math.min(left, unmet);
     capacity.set(h.id, left - took);
     reserved.set(h.id, (reserved.get(h.id) ?? 0) + took);
+    if (draw.id) {
+      const parts = allocations.get(draw.id) ?? [];
+      parts.push({ holdId: h.id, minor: took, stretched });
+      allocations.set(draw.id, parts);
+    }
     return took;
   };
 
-  // Oldest first: the order settlement itself works through them, and the only
-  // one that is stable when capacity is tight enough for the order to matter.
-  for (const draw of [...draws].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))) {
+  // Earlier lessons first: when money is short, the lesson taught first has the
+  // first claim on it.
+  for (const draw of [...draws].sort(drawOrder)) {
     let unmet = draw.minor;
     for (const h of ordered) {
       if (unmet <= 0) break;
       if (!holdPeriodContains(h, draw.day)) continue;
-      unmet -= take(h, unmet);
+      unmet -= take(h, unmet, draw, false);
     }
     if (unmet <= 0) continue;
 
@@ -159,12 +221,12 @@ export function planReserve(holds: EscrowHold[], draws: EscrowDraw[]): ReservePl
     }
     for (const h of stretchable) {
       if (unmet <= 0) break;
-      unmet -= take(h, unmet);
+      unmet -= take(h, unmet, draw, true);
     }
     if (!stretchedThrough || draw.day > stretchedThrough) stretchedThrough = draw.day;
   }
 
-  return { reserved, stretchedThrough, unmet: unmetDraws };
+  return { reserved, stretchedThrough, unmet: unmetDraws, allocations };
 }
 
 /**

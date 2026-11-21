@@ -6992,7 +6992,8 @@ sua/
       month). It sends the `period`. "N other payments due" now counts payments, not arrangements.
     - **Booking detail:** shows "GH₵X still to pay of GH₵Y" plus a "Pay October's balance" card.
     - **Admin:** "Unfunded months" shows **Still owed**, and labels a row "Earlier month owing".
-  - **⚠️ Known and NOT changed: a month fully covered by credit is not applied until the family taps Pay.** The
+  - **⚠️ Known and NOT changed: a month fully covered by credit is not applied until the family taps Pay.** *(✅ fixed
+    since — option C; see "Settlement follows the plan, and credit is applied every night")* The
     card correctly says nothing is owed, but the previous month's hold only moves (`carryForward`) on that tap. Until
     then those lessons cannot settle, and after the exposure cap they pause; the paused card then offers "Apply my
     credit". This is unchanged from before. Moving holds automatically in the daily sweep was considered and
@@ -7253,3 +7254,58 @@ sua/
     sorts as newer than the current version, and the gate's test is `!accepted || accepted < current`.
     **Rule: move a `POLICY_VERSION_*` value only when that document is revised, and never copy one across from
     another document.** The boot warning (`policy text declares version X but records are stamped Y`) is the check.
+
+- **Settlement follows the plan, and credit is applied every night (DONE).** Option C, approved 2026-11. **No
+  migration.**
+  - **⚠️ The bug: an earlier lesson could become impossible to pay.** Paying a new month with credit stretches the
+    previous month's hold over the new month (`carryForward`), and that hold still holds money for any lesson from
+    that month that hasn't settled yet. `allocateForSession` took the oldest money covering the day and ignored
+    every other lesson. So a new month's lesson that settled first drained it, and the earlier lesson then failed
+    every settle sweep ("short of its value") until it was quarantined. **Reproduced before fixing**, through the
+    real Pay-with-credit path (`escrow-settle-order.e2e`, first test).
+  - **Settlement now takes exactly what the shared plan gives the lesson.** `planReserve` records per-draw
+    `allocations` (by session id), and `allocateForSession` builds the plan with every other unsettled lesson plus
+    this one at the amount being paid. So what settlement takes and what every refund holds back are one
+    calculation by construction, the rule this module has been built on since #131.
+    - Only money in a hold whose period already covers the lesson's day is taken (`stretched: false`). Money the
+      plan finds by stretching a finished period is reachable only once that period moves, exactly as before.
+    - **Earlier lessons have the first claim.** Ties are broken by the lesson (start time, then id), never by list
+      order: settling a lesson puts it last in the list, so a list-order tie would make each of two same-day lessons
+      reserve the money for the other and neither would ever settle. The probe confirms it.
+  - **`orderHolds` is now soonest-ending first** (then oldest start, then id; open-ended last). It was oldest start
+    first. Taking October's money (stretched to December) for a November lesson before November's own month-only
+    hold leaves a December lesson with nothing. Drawing from the hold with the least future left lets every lesson
+    that can be paid be paid. The tie (an old hold stretched to the same month end as the new month's own) still
+    goes to the older one, so the common case behaves as before.
+  - **The nightly billing sweep applies credit** (`EscrowService.applyCredit`, first step of `EscrowLifecycleService.sweep`,
+    new `creditApplied` count): whenever the current month needs it (`monthsOwed(...).needsCarryForward`),
+    part-credit included, so credit pays the month's first lessons the way a payment would. Before, a month covered
+    entirely by credit (the app correctly said nothing was owed) only moved when the family tapped Pay; until then
+    its lessons failed to settle and, after the exposure cap, paused. This was rejected once (2026-11, the 1C/7B
+    entry) because a moved hold let a later lesson take an earlier one's money; plan-driven settlement removes that.
+    - **Consequence, by design:** once applied, the money is part of this month and no longer shows as credit, so
+      "Refund my credit instead" is offered only until the next nightly run after a month ends. A family that
+      wants unused money back gets it by stopping.
+  - **Two lost-update bugs fixed while here**, both made more likely by this change:
+    - `carryForward` saved the whole hold row it had read, which could write back a stale `released_minor` (undoing
+      a settlement that drew from it meanwhile). It now runs a targeted `UPDATE … SET period_end` that only ever
+      lengthens.
+    - `recordFunded` did the same when topping up a month that already has a hold, which is the normal path once a
+      month can be paid in two parts. It now uses an atomic increment.
+    - Both are tested by recreating what the race leaves behind (a spy draws from the hold between the read and
+      the write), and both fail with the old code (`released` reads 0 where it should read the amount drawn).
+  - **Verified:** new `escrow-settle-order.e2e-spec` (6). `escrow-cover.spec` +4: soonest-ending order with the
+    reason, earlier lesson first, same-day tie independent of input order, and stretched money marked. **Probes,
+    each failing exactly its own tests:**
+    - settlement planning with only its own lesson (1, the stuck-payment test);
+    - list-order tie (1 e2e + 1 unit);
+    - no nightly credit (2);
+    - oldest-start order (2 unit);
+    - whole-row save in `carryForward` (1);
+    - whole-row save in the top-up (1).
+
+    **Sweep:** `pnpm -r typecheck` · `pnpm lint` · api unit 711 · **full e2e 44 suites / 482 tests** · `pnpm build`.
+  - **What this enables next:** the two-payments-per-month option and "every lesson is paid for before it happens"
+    both rely on knowing exactly which lessons the money covers, in date order. That is now the same answer
+    everywhere: the plan.
+

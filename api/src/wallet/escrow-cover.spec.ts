@@ -21,13 +21,71 @@ const hold = (p: Partial<EscrowHold> & { id: string }): EscrowHold =>
   }) as EscrowHold;
 
 describe('escrow coverage', () => {
-  it('orders holds oldest period first, nulls ahead of dated ones', () => {
+  it('orders holds by the soonest end, then the oldest start; open-ended last', () => {
     const ordered = orderHolds([
-      hold({ id: 'b', periodStart: '2026-03-01' }),
-      hold({ id: 'a', periodStart: '2026-01-01' }),
       hold({ id: 'open' }),
+      hold({ id: 'mar', periodStart: '2026-03-01', periodEnd: '2026-04-01' }),
+      // January's credit stretched to the end of March: same end as March's own.
+      hold({ id: 'jan', periodStart: '2026-01-01', periodEnd: '2026-04-01' }),
+      hold({ id: 'feb', periodStart: '2026-02-01', periodEnd: '2026-03-01' }),
     ]);
-    expect(ordered.map((h) => h.id)).toEqual(['open', 'a', 'b']);
+    expect(ordered.map((h) => h.id)).toEqual(['feb', 'jan', 'mar', 'open']);
+  });
+
+  it('pays a lesson from the hold that ends soonest, so later lessons are not starved', () => {
+    // January's GH₵100, stretched to the end of March, and February's own
+    // GH₵100. One GH₵100 lesson in each of February and March.
+    const jan = hold({ id: 'jan', amountMinor: 10000, periodStart: '2026-01-01', periodEnd: '2026-04-01' });
+    const feb = hold({ id: 'feb', amountMinor: 10000, periodStart: '2026-02-01', periodEnd: '2026-03-01' });
+    const plan = planReserve([jan, feb], [
+      { id: 'f', day: '2026-02-05', minor: 10000 },
+      { id: 'm', day: '2026-03-05', minor: 10000 },
+    ]);
+    // Taking January's money for the February lesson (the oldest first) would
+    // leave the March lesson with nothing: February's hold cannot reach March.
+    expect(plan.unmet).toEqual([]);
+    expect(plan.allocations.get('f')).toEqual([{ holdId: 'feb', minor: 10000, stretched: false }]);
+    expect(plan.allocations.get('m')).toEqual([{ holdId: 'jan', minor: 10000, stretched: false }]);
+  });
+
+  it('gives an earlier lesson the first claim, and a later one what is left', () => {
+    // October's hold, stretched over November when credit was carried, still
+    // holds GH₵100 for an October lesson; November's own hold holds GH₵50.
+    const oct = hold({ id: 'oct', amountMinor: 15000, periodStart: '2026-10-01', periodEnd: '2026-12-01' });
+    const nov = hold({ id: 'nov', amountMinor: 5000, periodStart: '2026-11-01', periodEnd: '2026-12-01' });
+    const plan = planReserve([nov, oct], [
+      { id: 'later', day: '2026-11-20', minor: 10000 },
+      { id: 'earlier', day: '2026-10-28', minor: 10000 },
+    ]);
+    expect(plan.allocations.get('earlier')).toEqual([{ holdId: 'oct', minor: 10000, stretched: false }]);
+    expect(plan.allocations.get('later')).toEqual([
+      { holdId: 'oct', minor: 5000, stretched: false },
+      { holdId: 'nov', minor: 5000, stretched: false },
+    ]);
+  });
+
+  it('breaks a same-day tie by the lesson, never by the order it was asked in', () => {
+    const h = hold({ id: 'h', amountMinor: 10000, periodStart: '2026-10-01', periodEnd: '2026-11-01' });
+    const x = { id: 'x', at: '2026-10-05T10:00:00.000Z', day: '2026-10-05', minor: 10000 };
+    const y = { id: 'y', at: '2026-10-05T10:00:00.000Z', day: '2026-10-05', minor: 10000 };
+    // Settling a lesson puts it LAST in the list. If that decided the tie, each
+    // would hand the money to the other and neither would ever settle.
+    for (const draws of [[x, y], [y, x]]) {
+      const plan = planReserve([h], draws);
+      expect(plan.allocations.get('x')).toEqual([{ holdId: 'h', minor: 10000, stretched: false }]);
+      expect(plan.allocations.get('y')).toBeUndefined();
+    }
+    // An earlier start beats the id.
+    const early = { ...y, at: '2026-10-05T08:00:00.000Z' };
+    expect(planReserve([h], [x, early]).allocations.get('y')).toEqual([
+      { holdId: 'h', minor: 10000, stretched: false },
+    ]);
+  });
+
+  it('marks money found by stretching a finished period, which settlement cannot take yet', () => {
+    const sep = hold({ id: 'sep', amountMinor: 10000, periodStart: '2026-09-01', periodEnd: '2026-10-01' });
+    const plan = planReserve([sep], [{ id: 'l', day: '2026-10-05', minor: 10000 }]);
+    expect(plan.allocations.get('l')).toEqual([{ holdId: 'sep', minor: 10000, stretched: true }]);
   });
 
   it('treats a hold as covering only inside its period and while it has money', () => {
