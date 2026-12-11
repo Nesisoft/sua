@@ -44,7 +44,7 @@ export default function Wallet() {
   return (
     <Screen header={<GreenHeader title="Wallet" subtitle="Escrow protected" />}>
       <AlertNote tone="info" icon="shield-check">
-        Your money is held in escrow and released to the teacher only after each session is verified.
+        Your money is held in escrow and released to the tutor only after each session is verified.
       </AlertNote>
 
       <Card onPress={() => router.push('/refunds')}>

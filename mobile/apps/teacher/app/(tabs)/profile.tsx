@@ -269,7 +269,7 @@ export default function Profile() {
       </Card>
 
       <Button title="Sign out" tone="danger" icon="logout" onPress={signOut} />
-      <Text style={{ textAlign: 'center', color: colors.muted, fontFamily: fonts.body, fontSize: 12 }}>Sua · Teacher</Text>
+      <Text style={{ textAlign: 'center', color: colors.muted, fontFamily: fonts.body, fontSize: 12 }}>Sua · Tutor</Text>
     </Screen>
   );
 }

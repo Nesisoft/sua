@@ -7443,6 +7443,11 @@ sua/
     `brandSoft` and each app's `accentSoft`. A source scan fails on `faint` as a `color:` style, a placeholder or the
     inactive tab tint. It stubs `react-native` (only `StyleSheet.create`), because `theme/index.ts` imports it.
   - **Not done:** admin `--muted-foreground` is unchanged, so gap 1's admin half stays open.
+  - **Follow-up in the same PR:**
+    - **Copy:** the user-facing word is now "tutor" in the Parent welcome carousel ("Every tutor is identity-checked…"),
+      the Parent wallet ("released to the tutor") and the Tutor profile footer ("Sua · Tutor").
+    - **White on gold:** the Tutor onboarding timeline's active marker, and the kit's `Hero` with `tone="accent"` (unused
+      so far), now draw `accentInk` on the accent instead of white (2.22 → 6.14:1 on gold).
   - **Verified:**
     - Probes: each old value, a `faint` timestamp and a `faint` tab label each fail the guard.
     - mobile-core unit (197), plus typecheck and lint for mobile-core, parent and teacher, all green.

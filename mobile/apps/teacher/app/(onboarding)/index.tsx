@@ -812,7 +812,8 @@ function ReviewItem({ ok, label }: { ok: boolean; label: string }) {
 
 function TimelineRow({ state, label, index }: { state: 'done' | 'active' | 'pending'; label: string; index?: string }) {
   const bg = state === 'done' ? colors.brand : state === 'active' ? colors.accent : colors.sand;
-  const fg = state === 'pending' ? colors.muted : colors.brandInk;
+  // On the gold `accent`, white is 2.22:1; accentInk is the token made for text on it.
+  const fg = state === 'pending' ? colors.muted : state === 'active' ? colors.accentInk : colors.brandInk;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>

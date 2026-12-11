@@ -787,12 +787,14 @@ export function Hero({
   action?: ReactNode;
 }) {
   const bg = tone === 'accent' ? colors.accent : colors.brand;
+  // Text on the accent fill uses accentInk: white on the Tutor gold is 2.22:1.
+  const fg = tone === 'accent' ? colors.accentInk : colors.brandInk;
   return (
     <View style={[styles.card, { backgroundColor: bg, borderColor: bg, gap: 6 }]}>
-      <Text style={{ color: colors.brandInk, opacity: 0.85, fontFamily: fonts.medium, fontSize: 13 }}>{label}</Text>
-      <Text style={{ color: colors.brandInk, fontFamily: fonts.display, fontSize: 34, letterSpacing: -0.6 }}>{value}</Text>
+      <Text style={{ color: fg, opacity: 0.85, fontFamily: fonts.medium, fontSize: 13 }}>{label}</Text>
+      <Text style={{ color: fg, fontFamily: fonts.display, fontSize: 34, letterSpacing: -0.6 }}>{value}</Text>
       {caption ? (
-        <Text style={{ color: colors.brandInk, opacity: 0.85, fontFamily: fonts.body, fontSize: 13 }}>{caption}</Text>
+        <Text style={{ color: fg, opacity: 0.85, fontFamily: fonts.body, fontSize: 13 }}>{caption}</Text>
       ) : null}
       {action ? <View style={{ marginTop: 8 }}>{action}</View> : null}
     </View>
