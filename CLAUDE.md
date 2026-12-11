@@ -7429,3 +7429,26 @@ sua/
   - **⚠️ A local e2e trap:** the e2e fake S3 listens on **127.0.0.1:9100**. Anything else on that port (I had put a
     payment-gateway stub there for the browser check) fails every storage suite with `EADDRINUSE`. The failure shows as
     a cascade of unrelated-looking 500s and `Cannot read properties of undefined (reading 'close')`.
+
+- **Mobile theme contrast: design-system gaps 1–4 (DONE; built on the design-system PR #212).** The first slice of
+  the redesign, from `design-system/sua/MASTER.md` §14. Token values and text colours only; no layout or behaviour
+  change.
+  - **Tokens:** `muted` `#6B7A70` → **`#5B6B63`** (3.90 → 4.86:1 on cream; it is the site's value). `warn` `#B25E09` →
+    **`#9A5008`** (4.03 → 5.14:1). The Tutor `accentDark` `#9A7A3C` → **`#7E6230`** (3.58 → 5.09:1 on `accentSoft`; it
+    is Paper's `onSecondaryContainer`), and the unused `admin` entry to match. The Parent accents already passed.
+  - **`faint` is no longer a text colour.** Its 17 text uses (chat timestamps, footnotes, "Not set", input
+    placeholders, inactive tab labels, the onboarding pending markers) are now `muted`. The 8 icon, outline and
+    disabled uses keep `faint`.
+  - **Guard:** new `theme/contrast.test.ts` (30 tests). Every text token must reach 4.5:1 on `bg`, `sand`, `card`,
+    `brandSoft` and each app's `accentSoft`. A source scan fails on `faint` as a `color:` style, a placeholder or the
+    inactive tab tint. It stubs `react-native` (only `StyleSheet.create`), because `theme/index.ts` imports it.
+  - **Not done:** admin `--muted-foreground` is unchanged, so gap 1's admin half stays open.
+  - **Follow-up in the same PR:**
+    - **Copy:** the user-facing word is now "tutor" in the Parent welcome carousel ("Every tutor is identity-checked…"),
+      the Parent wallet ("released to the tutor") and the Tutor profile footer ("Sua · Tutor").
+    - **White on gold:** the Tutor onboarding timeline's active marker, and the kit's `Hero` with `tone="accent"` (unused
+      so far), now draw `accentInk` on the accent instead of white (2.22 → 6.14:1 on gold).
+  - **Verified:**
+    - Probes: each old value, a `faint` timestamp and a `faint` tab label each fail the guard.
+    - mobile-core unit (197), plus typecheck and lint for mobile-core, parent and teacher, all green.
+    - The parent web export boots with no console errors and renders the welcome screen's grey text as `#5B6B63`.

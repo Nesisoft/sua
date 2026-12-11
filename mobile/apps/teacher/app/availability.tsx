@@ -134,7 +134,7 @@ export default function Availability() {
         <Button title="Add window" primary icon="plus" loading={save.isPending} onPress={addWindow} />
       </Card>
 
-      <Text style={{ textAlign: 'center', color: colors.faint, fontFamily: fonts.body, fontSize: 12, marginTop: 4 }}>
+      <Text style={{ textAlign: 'center', color: colors.muted, fontFamily: fonts.body, fontSize: 12, marginTop: 4 }}>
         A clash with a specific booking can still be adjusted later via a schedule change.
       </Text>
     </Screen>

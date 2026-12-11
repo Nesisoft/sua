@@ -6,7 +6,7 @@ const SLIDES: CarouselSlide[] = [
   {
     icon: 'shield-check',
     title: 'Verified tutors only',
-    body: 'Every teacher is identity-checked, GES-mapped and reference-vetted before they can teach on Sua.',
+    body: 'Every tutor is identity-checked, GES-mapped and reference-vetted before they can teach on Sua.',
   },
   {
     icon: 'credit-card-lock',

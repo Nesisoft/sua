@@ -150,7 +150,7 @@ export default function Levels() {
         )}
       </Card>
 
-      <Text style={{ textAlign: 'center', color: colors.faint, fontFamily: fonts.body, fontSize: 12, marginTop: 4 }}>
+      <Text style={{ textAlign: 'center', color: colors.muted, fontFamily: fonts.body, fontSize: 12, marginTop: 4 }}>
         Rate changes apply to new bookings; existing contracts keep their agreed rate.
       </Text>
     </Screen>

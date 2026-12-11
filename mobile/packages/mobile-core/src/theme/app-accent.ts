@@ -13,7 +13,7 @@ import type { AuthApp } from '@sua/shared';
 export const APP_ACCENTS = {
   teacher: {
     accent: '#E0A33B',
-    accentDark: '#9A7A3C',
+    accentDark: '#7E6230', // 5.09:1 on accentSoft (the old #9A7A3C was 3.58:1)
     accentSoft: '#FBF1DC',
     accentInk: '#3A2C08', // dark brown reads better than white on gold
     accentBorder: '#F1DFB0',
@@ -29,7 +29,7 @@ export const APP_ACCENTS = {
   // it is present so the map stays total over AuthApp.
   admin: {
     accent: '#E0A33B',
-    accentDark: '#9A7A3C',
+    accentDark: '#7E6230',
     accentSoft: '#FBF1DC',
     accentInk: '#3A2C08',
     accentBorder: '#F1DFB0',

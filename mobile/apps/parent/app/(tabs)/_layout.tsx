@@ -49,7 +49,7 @@ function AuthedTabs() {
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.brand,
-        tabBarInactiveTintColor: colors.faint,
+        tabBarInactiveTintColor: colors.muted,
         tabBarStyle: { backgroundColor: colors.card, borderTopColor: colors.border, paddingTop: 6 },
         tabBarLabelStyle: { fontFamily: fonts.semibold, fontSize: 11, marginTop: 2 },
       }}

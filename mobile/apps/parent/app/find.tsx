@@ -181,7 +181,7 @@ export default function Find() {
       <Button title="Show tutors" primary icon="magnify" disabled={!wardId || subjectIds.length === 0} onPress={showTutors} />
       {!geohash ? (
         <>
-          <Muted style={{ textAlign: 'center', fontSize: 12.5, color: colors.faint, fontFamily: fonts.body }}>
+          <Muted style={{ textAlign: 'center', fontSize: 12.5, color: colors.muted, fontFamily: fonts.body }}>
             Set your area to see how far away each tutor is.
           </Muted>
           <Button title="Set my area" tone="ghost" icon="map-marker-outline" onPress={() => router.push('/(tabs)/profile')} />

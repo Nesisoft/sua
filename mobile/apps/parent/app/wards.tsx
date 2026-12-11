@@ -218,7 +218,7 @@ export default function Wards() {
           onPress={() => add.mutate()}
         />
       </Card>
-      <Text style={{ textAlign: 'center', color: colors.faint, fontFamily: fonts.body, fontSize: 12, marginTop: 4 }}>
+      <Text style={{ textAlign: 'center', color: colors.muted, fontFamily: fonts.body, fontSize: 12, marginTop: 4 }}>
         Add each child once — you’ll pick who a booking is for at checkout.
       </Text>
 
