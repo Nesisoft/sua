@@ -15,6 +15,7 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
 ## Canonical sources — read before coding; these override any assumption
 - `docs/SUA-DEVELOPMENT-PLAN.md` — phase order (0–9) and per-phase exit criteria. **Build in this order.**
 - `docs/SUA-UI-DEVELOPMENT-PLAN.md` — the **client tier** plan (Teacher/Parent/Admin/Ward), slice order UI‑1→UI‑10, every screen mapped to an API endpoint.
+- `design-system/sua/MASTER.md` — the **design system** for all four surfaces (both apps, admin, site): tokens, measured contrast, type scale, components, accessibility, copy rules, and the known gaps. **Read it before any UI work**; a `design-system/sua/pages/<page>.md`, where one exists, overrides it for that page.
 - `docs/sua_engine_init.sql` — the **authoritative data model**. Generate migrations and ORM entities FROM this file. Do not invent, rename, or drop tables/columns.
 - `docs/SUA-ARCHITECTURE.md` — locked decisions, state machines (session, contract, verification, amendment), the check-in protocol, the double-entry money flow, and the NestJS module map (§8).
 - `docs/journey/*.svg` — user-journey diagrams for each flow.
