@@ -78,7 +78,7 @@ export default function Chat() {
                   {m.body}
                 </Text>
               </View>
-              <Text style={{ color: colors.faint, fontFamily: fonts.body, fontSize: 11, marginTop: 3, marginHorizontal: 4 }}>
+              <Text style={{ color: colors.muted, fontFamily: fonts.body, fontSize: 11, marginTop: 3, marginHorizontal: 4 }}>
                 {new Date(m.createdAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
               </Text>
             </View>
@@ -94,7 +94,7 @@ export default function Chat() {
             value={text}
             onChangeText={setText}
             placeholder="Type a message…"
-            placeholderTextColor={colors.faint}
+            placeholderTextColor={colors.muted}
             textColor={colors.ink}
             outlineColor={colors.border}
             activeOutlineColor={colors.brand}

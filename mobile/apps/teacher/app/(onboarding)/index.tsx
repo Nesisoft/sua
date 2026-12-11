@@ -803,7 +803,7 @@ function ReviewItem({ ok, label }: { ok: boolean; label: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: ok ? colors.brand : colors.sand, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ color: ok ? colors.brandInk : colors.faint, fontSize: 13 }}>{ok ? '✓' : '○'}</Text>
+        <Text style={{ color: ok ? colors.brandInk : colors.muted, fontSize: 13 }}>{ok ? '✓' : '○'}</Text>
       </View>
       <Text style={{ fontFamily: ok ? fonts.medium : fonts.body, color: ok ? colors.ink : colors.muted, fontSize: 15 }}>{label}</Text>
     </View>
@@ -812,7 +812,7 @@ function ReviewItem({ ok, label }: { ok: boolean; label: string }) {
 
 function TimelineRow({ state, label, index }: { state: 'done' | 'active' | 'pending'; label: string; index?: string }) {
   const bg = state === 'done' ? colors.brand : state === 'active' ? colors.accent : colors.sand;
-  const fg = state === 'pending' ? colors.faint : colors.brandInk;
+  const fg = state === 'pending' ? colors.muted : colors.brandInk;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>

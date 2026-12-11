@@ -359,7 +359,7 @@ export function Field({
         outlineColor={error ? colors.danger : colors.border}
         activeOutlineColor={error ? colors.danger : colors.brand}
         textColor={colors.ink}
-        placeholderTextColor={colors.faint}
+        placeholderTextColor={colors.muted}
         outlineStyle={{ borderRadius: radius.sm, borderWidth: 1.5 }}
         contentStyle={{ fontFamily: fonts.body }}
         style={[{ backgroundColor: colors.card, fontSize: 16 }, style]}
@@ -409,7 +409,7 @@ export function PhoneField({
           value={pretty}
           onChangeText={(t) => onChangeText('+233' + t.replace(/\D/g, '').replace(/^233/, '').slice(0, 9))}
           placeholder="24 123 4567"
-          placeholderTextColor={colors.faint}
+          placeholderTextColor={colors.muted}
           textColor={colors.ink}
           contentStyle={{ fontFamily: fonts.body }}
           style={{ flex: 1, backgroundColor: 'transparent', fontSize: 16, height: 48 }}

@@ -263,7 +263,7 @@ export default function Profile() {
       </Card>
 
       <Button title="Sign out" tone="danger" icon="logout" onPress={signOut} />
-      <Text style={{ textAlign: 'center', color: colors.faint, fontFamily: fonts.body, fontSize: 12 }}>
+      <Text style={{ textAlign: 'center', color: colors.muted, fontFamily: fonts.body, fontSize: 12 }}>
         {location ? `Sua · Parent · ${location}` : 'Sua · Parent'}
       </Text>
     </Screen>
@@ -274,7 +274,7 @@ function DetailRow({ label, value }: { label: string; value?: string | null }) {
   return (
     <View style={[styles.rowBetween, { paddingVertical: 10 }]}>
       <Muted>{label}</Muted>
-      <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: value ? colors.ink : colors.faint, maxWidth: '60%', textAlign: 'right' }} numberOfLines={1}>
+      <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: value ? colors.ink : colors.muted, maxWidth: '60%', textAlign: 'right' }} numberOfLines={1}>
         {value || 'Not set'}
       </Text>
     </View>

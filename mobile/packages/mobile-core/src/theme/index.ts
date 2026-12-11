@@ -17,7 +17,11 @@ export const colors = {
   // ink / text
   ink: '#16241D', // near-black green
   inkSoft: '#46514A', // slate green
-  muted: '#6B7A70', // sage
+  // muted was #6B7A70 (3.90:1 on bg — below AA for text); now the site's value,
+  // ≥ 4.5:1 on bg, sand and card. Guarded by theme/contrast.test.ts.
+  muted: '#5B6B63', // sage
+  // faint is NOT a text colour (2.82:1 on bg): only icons, control outlines and
+  // disabled states. Text that should recede uses `muted`.
   faint: '#8A9087',
   // brand green
   brand: '#0F6B4F',
@@ -28,7 +32,7 @@ export const colors = {
   // These defaults are Sua Teacher's gold; applyAppTheme() swaps them for the
   // Parent app's coral at startup.
   accent: '#E0A33B',
-  accentDark: '#9A7A3C',
+  accentDark: '#7E6230', // text on accentSoft (was #9A7A3C, 3.58:1)
   accentSoft: '#FBF1DC',
   accentInk: '#3A2C08', // text/icon ON a solid accent fill
   accentBorder: '#F1DFB0', // hairline on an accentSoft surface
@@ -38,7 +42,7 @@ export const colors = {
   // status
   danger: '#B42318',
   dangerSoft: '#FBEAE6',
-  warn: '#B25E09',
+  warn: '#9A5008', // was #B25E09 (4.03:1 on bg)
   ok: '#0F6B4F',
 };
 

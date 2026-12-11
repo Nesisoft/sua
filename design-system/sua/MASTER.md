@@ -53,26 +53,26 @@ the CSS variables (`bg-primary`, `text-muted-foreground`…).
 
 ### 3.1 Core palette (mobile token names are canonical)
 
-| Token        | Current                          | Role                                                                  | Admin equivalent                                      | Site equivalent      |
-| ------------ | -------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------- | -------------------- |
-| `bg`         | `#F2EEE4`                        | Page background (warm cream)                                          | `--background` `#FCFAF8` (lighter, see §14)           | `--ground` `#F6F3EA` |
-| `sand`       | `#ECE7DC`                        | Secondary surface, segmented-control track                            | `--muted` / `--secondary`                             | `--sand` `#EFEADF`   |
-| `card`       | `#FFFFFF`                        | Cards, sheets, inputs                                                 | `--card`                                              | `--surface`          |
-| `cardAlt`    | `#F0F5F2`                        | Pale-mint surface for highlighted cards                               | `--accent` (mint)                                     | `--mint` `#E9F2ED`   |
-| `border`     | `#E0DACA`                        | Hairlines and card borders (decorative only)                          | `--border` `#E6E2DB`                                  | `--rule` `#E2DCCD`   |
-| `ink`        | `#16241D`                        | Primary text                                                          | `--foreground` `#152821`                              | `--ink`              |
-| `inkSoft`    | `#46514A`                        | Secondary text that must stay strong                                  | —                                                     | —                    |
-| `muted`      | `#6B7A70` → **target `#5B6B63`** | Supporting text, labels, captions                                     | `--muted-foreground` `#63746D` → **target `#5B6B63`** | `--muted` `#5B6B63`  |
-| `faint`      | `#8A9087`                        | **Non-text only:** control outlines, disabled icons, placeholder dots | —                                                     | —                    |
-| `brand`      | `#0F6B4F`                        | Brand green: primary buttons, headers, links, success                 | `--primary` / `--brand` / `--ring`                    | `--brand`            |
-| `brandDark`  | `#0B5740`                        | Pressed state, text on `brandSoft`                                    | `--accent-foreground`                                 | —                    |
-| `brandSoft`  | `#E9F2ED`                        | Pale-mint tint behind brand content                                   | `--brand-soft`                                        | `--brandSoft`        |
-| `brandInk`   | `#FFFFFF`                        | Text and icons on `brand`                                             | `--primary-foreground`                                | `--brandInk`         |
-| `danger`     | `#B42318`                        | Errors, destructive actions                                           | `--destructive` `#BA241C`                             | —                    |
-| `dangerSoft` | `#FBEAE6`                        | Error banner background                                               | —                                                     | —                    |
-| `warn`       | `#B25E09` → **target `#9A5008`** | Warnings, overdue, pending attention                                  | `--warning` `#B6670C`                                 | —                    |
-| `ok`         | `#0F6B4F`                        | Success (same as brand green, on purpose)                             | `--success` `#22775D`                                 | —                    |
-| `rating`     | `#E0A33B`                        | Star ratings, gold in **both** apps; decorative, never text           | `--gold`                                              | —                    |
+| Token        | Current                   | Role                                                                  | Admin equivalent                                      | Site equivalent      |
+| ------------ | ------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------- | -------------------- |
+| `bg`         | `#F2EEE4`                 | Page background (warm cream)                                          | `--background` `#FCFAF8` (lighter, see §14)           | `--ground` `#F6F3EA` |
+| `sand`       | `#ECE7DC`                 | Secondary surface, segmented-control track                            | `--muted` / `--secondary`                             | `--sand` `#EFEADF`   |
+| `card`       | `#FFFFFF`                 | Cards, sheets, inputs                                                 | `--card`                                              | `--surface`          |
+| `cardAlt`    | `#F0F5F2`                 | Pale-mint surface for highlighted cards                               | `--accent` (mint)                                     | `--mint` `#E9F2ED`   |
+| `border`     | `#E0DACA`                 | Hairlines and card borders (decorative only)                          | `--border` `#E6E2DB`                                  | `--rule` `#E2DCCD`   |
+| `ink`        | `#16241D`                 | Primary text                                                          | `--foreground` `#152821`                              | `--ink`              |
+| `inkSoft`    | `#46514A`                 | Secondary text that must stay strong                                  | —                                                     | —                    |
+| `muted`      | `#5B6B63` (was `#6B7A70`) | Supporting text, labels, captions                                     | `--muted-foreground` `#63746D` → **target `#5B6B63`** | `--muted` `#5B6B63`  |
+| `faint`      | `#8A9087`                 | **Non-text only:** control outlines, disabled icons, placeholder dots | —                                                     | —                    |
+| `brand`      | `#0F6B4F`                 | Brand green: primary buttons, headers, links, success                 | `--primary` / `--brand` / `--ring`                    | `--brand`            |
+| `brandDark`  | `#0B5740`                 | Pressed state, text on `brandSoft`                                    | `--accent-foreground`                                 | —                    |
+| `brandSoft`  | `#E9F2ED`                 | Pale-mint tint behind brand content                                   | `--brand-soft`                                        | `--brandSoft`        |
+| `brandInk`   | `#FFFFFF`                 | Text and icons on `brand`                                             | `--primary-foreground`                                | `--brandInk`         |
+| `danger`     | `#B42318`                 | Errors, destructive actions                                           | `--destructive` `#BA241C`                             | —                    |
+| `dangerSoft` | `#FBEAE6`                 | Error banner background                                               | —                                                     | —                    |
+| `warn`       | `#9A5008` (was `#B25E09`) | Warnings, overdue, pending attention                                  | `--warning` `#B6670C`                                 | —                    |
+| `ok`         | `#0F6B4F`                 | Success (same as brand green, on purpose)                             | `--success` `#22775D`                                 | —                    |
+| `rating`     | `#E0A33B`                 | Star ratings, gold in **both** apps; decorative, never text           | `--gold`                                              | —                    |
 
 ### 3.2 Per-app accent (`app-accent.ts`)
 
@@ -80,13 +80,13 @@ The two apps share everything **except** the accent, which matches the accent in
 at startup by `applyAppTheme(app)`; read accent tokens at **render time**, never into a module-level constant (see the
 comment in `theme/index.ts` and the guard in `theme/app-accent.test.ts`).
 
-| Token          | Tutor (gold)                     | Parent (coral) | Use                                                   |
-| -------------- | -------------------------------- | -------------- | ----------------------------------------------------- |
-| `accent`       | `#E0A33B`                        | `#C85126`      | Secondary call to action, highlights, the active step |
-| `accentInk`    | `#3A2C08` (dark brown)           | `#FFFFFF`      | Text and icons **on** a solid `accent` fill           |
-| `accentDark`   | `#9A7A3C` → **target `#7E6230`** | `#9E3F1C`      | Text on `accentSoft`, pressed state                   |
-| `accentSoft`   | `#FBF1DC`                        | `#FDECE4`      | Tinted call-out backgrounds                           |
-| `accentBorder` | `#F1DFB0`                        | `#F5C9B6`      | Hairline on an `accentSoft` surface                   |
+| Token          | Tutor (gold)              | Parent (coral) | Use                                                   |
+| -------------- | ------------------------- | -------------- | ----------------------------------------------------- |
+| `accent`       | `#E0A33B`                 | `#C85126`      | Secondary call to action, highlights, the active step |
+| `accentInk`    | `#3A2C08` (dark brown)    | `#FFFFFF`      | Text and icons **on** a solid `accent` fill           |
+| `accentDark`   | `#7E6230` (was `#9A7A3C`) | `#9E3F1C`      | Text on `accentSoft`, pressed state                   |
+| `accentSoft`   | `#FBF1DC`                 | `#FDECE4`      | Tinted call-out backgrounds                           |
+| `accentBorder` | `#F1DFB0`                 | `#F5C9B6`      | Hairline on an `accentSoft` surface                   |
 
 **Accent rules**
 
@@ -104,24 +104,22 @@ tell them apart.
 
 ### 3.4 Measured contrast (WCAG 2.1; normal text needs 4.5:1, large text and UI parts 3:1)
 
-| Pair                                               | Ratio              | Verdict                                                          |
-| -------------------------------------------------- | ------------------ | ---------------------------------------------------------------- |
-| `ink` on `bg` / `card`                             | 13.90 / 16.10      | Pass                                                             |
-| `inkSoft` on `bg` / `card`                         | 7.15 / 8.28        | Pass                                                             |
-| `muted` `#6B7A70` on `card`                        | 4.52               | Pass (only just)                                                 |
-| `muted` `#6B7A70` on `bg` / `sand`                 | 3.90 / 3.67        | **Fail** for body text                                           |
-| target `muted` `#5B6B63` on `bg` / `sand` / `card` | 4.86 / 4.57 / 5.63 | Pass                                                             |
-| `faint` on `bg` / `card`                           | 2.82 / 3.27        | **Fail** as text; OK as a control outline on `card` (3:1)        |
-| `brand` on `bg` / `card`; white on `brand`         | 5.60 / 6.49; 6.49  | Pass                                                             |
-| `accentInk` on gold                                | 6.14               | Pass                                                             |
-| white on coral `accent`                            | 4.51               | Pass (only just)                                                 |
-| Tutor `accentDark` on `accentSoft`                 | 3.58               | **Fail**; target `#7E6230` gives 5.09                            |
-| Parent `accentDark` on `accentSoft`                | 5.75               | Pass                                                             |
-| `warn` on `bg` / `card`                            | 4.03 / 4.67        | **Fail** on cream; target `#9A5008` gives 5.14 / 5.96            |
-| `danger` on `card` / `dangerSoft`                  | 6.57 / 5.64        | Pass                                                             |
-| `border` on `card`                                 | 1.40               | Decorative only; it must **not** be the only outline of an input |
-| Admin `--muted-foreground` on `--muted`            | 4.38               | **Fail**; `#5B6B63` gives 4.99                                   |
-| Admin `--gold` on `--background`                   | 2.28               | **Fail** as text; use `--warning` or `#8A6116` (5.30)            |
+| Pair                                         | Ratio              | Verdict                                                          |
+| -------------------------------------------- | ------------------ | ---------------------------------------------------------------- |
+| `ink` on `bg` / `card`                       | 13.90 / 16.10      | Pass                                                             |
+| `inkSoft` on `bg` / `card`                   | 7.15 / 8.28        | Pass                                                             |
+| `muted` `#5B6B63` on `bg` / `sand` / `card`  | 4.86 / 4.57 / 5.63 | Pass (the old `#6B7A70` was 3.90 / 3.67 / 4.52)                  |
+| `faint` on `bg` / `card`                     | 2.82 / 3.27        | **Fail** as text; OK as a control outline on `card` (3:1)        |
+| `brand` on `bg` / `card`; white on `brand`   | 5.60 / 6.49; 6.49  | Pass                                                             |
+| `accentInk` on gold                          | 6.14               | Pass                                                             |
+| white on coral `accent`                      | 4.51               | Pass (only just)                                                 |
+| Tutor `accentDark` `#7E6230` on `accentSoft` | 5.09               | Pass (the old `#9A7A3C` was 3.58)                                |
+| Parent `accentDark` on `accentSoft`          | 5.75               | Pass                                                             |
+| `warn` `#9A5008` on `bg` / `card`            | 5.14 / 5.96        | Pass (the old `#B25E09` was 4.03 / 4.67)                         |
+| `danger` on `card` / `dangerSoft`            | 6.57 / 5.64        | Pass                                                             |
+| `border` on `card`                           | 1.40               | Decorative only; it must **not** be the only outline of an input |
+| Admin `--muted-foreground` on `--muted`      | 4.38               | **Fail**; `#5B6B63` gives 4.99                                   |
+| Admin `--gold` on `--background`             | 2.28               | **Fail** as text; use `--warning` or `#8A6116` (5.30)            |
 
 ---
 
@@ -407,23 +405,26 @@ These come from locked product decisions (`CLAUDE.md`). A redesign must keep all
 These are where the code is behind this file. Fix them before or as part of the redesign, starting with the
 foundation tokens, since one token change fixes every screen.
 
-| #   | Gap                                              | Evidence                                                                                            | Fix                                                                                                                                                    |
-| --- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | `muted` fails on cream and sand                  | 3.90:1 on `bg`, 3.67:1 on `sand`                                                                    | Change `muted` to `#5B6B63` (the site's value) in mobile; set admin `--muted-foreground` to match                                                      |
-| 2   | `faint` used as text                             | 24 uses of `colors.faint`, e.g. chat timestamps; 2.82:1 on `bg`                                     | Switch the text uses to `muted`; keep `faint` for non-text only                                                                                        |
-| 3   | Tutor `accentDark` fails on `accentSoft`         | 3.58:1 (it is Paper's `onSecondaryContainer`)                                                       | Change the teacher `accentDark` to `#7E6230` (5.09:1)                                                                                                  |
-| 4   | `warn` fails on cream                            | 4.03:1 on `bg`                                                                                      | Change `warn` to `#9A5008` (5.14:1)                                                                                                                    |
-| 5   | Small touch targets                              | Back buttons 34×34 and 40×40; chips about 33px; compact button 40; `hitSlop` used 0 times           | Add `hitSlop` in the kit components (`headerBack`, `greenBack`, `Chip`, compact `Button`, `Stars`)                                                     |
-| 6   | Screen-reader labels missing                     | `accessibilityLabel` used 4 times and `accessibilityRole` twice across about 56 screens             | Give icon-only kit components a required `label` prop; audit the screens                                                                               |
-| 7   | Text below 12px                                  | Sizes 10 and 11.5 in `ui/index.tsx`, 11 in `profile-photo`, chat timestamps                         | Raise to 12; tab labels (11) may stay                                                                                                                  |
-| 8   | No line heights                                  | `styles` sets none                                                                                  | Add the target line heights from §4.1                                                                                                                  |
-| 9   | No reduced-motion handling in the apps           | 0 checks                                                                                            | Gate `Carousel` auto-advance and pulses on the OS setting                                                                                              |
-| 10  | Text scaling untested                            | 0 uses of `maxFontSizeMultiplier`                                                                   | Test at the largest size; cap only the fixed-size layouts                                                                                              |
-| 11  | Inputs outlined at 1.40:1                        | `border` on white                                                                                   | Paper `outline` → `faint` for inputs (3.27:1 on `card`)                                                                                                |
-| 12  | Palette copied four times and drifted            | Cream `#F2EEE4` / `#F6F3EA` / `#FCFAF8`; muted three values; admin gold 52% lightness vs mobile 55% | Move the palette into `@sua/shared` (or generate the admin CSS and site variables from one file); decide whether admin's lighter canvas is intentional |
-| 13  | Admin gold used as text                          | 1 use of `text-gold`; 2.28:1                                                                        | Use `text-warning` or a darker gold (`#8A6116`, 5.30:1)                                                                                                |
-| 14  | Admin dark tokens exist but can't be switched on | `.dark` defined, no toggle                                                                          | Either add the toggle or remove the dead tokens; the mobile apps are light-only by decision                                                            |
-| 15  | Admin screen-reader labels                       | 1 `aria-label` in admin                                                                             | Label icon-only buttons (row actions, dialog close)                                                                                                    |
+`mobile/packages/mobile-core/src/theme/contrast.test.ts` now guards the fixed rows: it fails if a text token drops
+below 4.5:1 on a light surface in either app, or if `faint` is used as a text colour again.
+
+| #   | Gap                                              | Evidence                                                                                                                              | Fix                                                                                                                                                    |
+| --- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `muted` fails on cream and sand                  | 3.90:1 on `bg`, 3.67:1 on `sand`                                                                                                      | **Mobile fixed** 2026-12-11: `muted` is `#5B6B63`. Admin `--muted-foreground` still to change.                                                         |
+| 2   | `faint` used as text                             | 25 uses of `colors.faint`, 17 of them text (chat timestamps, footnotes, "Not set", placeholders, inactive tab labels); 2.82:1 on `bg` | **Fixed** 2026-12-11: the 17 text uses are `muted`; the 8 icon, outline and disabled uses stay `faint`.                                                |
+| 3   | Tutor `accentDark` fails on `accentSoft`         | 3.58:1 (it is Paper's `onSecondaryContainer`)                                                                                         | **Fixed** 2026-12-11: `#7E6230` (5.09:1), also in the unused `admin` entry.                                                                            |
+| 4   | `warn` fails on cream                            | 4.03:1 on `bg`                                                                                                                        | **Fixed** 2026-12-11: `#9A5008` (5.14:1).                                                                                                              |
+| 5   | Small touch targets                              | Back buttons 34×34 and 40×40; chips about 33px; compact button 40; `hitSlop` used 0 times                                             | Add `hitSlop` in the kit components (`headerBack`, `greenBack`, `Chip`, compact `Button`, `Stars`)                                                     |
+| 6   | Screen-reader labels missing                     | `accessibilityLabel` used 4 times and `accessibilityRole` twice across about 56 screens                                               | Give icon-only kit components a required `label` prop; audit the screens                                                                               |
+| 7   | Text below 12px                                  | Sizes 10 and 11.5 in `ui/index.tsx`, 11 in `profile-photo`, chat timestamps                                                           | Raise to 12; tab labels (11) may stay                                                                                                                  |
+| 8   | No line heights                                  | `styles` sets none                                                                                                                    | Add the target line heights from §4.1                                                                                                                  |
+| 9   | No reduced-motion handling in the apps           | 0 checks                                                                                                                              | Gate `Carousel` auto-advance and pulses on the OS setting                                                                                              |
+| 10  | Text scaling untested                            | 0 uses of `maxFontSizeMultiplier`                                                                                                     | Test at the largest size; cap only the fixed-size layouts                                                                                              |
+| 11  | Inputs outlined at 1.40:1                        | `border` on white                                                                                                                     | Paper `outline` → `faint` for inputs (3.27:1 on `card`)                                                                                                |
+| 12  | Palette copied four times and drifted            | Cream `#F2EEE4` / `#F6F3EA` / `#FCFAF8`; muted three values; admin gold 52% lightness vs mobile 55%                                   | Move the palette into `@sua/shared` (or generate the admin CSS and site variables from one file); decide whether admin's lighter canvas is intentional |
+| 13  | Admin gold used as text                          | 1 use of `text-gold`; 2.28:1                                                                                                          | Use `text-warning` or a darker gold (`#8A6116`, 5.30:1)                                                                                                |
+| 14  | Admin dark tokens exist but can't be switched on | `.dark` defined, no toggle                                                                                                            | Either add the toggle or remove the dead tokens; the mobile apps are light-only by decision                                                            |
+| 15  | Admin screen-reader labels                       | 1 `aria-label` in admin                                                                                                               | Label icon-only buttons (row actions, dialog close)                                                                                                    |
 
 ---
 
