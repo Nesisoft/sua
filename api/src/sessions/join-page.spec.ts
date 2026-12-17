@@ -38,7 +38,8 @@ async function runJoinScript(opts: {
     let found = els.get(id);
     if (!found) {
       found = {
-        className: '',
+        // As the page ships it: the Google Meet note starts hidden.
+        className: id === 'meetnote' ? 'hide' : '',
         textContent: '',
         href: '',
         disabled: false,
@@ -101,6 +102,19 @@ describe('join page script', () => {
     expect(el('msg').textContent).toContain('joined too');
   });
 
+  it('tells a child they need no Google account, for a Google Meet room only', async () => {
+    const meet = await runJoinScript({
+      pathname: '/join/CODE',
+      body: { externalLink: 'https://meet.google.com/abc-defg-hij' },
+    });
+    expect(meet.el('meetnote').className).toBe('');
+    const zoom = await runJoinScript({
+      pathname: '/join/CODE',
+      body: { externalLink: 'https://zoom.us/j/98765432101' },
+    });
+    expect(zoom.el('meetnote').className).toBe('hide');
+  });
+
   it('accepts the scheme case-insensitively', async () => {
     const { el } = await runJoinScript({
       pathname: '/join/CODE',
@@ -116,7 +130,7 @@ describe('join page script', () => {
     });
     expect(el('room').href).toBe('');
     expect(el('room').className).toBe('');
-    expect(el('msg').textContent).toContain('not shared a meeting link yet');
+    expect(el('msg').textContent).toContain('lesson link is not ready yet');
   });
 
   it('refuses a scheme that merely contains http, and a non-string', async () => {
@@ -129,7 +143,7 @@ describe('join page script', () => {
     ]) {
       const { el } = await runJoinScript({ pathname: '/join/CODE', body: { externalLink } });
       expect(el('room').href).toBe('');
-      expect(el('msg').textContent).toContain('not shared a meeting link yet');
+      expect(el('msg').textContent).toContain('lesson link is not ready yet');
     }
   });
 

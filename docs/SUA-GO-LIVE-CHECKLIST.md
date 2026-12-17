@@ -61,6 +61,12 @@ detailed how-to lives in two runbooks:
       number and record it on Reconciliation as **Took money out** — *Unexplained* should not move. It is the
       lever for a Paystack incident or a suspicious withdrawal, and the time to learn it is not during one.
       See SUA-DEPLOYMENT §11.
+- [ ] **Google Meet lesson rooms (optional, decision 2026-12).** If online lessons should run in rooms Sua sets up:
+      set up Google Workspace Business Starter, the Meet API, a service account with domain-wide delegation, and
+      the two `GOOGLE_MEET_*` keys on Render, then run `meet:test` and join the test room from a phone with no
+      Google account (SUA-DEPLOYMENT §2a). Switch `MEETING_ROOM_PROVIDER=google` (and the site's
+      `SITE_ONLINE_LESSON_ROOMS=sua`) **on the day** the revised Privacy Policy, Terms and Children's Data Notice
+      are published — not before. Until then tutors add their own Meet, Zoom or Teams links, which still works.
 - [ ] **Check the gateway fees Sua booked** against the Paystack dashboard after the first live charge and
       the first live payout (admin → Reconciliation → "Gateway fees booked to date"). Both parsers were
       written without being able to read Paystack's docs from the build environment, so they book nothing

@@ -234,7 +234,13 @@ export default function SessionDetail() {
           <AlertNote tone="info" icon="clock-outline">Check-in opens 15 minutes before the session.</AlertNote>
           {virtual ? (
             <>
-              <MeetingLinkField session={session} value={meetingLink} onChange={setMeetingLink} />
+              {/* Sua's room (Google setting) is shown, not edited; a tutor's own
+                  link is confirmed or changed before joining. */}
+              {session.meetingRoomBy === 'sua' ? (
+                <MeetingLinkCard session={session} forTutor />
+              ) : (
+                <MeetingLinkField session={session} value={meetingLink} onChange={setMeetingLink} />
+              )}
               <Button
                 title="Join session"
                 primary
@@ -242,7 +248,11 @@ export default function SessionDetail() {
                 icon="video"
                 onPress={() =>
                   act(
-                    () => api.virtualJoin(id, meetingLink.trim() || undefined),
+                    () =>
+                      api.virtualJoin(
+                        id,
+                        session.meetingRoomBy === 'sua' ? undefined : meetingLink.trim() || undefined,
+                      ),
                     'Joined — waiting for the student',
                   )
                 }
@@ -270,7 +280,7 @@ export default function SessionDetail() {
       {virtual && s === 'open' && (
         <>
           {/* The lesson is live — this is the moment the link matters most. */}
-          <MeetingLinkCard session={session} />
+          <MeetingLinkCard session={session} forTutor />
           <Button title="End session" primary loading={busy} onPress={() => act(() => api.virtualClose(id), 'Session closed — log it next')} />
         </>
       )}

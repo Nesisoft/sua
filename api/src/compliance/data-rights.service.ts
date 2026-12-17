@@ -249,6 +249,9 @@ export class DataRightsService {
       // (a named Zoom/Meet URL), so it is their data on someone else's contract
       // — the mirror image of the lesson location above, one column over.
       // Scoped by teacherId for the same reason that one is scoped by parentId.
+      // A room SUA created (migration 0020) keeps its `meeting_space`: with no
+      // link left the room sweep closes it at Google within 15 minutes, so the
+      // erased tutor's families stop being able to meet in it.
       const rooms = await m.count(Contract, {
         where: { teacherId: userId, meetingLink: Not(IsNull()) },
       });

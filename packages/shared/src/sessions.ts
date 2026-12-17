@@ -3,6 +3,7 @@
  * session logs, and ward-device pairing. No money moves in this phase — the
  * statuses + events set here are what Phase 4 settles.
  */
+import type { MeetingRoomBy } from './meeting-room';
 import type { SessionEventType, SessionMode, SessionStatus } from './enums';
 
 export interface SessionDto {
@@ -32,11 +33,18 @@ export interface SessionDto {
   /** All subjects this session covers (per-session model); `subjectName` is the first. */
   subjectNames?: string[];
   /**
-   * Where a virtual lesson actually happens. Resolved from this session's open
-   * event, falling back to the most recent link used on the same contract — so a
-   * recurring arrangement keeps the same room without the tutor re-entering it.
+   * Where a virtual lesson actually happens: the contract's room, or for a lesson
+   * that has already opened, the room it opened in. Only sent while the
+   * arrangement is live — a link is not shown once it has ended or the tutor is
+   * suspended.
    */
   externalLink?: string;
+  /**
+   * Who provides this lesson's room (virtual lessons only). `sua`: Sua creates a
+   * Google Meet room, and the tutor cannot change it. `tutor`: the tutor adds a
+   * link to their own Google Meet, Zoom or Teams room.
+   */
+  meetingRoomBy?: MeetingRoomBy;
   /** The session's level (per-session model) — the card's headline. */
   levelCode?: string;
   levelName?: string;

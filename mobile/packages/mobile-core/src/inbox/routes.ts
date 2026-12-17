@@ -58,6 +58,8 @@ function teacherHref(template: string, sessionId?: string, contractId?: string):
     return `/amendments/${contractId}`;
   if (sessionId) return `/session/${sessionId}`;
   if (template === 'contract_ended' || template === 'contract_ended_unpaid') return '/sessions';
+  // The room is on every online lesson; the lesson list is where to find it.
+  if (template === 'lesson_room_ready' || template === 'lesson_room_changed') return '/sessions';
   // Money and timetable alerts carry a contractId, not a session, so send the
   // tutor where they can actually see the effect.
   if (template.startsWith('payout_') || template === 'session_earned') return '/wallet';
@@ -87,6 +89,8 @@ function parentHref(template: string, sessionId?: string, contractId?: string): 
   if (template.startsWith('dispute_')) return '/disputes';
   if (template.startsWith('refund_')) return '/refunds';
   if (template === 'sessions_resumed') return '/sessions';
+  // The room is on every online lesson; the lesson list is where to find it.
+  if (template === 'lesson_room_ready' || template === 'lesson_room_changed') return '/sessions';
   // Home carries the card with the Pay button for that month.
   if (template === 'escrow_balance_due') return '/';
   // A lesson called off for not being paid for: the next one goes ahead once

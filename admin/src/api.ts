@@ -12,6 +12,7 @@ import type {
   TreasuryPositionDto,
   RecordTreasuryMovementRequest,
   MeetingPointAuditDto,
+  MeetingRoomStatusDto,
   AdminBookingQueueItemDto,
   AdminCancelContractRequest,
   AdminCancelSessionRequest,
@@ -511,6 +512,19 @@ export class SuaAdminApi {
    */
   getMeetingPointAccess(contractId: string): Promise<MeetingPointAuditDto> {
     return this.request('GET', `/admin/contracts/${contractId}/meeting-point-access`);
+  }
+
+  /**
+   * The arrangement's lesson room: who provides it and whether it works.
+   * Never the link — an open Google Meet room admits anyone who has it.
+   */
+  getMeetingRoom(contractId: string): Promise<MeetingRoomStatusDto> {
+    return this.request('GET', `/admin/contracts/${contractId}/meeting-room`);
+  }
+
+  /** A new room (Google setting) or a cleared tutor link. The reason is recorded. */
+  resetMeetingRoom(contractId: string, reason: string): Promise<MeetingRoomStatusDto> {
+    return this.request('POST', `/admin/contracts/${contractId}/meeting-room/reset`, { reason });
   }
 
   // --- refunds owed to parents ---

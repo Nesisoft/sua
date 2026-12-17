@@ -7,6 +7,9 @@ export type IconName = ComponentProps<typeof IconTile>['icon'];
 export const TEMPLATE: Record<string, { title: string; icon: IconName }> = {
   session_reminder: { title: 'Session reminder', icon: 'clock-outline' },
   meeting_link_missing: { title: 'Add your meeting link', icon: 'video-off-outline' },
+  lesson_room_ready: { title: 'Your lesson room is ready', icon: 'video-outline' },
+  lesson_room_changed: { title: 'Your lesson room has changed', icon: 'video-switch-outline' },
+  ops_meeting_room_failed: { title: 'A lesson room needs attention', icon: 'video-off-outline' },
   teacher_late: { title: 'Tutor running late', icon: 'clock-alert-outline' },
   teacher_no_show: { title: 'Tutor didn’t show', icon: 'account-alert-outline' },
   session_no_access: { title: 'Session couldn’t start', icon: 'home-alert-outline' },

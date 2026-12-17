@@ -139,6 +139,15 @@ export class PoliciesService implements OnModuleInit {
 
     // iPhones' push tokens and notification text go to Apple once APNs is
     // configured (and real push is on). The policy names only Google (Firebase).
+    // Online lessons run through Sua's Google Workspace account once the Google
+    // setting is on: Google carries each lesson's video and sound and keeps a
+    // meeting log. Naming "Google" for push is not enough; the policy must name Meet.
+    if (this.config.env.MEETING_ROOM_PROVIDER === 'google' && !privacy.body.includes('Google Meet')) {
+      this.logger.warn(
+        `MEETING_ROOM_PROVIDER=google runs online lessons through Google Meet, which the ` +
+          `published privacy policy does not name as a processor — ${amend}`,
+      );
+    }
     if (this.config.env.PUSH_SENDER === 'fcm' && isApnsConfigured(this.config.env) && !privacy.body.includes('Apple')) {
       this.logger.warn(
         `APNs is configured, so iPhone push tokens and notification text go to Apple, which the ` +

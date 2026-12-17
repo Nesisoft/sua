@@ -100,6 +100,11 @@ const JOB_INFO: Record<SchedulerJob, JobInfo> = {
     description:
       'Remind approved tutors to sign a revised Child Safety policy — once at publication, a week and two days before the deadline, and when they drop out of search. Each reminder goes out at most once.',
   },
+  'meeting-rooms': {
+    title: 'Lesson rooms',
+    description:
+      'Sua’s Google Meet rooms: create any an online arrangement is missing, lock any whose arrangement has ended or whose tutor is suspended, reopen any that is live again. Does nothing until Google is set up.',
+  },
 };
 
 /** Display order is the shared list's order, so it is single-sourced too. */

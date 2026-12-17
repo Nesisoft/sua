@@ -4,6 +4,7 @@ import { NotificationsService } from '../comms/notifications.service';
 import { ProgressSummaryService } from '../comms/progress-summary.service';
 import { RetentionService, type RetentionReport } from '../compliance/retention.service';
 import { ContractLifecycleService } from '../contracts/contract-lifecycle.service';
+import { MeetingRoomService, type RoomSweepReport } from '../contracts/meeting-rooms/meeting-room.service';
 import { MonitoringService } from '../observability/monitoring.service';
 import { SessionSchedulingService } from '../sessions/session-scheduling.service';
 import { ChildSafetyRenewalService } from '../teachers/child-safety-renewal.service';
@@ -46,6 +47,7 @@ export class SchedulerJobsService {
     private readonly contractLifecycle: ContractLifecycleService,
     private readonly escrowLifecycle: EscrowLifecycleService,
     private readonly childSafety: ChildSafetyRenewalService,
+    private readonly rooms: MeetingRoomService,
   ) {}
 
   async generate(now = new Date()): Promise<{ generated: number }> {
@@ -118,6 +120,15 @@ export class SchedulerJobsService {
   childSafetyRenewal(now = new Date()): Promise<{ unsigned: number; notified: number; hidden: number }> {
     return this.childSafety.sweep(now);
   }
+
+  /**
+   * Sua's Google Meet rooms (migration 0020): create any an online arrangement
+   * is missing, lock any whose arrangement is no longer live, reopen any that is
+   * live again. Does nothing without the Google keys.
+   */
+  meetingRooms(): Promise<RoomSweepReport> {
+    return this.rooms.sweep();
+  }
 }
 
 /**
@@ -149,4 +160,8 @@ export const JOBS: Record<
   // idle — no Redis — so the frequency costs nothing on the metered Redis.
   'call-off-unpaid': { everyMs: 10 * MINUTE, run: (j, now) => j.callOffUnpaid(now) },
   'child-safety-renewal': { everyMs: DAY, run: (j, now) => j.childSafetyRenewal(now) },
+  // A room that should be closed (a suspended tutor, an ended arrangement) must
+  // not stay open for long, and a failed creation is retried here. One SELECT at
+  // idle, no Redis, so the frequency costs nothing on the metered Redis.
+  'meeting-rooms': { everyMs: 15 * MINUTE, run: (j) => j.meetingRooms() },
 };

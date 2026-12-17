@@ -15,6 +15,7 @@ import {
 } from '../database/entities';
 import { NotificationsService } from '../comms/notifications.service';
 import { SessionEventsService } from './session-events.service';
+import { roomBy, visibleRoomLink } from '../contracts/meeting-rooms/room-visibility';
 
 export interface SweepResult {
   late: number;
@@ -199,12 +200,13 @@ export class SessionSchedulingService {
     const parties = await this.partyContext(due);
     for (const s of due) {
       await this.events.transition(s, 'reminded', { eventType: 'reminder_sent' });
-      // Sua does not create meeting rooms — the tutor supplies the URL. A virtual
+      // Under the tutor setting the tutor supplies the room's URL. A virtual
       // lesson whose contract has no room yet simply cannot happen, and the family
       // sees only "your tutor has not shared one yet". So the tutor gets an
       // actionable prompt in place of the generic reminder; the family still gets
-      // the ordinary one.
-      const needsLink = s.mode === 'virtual' && !links.get(s.contractId);
+      // the ordinary one. When Sua provides the room there is nothing for the
+      // tutor to do — a missing Sua room is an ops alert (MeetingRoomService).
+      const needsLink = s.mode === 'virtual' && links.get(s.contractId) === null;
       // The in-person mirror: an in-person lesson whose contract has no pin
       // leaves the tutor with nowhere to go. Here it is the PARENT who has to
       // act, so they get the actionable prompt and the tutor gets the ordinary
@@ -228,13 +230,16 @@ export class SessionSchedulingService {
    * virtual lesson even when the tutor had nowhere to put a link, and kept
    * firing because acting on it was impossible.
    */
-  private async contractLinks(rows: Session[]): Promise<Map<string, string>> {
-    const out = new Map<string, string>();
+  private async contractLinks(rows: Session[]): Promise<Map<string, string | null>> {
+    // contractId → its room, or null when the TUTOR must add one. A contract
+    // whose room Sua provides is left out: the tutor is never asked for it.
+    const out = new Map<string, string | null>();
     const contractIds = [...new Set(rows.filter((r) => r.mode === 'virtual').map((r) => r.contractId))];
     if (contractIds.length === 0) return out;
 
     for (const c of await this.contracts.find({ where: { id: In(contractIds) } })) {
-      if (c.meetingLink) out.set(c.id, c.meetingLink);
+      if (roomBy(c, this.config.env.MEETING_ROOM_PROVIDER) === 'sua') continue;
+      out.set(c.id, visibleRoomLink(c) ?? null);
     }
     return out;
   }

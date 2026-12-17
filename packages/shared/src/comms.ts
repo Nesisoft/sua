@@ -175,6 +175,10 @@ export const NOTIFICATION_TEMPLATES = [
   'lesson_location_suggestion_rejected',
   'contact_shared',
   'session_resolved_no_log',
+  // Sua's own Google Meet rooms (MEETING_ROOM_PROVIDER=google, migration 0020).
+  'lesson_room_ready',
+  'lesson_room_changed',
+  'ops_meeting_room_failed',
 ] as const;
 export type NotificationTemplate = (typeof NOTIFICATION_TEMPLATES)[number];
 
@@ -273,6 +277,13 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   'child_safety_resign_overdue',
   'verification_rejected',
   'verification_more_info',
+  // The old room no longer opens. Someone who misses this goes to a dead room
+  // and the lesson is lost, so it falls back to SMS. (`lesson_room_ready` is
+  // deliberately NOT here: the room is also on every lesson in the app.)
+  'lesson_room_changed',
+  // An online arrangement has no room and Sua cannot create one: nobody can
+  // attend until someone fixes it.
+  'ops_meeting_room_failed',
 ];
 
 export function isCriticalTemplate(template: string): boolean {

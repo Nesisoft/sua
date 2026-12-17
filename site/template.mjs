@@ -387,6 +387,44 @@ export function resolveSiteUrl(env = {}) {
 }
 
 /**
+ * Who provides an online lesson's room, as the site describes it.
+ *
+ *   SITE_ONLINE_LESSON_ROOMS  `tutor` (default) — the tutor adds a link to their
+ *                             own Google Meet, Zoom or Teams room.
+ *                             `sua` — Sua sets up a Google Meet room for each
+ *                             online arrangement.
+ *
+ * It must say what the API does, so it changes on the same day as the API's
+ * MEETING_ROOM_PROVIDER (see docs/SUA-DEPLOYMENT.md). An unknown value fails
+ * the build rather than publishing a guess.
+ */
+export function resolveOnlineRooms(env = {}) {
+  const raw = (env.SITE_ONLINE_LESSON_ROOMS ?? '').trim();
+  if (!raw) return 'tutor';
+  if (raw === 'tutor' || raw === 'sua') return raw;
+  throw new Error(`SITE_ONLINE_LESSON_ROOMS must be "tutor" or "sua" (got "${raw}")`);
+}
+
+/** The two FAQ answers that depend on who provides the room. HTML, already escaped. */
+export function onlineLessonFaq(rooms) {
+  const sua = rooms === 'sua';
+  return [
+    [
+      'How do online lessons work?',
+      sua
+        ? 'Sua sets up a private Google Meet room for each online arrangement. It appears on every online lesson in the app, for you and the tutor, so nobody has to send a link. Lessons are not recorded, and we close the room when the arrangement ends.'
+        : 'The tutor adds a link to their own Google Meet, Zoom or Microsoft Teams room, and it appears on every online lesson in the app, for you and the tutor. Sua accepts links to those three services only, and stops showing a link once the arrangement ends.',
+    ],
+    [
+      'Can my child take the lesson on their own device?',
+      sua
+        ? 'For an online lesson, yes. You send them a one-time join link: it opens the Google Meet room, and they need no Sua account and no Google account &mdash; just their first name. In-person check-in stays with you, on your phone.'
+        : 'For an online lesson, yes. You send them a one-time join link and they need no account and no password. In-person check-in stays with you, on your phone.',
+    ],
+  ];
+}
+
+/**
  * `og:title` without the brand. Meta's WhatsApp spec asks for the title of the
  * content "without any branding": the brand travels as `og:site_name` and in
  * the picture itself. The page's <title> keeps it, for tabs and search results.

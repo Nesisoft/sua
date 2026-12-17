@@ -22,6 +22,7 @@ export * from './compliance';
 export * from './availability';
 export * from './auth';
 export * from './meeting-point';
+export * from './meeting-room';
 export * from './support';
 export * from './geohash';
 export * from './safeguarding-sla';

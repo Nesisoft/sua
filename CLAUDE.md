@@ -7428,3 +7428,107 @@ sua/
   - **⚠️ A local e2e trap:** the e2e fake S3 listens on **127.0.0.1:9100**. Anything else on that port (I had put a
     payment-gateway stub there for the browser check) fails every storage suite with `EADDRINUSE`. The failure shows as
     a cascade of unrelated-looking 500s and `Cannot read properties of undefined (reading 'close')`.
+
+- **Sua can create and close the Google Meet room for online lessons; tutor links are restricted (DONE).** Approved
+  2026-12: build both the full Google plan (switched off until the Google account exists) and the smaller safeguards,
+  with the recommended answers (Workspace Business Starter; replace tutor links at switch-on; the Terms carry "only
+  in the Sua room" now, the Child Safety policy at its next revision). Migration **`0020`**.
+  - **Why:** a tutor's own room cannot be closed by Sua, so a tutor suspended under safeguarding, or whose
+    arrangement had ended, could keep meeting the child there. A room Sua owns can be locked at that moment.
+  - **One setting, `MEETING_ROOM_PROVIDER = tutor | google`** (default `tutor`; a blank value counts as `tutor`, so
+    a `sync: false` key Render creates empty cannot stop the API starting). `google` refuses to boot without
+    `GOOGLE_MEET_SERVICE_ACCOUNT_JSON` + `GOOGLE_MEET_ORGANIZER` (`googleMeetConfigIssue`, never echoes the key).
+  - **Tutor setting (live now):**
+    - Only https links to Google Meet, Zoom or Teams are accepted (`isAllowedMeetingLink` in `@sua/shared`).
+      It is parsed by hand: React Native's `URL` has no `hostname`, and a look-alike host, a user name before the
+      host, a port, a backslash or whitespace are all refused.
+    - The same rule is applied on **read**, so a link stored before it existed is never shown.
+    - A link is no longer shown once the arrangement is not live (`visibleRoomLink`). This covers ended, cancelled
+      and suspended arrangements, and includes the link a past lesson used.
+    - An admin can clear a tutor's link (both sides told).
+  - **Google setting:**
+    - **Rooms are created and closed by one service.** `MeetingRoomService.reconcile` creates an **OPEN** room
+      (anyone with the link joins without asking) for a live online arrangement, and **locks** it (RESTRICTED,
+      plus ending the call in progress) when the arrangement is not live, has no online line, or has no link left
+      after an erasure. It reopens on reinstatement.
+    - **Why OPEN:** nobody from Sua is in the call to let people in, and Business Starter has no co-hosts.
+    - **Why lock rather than delete:** a Google room cannot be deleted. The API has create, get, patch and
+      endActiveConference only, verified against Google's reference.
+    - **Called on confirm** (`BookingMatchService`, after the save and never inside it), **on mode change and
+      cancellation** (`AmendmentsService`), and **first thing on a safeguarding freeze and on reinstatement**
+      (`SafeguardingService`).
+    - **The 15-minute `meeting-rooms` job** is the safety net: one SELECT at idle and no Redis. `reconcile`
+      re-reads the contract after every step until nothing is left to do, so two runs racing each other end in the
+      state the contract's current status calls for.
+    - **Attaching a room is a compare-and-set** (`WHERE meeting_space IS NULL`); the losing room is locked.
+      `idx_contracts_meeting_space` means one room never serves two arrangements.
+  - **Failures never undo the action that asked for the room.** They are logged and retried, and admins get
+    `ops_meeting_room_failed` (critical): on the second failed **creation**, but at once for a room that will
+    not **close**.
+  - **The link is never in a notification, an SMS, an audit row or the admin console.** `GET
+    /admin/contracts/:id/meeting-room` returns status only, and `POST …/meeting-room/reset` (reason ≥10, audited
+    with the old room's id) replaces a leaked room.
+  - **`GoogleMeetProvider`** signs its own service-account JWT with `sub` = the organizer (domain-wide
+    delegation, the single `meetings.space.created` scope). It keeps the token in memory, not Redis, and retries
+    once on a 401.
+    - It never builds a URL from an unchecked room id, and refuses a reply that is not a Google Meet room.
+    - If Google refuses the full room settings (a feature the edition lacks), it falls back to access-only settings
+      rather than leaving every arrangement roomless.
+    - Room settings: recording, transcripts and notes off, no attendance report, moderation off.
+  - **Old tutor builds still work:** `PUT /contracts/:id/meeting-link` answers **410** ("update the app"), and a
+    link sent with a join is **ignored, not refused**, so an old build still opens the lesson.
+  - **`SessionDto.meetingRoomBy`** (`sua`|`tutor`) drives the apps:
+    - a Sua room shows as "Lesson room — Google Meet, set up by Sua", with no link field and no "Add your meeting
+      link" Home card;
+    - the parent's card tells families not to share the link and that a child needs no Google account (first
+      name only);
+    - the child's join page says the same for a Meet link.
+  - **New templates:** `lesson_room_ready` (not critical), `lesson_room_changed` (critical: the old link no longer
+    works) and `ops_meeting_room_failed`. The tutor's `meeting_link_missing` nudge is sent only when the tutor
+    provides the room.
+  - **Console:** a "Lesson room" card on the booking page (status, never the link, with Replace room), and the
+    new job on the Scheduler page.
+  - **Policy and site — nothing published changes now:**
+    - The **Privacy Policy draft** names Google Meet as a processor for online lessons (video and sound in transit,
+      the joining name, Google's meeting log; lessons not recorded). Its publish steps say to switch `google` on
+      **the same day**.
+    - The **Terms draft** says lessons happen only in Sua's room: don't share the link, don't record a lesson.
+    - A new **Children's Data Notice draft** (`docs/legal/drafts/childrens-data-notice.DRAFT.md`) says what an
+      online lesson means for a child. Publishing it asks each parent to re-accept per child (3B).
+    - The **site FAQ** follows a build setting, `SITE_ONLINE_LESSON_ROOMS` (`tutor` default, `sua` on switch-on
+      day), so it never describes rooms the API is not creating.
+    - The API **warns at boot** if `google` is on while the privacy policy does not name Google Meet.
+  - **Setup is in `SUA-DEPLOYMENT.md` §2a:**
+    1. Workspace Business Starter, one licence, with the domain verified by a TXT record in Vercel and mail left
+       at Hostinger.
+    2. In Meet's admin settings, allow guests and turn "host must join first" off.
+    3. In a Cloud project, enable the Meet REST API and create a service account.
+    4. Grant it domain-wide delegation for the one scope.
+    5. Set the two keys on Render.
+    6. Run **`meet:test`** (`node api/dist/contracts/meeting-rooms/meet-test.cli.js --keep-open`, then
+       `--lock spaces/<id>`) and join the test room from a phone with no Google account.
+    7. Switch on.
+
+    `nesisoft.com` mail is on Hostinger (MX checked), so there is probably no Workspace yet.
+  - **Verified:**
+    - Unit tests: shared +29 (the link rule); API +17 (the Google client against a local HTTP stand-in — JWT
+      signature verified with the public key, request bodies, fallback, 401 retry, room-id checks — plus the
+      setting, the join page and the freeze hook).
+    - New `meeting-rooms.e2e-spec` (14), against a fake that records Google's side.
+    - **Seven probes, each failing exactly its own test(s):** reads ignoring live status (2), freeze not closing
+      (1), no compare-and-set (1), lock failure waiting for a second failure (1), tutor allowed any site (1), sweep
+      never locking (2), and a join link overriding Sua's room (1).
+    - **Real browser, against a local API using the real Google client and a stand-in for Google:**
+      - the console's card before and after "Confirm match";
+      - the console showed no Meet link anywhere;
+      - both apps' lesson screens, with no link field and no Home card for the tutor;
+      - Replace room (disabled until a 10-character reason; old room RESTRICTED and its call ended, new room
+        OPEN, audit without a link);
+      - in tutor mode, a WhatsApp link refused on screen and never sent, and a Zoom link saved.
+
+      Zero console errors.
+    - **Sweep:** `pnpm -r typecheck` (6) · `pnpm lint` · unit (api **762**, shared **126**, admin **58**,
+      mobile-core 167, site **24**, scripts 18) · **full e2e 47 suites / 512 tests**.
+  - **⚠️ Not verifiable here:** a real Google account. Whether this Workspace edition accepts every room setting
+    (the fallback covers a refusal), whether guests with no account get straight in on Android, and the exact
+    admin-console menu names are all confirmed by `meet:test` and one phone, before switching on.

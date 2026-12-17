@@ -51,7 +51,7 @@ const {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const local = (f) => pathToFileURL(join(HERE, f)).href;
-const { band, esc, page, resolveSiteUrl } = await import(local('template.mjs'));
+const { band, esc, onlineLessonFaq, page, resolveOnlineRooms, resolveSiteUrl } = await import(local('template.mjs'));
 const { ILLUSTRATIONS } = await import(local('illustrations.mjs'));
 const { OG_CARD, ogImageVersion } = await import(local('og-card.mjs'));
 
@@ -234,10 +234,8 @@ const FAQ = [
     'What if nobody is home when the tutor arrives?',
     'The tutor can mark it, and a part share of the fee is released to cover the wasted trip &mdash; not the whole lesson. If you were in fact there, you can contest it and a person at Sua rules on it.',
   ],
-  [
-    'Can my child take the lesson on their own device?',
-    'For an online lesson, yes. You send them a one-time join link and they need no account and no password. In-person check-in stays with you, on your phone.',
-  ],
+  // Online lessons: worded for whoever provides the room (SITE_ONLINE_LESSON_ROOMS).
+  ...onlineLessonFaq(resolveOnlineRooms(process.env)),
   [
     'How do I get a copy of my data, or close my account?',
     'In either app, under Profile &rarr; Privacy. The export is everything Sua holds about you. Closing the account scrubs your personal details and keeps only the accounting records the law requires us to keep.',

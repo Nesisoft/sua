@@ -1,3 +1,4 @@
+import type { RoomSweepReport } from '../contracts/meeting-rooms/meeting-room.service';
 import { Controller, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
 import type { DispatchReport } from '../comms/notifications.service';
 import type { RetentionReport } from '../compliance/retention.service';
@@ -104,5 +105,11 @@ export class AdminSchedulerController {
   @HttpCode(HttpStatus.OK)
   childSafetyRenewal(): Promise<{ unsigned: number; notified: number; hidden: number }> {
     return this.jobs.childSafetyRenewal();
+  }
+
+  @Post('meeting-rooms')
+  @HttpCode(HttpStatus.OK)
+  meetingRooms(): Promise<RoomSweepReport> {
+    return this.jobs.meetingRooms();
   }
 }

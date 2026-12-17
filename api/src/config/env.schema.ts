@@ -188,6 +188,28 @@ export const envSchema = z.object({
   USSD_SHARED_SECRET: z.string().optional().default(''),
   USSD_SERVICE_CODE: z.string().optional().default('*713#'),
 
+  // Lesson rooms for online lessons (migration 0020).
+  //   tutor  (default) — the tutor pastes a link to their own Google Meet, Zoom
+  //          or Teams room; nothing else is accepted.
+  //   google — Sua creates a Google Meet room for each online arrangement from
+  //          its Google Workspace account, and locks it when the arrangement
+  //          ends or the tutor is suspended. Needs the two keys below (checked
+  //          at boot). ⚠️ Switch on only once the revised Privacy Policy that
+  //          names Google Meet is published (PoliciesService warns at boot).
+  // Blank counts as unset: a `sync: false` key Render creates empty must not stop
+  // the API starting (an empty string is not a valid choice).
+  MEETING_ROOM_PROVIDER: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : typeof v === 'string' ? v.trim() : v),
+    z.enum(['tutor', 'google']).default('tutor'),
+  ),
+  // The service account's whole JSON key, with domain-wide delegation for the
+  // one scope https://www.googleapis.com/auth/meetings.space.created.
+  GOOGLE_MEET_SERVICE_ACCOUNT_JSON: z.string().optional().default(''),
+  // The Workspace user the rooms belong to (e.g. lessons@nesisoft.com). The
+  // service account acts as this user; it never joins a lesson.
+  GOOGLE_MEET_ORGANIZER: z.string().optional().default(''),
+  GOOGLE_MEET_BASE_URL: z.string().default('https://meet.googleapis.com'),
+
   // Virtual sessions (Phase 7): account-free student join codes.
   STUDENT_JOIN_CODE_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
   // Empty by default: the API serves the join page itself, so the link is built
@@ -284,5 +306,34 @@ export function parseEnv(raw: NodeJS.ProcessEnv): Env {
       .join('\n');
     throw new Error(`Invalid environment configuration:\n${issues}`);
   }
+  const meetIssue = googleMeetConfigIssue(result.data);
+  if (meetIssue) {
+    throw new Error(`Invalid environment configuration:\n  - ${meetIssue}`);
+  }
   return result.data;
+}
+
+/**
+ * With MEETING_ROOM_PROVIDER=google every online arrangement depends on these
+ * two values, so a missing or unreadable one refuses to boot rather than
+ * starting a service that cannot create a single room. (On Render a refused
+ * boot leaves the previous version serving.) Never echoes the key.
+ */
+export function googleMeetConfigIssue(env: Pick<Env,
+  'MEETING_ROOM_PROVIDER' | 'GOOGLE_MEET_SERVICE_ACCOUNT_JSON' | 'GOOGLE_MEET_ORGANIZER'>): string | null {
+  if (env.MEETING_ROOM_PROVIDER !== 'google') return null;
+  const organizer = env.GOOGLE_MEET_ORGANIZER.trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(organizer)) {
+    return 'GOOGLE_MEET_ORGANIZER: MEETING_ROOM_PROVIDER=google needs the email of the Workspace user the rooms belong to.';
+  }
+  let key: { client_email?: unknown; private_key?: unknown };
+  try {
+    key = JSON.parse(env.GOOGLE_MEET_SERVICE_ACCOUNT_JSON) as typeof key;
+  } catch {
+    return 'GOOGLE_MEET_SERVICE_ACCOUNT_JSON: MEETING_ROOM_PROVIDER=google needs the service account\'s JSON key, and this is not valid JSON.';
+  }
+  if (typeof key?.client_email !== 'string' || typeof key?.private_key !== 'string') {
+    return 'GOOGLE_MEET_SERVICE_ACCOUNT_JSON: the JSON key has no client_email or private_key.';
+  }
+  return null;
 }
