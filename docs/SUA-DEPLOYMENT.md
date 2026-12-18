@@ -350,6 +350,49 @@ running it again picks up where it stopped. It must run with the **same**
 any record whose file is missing from storage; those need a fresh upload from the
 tutor.
 
+### Store-review demo accounts (`review:accounts`)
+Apple and Google test from abroad and cannot receive Sua's SMS codes, so each
+store gets a demo account that signs in with a fixed code. Set it up before the
+first submission:
+
+1. Pick **two numbers Nesisoft owns** that nobody has signed up to Sua with (the
+   command refuses a number that belongs to a real account).
+2. In the API's Shell, create the demo tutor and demo parent:
+   ```
+   node api/dist/identity/review-accounts.cli.js --tutor +233XXXXXXXXX --parent +233XXXXXXXXX
+   node api/dist/identity/review-accounts.cli.js --list
+   ```
+   The tutor is approved (without documents), teaches JHS and SHS, is open Monday
+   to Saturday 8am–8pm, and sits in central Accra; the parent has one child, Esi
+   Demo, in JHS, and enough booking credit for five booking fees, so booking a
+   lesson never asks the reviewer for a card. Everyone's surname is "Demo".
+3. Set **`APP_REVIEW_CODE`** on `sua-api` to a random code of exactly `OTP_LENGTH`
+   (6) digits. A repeated digit or a run like `123456` is ignored with a warning in
+   the boot log (`Store-review sign-in is OFF: …`); a good one logs `Store-review
+   sign-in is on`.
+4. Put the numbers and the code in each store's review notes (the text is in
+   `SUA-STORE-SUBMISSION.md` §5).
+
+**What the code can and cannot do.** It is issued instead of an SMS only for an
+account this command created and marked (an `audit_log` row,
+`entity_type = review_account`), so a real person's number always gets a real SMS.
+Expiry, the attempt cap and single use apply as to any code. Emptying
+`APP_REVIEW_CODE` switches it off at the next deploy; the demo accounts then get
+real SMS like anyone else.
+
+**Walled off.** A demo parent sees and can book only demo tutors; nobody else ever
+sees a demo tutor in search, and a real family cannot book one. A reviewer who
+files a concern or a welfare report still pages ops like anyone (and a safety
+concern suspends the demo tutor): resolve it in the console, then run the command
+again.
+
+**Refresh before each submission** by running step 2 again: it tops the booking
+credit back up and re-adds the child if a reviewer removed it, and changes nothing
+else. A reviewer who deleted an account has erased it; the same command then
+creates a fresh one on that number. To close one yourself:
+`review-accounts.cli.js --remove +233XXXXXXXXX` (it is erased, and stays hidden
+from real users). Locally: `pnpm --filter @sua/api review:accounts …`.
+
 ---
 
 ## 7. Deploy the admin web

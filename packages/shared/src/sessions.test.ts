@@ -1,4 +1,3 @@
-import { describe, expect, it } from 'vitest';
 import { CHECKIN_OPENS_MINUTES_BEFORE, checkinIsOpen, checkinOpensAt } from './sessions';
 
 describe('check-in window', () => {

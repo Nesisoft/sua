@@ -218,6 +218,11 @@ services:
         sync: false # set to: sms
       - key: SMS_SENDER
         sync: false # set to: hubtel (default) or arkesel
+      # Store review: the fixed sign-in code for the demo accounts the
+      # review:accounts command creates (reviewers abroad cannot receive SMS).
+      # Blank = off. Exactly 6 random digits; it opens those demo accounts only.
+      - key: APP_REVIEW_CODE
+        sync: false
       # Outbound SMS budget/min, shared by OTP + notification fallback. Raise to
       # match the limit your gateway account actually allows.
       - key: SMS_RATE_LIMIT_PER_MINUTE

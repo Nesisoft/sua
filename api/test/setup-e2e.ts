@@ -70,6 +70,11 @@ process.env.SUPPORT_WHATSAPP_E164 = '';
 process.env.SUPPORT_EMAIL = '';
 process.env.SUPPORT_HOURS = '';
 
+// Store-review sign-in is OFF unless a suite turns it on (review-accounts does,
+// on its own app). Inherited from a shell, it would hand every demo account the
+// fixed code in suites that expect a real SMS.
+process.env.APP_REVIEW_CODE = '';
+
 // The opposite property for the emergency numbers: they are national services
 // and SHIP with a default, so an unconfigured deployment still tells someone
 // who to call. Delete rather than assign, so the suite exercises the real

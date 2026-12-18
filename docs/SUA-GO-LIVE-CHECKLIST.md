@@ -79,7 +79,8 @@ detailed how-to lives in two runbooks:
 - [x] **Firebase: `com.nesisoftinc.suatutor` registered** in project `sua-gh`, with the regenerated `google-services.json` committed to both apps — ✅ done. (`store-config.test.mjs` keeps app.json and that file in step; a red test there means an Android build would fail with "No matching client found for package name".)
 - [ ] **Phone test** on fresh preview builds — follow [`SUA-PHONE-TEST.md`](SUA-PHONE-TEST.md): camera, file pickers, GPS, maps, push and tapping a push, QR check-in, the share sheet, deep links and the native splash, none of which a browser can check. Build from `main` after 2026-12-18 (`pnpm build:preview`): older builds cannot upload documents and lack the tutor app's map module. Run it again on the production builds below.
 - [ ] `production` builds (Android `.aab` + iOS `.ipa`) via EAS.
-- [ ] Store listings: text, screenshots, content rating, **data-safety / privacy label**, **reviewer demo account + OTP note**.
+- [ ] **Store-review demo accounts:** in the API's Shell, `node api/dist/identity/review-accounts.cli.js --tutor +233… --parent +233…` with two numbers Nesisoft owns, then set `APP_REVIEW_CODE` (6 random digits) on `sua-api` and check the boot log says `Store-review sign-in is on`. Reviewers abroad cannot receive SMS, so without this expect an "unable to sign in" rejection. Run the command again before each submission — [Deployment Runbook §6](SUA-DEPLOYMENT.md), "Store-review demo accounts".
+- [ ] Store listings: text, screenshots, content rating, **data-safety / privacy label**, and the **reviewer note** from [Store Submission §5](SUA-STORE-SUBMISSION.md) with the demo numbers and code filled in.
 - [ ] **Support contact set** — at least one of `SUPPORT_EMAIL` / `SUPPORT_PHONE_E164` /
       `SUPPORT_WHATSAPP_E164` on the API host, and the **support URL** (`/help`) in both
       listings. Both stores block release without a support URL and email, and the
