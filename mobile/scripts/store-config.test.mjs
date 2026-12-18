@@ -166,3 +166,35 @@ test('the Android map is never switched on without a key behind it', () => {
     }
   }
 });
+
+test('each app installs the native modules the shared core loads', () => {
+  // Expo links a native module into a build only when the APP lists it. A peer
+  // dependency of @sua/mobile-core that an app leaves out still resolves its
+  // JavaScript (the workspace hoists it), so typecheck, lint and the web bundle
+  // all pass — and the native half is simply missing from the phone build. That
+  // is how the tutor app shipped its lesson-location picker without expo-maps:
+  // on an iPhone the map would have been an empty box.
+  //
+  // An app may leave a peer out only when it never reaches the code that loads
+  // it, and the reason is recorded here.
+  const NOT_NEEDED = {
+    parent: {
+      // Only the profile-photo uploader loads it, and only tutors have a photo.
+      'expo-image-manipulator': 'only tutors upload a profile photo',
+    },
+    teacher: {},
+  };
+  const core = JSON.parse(
+    readFileSync(join(ROOT, 'mobile/packages/mobile-core/package.json'), 'utf8'),
+  ).peerDependencies;
+  for (const app of APPS) {
+    const deps = read(app, 'package.json').dependencies ?? {};
+    for (const name of Object.keys(core)) {
+      if (NOT_NEEDED[app][name]) {
+        assert.ok(!deps[name], `${app} now installs ${name}: drop it from NOT_NEEDED`);
+        continue;
+      }
+      assert.ok(deps[name], `${app} does not install ${name}, which @sua/mobile-core loads`);
+    }
+  }
+});

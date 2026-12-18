@@ -42,3 +42,20 @@ export function androidMapsEnabled(config: ExpoMapsConfig | null | undefined): b
   const key = config?.android?.config?.googleMaps?.apiKey;
   return typeof key === 'string' && key.trim().length > 0;
 }
+
+/**
+ * The native module behind the platform's map view, or null where expo-maps has
+ * none (web). `requireNativeView('ExpoAppleMaps')` / `('ExpoGoogleMaps')` in
+ * expo-maps' own build, matching `Name(...)` in its Swift and Kotlin modules.
+ *
+ * The picker asks for this module before it uses the map, because expo-maps'
+ * JavaScript resolves wherever it sits in node_modules while its NATIVE half is
+ * linked only into a build whose app lists expo-maps itself — and never into
+ * Expo Go. Without it `requireNativeView` does not throw; the view renders as an
+ * empty box, the same dead rectangle the Android gate above exists to prevent.
+ */
+export function mapNativeModule(os: string): 'ExpoAppleMaps' | 'ExpoGoogleMaps' | null {
+  if (os === 'ios') return 'ExpoAppleMaps';
+  if (os === 'android') return 'ExpoGoogleMaps';
+  return null;
+}
