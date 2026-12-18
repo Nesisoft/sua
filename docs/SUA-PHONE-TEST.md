@@ -60,6 +60,7 @@ Without them no banner can arrive. Mark section 6 **blocked**, not failed.
 |---|---|---|
 | 1.1 | Install the APK. Look at the home screen. | The launcher says **Sua Tutor** / **Sua Parent**. The tutor icon is the gold book, the parent icon the "Sua" wordmark. Neither is cut off at the edges of a round icon. |
 | 1.2 | Open the app. | **One** splash (green, with the logo) and then the welcome slides. No second splash, no spinner, no white flash. |
+| 1.2a | Close the app fully (swipe it away from recent apps), then open it again and watch the first moment. | "from Nesisoft" is at the bottom from the very first frame, **at the same time as the logo**, never after it. It fades out together with the logo. On Android 11 or older, if you have such a phone, check the same thing there: it uses a different mechanism. |
 | 1.3 | Swipe the welcome slides, then **Log in**. | Slides move with your finger, and the dots follow. The screen names the app ("SUA TUTOR · FOR TUTORS" / "SUA PARENT · FOR FAMILIES"). |
 | 1.4 | Rotate the phone, and use the system back button on each screen. | Nothing overlaps the notch or the navigation bar. Back never closes the app from a screen deeper than the first. |
 
@@ -195,6 +196,8 @@ Use a throwaway pair of accounts, not the ones you want to keep as store-review 
 An iOS build needs the Apple Developer account. Then repeat sections **1**, **2**, **3.3–3.7**, **7** and **8**
 on an iPhone. Also check:
 - The map shows Apple Maps in **both** apps on the location screen, and dragging it moves the centre pin.
+- The splash shows "from Nesisoft" at the bottom together with the logo, as in 1.2a. iOS keeps a picture of the
+  launch screen from the last install, so delete the app and install it again before judging a splash change.
 - Notifications do not arrive yet. iPhone push stays off until the APNs keys are set, which waits for the
   revised Privacy Policy. That is expected, not a failure.
 

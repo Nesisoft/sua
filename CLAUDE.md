@@ -66,6 +66,7 @@ sua/
     packages/mobile-core/  # @sua/mobile-core — API client, auth store, query hooks, theme, UI kit, device adapters
     apps/teacher/          # @sua/teacher — "Sua Tutor" (Expo + expo-router)
     apps/parent/           # @sua/parent — "Sua Parent" (Expo + expo-router)
+    plugins/               # local Expo config plugins (with-splash-branding.js: "from Nesisoft" on the native splash)
   admin/            # React web (operations), shadcn/ui
   site/             # @sua/site — the public website: plain static files, legal pages built from docs/legal
   packages/shared/  # shared TS types, money utils, currency, enums — and the rules client and server must agree on
@@ -102,6 +103,8 @@ sua/
              `site/og-card.mjs` (needs Playwright — a one-off, not a repo dep). Set `SITE_URL` for absolute preview tags.
 - Preview builds: `pnpm build:preview` (both apps → `mobile/dist/sua-{parent,tutor}-preview-v<ver>-<id>.apk`;
              needs `npx eas-cli login`). `--app parent|tutor` · `--profile` · `--platform` · `--skip-build`.
+- Splash line: `node scripts/gen-splash-branding.mjs` redraws the "from Nesisoft" images in
+             `mobile/plugins/splash-branding/` (needs Playwright, a one-off, not a repo dep). Never edit the PNGs.
 - Mobile:    `pnpm --filter @sua/teacher start` (Sua Tutor, Metro :8081) · `pnpm --filter @sua/parent start`
              (Sua Parent, Metro :8082) — distinct ports so **both apps run at once on two phones** against the one
              API (:3000). `start` runs **`mobile/scripts/start-expo.mjs`**, which **auto-detects this machine's
@@ -1632,7 +1635,8 @@ sua/
   code side was already correct (`preventAutoHideAsync` + `hideAsync` on fonts loaded). Modelled on the Facebook
   "from Meta" reference (user-supplied). Decisions:
   - **Two-layer splash, because a native splash can only draw a centred icon on a background colour** (neither
-    Android 12+ nor iOS allows a bottom attribution): **(1)** the native layer (plugin config: `image`,
+    Android 12+ nor iOS allows a bottom attribution) *(WRONG: Android 12+ has a branding-image slot and an iOS launch
+    storyboard can hold any static layout — see "'from Nesisoft' is back, drawn natively")*: **(1)** the native layer (plugin config: `image`,
     `imageWidth: 148`, `resizeMode: contain`, `backgroundColor: #08654b`) paints instantly before JS loads;
     **(2)** the shared **`BrandedSplash`** (`mobile-core/src/splash`) then renders the *identical* mark on the
     *identical* green **plus "from" + the Nesisoft mark + "Nesisoft"**, held while auth hydrates. Matching
@@ -1681,7 +1685,8 @@ sua/
 
 - **Single native splash (drawn "from Nesisoft" layer REMOVED) — DONE.** Decision (user, after seeing it
   on-device): a two-stage launch reads worse than one clean splash, so the JS-drawn layer is gone and the
-  **native splash is the only splash**. This supersedes the two previous splash entries.
+  **native splash is the only splash**. This supersedes the two previous splash entries. *("from Nesisoft" is back
+  since, drawn BY the native splash, so there is still one splash — see "'from Nesisoft' is back, drawn natively")*
   - **Deleted:** `mobile-core/src/splash` (`BrandedSplash`, `useMinDuration`, `SPLASH_BACKGROUND`), its barrel
     export, and the generated `mobile-core/assets/nesisoft-mark.png` + its generator step. `brand/nesisoft.png`
     is **kept as a source asset** (company logo, no generated output today). The native splash config
@@ -7714,3 +7719,44 @@ sua/
     desktop and phone, no overflow, reached from help and the footer; the console's erasure dialog for a parent with two
     live arrangements (erase off until ticked) and one with none, zero console errors.
 
+- **"from Nesisoft" is back, drawn natively, in the same frame as the logo (DONE).** The user asked for it back, like
+  "from Meta" on Facebook, WhatsApp and Instagram. The first version (#86–#88) was removed because it was drawn in
+  JavaScript after the native splash, so it arrived a beat after the logo. **The old reasoning was wrong:** a native
+  splash is not limited to a centred icon. This version is drawn by the phone itself, before any app code runs.
+  **No app-code or API change.**
+  - **New local config plugin `mobile/plugins/with-splash-branding.js`**, listed in both `app.json`s **before**
+    `expo-splash-screen`.
+    - **Android 12+:** the theme attribute `android:windowSplashScreenBrandingImage`, the platform's own slot for
+      this. Android draws it in a fixed **200×80dp** box **60dp** above the bottom edge, **stretched to fill**. Both
+      numbers were read from the Android source (`splash_screen_view.xml`, WM Shell `dimen.xml`,
+      `SplashScreenView.Builder`), so every image is exactly 5:2.
+    - **Android 11 and earlier** (core-splashscreen 1.2.0 read from its AAR):
+      - **Starting window.** It shows the theme's `android:windowBackground`, so that becomes a layer-list:
+        androidx's own `compat_splash_screen_no_icon_background` (reused by name, so the logo cannot move), plus the
+        line in the same box.
+      - **Exit fade.** androidx fades an overlay inflated from its `splash_screen_view` layout, and Expo uses that
+        fade. The plugin overrides the layout with a copy that adds the line and keeps androidx's
+        `splashscreen_icon_view` id. Without it, the line would vanish just as the logo starts to fade: the old
+        complaint in reverse.
+    - **iOS:** an image view in the launch storyboard (centreX, bottom 60pt, 200×80pt) plus a
+      `SplashScreenBranding` image set. expo-splash-screen shows the same storyboard again while the app loads, so
+      the line stays until the fade.
+  - **Order is enforced, not just documented.** Expo runs config mods in reverse order of registration, and
+    expo-splash-screen rebuilds `Theme.App.SplashScreen` and the storyboard from scratch. Listed after it, Android's
+    change would be overwritten and Expo refuses the storyboard mod with a providers error that does not say what to
+    fix. So the plugin checks `pluginHistory` and names the fix. Both failure modes were reproduced in a scratch
+    prebuild.
+  - **The images are code:** `scripts/gen-splash-branding.mjs` renders the old design with Playwright: "from" in 55%
+    white Hanken 13, the Nesisoft badge 22px, and "Nesisoft" in white Bricolage SemiBold 19, at the bottom of the
+    box. It uses the site's committed fonts and `brand/nesisoft.png`, and refuses a fallback face. It writes 5
+    Android densities, 3 iOS scales and a `manifest.json` holding a hash of the source.
+  - **Verified:**
+    - `with-splash-branding.test.mjs` (9, in the root `test`): plugin order in both apps; images fresh and exactly
+      5:2; the theme items added once, and refused before expo-splash-screen has made the style; the Android XML;
+      the storyboard edit run against **expo-splash-screen's own template and logo step**.
+    - **Probes, each failing exactly its own test:** a design change without redrawing, and a duplicate theme item.
+    - **Real `expo prebuild`** of both apps for both platforms (in a scratch copy): the style carries both items,
+      the drawables, layout and image set are in place, and the storyboard has the view and constraints.
+  - **⚠️ Not verified here:** compiling the Android resources (no Android SDK; downloading Google's resource
+    compiler was not allowed), and seeing it on a phone. Both happen on the next preview build, and phone test
+    §1.2a says what to look for. iOS caches launch screens: reinstall before judging one.

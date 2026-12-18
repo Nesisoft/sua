@@ -22,6 +22,7 @@
           "color": "#08654b"
         }
       ],
+      "../../plugins/with-splash-branding.js",
       [
         "expo-splash-screen",
         {

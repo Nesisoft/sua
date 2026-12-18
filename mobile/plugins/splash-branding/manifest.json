@@ -1,0 +1,37 @@
+{
+  "source": "7effdaa39786599d0fa23964c40ecf5f52f9e8efd6208f7e327cc79dd2dedc1e",
+  "files": {
+    "android-mdpi.png": [
+      200,
+      80
+    ],
+    "android-hdpi.png": [
+      300,
+      120
+    ],
+    "android-xhdpi.png": [
+      400,
+      160
+    ],
+    "android-xxhdpi.png": [
+      600,
+      240
+    ],
+    "android-xxxhdpi.png": [
+      800,
+      320
+    ],
+    "ios.png": [
+      200,
+      80
+    ],
+    "ios@2x.png": [
+      400,
+      160
+    ],
+    "ios@3x.png": [
+      600,
+      240
+    ]
+  }
+}
