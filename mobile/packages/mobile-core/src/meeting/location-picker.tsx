@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import Constants from 'expo-constants';
-import { androidMapsEnabled } from './android-maps';
+import { requireOptionalNativeModule } from 'expo';
+import { androidMapsEnabled, mapNativeModule } from './android-maps';
 import type { LessonLocationDto } from '@sua/shared';
 import { isPlausibleCoordinate } from '@sua/shared';
 import { getCurrentFix, isPreciseEnough, type Fix } from '../devices/location';
@@ -194,7 +195,10 @@ export function LessonLocationPicker({
     }
     void import('expo-maps')
       .then((m) => {
-        if (live) setMaps(m);
+        // The JavaScript resolves even where the native map was never linked
+        // (Expo Go, or an app that does not list expo-maps); see mapNativeModule.
+        const native = mapNativeModule(Platform.OS);
+        if (live && native && requireOptionalNativeModule(native)) setMaps(m);
       })
       .catch(() => undefined)
       .finally(() => {

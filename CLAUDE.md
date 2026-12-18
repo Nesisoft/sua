@@ -21,7 +21,7 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
 - `docs/Sua_Business_Proposal.docx` — business context (rates, fees, market). Context, not a code spec.
 - `docs/SUA-API-REFERENCE.md` — **descriptive** reference for **every** REST endpoint (method/path/auth/payloads/description), grouped by audience. Update it in the same change as a route: `api-reference.spec` fails the build when it and the controllers disagree, in either direction. The controllers/DTOs remain the source of truth.
 - `docs/legal/*.md` — the **published** Terms, Privacy Policy and Child Safety policy. The API (`/legal/:type`) and the site render these exact files, and every consent row is stamped with the version in their front matter — so a wording change is a **version bump**, and a bump of Terms/Privacy forces every user to re-consent. Each ends with a "NOT YET LEGALLY REVIEWED" checklist.
-- Runbooks: `docs/SUA-LOCAL-SETUP.md` (a fresh machine), `docs/SUA-DEPLOYMENT.md` (hosting, env, webhooks), `docs/SUA-GO-LIVE-CHECKLIST.md` (the ordered launch sequence), `docs/SUA-STORE-SUBMISSION.md` (the two store listings).
+- Runbooks: `docs/SUA-LOCAL-SETUP.md` (a fresh machine), `docs/SUA-DEPLOYMENT.md` (hosting, env, webhooks), `docs/SUA-GO-LIVE-CHECKLIST.md` (the ordered launch sequence), `docs/SUA-STORE-SUBMISSION.md` (the two store listings), `docs/SUA-PHONE-TEST.md` (what to check on real phones, on every preview build).
 
 ## Locked technical decisions — do not change without explicit approval
 - Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: an **in-process
@@ -6790,7 +6790,8 @@ sua/
     its own.
   - **Installed with `--config.minimum-release-age=20160`** (14 days). That is why `npx expo install --check` and
     `expo-doctor` report "15 packages out of date": they compare with the newest SDK 58 patches (58.0.26, out
-    2026-11-17), all younger than 14 days. Take them in a later bump once they are old enough.
+    2026-11-17), all younger than 14 days. Take them in a later bump once they are old enough. *(taken since — expo
+    58.1.1; see "Expo 58.1.1, the tutor app's map module, Dependabot 20 → 14, and a phone test script")*
   - **⚠️ Expo Router 58 broke the parent's Find screen**, and only a browser could show it. A tab with
     `href: null` is now turned into `hidden: true` (`expo-router/build/layouts/TabsClient.js` carries a TODO about
     "the new redirect behavior"), and navigating to a hidden tab redirects to the first one. So "Find a tutor" on
@@ -7532,3 +7533,57 @@ sua/
   - **⚠️ Not verifiable here:** a real Google account. Whether this Workspace edition accepts every room setting
     (the fallback covers a refusal), whether guests with no account get straight in on Android, and the exact
     admin-console menu names are all confirmed by `meet:test` and one phone, before switching on.
+
+- **Expo 58.1.1, the tutor app's map module, Dependabot 20 → 14, and a phone test script (DONE).** Four items
+  approved together after #214 merged (2026-12-18). **No migration; no API code change.**
+  - **Expo `~58.0.23` → `~58.1.1`**, the newest SDK 58 release at least 14 days old (published 2026-12-02; 58.1.4
+    is two days old). Every `expo-*` package in both apps and mobile-core moved to that release's
+    `bundledNativeModules.json`, installed with `--config.minimum-release-age=20160`. React Native 0.88.1, React
+    19.3.0, gesture-handler, reanimated and worklets are unchanged, and there is still one copy of React and React
+    Native in the tree. `expo install --check` and `expo-doctor` still list "outdated" packages: they compare with
+    58.1.4, which is younger than 14 days. That is the rule working, not a gap.
+  - **⚠️ `expo-doctor` found a real gap: the tutor app did not install `expo-maps`.** The shared lesson-location
+    picker loads it, and the tutor has had a picker since the pin-correction work. The workspace hoists the package,
+    so its JavaScript resolved and typecheck, lint, the tests and the web bundle all passed. But Expo links a native
+    module only when the APP lists it, so a tutor's iPhone build would have had no native map. `requireNativeView`
+    does not throw when the view is missing, so the map would have shown as an empty box, the failure the Android
+    gate exists to prevent. Fixed three ways:
+    - **the tutor app installs `expo-maps`;**
+    - **the picker uses the map only when its native module is linked** (`requireOptionalNativeModule`, the name from
+      the new `mapNativeModule` in `meeting/android-maps.ts`, tested against the names expo-maps' own build asks for).
+      This also gives Expo Go, which has no `expo-maps`, the GPS-only picker instead of an empty box;
+    - **`store-config.test.mjs` fails if an app leaves out a native peer of mobile-core**, unless it is listed with a
+      reason (the parent leaves out `expo-image-manipulator`: only tutors upload a profile photo). Probed: removing
+      `expo-maps` from the tutor app fails exactly that test.
+  - **Dependabot: `pnpm audit` 20 → 14, none critical or high** (GitHub reported 17, 5 high). Eight in-major
+    overrides, each at least 14 days old: `cross-spawn@7` 7.1.2 (the critical and two highs, eslint), `ws@6/7/8`
+    6.2.7 / 7.5.14 / 8.23.1 (the three highs, Expo's dev server), `terser@5` 5.51.4, `semver@6/7` 6.3.2 / 7.8.6,
+    `node-forge@1` 1.4.4 and `glob@13` 13.0.7. The 14 left each need a major-version jump under a parent that pins
+    the old one:
+    - `minimatch` (typescript-eslint, TypeORM's glob) and the other `glob` advisories (`@nestjs/cli`, jest, TypeORM):
+      tooling, or patterns Sua writes itself.
+    - `fast-xml-parser` 4 (the React Native CLI's doctor): dev tooling.
+    - `css-what` 6 (react-native-svg's `css-select`): this one ships in the apps, but only
+      `react-native-svg/css` reaches it and nothing in Sua imports that. The QR code uses the main entry.
+  - **`docs/SUA-PHONE-TEST.md`**: everything a browser cannot check, in thirteen sections with pass criteria and a
+    results table. It covers install and splash, OTP, tutor onboarding (camera, gallery, PDF, profile photo), parent
+    booking, paying through Paystack and returning to the app, push in the foreground, background and after a full
+    close, sign-out and account takeover, the lesson location, in-person check-in (camera denied, typed code, expired
+    code), switching to online and the child's join link, offline relaunch with the saved copy, the share sheet, help
+    and emergency links, account closing and iPhone. It says up front that preview builds use the **live** API, and
+    what that means for money and for push.
+  - **Go-live checklist:** three items ticked on evidence checked 2026-12-18. The scheduler is on one instance
+    (`render.yaml` sets it, and every Blueprint sync applies it). The first admin exists and the console is hosted
+    (the holidays were entered through it). Migrations 1–20 are applied in production, so #214 is deployed. The
+    device-test line now points at the phone test, and the link-preview line records that the tags and image are
+    served (only the WhatsApp paste remains).
+  - **⚠️ Found, NOT changed: the "Check-in opens 15 minutes before the session" note is not enforced.**
+    `SessionLifecycleService.arrive` accepts an arrival at any time before the lesson. The phone test relies on that
+    to run check-in early. Whether the API should enforce a window (and what happens to a tutor who arrives early) is
+    a product decision.
+  - **Verified:** `pnpm install --frozen-lockfile` · `pnpm -r typecheck` (6) · `pnpm lint` · unit (api 762, shared
+    126, admin 58, mobile-core **169**, site 24, scripts **19**) · `pnpm build` · **full e2e 47 suites / 512 tests**. Both apps' web bundles
+    were exported on the new versions and walked in Chromium against a local API with fresh OTP sign-ins: every tab,
+    the lesson, the booking, help, Find from Home and back, and the lesson-location screen in both apps. The only
+    errors were the two expected 404s for a test tutor who is not in search.
+  - **Still needs a phone:** everything native, which is what the new script is for.

@@ -1,4 +1,6 @@
-import { androidMapsEnabled } from './android-maps';
+import { readFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { androidMapsEnabled, mapNativeModule } from './android-maps';
 
 const withKey = { android: { config: { googleMaps: { apiKey: 'AIza-real' } } } };
 
@@ -38,5 +40,24 @@ describe('androidMapsEnabled', () => {
     expect(androidMapsEnabled(null)).toBe(false);
     expect(androidMapsEnabled(undefined)).toBe(false);
     expect(androidMapsEnabled({})).toBe(false);
+  });
+});
+
+describe('mapNativeModule', () => {
+  it('names the module behind each platform map, and none on web', () => {
+    expect(mapNativeModule('ios')).toBe('ExpoAppleMaps');
+    expect(mapNativeModule('android')).toBe('ExpoGoogleMaps');
+    expect(mapNativeModule('web')).toBeNull();
+  });
+
+  // The names must be the ones expo-maps itself asks for, or the picker would
+  // look for a module that never exists and quietly never show a map.
+  it('matches the native views expo-maps requires', () => {
+    const view = (file: string) =>
+      readFileSync(join(dirname(require.resolve('expo-maps/package.json')), 'build', file), 'utf8').match(
+        /requireNativeView\('(\w+)'\)/,
+      )?.[1];
+    expect(view('apple/AppleMapsView.js')).toBe(mapNativeModule('ios'));
+    expect(view('google/GoogleMapsView.js')).toBe(mapNativeModule('android'));
   });
 });
