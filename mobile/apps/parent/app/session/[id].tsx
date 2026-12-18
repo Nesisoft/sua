@@ -30,6 +30,7 @@ import {
   styles,
   useApi,
   useContractReview,
+  useCheckinWindow,
   useSession,
   useToast,
 } from '@sua/mobile-core';
@@ -42,6 +43,8 @@ export default function ParentSession() {
   const qc = useQueryClient();
   const toast = useToast();
   const { data: session, isLoading } = useSession(id);
+  // The API refuses an earlier join, so the button waits for the window too.
+  const checkin = useCheckinWindow(session?.scheduledStart);
 
   const [scanning, setScanning] = useState(false);
   const [closeNonce, setCloseNonce] = useState<string | null>(null);
@@ -195,13 +198,21 @@ export default function ParentSession() {
       {virtual && OPENABLE.includes(s) && (
         <>
           <MeetingLinkCard session={session} />
-          <Button title="Join session" primary icon="video" loading={busy} onPress={() => act(() => api.virtualJoin(id), 'Joined — waiting for your tutor')} />
+          {checkin.note ? <AlertNote tone="info" icon="clock-outline">{checkin.note}</AlertNote> : null}
+          <Button
+            title="Join session"
+            primary
+            icon="video"
+            loading={busy}
+            disabled={!checkin.open}
+            onPress={() => act(() => api.virtualJoin(id), 'Joined — waiting for your tutor')}
+          />
           <Card>
             <View style={styles.row}>
               <IconTile icon="link-variant" tone="accent" />
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={styles.h3}>Child joining on their own device?</Text>
-                <Muted>Generate a one-time link — no account or login needed.</Muted>
+                <Muted>Generate a one-time link — no account or login needed. It works once check-in opens.</Muted>
               </View>
             </View>
             {joinLink ? (

@@ -200,3 +200,32 @@ export type StuckSessionOutcome = (typeof STUCK_SESSION_OUTCOMES)[number];
  * all. `open` is the same story one step earlier.
  */
 export const RESOLVABLE_STUCK_STATUSES = ['open', 'closed'] as const;
+
+/**
+ * Check-in opens this many minutes before a lesson starts: a tutor's "I've
+ * arrived" for an in-person lesson, and either side's "Join" for an online one.
+ *
+ * The API refuses an earlier check-in, and both apps hold the button back until
+ * then, so the two agree. Before this the apps said "Check-in opens 15 minutes
+ * before the session" while the API accepted an arrival at any time, so a lesson
+ * could be opened hours early and the attendance record said nothing useful about
+ * when the lesson really happened.
+ */
+export const CHECKIN_OPENS_MINUTES_BEFORE = 15;
+
+/** When check-in opens for a lesson starting at `scheduledStart`. */
+export function checkinOpensAt(scheduledStart: string | Date): Date {
+  const start = scheduledStart instanceof Date ? scheduledStart : new Date(scheduledStart);
+  return new Date(start.getTime() - CHECKIN_OPENS_MINUTES_BEFORE * 60_000);
+}
+
+/**
+ * Whether check-in is open now. An unreadable start time reads as OPEN: the API
+ * is the gate, and a client must never lock someone out of a lesson because it
+ * could not parse a date.
+ */
+export function checkinIsOpen(scheduledStart: string | Date, now: Date = new Date()): boolean {
+  const opens = checkinOpensAt(scheduledStart).getTime();
+  if (Number.isNaN(opens)) return true;
+  return now.getTime() >= opens;
+}

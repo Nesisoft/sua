@@ -81,7 +81,7 @@ export function renderJoinPage(code: string): string {
 
   <div id="failed" class="hide">
     <div id="err" class="note err"></div>
-    <p>Ask whoever shared this link to send you a new one.</p>
+    <p>If it says the code has expired, ask whoever shared this link to send you a new one.</p>
   </div>
 
   <footer>Code <span class="code">${safeCode}</span></footer>
@@ -162,9 +162,12 @@ export function renderJoinScript(): string {
         document.getElementById('msg').textContent = msg;
       })
       .catch(function (e) {
-        document.getElementById('start').className = 'hide';
+        // The button stays: a tap before check-in opens is refused WITHOUT
+        // spending the code, so the same link works once the window opens.
         document.getElementById('failed').className = '';
         document.getElementById('err').textContent = e.message || 'Could not join.';
+        go.disabled = false;
+        go.textContent = 'Try again';
       });
   });
 })();`;
