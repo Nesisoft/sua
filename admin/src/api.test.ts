@@ -571,6 +571,19 @@ describe('SuaAdminApi welfare reports', () => {
     expect(calls[0].url).toBe('http://api/admin/welfare-reports?status=open');
   });
 
+  it('lists reviews by filter and sends a decision with its reason', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi('http://api', fakeFetch({ json: [] }, calls), 'tok');
+    await api.listReviews();
+    await api.listReviews('hidden');
+    await api.moderateReview('r1', 'hide', 'Abusive language about the tutor');
+    expect(calls[0].url).toBe('http://api/admin/reviews?filter=reported');
+    expect(calls[1].url).toBe('http://api/admin/reviews?filter=hidden');
+    expect(calls[2].method).toBe('POST');
+    expect(calls[2].url).toBe('http://api/admin/reviews/r1/hide');
+    expect(calls[2].body).toEqual({ reason: 'Abusive language about the tutor' });
+  });
+
   it('fetches one report to decrypt it, and resolves with an outcome', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: {} }, calls), 'tok');

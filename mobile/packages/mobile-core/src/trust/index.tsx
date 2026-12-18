@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
-import { Dialog, Portal } from 'react-native-paper';
+import { Dialog, Portal, TouchableRipple } from 'react-native-paper';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   CONDUCT_COMPLAINT_CATEGORIES,
+  REVIEW_REPORT_REASONS,
+  REVIEW_REPORT_REASON_LABELS,
   WELFARE_REPORT_CATEGORIES,
+  type ReviewReportReason,
   type ConductComplaintCategory,
   type DisputeDto,
   type WelfareReportCategory,
@@ -26,6 +29,7 @@ import {
   Card,
   Chip,
   Field,
+  Icon,
   IconTile,
   Label,
   EmptyState,
@@ -193,6 +197,83 @@ export function ReportWelfareConcernButton({
               loading={file.isPending}
               disabled={detail.trim().length < 10}
               onPress={() => file.mutate()}
+            />
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+    </>
+  );
+}
+
+/**
+ * Report a review showing on a tutor's profile (Apple guideline 1.2).
+ *
+ * A tutor reports reviews about them; a parent can report any they can see.
+ * Reporting does not take a review down: Sua's team decides, because the tutor
+ * is the subject of every review and could otherwise remove every critical one.
+ */
+export function ReportReviewButton({ reviewId }: { reviewId: string }) {
+  const api = useApi();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<ReviewReportReason | null>(null);
+  const [sent, setSent] = useState(false);
+
+  const report = useMutation({
+    mutationFn: (r: ReviewReportReason) => api.reportReview(reviewId, r),
+    onSuccess: (res) => {
+      toast.success(
+        res.reported ? "Thank you. We'll look at this review." : "You've reported this review already. We're looking at it.",
+      );
+      setSent(true);
+      setOpen(false);
+    },
+    onError: (err) => toast.error(messageOf(err)),
+  });
+
+  if (sent) {
+    return <Muted style={{ fontSize: 12, alignSelf: 'flex-end' }}>Reported. Sua will look at it.</Muted>;
+  }
+
+  return (
+    <>
+      {/* A quiet link, not a button: reporting is the rare case on a list
+          people mostly read. */}
+      <TouchableRipple
+        onPress={() => setOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Report this review"
+        style={{ alignSelf: 'flex-end', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 8 }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Icon name="flag-outline" size={14} color={colors.muted} />
+          <Text style={{ fontFamily: fonts.medium, fontSize: 12.5, color: colors.muted }}>Report</Text>
+        </View>
+      </TouchableRipple>
+      <Portal>
+        <Dialog visible={open} onDismiss={() => setOpen(false)} style={{ borderRadius: 20, backgroundColor: colors.card }}>
+          <Dialog.Title style={{ fontFamily: fonts.displaySemi, color: colors.ink }}>Report this review</Dialog.Title>
+          <Dialog.Content style={{ gap: 12 }}>
+            <Muted>
+              What is wrong with it? Sua will look at it and take it down if it breaks our rules for reviews. Reporting
+              it does not take it down on its own.
+            </Muted>
+            <View style={{ gap: 8 }}>
+              {REVIEW_REPORT_REASONS.map((r) => (
+                <Chip key={r} label={REVIEW_REPORT_REASON_LABELS[r]} active={reason === r} onPress={() => setReason(r)} />
+              ))}
+            </View>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button title="Cancel" tone="ghost" compact full={false} onPress={() => setOpen(false)} />
+            <Button
+              title="Report"
+              tone="danger"
+              compact
+              full={false}
+              disabled={!reason}
+              loading={report.isPending}
+              onPress={() => reason && report.mutate(reason)}
             />
           </Dialog.Actions>
         </Dialog>

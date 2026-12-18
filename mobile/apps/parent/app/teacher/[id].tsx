@@ -2,6 +2,7 @@ import { Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   ReportConcernButton,
+  ReportReviewButton,
   Avatar,
   Badge,
   Button,
@@ -17,6 +18,7 @@ import {
   humanize,
   money,
   styles,
+  useAuth,
   useTeacher,
   useTeacherReviews,
 } from '@sua/mobile-core';
@@ -47,6 +49,7 @@ export default function TeacherProfile() {
   const levelId = levelIdParam ? Number(levelIdParam) : undefined;
   const teacher = useTeacher(id);
   const reviews = useTeacherReviews(id);
+  const userId = useAuth((s) => s.session?.userId);
 
   // Pre-fill the booking wizard when the parent came via the child-first Find flow.
   function book() {
@@ -109,7 +112,11 @@ export default function TeacherProfile() {
             <Card key={r.id}>
               <Stars value={r.rating} />
               {r.comment ? <Muted style={{ color: colors.inkSoft, fontSize: 14.5, lineHeight: 21 }}>“{r.comment}”</Muted> : null}
-              <Muted style={{ fontSize: 12 }}>— Verified parent</Muted>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Muted style={{ fontSize: 12 }}>— Verified parent</Muted>
+                {/* Not on the parent's own review: you don't report yourself. */}
+                {r.parentId !== userId ? <ReportReviewButton reviewId={r.id} /> : null}
+              </View>
             </Card>
           ))}
         </>

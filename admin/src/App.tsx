@@ -13,6 +13,7 @@ import { Safeguarding } from '@/routes/Safeguarding';
 import { SafeguardingDetail } from '@/routes/SafeguardingDetail';
 import { UnfundedContracts } from '@/routes/UnfundedContracts';
 import { TutorPhotos } from '@/routes/TutorPhotos';
+import { Reviews } from '@/routes/Reviews';
 import { WelfareReports } from '@/routes/WelfareReports';
 import { Payouts } from '@/routes/Payouts';
 import { Refunds } from '@/routes/Refunds';
@@ -42,6 +43,7 @@ export function App() {
         <Route path="/safeguarding" element={<Safeguarding />} />
         <Route path="/safeguarding/:caseId" element={<SafeguardingDetail />} />
         <Route path="/tutor-photos" element={<TutorPhotos />} />
+        <Route path="/reviews" element={<Reviews />} />
         <Route path="/welfare-reports" element={<WelfareReports />} />
         <Route path="/unfunded" element={<UnfundedContracts />} />
         <Route path="/payouts" element={<Payouts />} />

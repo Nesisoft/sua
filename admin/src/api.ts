@@ -1,5 +1,8 @@
 import type {
   AccountDeletionCheckDto,
+  AdminReviewDto,
+  AdminReviewFilter,
+  ReviewModerationAction,
   AdminPayoutDto,
   CancelPayoutRequest,
   MarkPayoutPaidRequest,
@@ -432,6 +435,16 @@ export class SuaAdminApi {
   /** Declines it. The tutor's already-approved photo, if any, is left as it was. */
   rejectTeacherPhoto(teacherId: string, note: string): Promise<TeacherPhotoQueueItemDto[]> {
     return this.request('POST', `/admin/teacher-photos/${teacherId}/reject`, { note });
+  }
+
+  // --- reviews (reported, taken down, or all) ---
+  listReviews(filter: AdminReviewFilter = 'reported'): Promise<AdminReviewDto[]> {
+    return this.request('GET', `/admin/reviews?filter=${filter}`);
+  }
+
+  /** keep = leave it up and close its reports; hide = take it down; unhide = put it back. */
+  moderateReview(id: string, action: ReviewModerationAction, reason: string): Promise<AdminReviewDto> {
+    return this.request('POST', `/admin/reviews/${id}/${action}`, { reason });
   }
 
   // --- welfare reports (a concern about a child or household) ---

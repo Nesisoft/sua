@@ -39,13 +39,14 @@ export function notificationHref(app: InboxApp, template: string, payload: unkno
   const contractId = id(p, 'contractId');
   return app === 'teacher'
     ? teacherHref(template, sessionId, contractId)
-    : parentHref(template, sessionId, contractId);
+    : parentHref(template, sessionId, contractId, id(p, 'teacherId'));
 }
 
 function teacherHref(template: string, sessionId?: string, contractId?: string): string | null {
   if (template === 'welfare_report_resolved') return '/welfare-reports';
   if (template === 'message_received' && contractId) return `/chat/${contractId}`;
-  if (template === 'review_received') return '/reviews';
+  // A review about them arrived, or Sua decided on one they reported.
+  if (template === 'review_received' || template === 'review_report_decided') return '/reviews';
   if (template === 'progress_summary_ready') return '/progress';
   if (template.startsWith('dispute_')) return '/disputes';
   if (
@@ -82,8 +83,20 @@ const PARENT_WALLET_TEMPLATES = new Set([
   'contract_ended_unpaid',
 ]);
 
-function parentHref(template: string, sessionId?: string, contractId?: string): string | null {
+function parentHref(
+  template: string,
+  sessionId?: string,
+  contractId?: string,
+  teacherId?: string,
+): string | null {
   if (template === 'welfare_report_resolved') return '/welfare-reports';
+  // A review they wrote was taken down or put back, or Sua decided on one they
+  // reported: the tutor's profile is where reviews show.
+  if (
+    (template === 'review_removed' || template === 'review_restored' || template === 'review_report_decided') &&
+    teacherId
+  )
+    return `/teacher/${teacherId}`;
   if (template === 'message_received' && contractId) return `/chat/${contractId}`;
   if (template === 'progress_summary_ready') return '/progress';
   if (template.startsWith('dispute_')) return '/disputes';

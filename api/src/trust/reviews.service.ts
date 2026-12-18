@@ -5,8 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, IsNull, Repository } from 'typeorm';
-import type { ContractReviewResponse, ReviewDto, TeacherReviewsResponse } from '@sua/shared';
+import { EntityManager, Not, IsNull, Repository } from 'typeorm';
+import { maskPii, type ContractReviewResponse, type ReviewDto, type TeacherReviewsResponse } from '@sua/shared';
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
 import { Contract, Review, Session, TeacherProfile } from '../database/entities';
@@ -57,7 +57,10 @@ export class ReviewsService {
         parentId: userId,
         teacherId: contract.teacherId,
         rating: dto.rating,
-        comment: dto.comment ?? null,
+        // A review is public — the tutor's profile is served without a sign-in —
+        // so phone numbers and email addresses are redacted before it is stored,
+        // exactly as chat messages are (Terms §10: no personal information).
+        comment: dto.comment ? maskPii(dto.comment).masked : null,
         isPublished: true,
       }),
     );
@@ -108,12 +111,18 @@ export class ReviewsService {
     };
   }
 
-  /** Recompute the denormalised rating from published reviews (2 dp). */
-  private async recomputeRating(teacherId: string): Promise<void> {
-    const rows = await this.reviews.find({ where: { teacherId, isPublished: true } });
+  /**
+   * Recompute the denormalised rating from published reviews (2 dp). Pass
+   * `manager` to do it inside the caller's transaction — taking a review down
+   * must change the rating in the same commit, or search shows a stale one.
+   */
+  async recomputeRating(teacherId: string, manager?: EntityManager): Promise<void> {
+    const reviews = manager ? manager.getRepository(Review) : this.reviews;
+    const profiles = manager ? manager.getRepository(TeacherProfile) : this.teacherProfiles;
+    const rows = await reviews.find({ where: { teacherId, isPublished: true } });
     const avg = rows.length
       ? Math.round((rows.reduce((sum, r) => sum + r.rating, 0) / rows.length) * 100) / 100
       : 0;
-    await this.teacherProfiles.update({ userId: teacherId }, { ratingAvg: avg });
+    await profiles.update({ userId: teacherId }, { ratingAvg: avg });
   }
 }

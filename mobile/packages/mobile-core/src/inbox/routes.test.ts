@@ -27,6 +27,16 @@ describe('notificationHref', () => {
     expect(notificationHref('teacher', 'payout_failed', {})).toBe('/wallet');
   });
 
+  it('opens where reviews show after Sua decides on one', () => {
+    const T = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+    expect(notificationHref('teacher', 'review_report_decided', { teacherId: T })).toBe('/reviews');
+    for (const t of ['review_removed', 'review_restored', 'review_report_decided']) {
+      expect(notificationHref('parent', t, { teacherId: T })).toBe(`/teacher/${T}`);
+      // No usable tutor id: stay in the inbox rather than guess.
+      expect(notificationHref('parent', t, { teacherId: '../wallet' })).toBeNull();
+    }
+  });
+
   it('follows each app’s order when a template carries both ids', () => {
     expect(notificationHref('parent', 'amendment_proposed', { sessionId: S, contractId: C })).toBe(`/amendments/${C}`);
     // The session rule comes before the wallet rule for a tutor.

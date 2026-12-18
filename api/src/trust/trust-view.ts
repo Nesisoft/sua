@@ -1,3 +1,4 @@
+import { maskPii } from '@sua/shared';
 import type {
   ConductComplaintDto,
   DisputeDetailDto,
@@ -24,7 +25,9 @@ export function toReviewDto(r: Review): ReviewDto {
     parentId: r.parentId,
     teacherId: r.teacherId,
     rating: r.rating,
-    comment: r.comment,
+    // Masked on the way out too, so a review written before masking existed
+    // never shows a phone number either.
+    comment: r.comment == null ? null : maskPii(r.comment).masked,
     isPublished: r.isPublished,
     createdAt: r.createdAt.toISOString(),
   };

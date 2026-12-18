@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **232 endpoints across 59 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **237 endpoints across 61 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -50,11 +50,11 @@ Standard NestJS error envelope:
 ## Contents
 
 - [Public — no authentication](#public-no-authentication) — 27 endpoints
-- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 45 endpoints
+- [Shared — any authenticated user (cross-role)](#shared-any-authenticated-user-cross-role) — 46 endpoints
 - [Teacher](#teacher) — 31 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 103 endpoints
+- [Admin & operations](#admin-operations) — 107 endpoints
 
 ---
 
@@ -317,7 +317,7 @@ Lists a teacher's published reviews together with their aggregate rating and rev
 TeacherReviewsResponse = { teacherId: string, ratingAvg: number | null, count: number, reviews: ReviewDto[] }  where ReviewDto = { id: string, contractId: string, parentId: string, teacherId: string, rating: number, comment: string | null, isPublished: boolean, createdAt: string }
 ```
 
-**Notes:** Published reviews only (isPublished=true), ordered by createdAt DESC. ratingAvg is the teacher_profiles denormalised rating_avg (null if the profile has none); count is the number of published reviews returned. No pagination.
+**Notes:** Published reviews only (isPublished=true), ordered by createdAt DESC. ratingAvg is the teacher_profiles denormalised rating_avg (null if the profile has none); count is the number of published reviews returned. No pagination. Phone numbers and email addresses in `comment` are masked (`maskPii`, as in chat) — on write for new reviews and on read for older ones, because this endpoint needs no sign-in. A review an admin has taken down is not listed.
 
 ### Communications
 
@@ -1009,6 +1009,26 @@ Proposing party withdraws their own still-open amendment.
 **Notes:** 200 OK. Only the proposing party (requestedBy) may withdraw (else 403); amendment must still be 'proposed' (else 400). Sets status='cancelled' and records an 'amendment.cancelled' audit_log entry. No counter-party notification.
 
 ### Trust & safeguarding
+
+#### `POST` /reviews/:id/report
+
+Reports a review showing on a tutor's profile — Apple guideline 1.2 (ReviewModerationService.report).
+
+**Auth:** JWT + roles `parent`, `teacher`
+
+**Request:**
+
+```ts
+{ reason: 'abusive'|'personal_details'|'not_genuine'|'spam'|'other' }
+```
+
+**Response:**
+
+```ts
+{ reported: boolean }  // false when this person had already reported it and Sua has not decided yet
+```
+
+**Notes:** Returns 200 (@HttpCode). A tutor may report reviews **about themselves** (403 otherwise); a parent may report any review they can see, but **not their own** (400). A hidden or unknown review is 404 — it is shown nowhere, so there is nothing to report. **A report never takes a review down by itself:** the tutor is the subject of every review, so letting a report hide one would let them remove every critical review of themselves; an admin decides. Reasons only, no free text — the reviewer can read the review, and a typed note would be a second copy of what it says that nothing erases. Stored as an `audit_log` row `review.reported` (no schema change). The **first** report on a review since its last decision pages the admins with `ops_review_reported` (critical → SMS fallback, since admins have no app to read an in-app alert in); later reports on the same review do not page again.
 
 #### `POST` /welfare-reports
 
@@ -3049,6 +3069,85 @@ WelfareReportDetailDto
 **Notes:** Returns 200 (@HttpCode). Notifies the reporter with `welfare_report_resolved` — **not critical** (it needs no action, and SMS-ing it would spend the gateway minute-budget that OTP logins share), and the copy carries **no outcome and no detail**: a push body is read off a lock screen, sometimes in the very household the concern is about, so it is titled "Sua safeguarding" and says only that the report was reviewed.
 
 
+
+#### `GET` /admin/reviews
+
+The console's review queue (ReviewModerationService.list).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** query `filter?: 'reported'|'hidden'|'all'` (default `reported`)
+
+**Response:**
+
+```ts
+AdminReviewDto[] { id, contractId, rating, comment: string|null, isPublished, createdAt, teacherId, teacherName, parentId, parentName,
+  openReports: { reporterId, reporterName, reporterRole: 'parent'|'teacher'|null, reason, reportedAt }[],
+  lastDecision: { action: 'keep'|'hide'|'unhide', reason: string|null, byName: string|null, at } | null }
+```
+
+**Notes:** `reported` = reviews with a report still waiting on a decision, oldest report first; `hidden` = taken-down reviews; `all` = the newest. At most 200. A report is "open" when it was made after the latest decision on that review — reports and decisions are both `audit_log` rows, so the queue and its history cannot disagree. `comment` is the text as stored (new reviews are stored with phone numbers and emails already masked).
+
+#### `POST` /admin/reviews/:id/keep
+
+Leaves a reported review up and closes the reports against it (ReviewModerationService.moderate).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ reason: string /* 10–1000 chars, kept in the audit log, never sent */ }
+```
+
+**Response:**
+
+```ts
+AdminReviewDto
+```
+
+**Notes:** Returns 200 (@HttpCode). 400 if the review is taken down (put it back instead) or nobody has reported it since its last decision. Writes `review.reports_dismissed` and tells each person whose report it closes (`review_report_decided`, outcome `kept`, not critical).
+
+#### `POST` /admin/reviews/:id/hide
+
+Takes a review down (ReviewModerationService.moderate).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ reason: string /* 10–1000 chars */ }
+```
+
+**Response:**
+
+```ts
+AdminReviewDto
+```
+
+**Notes:** Returns 200 (@HttpCode). Sets `reviews.is_published = false` and recomputes the tutor's `rating_avg` **in the same transaction**, under a row lock so two admins cannot decide one review at once. Nothing is deleted. Writes `review.hidden` (reason + how many reports it closed). Tells the author (`review_removed`, which points at Terms §10 and never carries the admin's reason) and each person whose report it closes (`review_report_decided`, outcome `removed`). Hiding needs no report — an admin can take down a review they found themselves. 400 if already taken down.
+
+#### `POST` /admin/reviews/:id/unhide
+
+Puts a taken-down review back (ReviewModerationService.moderate).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+{ reason: string /* 10–1000 chars */ }
+```
+
+**Response:**
+
+```ts
+AdminReviewDto
+```
+
+**Notes:** Returns 200 (@HttpCode). The review shows again and counts towards the rating (recomputed in the same transaction). Writes `review.unhidden` and tells the author (`review_restored`). 400 if it is already showing.
+
 #### `GET` /admin/disputes
 
 Lists the dispute queue (optionally filtered by status), newest first.
@@ -4258,4 +4357,4 @@ Reminds approved tutors to re-sign a revised Child Safety policy (ChildSafetyRen
 
 ---
 
-_**232 endpoints across 59 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**237 endpoints across 61 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

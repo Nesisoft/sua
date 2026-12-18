@@ -42,6 +42,7 @@
 | 7 | **Month to month**, no minimum term and **no trial** | Confirmation starts the arrangement `active` with no trial and no end date |
 | 7 | **Stop after this month** without the other side agreeing; undo until then | `ContractStopService` |
 | 7 | **No cancellation fee** (the one-lesson fee after the trial is gone) | `AmendmentsService.applyCancellation` always settles with no penalty |
+| 10 | Says contact details are hidden from reviews, and that anyone can **report a review** and a person decides | `maskPii` on review text (write and read); `ReviewModerationService` — reports never hide a review by themselves (Apple guideline 1.2) |
 
 ## Questions for the reviewer
 
@@ -184,7 +185,9 @@ We can suspend or remove any account, immediately and without notice, where a ch
 
 ## 10. Reviews
 
-Parents can review a tutor after lessons have been delivered. Reviews must be honest and about the teaching. We may remove a review that is abusive, defamatory, or contains personal information.
+Parents can review a tutor after lessons have been delivered. Reviews must be honest and about the teaching. We may remove a review that is abusive, defamatory, or contains personal information. Phone numbers and email addresses are hidden from reviews automatically.
+
+Anyone can report a review they think breaks these rules. A person at Sua looks at every report and decides whether the review stays up; a report does not take a review down by itself. If we take down a review you wrote, we tell you.
 
 ## 11. Money we hold
 

@@ -19,10 +19,10 @@ likely to go stale are marked ⚠️.
 | --- | --- | --- |
 | Support email | Already live: `SUPPORT_EMAIL` on Render, shown at `https://sua.nesisoft.com/help.html` | ✅ |
 | Privacy Policy URL | `https://sua.nesisoft.com/legal/privacy.html` | ✅ |
-| **Account-deletion URL** (Google requires it) | `https://sua.nesisoft.com/delete-account.html` — added with this file | ✅ once merged |
+| **Account-deletion URL** (Google requires it) | `https://sua.nesisoft.com/delete-account.html` — live. It promises a request made without the app is finished **within 30 days** (confirmed 2026-12-18); the steps are in [SUA-DEPLOYMENT.md](SUA-DEPLOYMENT.md) §11 | ✅ |
 | Screenshots | §6: none exist yet | ❌ |
 | Play feature graphic (1024×500) and Play icon (512×512) | §6 | ❌ |
-| Copyright holder's legal name | The registered name of the company (Nesisoft, or Nesisoft Inc.?) | ❓ confirm |
+| Copyright holder's legal name | **Nesisoft** (confirmed 2026-12-18) | ✅ |
 | Demo accounts + `APP_REVIEW_CODE` | [SUA-STORE-SUBMISSION.md](SUA-STORE-SUBMISSION.md) §5 | ❌ |
 
 **Make both apps available in Ghana only.** Sua serves Ghana, its payments, SMS and phone numbers are Ghanaian, and
@@ -105,7 +105,7 @@ number, if you want it public).
 | Support URL | `https://sua.nesisoft.com/help.html` | |
 | Marketing URL | `https://sua.nesisoft.com` | |
 | Privacy Policy URL | `https://sua.nesisoft.com/legal/privacy.html` | |
-| Copyright | `2026 <company legal name>` | |
+| Copyright | `2026 Nesisoft` | |
 
 Apple searches the name, subtitle and keywords together, so the keywords leave out words already in those two
 ("Sua", "Parent", "verified", "home", "Ghana" appears once to match the region).
@@ -359,14 +359,22 @@ Then use **"set a higher age rating"** and choose **18+**, because the Terms req
 | Sign-in required | Yes → the demo accounts and code from [submission §5](SUA-STORE-SUBMISSION.md) |
 | In-app purchases | None. Payments are for real-world tutoring (Guideline 3.1.3(e)) |
 
-### ⚠️ A gap Apple may raise: reviews cannot be reported or removed
+### Apple guideline 1.2 (user-generated content): how Sua meets it
 
-Apple's guideline **1.2** (user-generated content) expects a way to report objectionable content and for the
-developer to act on it. Sua's chat is one-to-one between a family and their booked tutor, and either side can report
-a concern from the lesson or arrangement screen; staff can open a reported conversation. **Reviews are the weak
-spot:** a parent's review appears on the tutor's public profile the moment it is written, a tutor cannot report it,
-and there is no admin control to hide it — today the only remedy is editing the database. Two small changes would
-close this: a "Report this review" action for tutors, and a hide/unhide action on the console. Neither is built.
+Apple expects a way to report objectionable content, a developer who acts on reports promptly, and contact details.
+
+- **Reviews:** every review carries a **Report** link — in Sua Tutor on the tutor's own reviews, and in Sua Parent on
+  a tutor's profile. A report pages Sua's staff, who keep the review up or take it down on the console's **Reviews**
+  page. The person who wrote it and the people who reported it are told. Phone numbers and email addresses are masked
+  out of review text before anyone sees it.
+- **Chat:** one-to-one between a family and their booked tutor; either side can report a concern from the lesson or
+  arrangement screen, and staff can open a reported conversation.
+- **Contact:** the help page and support contacts are published (§0).
+
+There is no user-to-user "block": a family and a tutor only meet through an arrangement, which either side can stop.
+If Apple asks for blocking, that is the answer to give, and it is in the reviewer note
+([submission §5](SUA-STORE-SUBMISSION.md)). Staff must look at the Reviews page every working day: Apple expects
+reports acted on promptly, and a report pages the admins by SMS.
 
 ---
 
