@@ -7,6 +7,7 @@ import {
   GreenHeader,
   Loading,
   Muted,
+  ReportReviewButton,
   Screen,
   Stars,
   colors,
@@ -76,6 +77,11 @@ export default function Reviews() {
               <Stars value={r.rating} />
             </View>
             {r.comment ? <Muted style={{ fontSize: 14.5, lineHeight: 21, color: colors.inkSoft }}>“{r.comment}”</Muted> : null}
+            {/* Families see these on your profile. One that breaks Sua's rules
+                for reviews can be reported; Sua decides whether it comes down. */}
+            <View style={{ alignItems: 'flex-end' }}>
+              <ReportReviewButton reviewId={r.id} />
+            </View>
           </Card>
         ))
       )}

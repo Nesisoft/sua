@@ -765,6 +765,33 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
         : 'Sua: you received a new review. Open Sua to read it.',
     };
   },
+  // To the parent who wrote it. Neutral on purpose: the admin's reason is kept
+  // in the audit log and never sent, and Terms §10 is where the rules live.
+  review_removed: {
+    title: 'Your review was taken down',
+    body: "We've taken down a review you wrote because it didn't follow Sua's rules for reviews (Terms, section 10).",
+    sms: 'Sua: we have taken down a review you wrote because it did not follow our rules for reviews.',
+  },
+  review_restored: {
+    title: 'Your review is back up',
+    body: 'A review you wrote that we had taken down is showing on the tutor\'s profile again.',
+    sms: 'Sua: a review you wrote is showing on the tutor profile again.',
+  },
+  // To whoever reported a review. Says what Sua decided, never why.
+  review_report_decided: (p) => {
+    const removed = str(p, 'outcome') === 'removed';
+    return removed
+      ? {
+          title: 'We took the review down',
+          body: 'Thank you for reporting it. We looked at the review and have taken it down.',
+          sms: 'Sua: thank you for reporting a review. We looked at it and have taken it down.',
+        }
+      : {
+          title: 'We looked at the review you reported',
+          body: 'Thank you for reporting it. We looked at the review and it follows our rules, so it stays up.',
+          sms: 'Sua: thank you for reporting a review. We looked at it and it stays up.',
+        };
+  },
   dispute_opened: {
     title: 'Dispute opened',
     body: 'A dispute has been opened on one of your lessons. Settlement is paused while our team reviews it.',
@@ -854,6 +881,11 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
     title: 'Tutor photo to review',
     body: 'A tutor has sent a profile photo for review. Approve or decline it in the Sua admin console.',
     sms: 'Sua ops: a tutor profile photo is waiting for review in the admin console.',
+  },
+  ops_review_reported: {
+    title: 'Review reported',
+    body: 'Someone has reported a review on a tutor profile. Keep it or take it down in the Sua admin console (Reviews).',
+    sms: 'Sua ops: a review has been reported. Keep it or take it down in the admin console (Reviews).',
   },
   photo_approved: {
     title: 'Your photo is live',

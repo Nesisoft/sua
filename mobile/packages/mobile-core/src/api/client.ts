@@ -57,6 +57,8 @@ import type {
   ContractReviewResponse,
   ReviewDto,
   SubmitReviewRequest,
+  ReportReviewResponse,
+  ReviewReportReason,
   SubmitSessionLogRequest,
   TeacherAvailabilityWindow,
   TeacherLevelDto,
@@ -576,6 +578,10 @@ export class SuaApi {
   }
   submitReview(contractId: string, body: SubmitReviewRequest): Promise<unknown> {
     return this.request('POST', `/contracts/${contractId}/review`, body);
+  }
+  /** Report a review showing on a tutor's profile. Sua decides; a report hides nothing by itself. */
+  reportReview(reviewId: string, reason: ReviewReportReason): Promise<ReportReviewResponse> {
+    return this.request('POST', `/reviews/${reviewId}/report`, { reason });
   }
   /**
    * This parent's review of a contract, or null if they have not left one.

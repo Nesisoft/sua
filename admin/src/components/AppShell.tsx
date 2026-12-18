@@ -15,6 +15,7 @@ import {
   Scale,
   ShieldAlert,
   ShieldCheck,
+  Star,
   Undo2,
   UserRoundCheck,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ const NAV = [
   { to: '/disputes', label: 'Disputes', icon: Scale },
   { to: '/safeguarding', label: 'Safeguarding', icon: ShieldAlert },
   { to: '/tutor-photos', label: 'Tutor photos', icon: UserRoundCheck },
+  { to: '/reviews', label: 'Reviews', icon: Star },
   { to: '/welfare-reports', label: 'Welfare reports', icon: HeartPulse },
   { to: '/unfunded', label: 'Unfunded months', icon: Banknote },
   { to: '/payouts', label: 'Payouts', icon: Banknote },

@@ -707,7 +707,8 @@ Google Play requires a web page where someone can ask for their account to be
 deleted **without** the app: `https://sua.nesisoft.com/delete-account.html`. It
 asks them to message support with their name, the app and their number, and it
 promises we confirm the request with that number and finish **within 30 days**,
-telling them by SMS. When one arrives:
+telling them by SMS. The 30 days is a commitment Nesisoft confirmed on 2026-12-18:
+do not let one run over. When one arrives:
 
 1. **Confirm it is theirs.** Call or text the account's number back (find it in
    Compliance → *Account to erase*). Never delete on a request from another number
@@ -725,6 +726,26 @@ telling them by SMS. When one arrives:
 The page says what is deleted and what is kept (`site/build.mjs`,
 `deleteAccountPage`); it mirrors `DataRightsService.eraseUser`, so change both
 together.
+
+### Reported reviews
+
+Parents' reviews show on a tutor's profile the moment they are written. Anyone
+who sees one can report it (the **Report** link under each review), and the first
+report on a review texts every admin (`ops_review_reported`). Apple expects
+reports to be acted on promptly, so **look at the console's Reviews page every
+working day.** For each review there:
+
+- **Keep it up** if it is an honest review of the teaching, however harsh.
+- **Take it down** if it breaks Terms §10: abusive, defamatory, or carrying
+  someone's personal information. The tutor's rating is worked out again without
+  it.
+- A review taken down by mistake can be **put back** from the *Taken down* view.
+
+Every decision needs a reason of at least 10 characters. The reason goes in the
+audit log and is never sent to anyone: the author is told only that the review
+broke the rules for reviews, and the people who reported it are told what was
+decided. A report never takes a review down by itself, because the tutor is the
+subject of every review and could otherwise remove every critical one.
 
 ### Troubleshooting: nobody can log in / no OTP arrives
 

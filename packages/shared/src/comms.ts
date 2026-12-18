@@ -109,6 +109,12 @@ export const NOTIFICATION_TEMPLATES = [
   'session_log_submitted',
   'ward_opened_session',
   'review_received',
+  // Reporting and hiding reviews (Apple guideline 1.2). The author is told when
+  // Sua takes their review down or puts it back; whoever reported it is told
+  // Sua looked, and what it decided.
+  'review_removed',
+  'review_restored',
+  'review_report_decided',
   'dispute_opened',
   'dispute_withdrawn',
   'dispute_resolved',
@@ -142,6 +148,7 @@ export const NOTIFICATION_TEMPLATES = [
   'ops_welfare_report',
   'ops_safeguarding_overdue',
   'ops_teacher_photo_pending',
+  'ops_review_reported',
   'welfare_report_resolved',
   'photo_approved',
   'photo_rejected',
@@ -238,6 +245,10 @@ export const CRITICAL_NOTIFICATION_TEMPLATES: readonly NotificationTemplate[] = 
   // alert that must still land — an overdue welfare report is the one failure
   // that cannot be reconstructed after the fact.
   'ops_safeguarding_overdue',
+  // Someone has reported a review. Admins have no app to read an in-app alert
+  // in, and Apple expects reports to be acted on promptly. Sent once per review
+  // until it is decided, however many people report it.
+  'ops_review_reported',
   // Money and continuity: a family must know a payment is due before lessons
   // stop, and both sides must know the moment they do.
   'escrow_funding_due',

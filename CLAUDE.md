@@ -7707,11 +7707,12 @@ sua/
     called without coordinates), so neither form declares one; parents see a **monthly** report built from lesson
     notes, not each lesson's notes (the listing says so); Sua Parent uploads no photos; neither app has analytics, ads or
     crash reporting.
-  - **⚠️ Flagged, NOT built — Apple guideline 1.2:** a parent's review appears on the tutor's public profile at once,
+  - **⚠️ Flagged, NOT built — Apple guideline 1.2** *(✅ built since — see "Reviews can be reported, and taken down by a
+    person")*: a parent's review appears on the tutor's public profile at once,
     a tutor cannot report it, and no admin control hides it (`isPublished` is always `true`; only SQL removes one).
     A "Report this review" action and a console hide/unhide would close it.
-  - **Decisions left to the user** (in the listings doc): the 30-day deletion promise; the company's legal name for the
-    copyright line; `supportsTablet` (true means iPad screenshots are required); the Play financial-features answer
+  - **Decisions left to the user** (in the listings doc): the 30-day deletion promise *(✅ kept, 2026-12-18)*; the
+    company's legal name for the copyright line *(✅ "Nesisoft", 2026-12-18)*; `supportsTablet` (true means iPad screenshots are required); the Play financial-features answer
     once the lawyer has ruled on escrow; and, if Play warns about `AD_ID`, blocking that permission.
   - **Verified:** `account-deletion.e2e` +2 (the admin check returns the wallet blocker, 404s an unknown id and 403s a
     parent; erasure clears the saved MoMo number). Probes: removing the existence check and the MoMo scrub each fail
@@ -7760,3 +7761,68 @@ sua/
   - **⚠️ Not verified here:** compiling the Android resources (no Android SDK; downloading Google's resource
     compiler was not allowed), and seeing it on a phone. Both happen on the next preview build, and phone test
     §1.2a says what to look for. iOS caches launch screens: reinstall before judging one.
+
+- **Reviews can be reported, and taken down by a person (DONE).** Apple guideline 1.2 (user-generated content): a
+  parent's review appeared on the tutor's public profile the moment it was written, nobody could report one, and the
+  only way to take one down was editing the database. **No migration.** User decisions recorded with this change
+  (2026-12-18): the copyright line is **"2026 Nesisoft"**, and the account-deletion page's **30-day** promise stays.
+  - **Reports and decisions are `audit_log` rows.** `reviews.is_published` (in the schema since `0001`, and already
+    honoured by every reader) is the only state that changes. A report is a `review.reported` row; a decision is
+    `review.reports_dismissed` (keep), `review.hidden` or `review.unhidden`. A report made after a review's latest
+    decision is "open", and a decision closes every report before it. The queue and its history therefore cannot
+    disagree (the payout switch and review accounts use the same pattern). `ReviewModerationService`, trust module.
+  - **`POST /reviews/:id/report`** (parent, teacher), reason only (`REVIEW_REPORT_REASONS`, matching Terms §10).
+    - **Who can report what:** a tutor may report reviews about themselves (403 otherwise). A parent may report any
+      review they can see, but not their own (400). A hidden review is 404.
+    - **Repeats and alerts:** reporting again before a decision returns `{reported: false}` and adds nothing. The first
+      report on a review pages the admins with `ops_review_reported`, which is **critical** (SMS): admins have no app
+      in which to read an in-app alert.
+    - **No free text:** the reviewer can read the review itself, and a typed note would be a second copy of what it
+      says that nothing erases.
+  - **A report never hides a review by itself.** The tutor is the subject of every review, so letting a report take
+    one down would let a tutor remove every critical review of themselves. A person decides.
+  - **Console:** `GET /admin/reviews?filter=reported|hidden|all` and `POST /admin/reviews/:id/keep|hide|unhide`, each
+    with a reason of at least 10 characters, kept in the audit log and never sent. A decision locks the review row
+    and recomputes the tutor's `rating_avg` in the same transaction (`ReviewsService.recomputeRating` now takes a
+    manager). After commit, people are told (none of these templates is critical):
+    - the author: `review_removed` (points at Terms §10) or `review_restored`;
+    - each person whose report it closes: `review_report_decided` (outcome only).
+
+    New **Reviews** page: one card per review with its text, the open reports (who, the tutor or a parent, why,
+    when) and the last decision.
+  - **Contact details are masked out of review text** with `maskPii`, as chat is. New reviews are masked when stored,
+    and `toReviewDto` masks on the way out too, so a review written before this never shows a phone number on the
+    public, unauthenticated profile. The console shows the text as stored.
+  - **Apps:** a shared `ReportReviewButton` (mobile-core `trust`), a small right-aligned link rather than a button.
+    It sits under each review on the tutor's Reviews screen, and on a tutor's profile in Sua Parent, except on the
+    parent's own review.
+    - The parent's lesson screen says when Sua has taken their review down.
+    - Inbox wording for the four templates, plus routes: the tutor goes to `/reviews`, the parent to
+      `/teacher/<id>`.
+  - **Docs:**
+    - The API reference (5 routes, counts) and the submission runbook (§5 risk 4 + the reviewer note).
+    - The listings doc: "Nesisoft", the 30 days, and a guideline 1.2 section replacing the gap note.
+    - SUA-DEPLOYMENT §11 "Reported reviews": look at the page every working day.
+    - The **Terms draft** §10, with a change-table row. The published Terms §10 already allows removing such reviews,
+      so nothing published changes.
+  - **Verified:**
+    - New `review-moderation.e2e-spec` (8). **Seven probes, each failing its own tests:**
+      - a tutor reporting any review (3);
+      - paging staff on every report (2);
+      - no rating recompute (1);
+      - a report hiding the review (6);
+      - no masking on write (1);
+      - no masking on read (1);
+      - keep with nothing reported (1).
+    - Route tests +1.
+    - **Real browser,** both apps' web builds and the console against a local API with seeded reviews:
+      - the tutor reports, the server receiving `{"reason":"abusive"}`; reporting again adds no row;
+      - the parent sees no Report link on their own review and reports the other one;
+      - the console lists both reports with names and roles; its button stays off until the reason is 10 characters;
+      - taking the review down moves the rating 3 → 5 and writes `review.hidden` with `openReports: 2`;
+      - the tutor's inbox shows "We took the review down", which opens `/reviews`;
+      - the author's lesson screen explains that the review was taken down.
+
+      No page errors.
+  - **Not built:** a user-to-user "block". A family and a tutor only meet through an arrangement, which either side
+    can stop; that is the answer if Apple asks, and it is in the listings doc.

@@ -398,6 +398,13 @@ This app touches three things reviewers scrutinize. Address each proactively.
 3. **Sensitive data + camera.** KYC (Ghana Card) collection and camera use for
    check-in must be justified in the data disclosures and covered by the iOS usage
    strings (§2c). The privacy policy must describe encryption and retention.
+4. **User-generated content (Apple 1.2).** Parents' reviews appear on a tutor's
+   profile. Every review carries a **Report** link (in Sua Tutor on the tutor's own
+   reviews, in Sua Parent on a tutor's profile); a report pages Sua's staff, who keep
+   the review up or take it down from the admin console's **Reviews** page, and the
+   people involved are told. Phone numbers and email addresses are masked out of
+   review text. Chat is one-to-one between a family and their booked tutor, and
+   either side can report a concern from the lesson screen.
 
 > **Give reviewers a working account.** Login is **phone-OTP** and the codes go by
 > SMS to Ghanaian numbers, which a store reviewer abroad cannot receive. Sua has a
@@ -422,6 +429,8 @@ This app touches three things reviewers scrutinize. Address each proactively.
 > booking fee is paid from a booking credit, so booking a lesson does not
 > ask for a card.
 > Check-in and joining a lesson open 15 minutes before it starts.
+> Reviews can be reported with the Report link under each one; Sua's staff
+> look at every report and take down reviews that break the rules.
 > Account deletion: Profile -> Privacy -> Delete my account. If you made a
 > booking, cancel it first (Wallet -> the booking -> Cancel booking).
 > ```

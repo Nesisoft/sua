@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CommsModule } from '../comms/comms.module';
 import {
+  AuditLog,
   ConductComplaint,
   Contract,
   Dispute,
@@ -31,6 +32,8 @@ import { ComplaintsService } from './complaints.service';
 import { DisputesController } from './disputes.controller';
 import { DisputesService } from './disputes.service';
 import { PublicReviewsController, ReviewsController } from './reviews.controller';
+import { AdminReviewsController, ReviewReportsController } from './review-moderation.controller';
+import { ReviewModerationService } from './review-moderation.service';
 import { ReviewsService } from './reviews.service';
 import { SafeguardingService } from './safeguarding.service';
 import { ContractsModule } from '../contracts/contracts.module';
@@ -44,6 +47,7 @@ import { ContractsModule } from '../contracts/contracts.module';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      AuditLog, // read-only: review reports and decisions are audit rows
       Review,
       Dispute,
       DisputeEvidence,
@@ -67,6 +71,8 @@ import { ContractsModule } from '../contracts/contracts.module';
   controllers: [
     ReviewsController,
     PublicReviewsController,
+    ReviewReportsController,
+    AdminReviewsController,
     DisputesController,
     ComplaintsController,
     WelfareReportsController,
@@ -76,6 +82,7 @@ import { ContractsModule } from '../contracts/contracts.module';
   ],
   providers: [
     ReviewsService,
+    ReviewModerationService,
     DisputesService,
     ComplaintsService,
     SafeguardingService,

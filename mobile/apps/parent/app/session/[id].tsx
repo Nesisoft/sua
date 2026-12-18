@@ -296,6 +296,13 @@ export default function ParentSession() {
                   : 'One review covers the whole arrangement, not each lesson.'
               }
             />
+            {/* Taken down by Sua: say so, or the parent thinks it is still showing. */}
+            {!myReview.data.isPublished ? (
+              <Muted style={{ fontSize: 12.5 }}>
+                Sua took this review down because it didn&apos;t follow our rules for reviews, so it is not showing on
+                the tutor&apos;s profile.
+              </Muted>
+            ) : null}
           </Card>
         ) : myReview.isSuccess ? (
           <Button title="Leave a review" tone="ghost" icon="star-outline" onPress={() => setReviewOpen(true)} />
