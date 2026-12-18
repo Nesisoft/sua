@@ -101,7 +101,7 @@ Requests an OTP challenge for a Ghana phone number (AuthService.requestOtp → O
 { status: string }  // always { status: 'otp_sent' }
 ```
 
-**Notes:** Returns 202 Accepted (@HttpCode). Body is validated: phoneE164 must be Ghana E.164 (+233XXXXXXXXX). Does not reveal whether the phone is registered. OTP delivery is a log-only dev sender in early phases; real Hubtel SMS in Phase 6.
+**Notes:** Returns 202 Accepted (@HttpCode). Body is validated: phoneE164 must be Ghana E.164 (+233XXXXXXXXX). Does not reveal whether the phone is registered. OTP delivery is a log-only dev sender in early phases; real Hubtel SMS in Phase 6. **Store review (decision 2026-12):** for an account the `review:accounts` command created, and only while `APP_REVIEW_CODE` is set, the code is that fixed value and **no SMS is sent**; expiry, the attempt cap and single use apply as for any code. Every other number gets a real SMS. The response is identical either way.
 
 #### `POST` /auth/otp/verify
 
@@ -149,7 +149,7 @@ Rotates a refresh token: validates it, detects reuse against the Redis allowlist
 
 Public discovery search over APPROVED, accepting-bookings, active teachers with subject/level/rate/capability/rating/geohash-distance filters and sorting.
 
-**Auth:** Public — no auth (no JwtAuthGuard)
+**Auth:** Public — no auth required. A sign-in is read when one is sent (`OptionalJwtAuthGuard`): an `Authorization` header that is present must be valid (**401** otherwise), so the app refreshes rather than being served the anonymous list.
 
 **Request:**
 
@@ -163,13 +163,13 @@ query: ListTeachersQueryDto { subjectId?: string(uuid), levelId?: number(int 1�
 PublicTeacherDto[] — each { id: string, fullName: string|null, capability: 'in_person'|'virtual'|'both', languages: string[], bio: string|null, yearsExperience: number|null, serviceGeohash5: string|null, serviceRadiusKm: number, photoUrl: string|null, ratingAvg: number, completedSessions: number, subjects: TeacherSubjectDto[], badges: TeacherBadgeDto[], distanceKm?: number }
 ```
 
-**Notes:** Safe fields only — no PII (no phone/email/Ghana Card). Only approved + acceptingBookings + users.status='active' teachers **that have set ≥1 availability window** appear (an approved teacher with no availability is not yet bookable). The DTO includes `availabilityWindows: TeacherAvailabilityWindow[]` to drive the parent's schedule picker. Loads up to 500 profiles then filters in-app (no dedicated search index at pilot). distanceKm (haversine over geohash5 centroids, 0.1km rounding) added only when `near` supplied; radiusKm filters by it. Default sort is 'rating' desc. No pagination.
+**Notes:** Safe fields only — no PII (no phone/email/Ghana Card). Only approved + acceptingBookings + users.status='active' teachers **that have set ≥1 availability window** appear (an approved teacher with no availability is not yet bookable). The DTO includes `availabilityWindows: TeacherAvailabilityWindow[]` to drive the parent's schedule picker. Loads up to 500 profiles then filters in-app (no dedicated search index at pilot). distanceKm (haversine over geohash5 centroids, 0.1km rounding) added only when `near` supplied; radiusKm filters by it. Default sort is 'rating' desc. No pagination. **Store-review demo accounts are walled off:** a demo parent (one `review:accounts` created) sees only demo tutors, and every other caller, signed in or not, never sees one.
 
 #### `GET` /teachers/:id
 
 Returns a single approved teacher's public discovery profile by user id.
 
-**Auth:** Public — no auth (no JwtAuthGuard)
+**Auth:** Public — no auth required; a sign-in that is sent is read and must be valid, as for `GET /teachers`.
 
 **Request:**
 
@@ -179,7 +179,7 @@ path: { id: string(uuid) } — ParseUUIDPipe
 
 **Response:** `PublicTeacherDto (same shape as an element of GET /teachers)`
 
-**Notes:** Safe fields only (no PII). 404 unless the teacher is verification_status='approved', acceptingBookings=true, and users.status='active'.
+**Notes:** Safe fields only (no PII). 404 unless the teacher is verification_status='approved', acceptingBookings=true, and users.status='active'. Also 404 across the store-review wall (a demo tutor to anyone but a demo parent, a real tutor to a demo parent).
 
 #### `GET` /teachers/:id/photo
 
@@ -684,7 +684,7 @@ VirtualOpenDto { externalLink?: string }
 VirtualJoinResponse = { status: SessionStatus, bothJoined: boolean }
 ```
 
-**Notes:** SessionsController. HTTP 200. Requires mode 'virtual'; teacher must own the session / parent must own the contract; rejects suspended contracts. Sets Redis 'vjoin:<id>:<role>' with TTL = VIRTUAL_JOIN_WINDOW_MINUTES; when both sides present and not already open, sets openedAt and transitions -> open (session_opened). `externalLink` is the tutor's room under the tutor setting only (a non-Meet/Zoom/Teams link is **400**, a parent sending one **403**); when Sua provides the room it is **ignored, not refused**, so an older Sua Tutor build that still sends a link can open the lesson. `SessionDto.externalLink` is shown only while the arrangement is live, and `SessionDto.meetingRoomBy` (`sua`|`tutor`) says who provides the room.
+**Notes:** SessionsController. HTTP 200. Requires mode 'virtual'; teacher must own the session / parent must own the contract; rejects suspended contracts. Sets Redis 'vjoin:<id>:<role>' with TTL = VIRTUAL_JOIN_WINDOW_MINUTES; when both sides present and not already open, sets openedAt and transitions -> open (session_opened). `externalLink` is the tutor's room under the tutor setting only (a non-Meet/Zoom/Teams link is **400**, a parent sending one **403**); when Sua provides the room it is **ignored, not refused**, so an older Sua Tutor build that still sends a link can open the lesson. `SessionDto.externalLink` is shown only while the arrangement is live, and `SessionDto.meetingRoomBy` (`sua`|`tutor`) says who provides the room. **Check-in window (decision 2026-12):** refused with **400** ("Check-in opens today at 3:45pm, 15 minutes before the lesson starts.") earlier than `CHECKIN_OPENS_MINUTES_BEFORE` (15) minutes before `scheduledStart`. Rejoining a lesson that is already `open` (a dropped call) is always allowed.
 
 ### Contracts & amendments
 
@@ -1776,7 +1776,7 @@ Teacher marks arrival at an in-person session and mints a single-use HMAC open c
 CheckinTokenResponse = { sessionId: string, kind: 'open'|'close' (here 'open'), nonce: string, expiresAt: string }
 ```
 
-**Notes:** SessionsController. HTTP 200. Transitions status scheduled/reminded/teacher_arrived -> teacher_arrived and records qr_generated; rejects virtual sessions (open by dual-tap) and suspended contracts (403). Token TTL = CHECKIN_TOKEN_TTL_SECONDS; hash stored server-side, only the nonce is returned.
+**Notes:** SessionsController. HTTP 200. Transitions status scheduled/reminded/teacher_arrived -> teacher_arrived and records qr_generated; rejects virtual sessions (open by dual-tap) and suspended contracts (403). Token TTL = CHECKIN_TOKEN_TTL_SECONDS; hash stored server-side, only the nonce is returned. **Check-in window (decision 2026-12):** refused with **400** ("Check-in opens today at 3:45pm, 15 minutes before the lesson starts.") earlier than `CHECKIN_OPENS_MINUTES_BEFORE` (15) minutes before `scheduledStart`. Re-showing the code from `teacher_arrived` is not held to it.
 
 #### `POST` /sessions/:id/scan-close
 
@@ -1820,7 +1820,7 @@ NoAccessDto { note?: string }
 
 **Response:** `SessionDto`
 
-**Notes:** SessionsController. HTTP 200. Allowed only from scheduled/reminded/teacher_arrived; transitions -> no_access (parent_not_available event, note in payload) and queues a session_no_access notification to the parent. Settles at no_access_fee_bps in Phase 4.
+**Notes:** SessionsController. HTTP 200. Allowed only from scheduled/reminded/teacher_arrived; transitions -> no_access (parent_not_available event, note in payload) and queues a session_no_access notification to the parent. **Check-in window (decision 2026-12):** refused with **400** ("Check-in opens today at 3:45pm, 15 minutes before the lesson starts.") earlier than `CHECKIN_OPENS_MINUTES_BEFORE` (15) minutes before `scheduledStart`. It pays the tutor from the family's escrow, so it is held to the window from scheduled/reminded (not from teacher_arrived, which is already inside it). Settles at no_access_fee_bps in Phase 4.
 
 #### `POST` /sessions/:id/log
 
@@ -2496,7 +2496,7 @@ RedeemStudentJoinDto { code: string(len 4-64) }
 VirtualJoinResponse = { status: SessionStatus, bothJoined: boolean }
 ```
 
-**Notes:** WardSessionController (no JwtAuthGuard). HTTP 200, @Throttle 10/min. Looks up Redis 'sjoin:<code>' (400 if invalid/expired), deletes it (single-use), performs the parent-side dual-tap join (attendance stays tied to the parent's account, payload viaStudent:true), rejects suspended contracts, and queues a ward_joined_session notification to the parent.
+**Notes:** WardSessionController (no JwtAuthGuard). HTTP 200, @Throttle 10/min. Looks up Redis 'sjoin:<code>' (400 if invalid/expired), deletes it (single-use), performs the parent-side dual-tap join (attendance stays tied to the parent's account, payload viaStudent:true), rejects suspended contracts, and queues a ward_joined_session notification to the parent. Held to the check-in window like the parent's own join; an early redeem is refused **before** the code is spent, so the same link works once the window opens. `POST /sessions/:id/student-join-code` issues a code that lives `STUDENT_JOIN_CODE_TTL_SECONDS` after the window opens, not after issue.
 
 ---
 

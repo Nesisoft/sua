@@ -29,6 +29,7 @@ import {
   shortDateTime,
   styles,
   useApi,
+  useCheckinWindow,
   useSession,
   useToast,
 } from '@sua/mobile-core';
@@ -45,6 +46,8 @@ export default function SessionDetail() {
   const qc = useQueryClient();
   const toast = useToast();
   const { data: session, isLoading } = useSession(id);
+  // The API refuses an earlier check-in, so the buttons wait for the window too.
+  const checkin = useCheckinWindow(session?.scheduledStart);
 
   const [nonce, setNonce] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
@@ -231,7 +234,10 @@ export default function SessionDetail() {
       {/* start */}
       {['scheduled', 'reminded', 'teacher_arrived'].includes(s) && (
         <>
-          <AlertNote tone="info" icon="clock-outline">Check-in opens 15 minutes before the session.</AlertNote>
+          {/* Once the tutor has arrived they are inside the window already. */}
+          {s !== 'teacher_arrived' && checkin.note ? (
+            <AlertNote tone="info" icon="clock-outline">{checkin.note}</AlertNote>
+          ) : null}
           {virtual ? (
             <>
               {/* Sua's room (Google setting) is shown, not edited; a tutor's own
@@ -246,6 +252,7 @@ export default function SessionDetail() {
                 primary
                 loading={busy}
                 icon="video"
+                disabled={!checkin.open}
                 onPress={() =>
                   act(
                     () =>
@@ -263,6 +270,7 @@ export default function SessionDetail() {
               title="I've arrived — check in"
               accent
               loading={busy}
+              disabled={s !== 'teacher_arrived' && !checkin.open}
               onPress={() =>
                 act(async () => {
                   const token = await api.arrive(id);
@@ -272,7 +280,13 @@ export default function SessionDetail() {
               }
             />
           )}
-          <Button title="Parent not home" tone="ghost" loading={busy} onPress={() => act(() => api.reportNoAccess(id), 'Reported — no-access recorded')} />
+          <Button
+            title="Parent not home"
+            tone="ghost"
+            loading={busy}
+            disabled={s !== 'teacher_arrived' && !checkin.open}
+            onPress={() => act(() => api.reportNoAccess(id), 'Reported — no-access recorded')}
+          />
         </>
       )}
 

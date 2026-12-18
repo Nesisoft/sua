@@ -157,6 +157,18 @@ describe('join page script', () => {
     expect(el('err').textContent).toBe('Invalid or expired join code');
   });
 
+  it('keeps the join button after a refusal, so an early tap can be retried', async () => {
+    const { el } = await runJoinScript({
+      pathname: '/join/CODE',
+      ok: false,
+      body: { message: 'Check-in opens today at 3:45pm, 15 minutes before the lesson starts.' },
+    });
+    expect(el('err').textContent).toContain('Check-in opens');
+    expect(el('start').className).not.toBe('hide');
+    expect(el('go').disabled).toBe(false);
+    expect(el('go').textContent).toBe('Try again');
+  });
+
   it('joins the array Nest sends for validation errors', async () => {
     const { el } = await runJoinScript({
       pathname: '/join/CODE',

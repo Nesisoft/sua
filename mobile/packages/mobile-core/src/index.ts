@@ -72,6 +72,7 @@ export { ReconsentGate } from './legal/reconsent';
 
 // Virtual sessions: where the lesson actually happens.
 export * from './meeting';
+export * from './checkin';
 export * from './profile-photo';
 
 // Device adapters

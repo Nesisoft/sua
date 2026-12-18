@@ -397,12 +397,32 @@ This app touches three things reviewers scrutinize. Address each proactively.
    check-in must be justified in the data disclosures and covered by the iOS usage
    strings (§2c). The privacy policy must describe encryption and retention.
 
-> **Give reviewers a working account.** Login is **phone-OTP**, which a store reviewer
-> can't easily complete. Provide, in the "App review information" / "Test
-> instructions" field: a **demo phone number + how to obtain its OTP** (a seeded test
-> account, or a documented reviewer path), and a short note that the app is a Ghana
-> tutoring marketplace using phone-OTP auth. Without this, expect a rejection for
-> "unable to sign in."
+> **Give reviewers a working account.** Login is **phone-OTP** and the codes go by
+> SMS to Ghanaian numbers, which a store reviewer abroad cannot receive. Sua has a
+> built-in path for this: the `review:accounts` command creates a demo tutor and a
+> demo parent that sign in with the fixed code in `APP_REVIEW_CODE`, walled off from
+> every real user (setup: `SUA-DEPLOYMENT.md` §6, "Store-review demo accounts").
+> Refresh them before each submission. Paste into App Store Connect → **App Review
+> Information** (sign-in required, notes) and Play Console → **App access**:
+>
+> ```
+> Sua is a tutoring marketplace in Ghana. Sign-in is by phone number and a
+> one-time code. Codes are sent by SMS to Ghanaian numbers only, so these demo
+> accounts accept a fixed code instead.
+>
+> Sua Parent: phone number <9 digits after +233>, code <APP_REVIEW_CODE>
+> Sua Tutor:  phone number <9 digits after +233>, code <APP_REVIEW_CODE>
+> (the app shows +233; type only the 9 digits after it)
+>
+> The demo accounts only see each other, and all names are made up.
+> Payments are for tutoring delivered in person or online, outside the app,
+> through Paystack, so in-app purchase does not apply. The demo parent's
+> booking fee is paid from a booking credit, so booking a lesson does not
+> ask for a card.
+> Check-in and joining a lesson open 15 minutes before it starts.
+> Account deletion: Profile -> Privacy -> Delete my account. If you made a
+> booking, cancel it first (Wallet -> the booking -> Cancel booking).
+> ```
 
 ---
 
@@ -479,5 +499,5 @@ eas submit --profile production --platform ios
 - [x] `EXPO_PUBLIC_API_URL` set to the real API host in both `eas.json`s, real `version`, both apps' `eas init`, Maps key in **both** apps — ✅ done (pinned by `mobile/scripts/store-config.test.mjs`). ⚠️ The map stays gated off until **billing** is enabled on `sua-gh` and the key is restricted to both packages — see §3.
 - [x] **In-app account-deletion path shipped** (§2).
 - [ ] Listing text, screenshots, feature graphic, content rating, data disclosures ready.
-- [ ] Demo account + OTP instructions written for reviewers.
+- [ ] Demo accounts created and refreshed (`review:accounts`), `APP_REVIEW_CODE` set, and the §5 reviewer note pasted into both stores with the real numbers.
 - [ ] Drop the real `eas submit` credentials into `credentials/` (ASC API key `.p8` / Play service-account JSON — block scaffolded).

@@ -134,11 +134,14 @@ anything queued at once instead of waiting a minute.
 
 ## 8. In-person check-in (both phones, side by side)
 
-This needs a lesson that is paid for (5.5). The app says check-in opens 15 minutes before the lesson, but the
-API accepts it earlier, so you can test at any time before it starts.
+This needs a lesson that is paid for (5.5). Check-in opens **15 minutes before** the lesson starts, and the app
+and the API both refuse it earlier, so plan the time: at 4.4, book the hour you will test at (for example 4pm
+today) and come back at 3:45. 8.4 and section 9 each need another lesson, so booking the same hour on several
+days of the week saves rebooking.
 
 | # | Do | Pass if |
 |---|---|---|
+| 8.0 | More than 15 minutes before a lesson: Tutor → the lesson. | **I've arrived — check in** and **Parent not home** are greyed out, and a note says when check-in opens. At that time they come alive without leaving the screen. |
 | 8.1 | Tutor → the lesson → **I've arrived — check in**. | A QR code with a typed code under it (like `ABCD-EFGH`) and a countdown. |
 | 8.2 | Parent → the lesson → **Scan tutor’s code**. Deny the camera, then deny it again. | The second time the button changes to **Open settings**, and that opens the app's settings page. |
 | 8.3 | Parent → **Enter code** → type the code from the tutor's screen in lower case, without the dash. | The lesson opens on **both** phones within a few seconds, without refreshing. |
@@ -148,14 +151,15 @@ API accepts it earlier, so you can test at any time before it starts.
 
 ## 9. Switch to online and join (both phones + a third device)
 
-Skip this section if the tutor offers in-person lessons only.
+Skip this section if the tutor offers in-person lessons only. Joining online is held to the same window as
+section 8: **Join session** is greyed out until 15 minutes before the lesson.
 
 | # | Do | Pass if |
 |---|---|---|
 | 9.1 | Tutor → the arrangement's changes → **Propose a change** → switch the mode to online. Parent → **Approve**. | Upcoming lessons now show as online on both phones. |
 | 9.2 | Tutor → an online lesson → paste a Google Meet, Zoom or Teams link → save. Then try a WhatsApp link. | The meeting link saves. The WhatsApp link is refused on screen. |
 | 9.3 | Parent → the lesson → **Open meeting**. | The meeting app or the browser opens at that link. |
-| 9.4 | Parent → **Get a join link** → share it to the third device. Open it there and press join. | The page opens with no login and joins, then offers the lesson link. The parent's phone gets a notice that the child joined. |
+| 9.4 | Parent → **Get a join link** → share it to the third device. Open it there and press join. If you are early, the page says when check-in opens and keeps the button: press it again once it is open. | The page opens with no login and joins, then offers the lesson link. The parent's phone gets a notice that the child joined. An early press does not use up the link. |
 | 9.5 | Tutor and parent both tap **Join session** within 10 minutes of each other. | The lesson opens on both phones. |
 
 ## 10. Offline, relaunch and saved data (either phone)

@@ -136,8 +136,15 @@ describe('virtual sessions & amendments (Phase 7)', () => {
     });
 
     // A helper to (re)create a future in-person scheduled session for the subject.
-    const makeFutureSession = async (mode: 'in_person' | 'virtual' = 'in_person') => {
-        const start = futureStart();
+    //
+    // `checkinOpen` puts it 10 minutes ahead instead of days ahead: check-in (and
+    // joining an online lesson) opens 15 minutes before the start, so a session
+    // a test is about to join must sit inside that window.
+    const makeFutureSession = async (
+        mode: 'in_person' | 'virtual' = 'in_person',
+        opts: { checkinOpen?: boolean } = {},
+    ) => {
+        const start = opts.checkinOpen ? new Date(Date.now() + 10 * 60_000) : futureStart();
         return ds.getRepository(Session).save(
             ds.getRepository(Session).create({
                 contractId,
@@ -263,7 +270,7 @@ describe('virtual sessions & amendments (Phase 7)', () => {
         let virtualSessionId: string;
 
         beforeAll(async () => {
-            const s = await makeFutureSession('virtual');
+            const s = await makeFutureSession('virtual', { checkinOpen: true });
             virtualSessionId = s.id;
         });
 
@@ -368,7 +375,7 @@ describe('virtual sessions & amendments (Phase 7)', () => {
             ).toBe(0);
 
             // Once the contract HAS a room, later lessons inherit it — no nudge.
-            const opened = await makeFutureSession('virtual');
+            const opened = await makeFutureSession('virtual', { checkinOpen: true });
             await http
                 .post(`/sessions/${opened.id}/join`)
                 .set(auth(teacherToken))
@@ -463,7 +470,7 @@ describe('virtual sessions & amendments (Phase 7)', () => {
 
         it('hands the student the meeting room when the tutor has shared one', async () => {
             // Without this the child is marked present and then left on a dead end.
-            const s = await makeFutureSession('virtual');
+            const s = await makeFutureSession('virtual', { checkinOpen: true });
             await http
                 .post(`/sessions/${s.id}/join`)
                 .set(auth(teacherToken))
@@ -492,7 +499,7 @@ describe('virtual sessions & amendments (Phase 7)', () => {
             // settled — and delivered no call. applyVirtualJoin accepted a link and
             // both clients passed nothing, and the payload was only written on OPEN, so
             // a tutor who joined first lost their link when the parent's join opened it.
-            const session = await makeFutureSession('virtual');
+            const session = await makeFutureSession('virtual', { checkinOpen: true });
             const link = 'https://zoom.us/j/98765432101';
 
             await http
@@ -520,7 +527,7 @@ describe('virtual sessions & amendments (Phase 7)', () => {
         });
 
         it('rejects a link that is not an openable URL', async () => {
-            const session = await makeFutureSession('virtual');
+            const session = await makeFutureSession('virtual', { checkinOpen: true });
             await http
                 .post(`/sessions/${session.id}/join`)
                 .set(auth(teacherToken))
@@ -568,7 +575,7 @@ describe('virtual sessions & amendments (Phase 7)', () => {
             // …and cannot smuggle one in through the join route, which admits both
             // parties. A join-time link becomes the standing room, so without this a
             // family could redirect every later lesson to a room they control.
-            const session = await makeFutureSession('virtual');
+            const session = await makeFutureSession('virtual', { checkinOpen: true });
             await http
                 .post(`/sessions/${session.id}/join`)
                 .set(auth(parentToken))
@@ -577,7 +584,7 @@ describe('virtual sessions & amendments (Phase 7)', () => {
         });
 
         it('a lesson that already opened keeps the room it actually used', async () => {
-            const session = await makeFutureSession('virtual');
+            const session = await makeFutureSession('virtual', { checkinOpen: true });
             const used = 'https://zoom.us/j/33333333333';
             await http.post(`/sessions/${session.id}/join`).set(auth(teacherToken)).send({ externalLink: used }).expect(200);
             await http.post(`/sessions/${session.id}/join`).set(auth(parentToken)).send({}).expect(200);

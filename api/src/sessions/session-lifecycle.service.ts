@@ -19,6 +19,7 @@ import type {
     VirtualJoinResponse,
 } from '@sua/shared';
 import {
+    checkinOpensAt,
     isAllowedMeetingLink,
     MEETING_LINK_REFUSED,
     RESOLVABLE_STUCK_STATUSES,
@@ -47,6 +48,7 @@ import {
 import { WardDeviceService } from '../parents/ward-device.service';
 import { RedisService } from '../redis/redis.service';
 import { checkinTokenHash, generateNonce, verifyCheckinToken } from './checkin-token';
+import { assertCheckinOpen } from './checkin-window';
 import { SessionEventsService } from './session-events.service';
 import { NoAccessDto } from './dto/no-access.dto';
 import { ScanDto } from './dto/scan.dto';
@@ -95,6 +97,11 @@ export class SessionLifecycleService {
         }
         if (!['scheduled', 'reminded', 'teacher_arrived'].includes(session.status)) {
             throw new BadRequestException(`Cannot arrive from status '${session.status}'`);
+        }
+        // The first arrival opens the check-in, so it is the one held to the
+        // window. Re-showing the code after that (teacher_arrived) is not.
+        if (session.status !== 'teacher_arrived') {
+            assertCheckinOpen(session.scheduledStart);
         }
         const token = await this.mintToken(sessionId, 'open', teacherId);
         if (session.status !== 'teacher_arrived') {
@@ -229,7 +236,11 @@ export class SessionLifecycleService {
         await this.assertContractNotSuspended(session);
 
         const code = randomBytes(4).toString('hex'); // 8 hex chars, human-shareable
-        const ttl = this.config.env.STUDENT_JOIN_CODE_TTL_SECONDS;
+        // The code can only be used once check-in opens, so it lives until the
+        // usual lifetime AFTER that. A link a parent sends the evening before
+        // would otherwise expire before the child could use it.
+        const untilOpen = Math.max(0, checkinOpensAt(session.scheduledStart).getTime() - Date.now());
+        const ttl = this.config.env.STUDENT_JOIN_CODE_TTL_SECONDS + Math.ceil(untilOpen / 1000);
         await this.redis.client.set(
             `sjoin:${code}`,
             JSON.stringify({ sessionId, parentId, wardId: session.wardId }),
@@ -261,9 +272,14 @@ export class SessionLifecycleService {
         if (!raw) {
             throw new BadRequestException('Invalid or expired join code');
         }
-        await this.redis.client.del(key); // single-use
         const { sessionId, parentId } = JSON.parse(raw) as { sessionId: string; parentId: string };
         const session = await this.mustSession(sessionId);
+        // Checked BEFORE the code is spent: a child who taps the link early must
+        // be able to use the same link once the window opens, not need a new one.
+        if (['scheduled', 'reminded'].includes(session.status)) {
+            assertCheckinOpen(session.scheduledStart);
+        }
+        await this.redis.client.del(key); // single-use
         if (session.mode !== 'virtual') throw new BadRequestException('Not a virtual session');
         await this.assertContractNotSuspended(session);
         const result = await this.applyVirtualJoin(session, 'parent', {
@@ -286,6 +302,11 @@ export class SessionLifecycleService {
     ): Promise<VirtualJoinResponse> {
         if (!['scheduled', 'reminded', 'open'].includes(session.status)) {
             throw new BadRequestException(`Cannot join from status '${session.status}'`);
+        }
+        // Joining a lesson that is already open is a rejoin (a dropped call) and
+        // is always allowed; only the taps that START the lesson wait for the window.
+        if (session.status !== 'open') {
+            assertCheckinOpen(session.scheduledStart);
         }
         // A link sent with the join is the TUTOR's room, under the tutor setting
         // only. The join route admits both parties, so without this a PARENT
@@ -382,6 +403,12 @@ export class SessionLifecycleService {
         if (session.teacherId !== teacherId) throw new ForbiddenException('Not your session');
         if (!['scheduled', 'reminded', 'teacher_arrived'].includes(session.status)) {
             throw new BadRequestException(`Cannot report no-access from status '${session.status}'`);
+        }
+        // "Nobody was home" pays the tutor part of the lesson from the family's
+        // escrow, and a tutor can only know it at the door. Before this it was
+        // accepted at any time, so a claim could be made days ahead.
+        if (session.status !== 'teacher_arrived') {
+            assertCheckinOpen(session.scheduledStart);
         }
         await this.events.transition(session, 'no_access', {
             eventType: 'parent_not_available',

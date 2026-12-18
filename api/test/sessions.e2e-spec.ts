@@ -160,8 +160,8 @@ describe('session lifecycle (Phase 3)', () => {
         wardId,
         mode: 'in_person',
         status: 'scheduled',
-        scheduledStart: new Date(Date.now() + 3_600_000),
-        scheduledEnd: new Date(Date.now() + 7_200_000),
+        scheduledStart: new Date(Date.now() + 10 * 60_000),
+        scheduledEnd: new Date(Date.now() + 70 * 60_000),
         amountMinor: 9000,
         currency: 'GHS',
         ...extra,
@@ -480,6 +480,72 @@ describe('session lifecycle (Phase 3)', () => {
 
     const closed = await http.post(`/sessions/${session.id}/virtual-close`).set(auth(teacherToken)).expect(200);
     expect(closed.body.status).toBe('closed');
+  });
+
+  describe('check-in window (opens 15 minutes before the start)', () => {
+    const inAnHour = () => ({
+      scheduledStart: new Date(Date.now() + 60 * 60_000),
+      scheduledEnd: new Date(Date.now() + 120 * 60_000),
+    });
+    const intoWindow = (id: string) =>
+      ds.getRepository(Session).update(id, {
+        scheduledStart: new Date(Date.now() + 10 * 60_000),
+        scheduledEnd: new Date(Date.now() + 70 * 60_000),
+      });
+
+    it('refuses an in-person arrival before the window, then accepts it inside', async () => {
+      const session = await insertSession(inAnHour());
+      const early = await http.post(`/sessions/${session.id}/arrive`).set(auth(teacherToken)).expect(400);
+      expect(early.body.message).toMatch(/^Check-in opens (today|tomorrow) at .+, 15 minutes before the lesson starts\.$/);
+      // Nothing happened: no transition, no code.
+      expect((await ds.getRepository(Session).findOneByOrFail({ id: session.id })).status).toBe('scheduled');
+      expect(await ds.getRepository(CheckinToken).count({ where: { sessionId: session.id } })).toBe(0);
+
+      await intoWindow(session.id);
+      const ok = await http.post(`/sessions/${session.id}/arrive`).set(auth(teacherToken)).expect(200);
+      expect(ok.body.nonce).toBeTruthy();
+    });
+
+    it('refuses "nobody was home" before the window — it pays the tutor from escrow', async () => {
+      const session = await insertSession(inAnHour());
+      await http.post(`/sessions/${session.id}/no-access`).set(auth(teacherToken)).send({}).expect(400);
+      expect((await ds.getRepository(Session).findOneByOrFail({ id: session.id })).status).toBe('scheduled');
+
+      await intoWindow(session.id);
+      const ok = await http.post(`/sessions/${session.id}/no-access`).set(auth(teacherToken)).send({}).expect(200);
+      expect(ok.body.status).toBe('no_access');
+    });
+
+    it('refuses either side joining an online lesson early, but never a rejoin of an open one', async () => {
+      const session = await insertSession({ ...inAnHour(), contractSubjectId: csVirtual, mode: 'virtual' });
+      await http.post(`/sessions/${session.id}/join`).set(auth(teacherToken)).send({}).expect(400);
+      await http.post(`/sessions/${session.id}/join`).set(auth(parentToken)).send({}).expect(400);
+
+      // A lesson already open (a dropped call) can always be rejoined.
+      await ds.getRepository(Session).update(session.id, { status: 'open', openedAt: new Date() });
+      await http.post(`/sessions/${session.id}/join`).set(auth(parentToken)).send({}).expect(200);
+    });
+
+    it('keeps a child\'s join code usable when they tap it early', async () => {
+      const session = await insertSession({ ...inAnHour(), contractSubjectId: csVirtual, mode: 'virtual' });
+      const issued = await http
+        .post(`/sessions/${session.id}/student-join-code`)
+        .set(auth(parentToken))
+        .expect(201);
+      // It lives until the usual 30 minutes AFTER check-in opens (45 min from now),
+      // not 30 minutes from now, which would be before the child could use it.
+      const lifeMs = new Date(issued.body.expiresAt).getTime() - Date.now();
+      expect(lifeMs).toBeGreaterThan(74 * 60_000);
+      expect(lifeMs).toBeLessThan(76 * 60_000);
+
+      const early = await http.post('/sessions/student-join').send({ code: issued.body.code }).expect(400);
+      expect(early.body.message).toContain('Check-in opens');
+
+      // The early tap did not spend the code.
+      await intoWindow(session.id);
+      const joined = await http.post('/sessions/student-join').send({ code: issued.body.code }).expect(200);
+      expect(joined.body.bothJoined).toBe(false);
+    });
   });
 
   it('enforces role-based access on session actions', async () => {

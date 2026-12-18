@@ -93,6 +93,8 @@ sua/
 - Install:   `pnpm install`  (Node 22, `corepack enable`)
 - All:       lint `pnpm lint` · typecheck `pnpm typecheck` · unit tests `pnpm test` · build `pnpm build`
 - API:       `pnpm --filter @sua/api start:dev` · integration tests `pnpm --filter @sua/api test:e2e`
+             · store-review demo accounts `pnpm --filter @sua/api review:accounts --tutor <+233…> --parent <+233…>`
+             (`--list`, `--remove <+233…>`), signed in with `APP_REVIEW_CODE` — see "Store reviewers can sign in".
 - Admin:     `pnpm --filter @sua/admin dev`
 - Site:      `pnpm --filter @sua/site preview` (build + serve `site/dist` on :4321) · `pnpm --filter @sua/site test`
              · illustrations are code in `site/illustrations.mjs`; fonts are committed in `site/assets/fonts/`.
@@ -7578,6 +7580,7 @@ sua/
     device-test line now points at the phone test, and the link-preview line records that the tags and image are
     served (only the WhatsApp paste remains).
   - **⚠️ Found, NOT changed: the "Check-in opens 15 minutes before the session" note is not enforced.**
+    *(✅ enforced since — see "Check-in opens 15 minutes before a lesson")*
     `SessionLifecycleService.arrive` accepts an arrival at any time before the lesson. The phone test relies on that
     to run check-in early. Whether the API should enforce a window (and what happens to a tutor who arrives early) is
     a product decision.
@@ -7587,3 +7590,91 @@ sua/
     the lesson, the booking, help, Find from Home and back, and the lesson-location screen in both apps. The only
     errors were the two expected 404s for a test tutor who is not in search.
   - **Still needs a phone:** everything native, which is what the new script is for.
+
+- **Check-in opens 15 minutes before a lesson, and the API enforces it (DONE).** Approved 2026-12. The tutor app said
+  "Check-in opens 15 minutes before the session" while `arrive` accepted an arrival at any time. **No migration.**
+  - **The rule is one shared constant**, `CHECKIN_OPENS_MINUTES_BEFORE = 15`, with `checkinOpensAt`/`checkinIsOpen`
+    in `@sua/shared` `sessions.ts`. `api/src/sessions/checkin-window.ts` throws a **400** naming the time in Accra
+    ("Check-in opens today at 3:45pm, 15 minutes before the lesson starts.", via the reminders' `whenPhrase`).
+  - **Held to it: the steps that START a lesson.** A tutor's in-person `arrive`, either side's first online `join`,
+    a child's `student-join` redeem, and **"Parent not home"** (`no-access`).
+    - Not held to it: re-showing the code from `teacher_arrived`, and rejoining an `open` lesson (a dropped call).
+  - **⚠️ "Parent not home" was a money hole.** It pays the tutor `no_access_fee_bps` of the lesson from the family's
+    escrow, and it was accepted from `scheduled` at any time, so a tutor could claim it days ahead. Including it went
+    slightly past the letter of "enforce the check-in window", deliberately: a tutor can only know nobody is home at
+    the door.
+  - **A child's join code:** an early redeem is refused **before** the code is spent, so the same link works once
+    the window opens. The code now lives `STUDENT_JOIN_CODE_TTL_SECONDS` after the window opens, not after issue,
+    because a link a parent sends the evening before would otherwise expire unused. The join page keeps the button
+    ("Try again") after a refusal, and its "ask for a new link" line now applies only to an expired code.
+  - **Apps:** the shared `useCheckinWindow` hook (`mobile-core/src/checkin`) holds back the tutor's **I've arrived**,
+    **Join session** and **Parent not home** buttons, and the parent's **Join session**, with a note saying when
+    check-in opens. One timer wakes the screen at the moment it opens, rather than a once-a-second tick, and is
+    capped at an hour because `setTimeout` fires at once above 2^31 ms. An unreadable start time reads as open: the
+    API is the gate.
+  - **Phone test §8/§9** now say to book the hour you will test at, since a lesson can no longer be checked into early.
+  - **Fixtures:** lessons a test is about to join now start 10 minutes ahead (`checkinOpen: true` in the Phase-7 and
+    meeting-room suites, a 10-minute default in `sessions.e2e`). One meeting-room assertion was passing for the wrong
+    reason (the window's 400 standing in for a refused link) and now checks the message.
+  - **Verified:** `sessions.e2e` +4. Probes: each of the four guards removed fails exactly its own test.
+    Browser (both web builds against a local API): a lesson 2 hours away shows "Check-in opens at …" with every
+    check-in button greyed out, in both apps and both modes; 10 minutes away the note goes and the buttons work.
+
+- **Store reviewers can sign in, to demo accounts walled off from real users (DONE).** Approved 2026-12, as
+  recommended. Apple and Google test from abroad and cannot receive an SMS sent to a Ghanaian number, and there was
+  no other way in: expect an "unable to sign in" rejection without it. **No migration.**
+  - **Which accounts are demo accounts is an `audit_log` row** (`entity_type = review_account`,
+    `review.account_marked`, actor System Sentinel). It is written only by the new **`review:accounts`** command,
+    which creates the account and its mark in ONE transaction, so a crash cannot leave an unmarked account a later
+    run would mistake for a real person's. The schema has no column for it, and the row is also the record of who
+    set it up and when (the payout-switch pattern). `ReviewAccountsService` (leaf `ReviewAccountsModule`) reads them,
+    cached 30s.
+  - **The fixed code.** `APP_REVIEW_CODE` (empty = off) is issued INSTEAD of an SMS, only for a marked account.
+    - It goes through the normal challenge: expiry, attempt cap and single use all apply, so it is no faster to
+      guess than a real code. The response is identical either way.
+    - **A real person's number always gets a real SMS**, even if someone lists it by mistake: the code applies only
+      to an account the command created.
+    - A bad code (wrong length, one repeated digit, a run like `123456`) is **ignored with a boot warning**, never
+      fatal: taking the API down over a demo setting would stop every real user signing in.
+  - **The wall:**
+    - **Search:** `GET /teachers` and `GET /teachers/:id` now read a sign-in when one is sent (new
+      `OptionalJwtAuthGuard`). An `Authorization` header that is present must be valid (401), so an expired token
+      refreshes rather than quietly getting the anonymous list. A demo parent sees only demo tutors; everyone else,
+      signed in or not, never sees one (404 by id).
+    - **Booking:** `createBooking` refuses across the wall in both directions, with the same "not available" message.
+    - **No "unmark", on purpose.** A demo tutor that lost its mark would drop straight into real families' search.
+      `--remove` erases the account instead; it stays marked and hidden, and its number is free again.
+  - **The command:** `review:accounts --tutor <+233…> --parent <+233…>` creates or refreshes; `--list`; `--remove`.
+    - **The demo tutor:** approved with no documents, which is fine only because nobody real can see it. It has a
+      `verification_reviews` row saying so, teaches JHS and SHS at the middle of today's price band, is open Mon–Sat
+      8am–8pm in central Accra, has signed the current Child Safety version, and carries the verified badge and a
+      wallet.
+    - **The demo parent:** one child (Esi Demo, JHS) and booking credit for five booking fees, so booking a lesson
+      settles the fee from credit and never reaches a live card payment. That is the existing credit mechanism: no
+      money moves and no ledger post.
+    - **Names:** everyone's surname is "Demo", because Home titles itself after the surname ("The Demo home"); the
+      browser pass caught "The (Demo) home" with an earlier naming.
+    - **Re-runnable:** it tops the credit back up and re-adds a removed child, refuses a number that belongs to a
+      real account, a demo account of the other role, or a demo account that is not active (e.g. suspended after a
+      reviewer filed a safety concern), and never prints the code.
+  - **Docs:** `SUA-DEPLOYMENT.md` §6 "Store-review demo accounts" (setup and what the code can and cannot do).
+    `SUA-STORE-SUBMISSION.md` §5 carries the reviewer note to paste into App Store Connect and Play Console. Also the
+    go-live checklist, both env templates, and `render.yaml` (`APP_REVIEW_CODE`, `sync: false`; blank = off).
+    `setup-e2e` pins the code empty so a shell cannot hand every demo account the fixed code in other suites.
+  - **Verified:**
+    - New `review-accounts.e2e-spec` (12), `otp.service.spec` +3, `review-code.spec` (2).
+    - **Probes, each failing exactly its own tests:** the code given to any account (1), no search wall (2), no
+      booking wall (1), anonymous answer on a bad token (2), and the command adopting a real account (1).
+    - **⚠️ The first probe passed with the guard removed:** the "real number" test used a number with no account,
+      so the account check never ran. The test now signs in as an existing real account.
+    - **The command, run for real** against the dev database: create, refresh, list, a real number refused, and a
+      weak code reported.
+    - **Browser:** a reviewer types the demo number and the fixed code into the real Sua Parent login, lands on Home
+      with no SMS logged, and Find returns only "Kofi Demo". Zero console errors.
+    - **Sweep:** `pnpm -r typecheck` · `pnpm lint` · unit (api 772, shared 129, admin 58, mobile-core 172, site 24,
+      scripts 19) · `pnpm build` · **full e2e 48 suites / 528 tests**.
+  - **⚠️ Method note:** shared runs **Jest**, not Vitest. A new test that imported `vitest` passed when run by hand
+    with `npx vitest` and failed the real `pnpm test`. Run a package's tests with its own script.
+  - **Needed from the user before submitting:** two numbers Nesisoft owns, the command run in the API's Shell,
+    `APP_REVIEW_CODE` set on Render, and the §5 note pasted into both stores with the real numbers.
+

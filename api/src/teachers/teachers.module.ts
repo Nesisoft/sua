@@ -1,3 +1,4 @@
+import { ReviewAccountsModule } from '../identity/review/review-accounts.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CommsModule } from '../comms/comms.module';
@@ -51,6 +52,8 @@ import { TeachersService } from './teachers.service';
     // Admins are paged when a photo arrives for review; the tutor is told the
     // outcome. Leaf module, no cycle.
     CommsModule,
+    // Store-review demo tutors are kept out of real families' search. Leaf module.
+    ReviewAccountsModule,
   ],
   // Self-service controller is registered first so GET /teachers/me resolves
   // before the public GET /teachers/:id wildcard.

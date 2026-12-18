@@ -18,6 +18,7 @@
     "admin:phone": "ts-node -r tsconfig-paths/register src/identity/admin-phone.cli.ts",
     "user:role": "ts-node -r tsconfig-paths/register src/identity/user-role.cli.ts",
     "kyc:encrypt": "ts-node -r tsconfig-paths/register src/teachers/kyc-encrypt.cli.ts",
+    "review:accounts": "ts-node -r tsconfig-paths/register src/identity/review-accounts.cli.ts",
     "meet:test": "ts-node -r tsconfig-paths/register src/contracts/meeting-rooms/meet-test.cli.ts"
   },
   "dependencies": {

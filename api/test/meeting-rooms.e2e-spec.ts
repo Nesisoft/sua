@@ -165,8 +165,15 @@ describe('lesson rooms (migration 0020)', () => {
   const confirm = (bookingId: string) =>
     http.post(`/admin/bookings/${bookingId}/confirm`).set(auth(adminToken)).send({}).expect(200);
 
-  async function makeSession(contractId: string, lineId: string, tutor = teacherId) {
-    const start = new Date(Date.now() + 2 * 86_400_000);
+  // `checkinOpen` starts it 10 minutes ahead, inside the check-in window, for a
+  // lesson a test is about to join; otherwise two days ahead.
+  async function makeSession(
+    contractId: string,
+    lineId: string,
+    tutor = teacherId,
+    opts: { checkinOpen?: boolean } = {},
+  ) {
+    const start = new Date(Date.now() + (opts.checkinOpen ? 10 * 60_000 : 2 * 86_400_000));
     return ds.getRepository(Session).save(
       ds.getRepository(Session).create({
         contractId,
@@ -252,17 +259,18 @@ describe('lesson rooms (migration 0020)', () => {
         .set(auth(teacherToken))
         .send({ externalLink: 'https://us02web.zoom.us/j/98765432101' })
         .expect(200);
-      const session = await makeSession(contractId, lineId);
+      const session = await makeSession(contractId, lineId, teacherId, { checkinOpen: true });
       const seen = await sessionAs(parentToken, session.id);
       expect(seen.externalLink).toBe('https://us02web.zoom.us/j/98765432101');
       expect(seen.meetingRoomBy).toBe('tutor');
 
       // A join with an unaccepted link is refused too, not silently stored.
-      await http
+      const badJoin = await http
         .post(`/sessions/${session.id}/join`)
         .set(auth(teacherToken))
         .send({ externalLink: 'https://example.com/room' })
         .expect(400);
+      expect(badJoin.body.message).not.toContain('Check-in opens');
     });
 
     it('stops showing a link once the arrangement is not live, and never shows an unaccepted one', async () => {
@@ -404,7 +412,7 @@ describe('lesson rooms (migration 0020)', () => {
         .expect(410);
       expect(gone.body.message).toContain('update the Sua Tutor app');
 
-      const session = await makeSession(contractId, lineId);
+      const session = await makeSession(contractId, lineId, teacherId, { checkinOpen: true });
       // Ignored, not refused: an old build still sends what it had on screen,
       // and refusing would stop the lesson opening.
       const joined = await http
