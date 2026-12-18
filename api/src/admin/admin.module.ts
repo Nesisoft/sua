@@ -35,6 +35,7 @@ import { AdminVerificationService } from './admin-verification.service';
 import { BookingMatchController } from './booking-match.controller';
 import { CommsModule } from '../comms/comms.module';
 import { BookingMatchService } from './booking-match.service';
+import { ContractsModule } from '../contracts/contracts.module';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { BookingMatchService } from './booking-match.service';
     BookingModule,
     WalletModule,
     ObservabilityModule,
+    ContractsModule, // MeetingRoomService — a confirmed online match gets its room
   ],
   controllers: [
     AdminVerificationController,

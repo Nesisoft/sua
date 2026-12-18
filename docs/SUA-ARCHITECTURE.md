@@ -107,7 +107,7 @@ The recommendation is shaped deliberately by reuse against your existing portfol
 | **Messaging fallback** | **Hubtel SMS / USSD**, Arkesel or Termii as alternates | SMS fallback for all critical alerts; USSD for feature-phone session-status checks. |
 | **Push** | **Firebase Cloud Messaging** | Standard, free, reliable on Android (the dominant platform). |
 | **Document storage** | **S3-compatible (Cloudflare R2 / Backblaze B2)** | Private buckets, signed URLs, encryption at rest for KYC docs. |
-| **Virtual sessions (launch)** | **External (Google Meet / WhatsApp) + in-app dual-tap logging** | Do not build video at launch, exactly as §6.4 says. Embed later via Daily.co / 100ms / Jitsi. |
+| **Virtual sessions (launch)** | **External video + in-app dual-tap logging.** The room is either a link the tutor pastes (Google Meet, Zoom or Teams only — `MEETING_ROOM_PROVIDER=tutor`, the default) or a Google Meet room **Sua creates** per online arrangement from its Workspace account and locks when the arrangement ends or the tutor is suspended (`google`, migration 0020, decision 2026-12) | Video is still not built into the apps. WhatsApp and any other site are refused. Embed later via Daily.co / 100ms / Jitsi. |
 | **Search / distance** | **pg_trgm + PostGIS (or geohash prefix)** | Teacher discovery by subject, level, mode, distance, rating. |
 
 ---

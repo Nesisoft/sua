@@ -262,6 +262,15 @@ services:
         sync: false
       - key: APNS_TEAM_ID
         sync: false
+      # Lesson rooms (migration 0020). MEETING_ROOM_PROVIDER is `tutor` unless set;
+      # set `google` only on the day the revised Privacy Policy naming Google Meet
+      # is published, after `meet:test` passes. See SUA-DEPLOYMENT §2a.
+      - key: MEETING_ROOM_PROVIDER
+        sync: false
+      - key: GOOGLE_MEET_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: GOOGLE_MEET_ORGANIZER
+        sync: false
 
   # --- Admin web (static Vite build) — OPTIONAL --------------------------------
   # One-platform option. Prefer Cloudflare Pages if you want a separate CDN.
@@ -349,6 +358,10 @@ services:
       # its own. Must be https://.
       - key: SITE_URL
         sync: false # https://sua.nesisoft.com
+      # `sua` once Sua creates the Google Meet rooms (same day as the API's
+      # MEETING_ROOM_PROVIDER=google); unset means the tutor provides them.
+      - key: SITE_ONLINE_LESSON_ROOMS
+        sync: false
     routes:
       - type: rewrite
         source: /404

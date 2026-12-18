@@ -11,7 +11,13 @@ import {
   Session,
   Subject,
   User,
+  Ward,
 } from '../database/entities';
+import { AppConfigService } from '../config/app-config.service';
+import { googleMeetConfigIssue } from '../config/env.schema';
+import { GoogleMeetProvider } from './meeting-rooms/google-meet.provider';
+import { MEETING_ROOM_PROVIDER } from './meeting-rooms/meeting-room-provider';
+import { MeetingRoomService } from './meeting-rooms/meeting-room.service';
 import { SessionsModule } from '../sessions/sessions.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminContractsController } from './admin-contracts.controller';
@@ -42,6 +48,7 @@ import { MeetingPointService } from './meeting-point.service';
       Subject,
       PricingBand,
       User,
+      Ward,
     ]),
     SessionsModule,
     WalletModule,
@@ -55,7 +62,26 @@ import { MeetingPointService } from './meeting-point.service';
     MeetingPointController,
     AdminMeetingPointController,
   ],
-  providers: [AmendmentsService, ContractLifecycleService, ContractStopService, MeetingLinkService, MeetingPointService],
-  exports: [ContractLifecycleService, MeetingPointService],
+  providers: [
+    AmendmentsService,
+    ContractLifecycleService,
+    ContractStopService,
+    MeetingLinkService,
+    MeetingPointService,
+    MeetingRoomService,
+    {
+      // Sua's Google Meet rooms. The provider exists whenever the Google keys
+      // are valid — not only under MEETING_ROOM_PROVIDER=google — so rooms
+      // created while the setting was on can still be locked after it is
+      // switched back. Without keys there is no provider and Sua manages no rooms.
+      provide: MEETING_ROOM_PROVIDER,
+      inject: [AppConfigService],
+      useFactory: (config: AppConfigService) =>
+        googleMeetConfigIssue({ ...config.env, MEETING_ROOM_PROVIDER: 'google' }) === null
+          ? new GoogleMeetProvider(config)
+          : null,
+    },
+  ],
+  exports: [ContractLifecycleService, MeetingPointService, MeetingRoomService],
 })
 export class ContractsModule {}

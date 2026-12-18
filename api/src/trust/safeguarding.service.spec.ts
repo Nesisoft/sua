@@ -33,6 +33,7 @@ describe('SafeguardingService.evaluate (unit)', () => {
     const scheduling = { generate: jest.fn(), removeUpcoming: jest.fn().mockResolvedValue(0) };
     const notifications = { record: jest.fn(), recordMany: jest.fn() };
     const audit = { record: jest.fn() };
+    const rooms = { reconcile: jest.fn().mockResolvedValue('locked') };
     const config = {
       env: {
         SAFEGUARDING_COMPLAINT_THRESHOLD: overrides.threshold ?? 3,
@@ -51,9 +52,11 @@ describe('SafeguardingService.evaluate (unit)', () => {
       settlement as never,
       sessionEvents as never,
       scheduling as never,
+      rooms as never,
     );
     return {
       service,
+      rooms,
       cases,
       complaints,
       contracts,
@@ -110,6 +113,31 @@ describe('SafeguardingService.evaluate (unit)', () => {
     expect(notifications.record).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'parent-1', template: 'sessions_paused_safeguarding' }),
     );
+  });
+
+  it('closes the lesson room the moment a tutor is frozen, and reopens it on reinstatement', async () => {
+    // A room Sua created (Google setting) must not stay open for a tutor under
+    // a safeguarding review. The room service decides what to do from the
+    // contract's NEW status, so it has to be asked after the status changes.
+    const frozen = makeService();
+    frozen.contracts.find.mockResolvedValue([
+      { id: 'contract-1', parentId: 'parent-1', teacherId: 'teacher-1', status: 'active' },
+    ]);
+    await frozen.service.evaluate('teacher-1', { welfare: true });
+    expect(frozen.rooms.reconcile).toHaveBeenCalledWith('contract-1');
+    expect(frozen.contracts.update.mock.invocationCallOrder[0]).toBeLessThan(
+      frozen.rooms.reconcile.mock.invocationCallOrder[0],
+    );
+
+    const restored = makeService({
+      openCase: {
+        id: 'case-1', teacherId: 'teacher-1', status: 'open', trigger: 'welfare_report',
+        severity: 'senior_escalation', outcome: null, assignedTo: null, createdAt: new Date(), resolvedAt: null,
+      },
+    });
+    restored.contracts.find.mockResolvedValueOnce([{ id: 'k-1', trialEndsOn: null, status: 'suspended' }]);
+    await restored.service.resolve('admin-1', 'case-1', { outcome: 'reinstated' });
+    expect(restored.rooms.reconcile).toHaveBeenCalledWith('k-1');
   });
 
   it('holds the money at freeze time — the case may still be dismissed', async () => {

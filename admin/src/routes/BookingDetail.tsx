@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import type { MeetingRoomStatusDto } from '@sua/shared';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 export function BookingDetail() {
@@ -212,6 +213,7 @@ export function BookingDetail() {
           </Card>
 
           {b.contractId && <MeetingPointAccess contractId={b.contractId} />}
+          {b.contractId && <LessonRoom contractId={b.contractId} />}
 
           {canCancelContract && (
             <Card>
@@ -441,6 +443,130 @@ function MeetingPointAccess({ contractId }: { contractId: string }) {
           </>
         )}
       </CardContent>
+    </Card>
+  );
+}
+
+const ROOM_STATUS: Record<MeetingRoomStatusDto['status'], { label: string; note: string }> = {
+  ready: { label: 'Ready', note: 'Both sides see the room on each online lesson.' },
+  pending: {
+    label: 'Being set up',
+    note: 'Google has not created the room yet. Sua tries again every 15 minutes, and ops are alerted if it keeps failing.',
+  },
+  missing: { label: 'No link yet', note: 'The tutor has not added a meeting link.' },
+  locked: { label: 'Closed', note: 'The arrangement is not live, so Sua has closed its room.' },
+  hidden: {
+    label: 'Not shown',
+    note: 'The arrangement is not live, so the link is no longer shown to anyone.',
+  },
+  none: { label: 'No room', note: 'This arrangement has no online lessons.' },
+};
+
+/**
+ * The arrangement's lesson room. Deliberately without the link: an open Google
+ * Meet room admits anyone who has it, and the room is for the two parties and
+ * the child — staff need to know whether it works, not to hold a key to it.
+ */
+function LessonRoom({ contractId }: { contractId: string }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const q = useQuery({
+    queryKey: ['admin', 'meeting-room', contractId],
+    queryFn: () => api.getMeetingRoom(contractId),
+  });
+  const room = q.data;
+  const canReset = !!room && ['ready', 'pending', 'missing'].includes(room.status) && room.online;
+  const bySua = room?.by === 'sua';
+
+  const reset = async () => {
+    setBusy(true);
+    try {
+      await api.resetMeetingRoom(contractId, reason.trim());
+      await qc.invalidateQueries({ queryKey: ['admin', 'meeting-room', contractId] });
+      toast.success(bySua ? 'New room created — both sides have been told' : 'Link cleared — the tutor has been asked for a new one');
+      setOpen(false);
+      setReason('');
+    } catch (e) {
+      toast.error(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Lesson room</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 pt-0 text-sm">
+        {q.isPending && <p className="text-xs text-muted-foreground">Loading…</p>}
+        {q.isError && <p className="text-xs text-destructive">{messageOf(q.error)}</p>}
+        {room && (
+          <>
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">Provided by</span>
+              <Badge variant="secondary">{bySua ? 'Sua (Google Meet)' : 'The tutor'}</Badge>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">Status</span>
+              <Badge variant={room.status === 'ready' ? 'default' : room.status === 'pending' ? 'destructive' : 'secondary'}>
+                {ROOM_STATUS[room.status].label}
+              </Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {room.status === 'none' && room.online
+                ? bySua
+                  ? 'Sua sets up the room when the match is confirmed.'
+                  : 'The tutor adds a link once the match is confirmed.'
+                : ROOM_STATUS[room.status].note}
+            </p>
+            {room.setAt && (
+              <p className="text-xs text-muted-foreground">Set {new Date(room.setAt).toLocaleString()}</p>
+            )}
+            {canReset && (
+              <Button variant="outline" className="w-full" onClick={() => setOpen(true)}>
+                {bySua ? 'Replace room' : 'Clear the tutor’s link'}
+              </Button>
+            )}
+            <p className="text-xs text-muted-foreground">The link itself is shown to the two parties only — never here.</p>
+          </>
+        )}
+      </CardContent>
+      <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{bySua ? 'Replace this lesson room?' : 'Clear the tutor’s link?'}</DialogTitle>
+            <DialogDescription>
+              {bySua
+                ? 'Sua creates a new Google Meet room and closes the old one, so the old link stops working. Both the family and the tutor are told.'
+                : 'The tutor is asked to add a new link before the next lesson. Both the family and the tutor are told.'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="room-reason">Why (recorded)</Label>
+            <Input
+              id="room-reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="e.g. The family says the link was shared in a group chat"
+            />
+            {reason.trim().length > 0 && reason.trim().length < 10 && (
+              <p className="text-xs text-muted-foreground">At least 10 characters.</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button disabled={busy || reason.trim().length < 10} onClick={() => void reset()}>
+              {busy ? 'Working…' : bySua ? 'Replace room' : 'Clear link'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

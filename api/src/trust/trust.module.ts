@@ -33,6 +33,7 @@ import { DisputesService } from './disputes.service';
 import { PublicReviewsController, ReviewsController } from './reviews.controller';
 import { ReviewsService } from './reviews.service';
 import { SafeguardingService } from './safeguarding.service';
+import { ContractsModule } from '../contracts/contracts.module';
 
 /**
  * Trust & operations (Phase 5): reviews, disputes + evidence, conduct
@@ -61,6 +62,7 @@ import { SafeguardingService } from './safeguarding.service';
     SessionsModule,
     CommsModule,
     ComplianceModule, // CryptoService — the welfare narrative is encrypted at rest
+    ContractsModule, // MeetingRoomService — a freeze closes the lesson room at once
   ],
   controllers: [
     ReviewsController,

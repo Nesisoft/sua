@@ -1,17 +1,25 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  GoneException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import type { MeetingLinkDto } from '@sua/shared';
+import { isAllowedMeetingLink, MEETING_LINK_REFUSED, type MeetingLinkDto } from '@sua/shared';
 import { AuditService } from '../common/audit.service';
+import { AppConfigService } from '../config/app-config.service';
 import { Contract } from '../database/entities';
 
 /**
  * The standing video room for a contract's virtual lessons (migration 0015).
  *
- * Sua provisions no rooms — the tutor supplies a URL. Before this it could only
- * be attached to a session at the moment of joining, so there was no way to set
- * one in advance and a tutor who joined alone lost it when the join window
- * expired. This is the durable place.
+ * Under MEETING_ROOM_PROVIDER=tutor (the default) the tutor supplies a URL, to
+ * their own Google Meet, Zoom or Teams room and nothing else. Under the Google
+ * setting Sua creates the room itself (MeetingRoomService) and this route is
+ * gone: a tutor cannot change a room Sua manages.
  */
 @Injectable()
 export class MeetingLinkService {
@@ -26,6 +34,7 @@ export class MeetingLinkService {
   constructor(
     @InjectRepository(Contract) private readonly contracts: Repository<Contract>,
     private readonly audit: AuditService,
+    private readonly config: AppConfigService,
   ) {}
 
   /**
@@ -36,6 +45,14 @@ export class MeetingLinkService {
    * room they control is not a capability this product should hand out.
    */
   async set(teacherId: string, contractId: string, link: string | null): Promise<MeetingLinkDto> {
+    if (this.config.env.MEETING_ROOM_PROVIDER === 'google') {
+      // Old builds still offer the link field. 410, like the old KYC upload
+      // route, so they get a reason rather than a confusing 404.
+      throw new GoneException('Sua sets up the lesson room for you now. Please update the Sua Tutor app.');
+    }
+    if (link !== null && !isAllowedMeetingLink(link)) {
+      throw new BadRequestException(MEETING_LINK_REFUSED);
+    }
     const contract = await this.contracts.findOne({ where: { id: contractId } });
     // A tutor who is not on this contract must not learn it exists, hence 404
     // rather than 403 — the same rule `MeetingPointService.setLocation` follows.
@@ -47,6 +64,11 @@ export class MeetingLinkService {
     }
     if (!(MeetingLinkService.SETTABLE as readonly string[]).includes(contract.status)) {
       throw new ForbiddenException('This arrangement is not active.');
+    }
+    if (contract.meetingSpace) {
+      // A room Sua created (while the Google setting was on). The tutor cannot
+      // replace it; an admin can reset it from the console.
+      throw new ConflictException('This arrangement uses a lesson room set up by Sua.');
     }
 
     const previous = contract.meetingLink;

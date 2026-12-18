@@ -158,6 +158,17 @@ export class Contract {
   meetingLinkSetAt!: Date | null;
 
   /**
+   * Google's id for a room Sua created (`spaces/<id>`, migration 0020). NULL
+   * for a link a tutor pasted, which Sua cannot lock or replace.
+   */
+  @Column({ name: 'meeting_space', type: 'text', nullable: true })
+  meetingSpace!: string | null;
+
+  /** When Sua closed its room because the arrangement stopped being live. */
+  @Column({ name: 'meeting_space_locked_at', type: 'timestamptz', nullable: true })
+  meetingSpaceLockedAt!: Date | null;
+
+  /**
    * Where an in-person lesson happens (migration 0013). Revealed ONLY to the
    * assigned tutor on a confirmed, live contract, and never in discovery —
    * search still matches on the coarse geohash. Read `ContractsService` before

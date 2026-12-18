@@ -12,6 +12,7 @@ import { SettlementService } from '../wallet/settlement.service';
 import { AssignCaseDto } from './dto/assign-case.dto';
 import { ResolveSafeguardingDto } from './dto/resolve-safeguarding.dto';
 import { toCaseDto, toComplaintDto } from './trust-view';
+import { MeetingRoomService } from '../contracts/meeting-rooms/meeting-room.service';
 
 /**
  * Safeguarding auto-pause (Phase 5, two-tier):
@@ -35,6 +36,7 @@ export class SafeguardingService {
     private readonly settlement: SettlementService,
     private readonly sessionEvents: SessionEventsService,
     private readonly scheduling: SessionSchedulingService,
+    private readonly rooms: MeetingRoomService,
   ) {}
 
   /** Evaluate the triggers after a complaint is recorded. Idempotent per open case. */
@@ -151,6 +153,8 @@ export class SafeguardingService {
         const restored =
           contract.trialEndsOn && contract.trialEndsOn >= today ? 'trial' : 'active';
         await this.contracts.update({ id: contract.id }, { status: restored });
+        // Reopen the lesson room the freeze closed.
+        await this.rooms.reconcile(contract.id);
         // The freeze cancelled this contract's future sessions, so put them back.
         await this.scheduling.generate(contract.id, now, horizon);
         await this.notifications.record({
@@ -250,6 +254,10 @@ export class SafeguardingService {
       { status: 'suspended' },
     );
     for (const contract of live) {
+      // First, before anything that could be slow: close Sua's lesson room and
+      // end any call in progress, so a tutor under review cannot carry on
+      // meeting the child there. Never throws; a failure pages an admin.
+      await this.rooms.reconcile(contract.id);
       await this.cancelFutureSessions(contract.id, 'Paused pending a safeguarding review');
       await this.notifications.record({
         userId: contract.parentId,

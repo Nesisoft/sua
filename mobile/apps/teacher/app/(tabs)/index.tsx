@@ -92,11 +92,14 @@ export default function Home() {
   const renewal = profile.data?.childSafetyRenewal ?? null;
   const visibility = approved ? visibilityHint(blockers) : null;
 
-  // Sua does not create meeting rooms — the tutor supplies the URL. Until they
-  // do, a virtual lesson has nowhere to happen and the family just sees "your
-  // tutor has not shared one yet". `externalLink` is inherited per contract, so
-  // this only fires for a room that genuinely does not exist yet.
-  const needsMeetingLink = upcoming.find((s) => s.mode === 'virtual' && !s.externalLink);
+  // Under the tutor setting the tutor supplies the room's URL. Until they do, a
+  // virtual lesson has nowhere to happen and the family just sees "your tutor has
+  // not shared one yet". `externalLink` is inherited per contract, so this only
+  // fires for a room that genuinely does not exist yet. A room Sua provides is
+  // never the tutor's job (`meetingRoomBy: 'sua'`).
+  const needsMeetingLink = upcoming.find(
+    (s) => s.mode === 'virtual' && !s.externalLink && s.meetingRoomBy !== 'sua',
+  );
 
   return (
     <Screen

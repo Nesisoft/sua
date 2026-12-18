@@ -470,12 +470,12 @@ describe('session lifecycle (Phase 3)', () => {
     const first = await http
       .post(`/sessions/${session.id}/join`)
       .set(auth(teacherToken))
-      .send({ externalLink: 'https://meet.example/abc' })
+      .send({ externalLink: 'https://zoom.us/j/12345678901' })
       .expect(200);
     expect(first.body.bothJoined).toBe(false);
     const second = await http.post(`/sessions/${session.id}/join`).set(auth(parentToken)).send({}).expect(200);
     expect(second.body.bothJoined).toBe(true);
-    expect(second.body.externalLink).toBe('https://meet.example/abc');
+    expect(second.body.externalLink).toBe('https://zoom.us/j/12345678901');
     expect(second.body.status).toBe('open');
 
     const closed = await http.post(`/sessions/${session.id}/virtual-close`).set(auth(teacherToken)).expect(200);

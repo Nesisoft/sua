@@ -6,8 +6,7 @@ import type {
   SessionEventDto,
   SessionEventType,
   SessionLogDto,
-  SessionStatus,
-} from '@sua/shared';
+  SessionStatus, MeetingRoomBy } from '@sua/shared';
 import { Session, SessionEvent, SessionLog } from '../database/entities';
 
 /** Allowed session_status transitions (architecture §5.1). Phase 3 covers up to `logged`. */
@@ -124,6 +123,7 @@ export class SessionEventsService {
       /** Already resolved to a URL by the caller — this mapper stays origin-free. */
       teacherPhotoUrl?: string | null;
       externalLink?: string;
+      meetingRoomBy?: MeetingRoomBy;
     },
   ): SessionDto {
     return {
@@ -151,6 +151,7 @@ export class SessionEventsService {
       teacherName: names?.teacherName,
       teacherPhotoUrl: names?.teacherPhotoUrl ?? null,
       externalLink: names?.externalLink,
+      meetingRoomBy: s.mode === 'virtual' ? names?.meetingRoomBy : undefined,
     };
   }
 

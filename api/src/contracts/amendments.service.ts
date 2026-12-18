@@ -29,6 +29,7 @@ import { SettlementService } from '../wallet/settlement.service';
 import { AdminCancelContractDto } from './dto/admin-cancel-contract.dto';
 import { ProposeAmendmentDto } from './dto/propose-amendment.dto';
 import { RespondAmendmentDto } from './dto/respond-amendment.dto';
+import { MeetingRoomService } from './meeting-rooms/meeting-room.service';
 
 const GENERATION_HORIZON_DAYS = 28;
 /** Contract states in which a subject-level amendment may be proposed. */
@@ -75,6 +76,7 @@ export class AmendmentsService {
     private readonly settlement: SettlementService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly rooms: MeetingRoomService,
   ) {}
 
   async propose(
@@ -316,6 +318,7 @@ export class AmendmentsService {
       penaltyMinor: 0,
       reason: reason ?? 'Ended by the family while the tutor was suspended',
     });
+    await this.rooms.reconcile(contract.id);
 
     // The parent hears about their money through the refund obligation the
     // settlement just recorded; the tutor needs the contract outcome itself,
@@ -353,6 +356,8 @@ export class AmendmentsService {
       penaltyMinor: 0,
       reason,
     });
+    // An ended arrangement's lesson room is closed (Google setting).
+    await this.rooms.reconcile(contract.id);
   }
 
   private async assertCancellable(contract: Contract): Promise<void> {
@@ -396,6 +401,8 @@ export class AmendmentsService {
         { contractSubjectId: cs.id, status: 'scheduled', scheduledStart: MoreThan(now) },
         { mode: cs.mode },
       );
+      // Online now: the arrangement gets its room. No longer online: it is closed.
+      await this.rooms.reconcile(contract.id);
     } else if (amendment.amendmentType === 'rate_change') {
       // Future-only: update the rate; existing (funded) sessions keep their amount.
       cs.hourlyRateMinor = payload.hourlyRateMinor as number;

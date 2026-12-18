@@ -46,6 +46,7 @@ const DIST = join(HERE, 'dist');
 const SITE = 'https://site.test';
 const buildEnv = { ...process.env, SITE_URL: SITE };
 delete buildEnv.RENDER_EXTERNAL_URL;
+delete buildEnv.SITE_ONLINE_LESSON_ROOMS;
 
 execFileSync(process.execPath, [join(HERE, 'build.mjs')], { stdio: 'pipe', env: buildEnv });
 
@@ -507,4 +508,22 @@ test('the address comes from SITE_URL, then Render, and a malformed one stops th
   });
   assert.notEqual(run.status, 0, 'the build accepted an http:// address');
   assert.match(run.stderr, /SITE_URL must be an https:\/\/ address/);
+});
+
+test('online-lesson answers match who provides the room, and default to the tutor', async () => {
+  const { onlineLessonFaq, resolveOnlineRooms } = await import('./template.mjs');
+  assert.equal(resolveOnlineRooms({}), 'tutor');
+  assert.equal(resolveOnlineRooms({ SITE_ONLINE_LESSON_ROOMS: ' sua ' }), 'sua');
+  assert.throws(() => resolveOnlineRooms({ SITE_ONLINE_LESSON_ROOMS: 'google' }), /SITE_ONLINE_LESSON_ROOMS/);
+
+  // The built site (no setting) describes the tutor's own link, as the API does by default.
+  const home = read('index.html');
+  assert.ok(home.includes('How do online lessons work?'));
+  assert.ok(home.includes('Google Meet, Zoom or Microsoft Teams'), 'the default build does not describe tutor links');
+  assert.ok(!home.includes('Sua sets up a private Google Meet room'), 'the default build claims Sua sets up rooms');
+
+  const sua = onlineLessonFaq('sua').map(([, a]) => a).join(' ');
+  assert.ok(sua.includes('Sua sets up a private Google Meet room'));
+  assert.ok(sua.includes('no Google account'));
+  assert.ok(!sua.includes('Zoom'));
 });

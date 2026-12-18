@@ -73,6 +73,70 @@ The **low-tech tier (USSD + SMS)** lives inside the API — no separate service.
 
 ---
 
+## 2a. Google Meet lesson rooms (optional — `MEETING_ROOM_PROVIDER=google`)
+
+By default (`MEETING_ROOM_PROVIDER=tutor`) a tutor pastes a link to their own Google Meet, Zoom or Teams room,
+and nothing else is accepted. With `google`, **Sua creates a Google Meet room for every online arrangement** when
+the match is confirmed, from its own Google Workspace account, and **locks** it when the arrangement ends or the
+tutor is suspended (migration 0020, `MeetingRoomService`). Sua owns the room, so Sua can close it — a tutor's own
+room it cannot. The link is shown only to the two parties (and the child's one-time join page); never in an SMS,
+a notification or the admin console.
+
+**Why Workspace and not a free Gmail account:** a free account ends any call with three or more people (tutor,
+child, parent) at **60 minutes**; Business Starter allows 24 hours. Business Starter also has **no recording, no
+transcripts and no co-hosts**, so no lesson can be recorded through Meet. And Workspace's domain-wide delegation
+lets the API act as one Sua account without a sign-in that expires, or Google's app review (the scope is
+"sensitive").
+
+**Set it up once (about an hour):**
+
+1. **Google Workspace Business Starter, one licence**, on `nesisoft.com` (or a subdomain). **Leave mail where it
+   is:** verify the domain with the TXT record Google gives you, added in **Vercel** (where `nesisoft.com`'s DNS
+   lives), and do **not** change the MX records (mail stays at Hostinger). Create one user that owns the rooms,
+   e.g. `lessons@nesisoft.com`. Nobody needs to sign in as it.
+2. **Workspace admin console → Apps → Google Workspace → Google Meet** (Meet safety / meeting settings — Google
+   moves these menus occasionally, so search the console for the setting name if a path differs):
+   - **Access / guests:** allow people outside the organisation, and people without a Google account, to join.
+   - **Host management → "Host must join before anyone else": OFF.** Sua's account never joins a lesson; with
+     this on, nobody could ever start one.
+   - Recording is not part of Business Starter; if the edition ever changes, keep recording **off**.
+3. **Google Cloud project** (the existing `sua-gh` is fine): **APIs & Services → enable "Google Meet REST API"**.
+   **IAM → Service accounts → create** one (e.g. `sua-meet`) → **Keys → add JSON key** → download it. Note its
+   **Client ID** (a long number, on the service account's details page).
+4. **Workspace admin console → Security → Access and data control → API controls → Domain-wide delegation → Add
+   new:** the Client ID from step 3, scope **`https://www.googleapis.com/auth/meetings.space.created`** — that one
+   scope and nothing else (it only reaches rooms this app created).
+5. **Render → `sua-api` → Environment:** `GOOGLE_MEET_SERVICE_ACCOUNT_JSON` = the whole JSON key file,
+   `GOOGLE_MEET_ORGANIZER` = the user from step 1. Leave `MEETING_ROOM_PROVIDER` unset (= `tutor`) for now.
+6. **Prove it works** before switching anything on: in the `sua-api` Shell, from `/repo`,
+   `node api/dist/contracts/meeting-rooms/meet-test.cli.js --keep-open` creates one real room and prints its link.
+   Open it on a phone **with no Google account signed in**, type a name, and check you get **straight in** with no
+   "ask to join". Then lock it: `node api/dist/contracts/meeting-rooms/meet-test.cli.js --lock spaces/<id>` (as
+   printed). Google's error message names the step that is wrong (delegation, the organizer, the API not enabled).
+7. **Switch on, on the day the revised Privacy Policy (and the Terms and Children's Data Notice drafts) are
+   published:** `MEETING_ROOM_PROVIDER=google` on `sua-api`, and `SITE_ONLINE_LESSON_ROOMS=sua` on `sua-site`
+   (then redeploy the site, so the FAQ says what the API now does). Not before the policy is published: until it
+   names Google Meet the API warns at boot, and Sua would be sending children's video through a processor the
+   policy does not name.
+
+**What happens at switch-on:** within 15 minutes the `meeting-rooms` job gives every live online arrangement a Sua
+room. Arrangements that already had a tutor's link get a new room, and both sides are told the link changed (once).
+Tutors' apps stop showing the link field, and an older Sua Tutor build that tries to set one is told to update
+(410). A link sent with a join is ignored rather than refused, so older builds can still open lessons.
+
+**Running it:**
+- **Admin console → a booking → "Lesson room":** who provides it and whether it works (`Ready`, `Being set up`,
+  `Closed`, …) — never the link. **Replace room** (reason required) creates a new room and closes the old one, for
+  a link shared where it should not have been.
+- **`ops_meeting_room_failed`** (critical, SMS fallback) pages admins when a room cannot be **created** twice in a
+  row (an online arrangement nobody can join), or **at once** when a room that should be closed will not close (an
+  ended arrangement or a suspended tutor whose room is still open). The job retries every 15 minutes.
+- **Switching back to `tutor`** leaves existing Sua rooms as they are (and the job still closes them as
+  arrangements end, while the keys are set). Tutors cannot change a Sua room; an admin reset clears it so the tutor
+  can add their own.
+
+---
+
 ## 3. Provision infrastructure
 
 1. **Postgres — Supabase.** Use the **session pooler** connection string

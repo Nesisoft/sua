@@ -18,7 +18,14 @@ import type {
     StudentJoinCodeResponse,
     VirtualJoinResponse,
 } from '@sua/shared';
-import { RESOLVABLE_STUCK_STATUSES, type StuckSessionOutcome } from '@sua/shared';
+import {
+    isAllowedMeetingLink,
+    MEETING_LINK_REFUSED,
+    RESOLVABLE_STUCK_STATUSES,
+    type MeetingRoomBy,
+    type StuckSessionOutcome,
+} from '@sua/shared';
+import { roomBy, visibleRoomLink } from '../contracts/meeting-rooms/room-visibility';
 import { NotificationsService } from '../comms/notifications.service';
 import { AuditService } from '../common/audit.service';
 import { AppConfigService } from '../config/app-config.service';
@@ -280,14 +287,22 @@ export class SessionLifecycleService {
         if (!['scheduled', 'reminded', 'open'].includes(session.status)) {
             throw new BadRequestException(`Cannot join from status '${session.status}'`);
         }
-        // The room is the tutor's to provide — they hold the Zoom/Meet account. The
-        // join route admits both parties, so without this a PARENT could supply a
-        // link, and (since a join-time link becomes the contract's standing room)
-        // redirect every later lesson to a room they control. No shipped client ever
-        // sent one from the parent side; this closes the hole rather than trusting
-        // that to stay true.
+        // A link sent with the join is the TUTOR's room, under the tutor setting
+        // only. The join route admits both parties, so without this a PARENT
+        // could supply a link and (since a join-time link becomes the contract's
+        // standing room) redirect every later lesson to a room they control.
         if (opts.externalLink && role !== 'teacher') {
             throw new ForbiddenException('Only the tutor can set the meeting link.');
+        }
+        const contract = await this.contracts.findOne({ where: { id: session.contractId } });
+        // Under the Google setting, or for a contract with a room Sua created, the
+        // room is Sua's and a link sent with the join is ignored. Ignored, not
+        // refused: older Sua Tutor builds still send the link they had on screen,
+        // and a refused join would stop the lesson opening at all.
+        const suaRoom = !!contract && roomBy(contract, this.config.env.MEETING_ROOM_PROVIDER) === 'sua';
+        const tutorLink = suaRoom ? undefined : opts.externalLink;
+        if (tutorLink && !isAllowedMeetingLink(tutorLink)) {
+            throw new BadRequestException(MEETING_LINK_REFUSED);
         }
         const windowSec = this.config.env.VIRTUAL_JOIN_WINDOW_MINUTES * 60;
         await this.redis.client.set(`vjoin:${session.id}:${role}`, '1', 'EX', windowSec);
@@ -295,8 +310,8 @@ export class SessionLifecycleService {
         // session OPENS, so a tutor who joins first would otherwise lose their link
         // the moment the parent's join is the one that opens it.
         const linkKey = `vjoin:${session.id}:link`;
-        if (opts.externalLink) {
-            await this.redis.client.set(linkKey, opts.externalLink, 'EX', windowSec);
+        if (tutorLink) {
+            await this.redis.client.set(linkKey, tutorLink, 'EX', windowSec);
         }
         const other = role === 'teacher' ? 'parent' : 'teacher';
         const bothJoined = (await this.redis.client.exists(`vjoin:${session.id}:${other}`)) === 1;
@@ -304,21 +319,23 @@ export class SessionLifecycleService {
         // Whatever this caller supplied, else the other side's link from this join
         // window, else the contract's standing room. Resolved on EVERY join, not
         // only the one that opens the session: a student who joins first still needs
-        // to know where the lesson is.
+        // to know where the lesson is. Under Sua's rooms only the standing room
+        // counts, and only while the arrangement is live and the room open.
+        const held = suaRoom ? null : await this.redis.client.get(linkKey);
         const externalLink =
-            opts.externalLink ??
-            (await this.redis.client.get(linkKey)) ??
-            (await this.contractMeetingLink(session.contractId));
+            tutorLink ??
+            (held && isAllowedMeetingLink(held) ? held : undefined) ??
+            (contract ? visibleRoomLink(contract) : undefined);
 
         // A link supplied at join time also becomes the contract's standing room.
         // This preserves the pre-0015 behaviour exactly — the last link used was
         // what later lessons inherited — while making it durable instead of having
         // to be re-derived from `session_events` on every read.
-        if (opts.externalLink) {
+        if (tutorLink) {
             await this.contracts.update(
                 { id: session.contractId },
                 {
-                    meetingLink: opts.externalLink,
+                    meetingLink: tutorLink,
                     meetingLinkSetAt: new Date(),
                 },
             );
@@ -800,7 +817,8 @@ export class SessionLifecycleService {
                 wardName: wardFirstNameById.get(r.wardId),
                 teacherPhotoKey: photoKeyById.get(r.teacherId) ?? null,
                 teacherName: teacherNameById.get(r.teacherId),
-                externalLink: linkBySession.get(r.id),
+                externalLink: linkBySession.get(r.id)?.link,
+                meetingRoomBy: linkBySession.get(r.id)?.by,
             });
         }
         return out;
@@ -821,15 +839,9 @@ export class SessionLifecycleService {
      *
      * One query for every contract involved, so a session list stays O(1).
      */
-    /** The contract's standing room (migration 0015). */
-    private async contractMeetingLink(contractId: string): Promise<string | undefined> {
-        const contract = await this.contracts.findOne({ where: { id: contractId } });
-        return contract?.meetingLink ?? undefined;
-    }
-
-    private async meetingLinks(rows: Session[]): Promise<Map<string, string>> {
+    private async meetingLinks(rows: Session[]): Promise<Map<string, { link?: string; by: MeetingRoomBy }>> {
         const virtual = rows.filter((r) => r.mode === 'virtual');
-        const out = new Map<string, string>();
+        const out = new Map<string, { link?: string; by: MeetingRoomBy }>();
         if (virtual.length === 0) return out;
 
         const contractIds = [...new Set(virtual.map((r) => r.contractId))];
@@ -853,18 +865,21 @@ export class SessionLifecycleService {
             if (!bySession.has(row.sessionId)) bySession.set(row.sessionId, row.link);
         }
 
-        // Everything else falls back to the contract's standing room — which, unlike
-        // the old scan of the newest payload per contract, exists BEFORE the first
-        // lesson has ever opened. That was the whole bug: every contract's first
-        // virtual lesson showed the family "your tutor has not shared one yet".
-        const standing = new Map<string, string>();
-        for (const c of await this.contracts.find({ where: { id: In(contractIds) } })) {
-            if (c.meetingLink) standing.set(c.id, c.meetingLink);
-        }
+        const contracts = new Map<string, Contract>();
+        for (const c of await this.contracts.find({ where: { id: In(contractIds) } })) contracts.set(c.id, c);
 
         for (const r of virtual) {
-            const link = bySession.get(r.id) ?? standing.get(r.contractId);
-            if (link) out.set(r.id, link);
+            const c = contracts.get(r.contractId);
+            if (!c) continue;
+            const by = roomBy(c, this.config.env.MEETING_ROOM_PROVIDER);
+            // Nothing is shown once the arrangement has ended or the tutor is
+            // suspended — not even the room an earlier lesson used — and nothing
+            // that is not a link to an accepted video service, whatever was
+            // stored before that rule existed.
+            const standing = visibleRoomLink(c);
+            const past = bySession.get(r.id);
+            const link = standing === undefined ? undefined : past && isAllowedMeetingLink(past) ? past : standing;
+            out.set(r.id, { link, by });
         }
         return out;
     }
@@ -881,6 +896,7 @@ interface SessionNames {
     /** APPROVED photo key only — turned into a URL by toDto, which has the origin. */
     teacherPhotoKey?: string | null;
     externalLink?: string;
+    meetingRoomBy?: MeetingRoomBy;
 }
 
 /** First whitespace-delimited token of a name, or undefined. */

@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **228 endpoints across 59 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **231 endpoints across 59 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 31 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 99 endpoints
+- [Admin & operations](#admin-operations) — 102 endpoints
 
 ---
 
@@ -684,20 +684,20 @@ VirtualOpenDto { externalLink?: string }
 VirtualJoinResponse = { status: SessionStatus, bothJoined: boolean }
 ```
 
-**Notes:** SessionsController. HTTP 200. Requires mode 'virtual'; teacher must own the session / parent must own the contract; rejects suspended contracts. Sets Redis 'vjoin:<id>:<role>' with TTL = VIRTUAL_JOIN_WINDOW_MINUTES; when both sides present and not already open, sets openedAt and transitions -> open (session_opened).
+**Notes:** SessionsController. HTTP 200. Requires mode 'virtual'; teacher must own the session / parent must own the contract; rejects suspended contracts. Sets Redis 'vjoin:<id>:<role>' with TTL = VIRTUAL_JOIN_WINDOW_MINUTES; when both sides present and not already open, sets openedAt and transitions -> open (session_opened). `externalLink` is the tutor's room under the tutor setting only (a non-Meet/Zoom/Teams link is **400**, a parent sending one **403**); when Sua provides the room it is **ignored, not refused**, so an older Sua Tutor build that still sends a link can open the lesson. `SessionDto.externalLink` is shown only while the arrangement is live, and `SessionDto.meetingRoomBy` (`sua`|`tutor`) says who provides the room.
 
 ### Contracts & amendments
 
 #### `PUT` /contracts/:id/meeting-link
 
-The tutor sets (or clears) the room, **outside a join** (MeetingLinkService.set, migration 0015).
+The tutor sets (or clears) the room, **outside a join** (MeetingLinkService.set, migration 0015). Under `MEETING_ROOM_PROVIDER=tutor` (the default) only.
 
 **Auth:** JWT + role `teacher` — must be the contract's tutor, else **404**
 
 **Request:**
 
 ```ts
-{ externalLink: string | null }   // REQUIRED key: http(s) URL (max 512), or null to clear
+{ externalLink: string | null }   // REQUIRED key: an https link to Google Meet, Zoom or Microsoft Teams (max 512), or null to clear
 ```
 
 **Response:**
@@ -710,7 +710,7 @@ MeetingLinkDto {
 }
 ```
 
-**Notes:** Before 0015 the link existed only on a `session_opened` payload, so a tutor acting on the 24h-ahead `meeting_link_missing` reminder had nowhere to put one and every contract's FIRST virtual lesson showed the family "your tutor has not shared one yet". **Tutor-only** because the room is theirs to provide; `POST /sessions/:id/join` admits both parties but now **403s a parent who supplies a link**, since a join-time link also becomes the standing room. Settable while `confirmed_by IS NOT NULL` and status ∈ `pending|trial|active` — `suspended` excluded, like the meeting point. A session that has already opened keeps whatever link its `session_opened` payload recorded: that is what THAT lesson used. Writes a `contract.meeting_link_set` audit row carrying `{changed, cleared}` and **never the link itself**. `externalLink` is a **required key** (send `null` to clear): with it optional, an empty body passed validation and then silently wiped the family's room. There is deliberately **no GET** — both parties read the room through `SessionDto.externalLink`, where they actually need it.
+**Notes:** Before 0015 the link existed only on a `session_opened` payload, so a tutor acting on the 24h-ahead `meeting_link_missing` reminder had nowhere to put one and every contract's FIRST virtual lesson showed the family "your tutor has not shared one yet". **Tutor-only** because the room is theirs to provide; `POST /sessions/:id/join` admits both parties but now **403s a parent who supplies a link**, since a join-time link also becomes the standing room. Settable while `confirmed_by IS NOT NULL` and status ∈ `pending|trial|active` — `suspended` excluded, like the meeting point. A session that has already opened keeps whatever link its `session_opened` payload recorded: that is what THAT lesson used. Writes a `contract.meeting_link_set` audit row carrying `{changed, cleared}` and **never the link itself**. `externalLink` is a **required key** (send `null` to clear): with it optional, an empty body passed validation and then silently wiped the family's room. There is deliberately **no GET** — both parties read the room through `SessionDto.externalLink`, where they actually need it. **Since 0020:** any other site (including plain `http`) is **400** with `MEETING_LINK_REFUSED`; a contract with a room Sua created is **409**; and under `MEETING_ROOM_PROVIDER=google` the route is **410 Gone** ("Sua sets up the lesson room for you now. Please update the Sua Tutor app.") — Sua creates and manages the room (see `GET /admin/contracts/:id/meeting-room`).
 
 #### `GET` /contracts/:contractId/meeting-point
 
@@ -2520,6 +2520,8 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `POST` | `/admin/payouts/:id/cancel` | Cancels a withdrawal after an investigation; the money returns to the tutor's available balance. The reason stays internal. |
 | `POST` | `/admin/contracts/:id/escrow-refund` | Refunds all unreleased escrow for a contract into refund_clearing (e.g |
 | `POST` | `/admin/contracts/:id/cancel` | Admin force-cancels a contract (bypasses counter-party approval). Body `{ initiatedBy: 'parent'\|'teacher', reason? }` (no penalty either way since decision 2026-11); runs the same settlement as an approved contract_cancellation. Returns the recorded (applied) ContractAmendmentDto. |
+| `GET` | `/admin/contracts/:id/meeting-room` | The arrangement's lesson room: who provides it (`sua`\|`tutor`) and whether it works (`ready`, `pending`, `missing`, `locked`, `hidden`, `none`). Never the link. |
+| `POST` | `/admin/contracts/:id/meeting-room/reset` | Gives a live arrangement a new room (Google setting: new Meet room, old one locked) or clears the tutor's link (tutor setting). Body `{ reason }` (≥10). Both parties told. |
 | `GET` | `/admin/sessions` | Lists sessions (newest-scheduled first, max 200) with optional `?status=` + `?contractId=` filters. Returns SessionDto[]. |
 | `POST` | `/admin/sessions/:id/cancel` | Admin cancels a single `scheduled`/`reminded` session (`→ cancelled`); a delivered/in-progress/settled session is rejected (400). No escrow move. Body `{ reason? }`. Returns the updated SessionDto. |
 | `POST` | `/admin/sessions/:id/resolve` | Resolves a lesson delivered but never written up (`open`/`closed` only). `settle` → `verified` (the sweep then pays it, so the family keeps its dispute window); `refund` → `cancelled`, freeing the escrow. Body `{ outcome, note }` — the note is mandatory (≥10). Returns the updated SessionDto. |
@@ -3636,6 +3638,45 @@ Force-cancels a contract, bypassing counter-party approval (AmendmentsService.ad
 
 **Notes:** Returns 200 (@HttpCode). Records an `applied` `contract_cancellation` amendment row and runs the same `settleContractCancellation` as the mutual path: future `scheduled`/`reminded` sessions are cancelled and everything not owed for delivered work is refunded, with **no penalty** whoever `initiatedBy` names (decision 2026-11). Delivered-but-unsettled sessions are deliberately untouched: they keep settling through the status-based sweeps.
 
+#### `GET` /admin/contracts/:id/meeting-room
+
+An arrangement's lesson room as ops need to see it (MeetingRoomService.status, migration 0020).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+MeetingRoomStatusDto {
+  contractId: string,
+  by: 'sua'|'tutor',        // who provides the room under the current setting
+  online: boolean,          // the arrangement has an online lesson line
+  status: 'ready'|'pending'|'missing'|'locked'|'hidden'|'none',
+  setAt: string|null,       // when the current room or link was set
+  lockedAt: string|null     // when Sua locked its room
+}
+```
+
+**Notes:** **Deliberately without the link**: the room is for the two parties and the child, and an open Google Meet room admits anyone who has the link. `pending` = Sua has not managed to create the room yet (the 15-minute sweep keeps trying, and admins are paged on the second failure); `missing` = the tutor has not added a link (tutor setting); `hidden` = the arrangement is not live, so no link is shown; `locked` = Sua's room is closed.
+
+#### `POST` /admin/contracts/:id/meeting-room/reset
+
+Gives a live arrangement a new lesson room — when a link has been shared with someone it should not have been, say (MeetingRoomService.reset).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:**
+
+```ts
+ResetMeetingRoomRequest { reason: string /* 10–500 */ }
+```
+
+**Response:** `MeetingRoomStatusDto`, after the reset
+
+**Notes:** Returns 200. Under `MEETING_ROOM_PROVIDER=google` Sua creates a new Google Meet room and locks the old one (a room cannot be deleted); a Google failure is **502** and changes nothing. Under the tutor setting the tutor's link is cleared and the tutor is asked for a new one. Both parties get `lesson_room_changed` (critical, SMS fallback). A contract that is not live is **400**. Writes `contract.meeting_room_reset` with the reason and the old room's id, **never a link**.
+
 #### `GET` /admin/contracts/:contractId/meeting-point-access
 
 Who has opened a contract's meeting point, and when (MeetingPointService.auditTrail).
@@ -4162,6 +4203,22 @@ Advances contract lifecycle states on demand (ContractLifecycleService.advanceDu
 
 **Notes:** Returns 200 (@HttpCode). Since arrangements became rolling monthly (decision 2026-11), `BookingMatchService.confirm` starts a contract `active` with no `trial_ends_on` and no `end_date`. The steps still serve contracts confirmed under the old term model and any arrangement someone chose to stop: `pending → trial` (self-healing for a **confirmed** contract still stuck at `pending`; an unconfirmed scaffold is left alone), `trial → active` once `trial_ends_on < today` or straight away when it has none, and `trial`/`active` → `completed` once `end_date < today` — **settled as it ends** (`SettlementService.settleContractCancellation` with `endAs: 'completed'`, no penalty): everything not owed for lessons already taught is refunded and both sides are told (`contract_ended`). A bare status update used to leave that money in escrow with nobody's name on it. Each contract ends in its own transaction, so one failure cannot stop the rest. Also runs as a scheduled daily job.
 
+#### `POST` /admin/scheduler/meeting-rooms
+
+Brings every arrangement's Sua lesson room in line with its state (MeetingRoomService.sweep, migration 0020).
+
+**Auth:** JWT + roles `admin`, `super_admin`
+
+**Request:** _none_
+
+**Response:**
+
+```ts
+{ checked: number, created: number, opened: number, locked: number, failed: number }
+```
+
+**Notes:** Returns 200 (@HttpCode). Creates the room an online arrangement is missing (Google setting only — a failed creation at confirmation is retried here), **locks** the room of any arrangement that is no longer live (ended, cancelled, the tutor suspended) or whose link was erased, and reopens one that is live again. Does nothing without the Google keys. At idle it is a single SELECT and no Redis. Also runs as a scheduled job every 15 minutes.
+
 #### `POST` /admin/scheduler/child-safety-renewal
 
 Reminds approved tutors to re-sign a revised Child Safety policy (ChildSafetyRenewalService.sweep, decision 6B).
@@ -4180,4 +4237,4 @@ Reminds approved tutors to re-sign a revised Child Safety policy (ChildSafetyRen
 
 ---
 
-_**228 endpoints across 59 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**231 endpoints across 59 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

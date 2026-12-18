@@ -22,11 +22,22 @@
 >    text people see on the re-accept screen. Draft wording is at the end of this file.
 > 6. Only after it is published: set the three `APNS_*` keys on Render, so iPhone push
 >    can go live (Apple is named below).
+> 7. **Publish it together with the revised Children's Data Notice**
+>    (`docs/legal/drafts/childrens-data-notice.DRAFT.md`) and the Terms, so people
+>    are asked to agree once.
+> 8. **On the same day**, once it is published: set `MEETING_ROOM_PROVIDER=google` on
+>    Render, so Sua starts creating Google Meet rooms for online lessons (Google Meet is
+>    named below). Not before: until it is published, the policy does not name Google
+>    Meet and the API warns at boot. Not long after: until the setting is on, the text
+>    below says Sua provides rooms that tutors are in fact still providing. Run
+>    `meet:test` first (see `docs/SUA-DEPLOYMENT.md`).
 
 ## What changed, and why
 
 Every change below brings the text up to what the platform already does, or does
-after decisions 1C, 3B, 4B, 5A, 6B and 7B. None of them adds a new purpose.
+after decisions 1C, 3B, 4B, 5A, 6B and 7B. None of them adds a new purpose. The one
+exception is Google Meet for online lessons (decision 2026-12), which adds Google as a
+processor for the calls themselves; it takes effect the day this is published.
 
 | § | Change | Why (what the code does) |
 | --- | --- | --- |
@@ -35,6 +46,7 @@ after decisions 1C, 3B, 4B, 5A, 6B and 7B. None of them adds a new purpose.
 | 2 Parents | Adds a child's optional **age** and **school name** | Both are collected on the Add-a-child form (`wards.age`, `wards.school_name`); §2 listed only name and class |
 | 2 Children | **Removes device pairing**; describes the one-time join link instead | Pairing was withdrawn from the Parent app, and is now refused by the API as well (decision 5A). The student join link for online lessons is what exists |
 | 2 Children | Says what a tutor sees: a child's **first name and class** | True since the per-session model; the Children's Data Notice already says it |
+| 2 Sessions, 3, 4 | **Online lessons run in a Google Meet room Sua creates**: Google carries the lesson's video and sound and keeps a meeting log for Sua's account; Sua does not record lessons | Decision 2026-12: Sua creates a room for each online arrangement from its Google Workspace account and locks it when the arrangement ends or the tutor is suspended (`MEETING_ROOM_PROVIDER=google`, migration 0020). Before, the tutor's own room was used and Sua was not involved in the call |
 | 4 | **Google (Firebase)** receives the notification text, not only the token | A push carries a title, a body and data that can include a child's first name, the other party's name and a lesson time (`pushData`) |
 | 4 | **Hubtel**'s row says the SMS text can include the same | Reminder SMS read e.g. "Sua: Kojo's in-person lesson with Ama is today at 4:00pm." |
 | 4 | Names **Apple** for iPhone push | Required before the `APNS_*` keys are set; until then iPhones get no push |
@@ -114,12 +126,13 @@ Nesisoft is the data controller for personal data processed through Sua. You can
 | Check-in and check-out times and device information | To confirm a lesson actually happened before money moves. |
 | **Location at check-in** | A one-off signal that the tutor was at the lesson. **It is deleted automatically after 90 days** and is never used to track anyone. |
 | Session logs (topics covered, homework, engagement) | So parents can see progress. |
+| **Online lessons** | An online lesson happens in a **Google Meet room Sua sets up** for that arrangement. Google carries the video and sound of the call. **Sua does not record lessons**, and Meet's own recording is not available in these rooms (the Terms also forbid anyone recording a lesson). Google keeps a meeting log for Sua's account — who joined, under what name, from what kind of device, and for how long — which Sua can use to look into a disputed lesson. The room is closed when the arrangement ends, or at once if a tutor is suspended. |
 
 ### Children
 
 Children do not have Sua accounts. What we hold about a child is provided by their parent or guardian, who gives **separate, explicit consent** for it, for each child, when they add the child. We hold only what the service needs: their name and class, their age and school if the parent chooses to give them, and their attendance and progress in lessons. If the notice that describes this changes, we ask the parent to agree again for each child.
 
-In-person lessons are checked in from the parent's phone, not the child's. For an online lesson, a parent can send their child a one-time link that opens that one lesson and nothing else; it is tied to the parent's account, and the parent is told when it is used.
+In-person lessons are checked in from the parent's phone, not the child's. For an online lesson, a parent can send their child a one-time link that opens that one lesson and nothing else; it is tied to the parent's account, and the parent is told when it is used. In an online lesson the tutor sees and hears your child, and the call is carried by Google Meet. Your child does not need a Google account: Meet asks for a name, and a first name is enough — it is shown to everyone in the call.
 
 ## 3. Things we deliberately do not do
 
@@ -128,6 +141,7 @@ In-person lessons are checked in from the parent's phone, not the child's. For a
 - We do not track your location. The only location we hold is the approximate area **you** set, the lesson spot **you** pin yourself (plus any correction your own tutor has proposed and you have not yet answered), and a one-off check-in signal (see above). Neither app follows you around, and nothing runs in the background.
 - We do not show your location or phone number to anyone you have not been matched with. Browsing tutors see a coarse area and nothing more.
 - We do not show phone numbers or email addresses **in chat**. Messages are automatically redacted before they are stored, so the written record stays clean and reviewable. Numbers are shared once — deliberately and visibly — when a booking is confirmed (§3a).
+- We do not record lessons. Meet's recording is not available in the rooms Sua sets up for online lessons, and the Terms forbid tutors and families recording a lesson.
 - We do not read your messages routinely. An administrator can open a conversation **only** to investigate a dispute or a safeguarding concern, and every such access is logged.
 
 ## 3a. What your tutor can see, and when
@@ -148,6 +162,7 @@ We share the minimum necessary with the providers that make the service work:
 | **Hubtel** | Your mobile number and the message text, which can include a child's first name, the other party's name and a lesson time | To send one-time codes and important SMS alerts |
 | **Google (Firebase)** | Your device push token and the notification — its title and text, which can include a child's first name, the other party's name and a lesson time | To deliver push notifications to Android phones |
 | **Apple** | The same, for iPhones | To deliver push notifications to iPhones |
+| **Google (Google Workspace — Google Meet)** | For online lessons: the video and sound of the call while it happens, the name each person joins under (or their Google account, if they are signed in), and a meeting log of who joined, from what kind of device, and for how long | To run online lessons in a room Sua controls, so Sua can close it when an arrangement ends or a tutor is suspended |
 | **Render** | Everything the platform processes, as it passes through | Hosts the Sua service and website |
 | **Supabase** | The Sua database — the records described in §2 | Database hosting |
 | **Upstash** | Sign-in codes and the phone numbers they are for, sign-in sessions, and short-lived rate-limit counters | Temporary data the service needs to run; it expires on its own |
@@ -166,6 +181,7 @@ Some of these providers process data outside Ghana. Where that happens, we rely 
 [unchanged from version 2026-09-10, plus:]
 
 - **The copy on your phone:** up to 24 hours, and deleted when you sign out.
+- **Google's meeting log for online lessons:** kept by Google for Sua's account for the period Google Workspace sets; Sua does not copy it into its own records except to look into a disputed lesson.
 - **Rate-limit counters:** about a minute.
 
 ## 7. Your rights under Act 843
@@ -233,10 +249,28 @@ If we change this policy in a way that affects you, we will tell you in the app 
    the protection rather than overstating it, so it is left for the notice's next
    revision rather than forcing every tutor to re-consent now.
 
+8. **Google Meet for online lessons (decision 2026-12).** Sua becomes the organiser of
+   every online lesson, through its Google Workspace account. Please confirm:
+   - that Google Workspace's data-processing terms are enough to name Google as a
+     processor here, for calls that include children, and for processing outside Ghana;
+   - the retention of Google's meeting log (Workspace keeps Meet audit records for a
+     period Google sets; confirm it in the admin console and state it here if it
+     should be stated);
+   - the safety trade-off: the room lets anyone with the link in without asking,
+     because nobody from Sua is in the call to admit people and Business Starter has
+     no co-hosts. The link is shown only to the two parties (and the child's one-time
+     join page), never in an SMS or a notification, and the room is closed the moment
+     the arrangement ends or the tutor is suspended. An admin can replace a room whose
+     link was shared;
+   - whether the Child Safety policy should also say "online lessons only in the Sua
+     room". It is in the Terms now; changing the Child Safety policy asks every tutor to
+     re-sign within 14 days, so it is proposed for that policy's next revision.
+
 ## Draft "What changed" text for the re-accept screen
 
 > We've rewritten our Privacy Policy to say more precisely what Sua does: it now
 > names every company that handles your data (including Apple, for iPhone
 > notifications), says that a notification can include a child's first name, explains
 > the copy the app keeps on your phone, and says what withdrawing your agreement means.
-> We have not started collecting anything new.
+> It also says that online lessons now happen in a Google Meet room Sua sets up, which
+> Sua can close when an arrangement ends — and that lessons are not recorded.

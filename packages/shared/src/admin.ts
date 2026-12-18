@@ -127,6 +127,7 @@ export const SCHEDULER_JOBS = [
   'monitor',
   'retention',
   'child-safety-renewal',
+  'meeting-rooms',
 ] as const;
 
 export type SchedulerJob = (typeof SCHEDULER_JOBS)[number];

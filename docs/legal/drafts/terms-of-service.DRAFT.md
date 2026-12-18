@@ -25,6 +25,10 @@
 >
 > Two-part payment (paying a month in two halves) has shipped, so section 5 below
 > already carries it.
+>
+> Online lessons in a **Google Meet room Sua sets up** (decision 2026-12) are in
+> section 6 below. Publish on the same day as `MEETING_ROOM_PROVIDER=google` is
+> switched on — see step 8 in the Privacy Policy draft.
 
 ## What changed, and why
 
@@ -34,6 +38,7 @@
 | 5 | Replaces "lessons continue, then pause after about a week unpaid" with: **called off 3 hours before** if still unpaid, both sides told, nothing charged | `EscrowLifecycleService.callOffUnpaid` (`LESSON_PAYMENT_CUTOFF_HOURS` = 3) |
 | 5 | **Ends after 14 days** of called-off lessons with nothing paid; money left is refunded | `endIfUnpaid` (`UNPAID_ARRANGEMENT_END_DAYS` = 14) |
 | 6 | Removes "a device the parent has paired for their child" | Device check-in is off (decision 5A) and the API refuses it |
+| 6 | **Online lessons happen in the Google Meet room Sua sets up**, nowhere else; the link is not to be shared and lessons are not to be recorded | `MeetingRoomService` (migration 0020): a room per online arrangement, locked when it ends or the tutor is suspended. Moving a lesson to another app takes it outside Sua's payment protection and safeguarding |
 | 7 | **Month to month**, no minimum term and **no trial** | Confirmation starts the arrangement `active` with no trial and no end date |
 | 7 | **Stop after this month** without the other side agreeing; undo until then | `ContractStopService` |
 | 7 | **No cancellation fee** (the one-lesson fee after the trial is gone) | `AmendmentsService.applyCancellation` always settles with no penalty |
@@ -48,12 +53,17 @@
    stop need longer?
 3. The booking fee is still non-refundable once a tutor is matched. With no minimum
    term, a family could pay it and stop after a month. Is that acceptable?
+4. Section 6 requires online lessons to happen only in Sua's room and forbids
+   recording a lesson. Joining Google Meet also means using Google's service. Should
+   the Terms refer people to Google's own terms for that, or is naming Google as a
+   processor in the Privacy Policy enough?
 
 ## Draft "What changed" text for the re-accept screen
 
 > Arrangements now run month to month, with no minimum term, no trial and no
 > cancellation fee. Every lesson is paid for before it happens: a lesson still unpaid
 > 3 hours before it starts is called off, and you are not charged for it.
+> Online lessons happen in a Google Meet room Sua sets up for you.
 
 ---
 
@@ -109,6 +119,13 @@ A lesson is opened by **both sides confirming** they are present — the tutor a
 
 - **If nobody is home**, the tutor may record it. A part of the lesson fee is released to them as compensation for the wasted trip. The amount is shown in the app.
 - **If the tutor does not arrive**, you are not charged for that lesson.
+
+**Online lessons** happen in a **Google Meet room Sua sets up** for your arrangement. It appears on each online lesson in the app, for the tutor and the family, and on the one-time link a parent can send their child. A child does not need a Google account.
+
+- **Use only that room.** Moving a lesson to another app or call takes it outside Sua: no verified attendance, no payment protection, no dispute route and no safeguarding.
+- **Do not share the link.** Anyone who has it can join. If it has been shared with someone it should not have been, tell us and we will replace the room.
+- **Do not record a lesson**, by any means, unless everyone in it — and, for a child, their parent — has agreed.
+- We close the room when the arrangement ends, and at once if a tutor is suspended.
 
 ## 7. Changing or ending an arrangement
 

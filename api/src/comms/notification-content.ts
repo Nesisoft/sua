@@ -963,6 +963,70 @@ const TEMPLATES: Record<NotificationTemplate, Renderer> = {
       sms: 'Sua ops: automatic tutor payouts are back on.',
     };
   },
+  // Sua's own Google Meet rooms (MEETING_ROOM_PROVIDER=google). The link itself
+  // is never in a notification: a push or an SMS can be read off a lock screen,
+  // and the room is open to anyone who has the link.
+  lesson_room_ready: (p) => {
+    const ward = str(p, 'wardName');
+    if (str(p, 'audience') === 'teacher') {
+      return {
+        title: 'Your lesson room is ready',
+        body: `Sua has set up a Google Meet room for your online lessons${ward ? ` with ${ward}` : ''}. It is on each online lesson in the app, so there is no link for you to add.`,
+        sms: `Sua: the lesson room for your online lessons${ward ? ` with ${ward}` : ''} is ready in the app.`,
+      };
+    }
+    const whose = ward ? `${ward}’s` : 'your';
+    return {
+      title: 'Your lesson room is ready',
+      body: `Sua has set up a Google Meet room for ${whose} online lessons. It is on each online lesson in the app. Anyone with the link can join, so please do not share it.`,
+      sms: `Sua: the lesson room for ${whose} online lessons is ready in the app.`,
+    };
+  },
+  lesson_room_changed: (p) => {
+    const ward = str(p, 'wardName');
+    const teacher = str(p, 'audience') === 'teacher';
+    const whose = teacher ? `your online lessons${ward ? ` with ${ward}` : ''}` : `${ward ? `${ward}’s` : 'your'} online lessons`;
+    if (p.byTutor === true) {
+      return teacher
+        ? {
+            title: 'Add a new meeting link',
+            body: `Sua has cleared the meeting link for ${whose}. Please add a new Google Meet, Zoom or Teams link in the app before the next lesson.`,
+            sms: `Sua: the meeting link for ${whose} was cleared. Add a new one in the app before the next lesson.`,
+          }
+        : {
+            title: 'Your lesson link has changed',
+            body: `Sua has cleared the meeting link for ${whose}. Your tutor will add a new one, and it will show on each online lesson in the app.`,
+            sms: `Sua: the meeting link for ${whose} was cleared. Your tutor will add a new one in the app.`,
+          };
+    }
+    return {
+      title: 'Your lesson room has changed',
+      body: `${teacher ? 'Your' : ward ? `${ward}’s` : 'Your'} online lessons${teacher && ward ? ` with ${ward}` : ''} now happen in a new Google Meet room. The old link no longer opens. Use the room shown on each lesson in the app.`,
+      sms: `Sua: ${whose} have a new room. The old link no longer works. Open the app for the new one.`,
+    };
+  },
+  ops_meeting_room_failed: (p) => {
+    const action = str(p, 'action');
+    if (action === 'lock') {
+      return {
+        title: 'A lesson room could not be closed',
+        body: 'An arrangement has ended or its tutor is suspended, and Sua could not close its Google Meet room, so anyone with the link can still join it. Sua tries again every 15 minutes. Check the Google setup now.',
+        sms: 'Sua ops: a lesson room that should be closed is still open. Check the Google setup now.',
+      };
+    }
+    if (action === 'open') {
+      return {
+        title: 'A lesson room could not be reopened',
+        body: 'An arrangement is live again, but Sua could not reopen its Google Meet room, so nobody can join its lessons. Sua tries again every 15 minutes.',
+        sms: 'Sua ops: a lesson room could not be reopened. Nobody can join its lessons. Check the console.',
+      };
+    }
+    return {
+      title: 'An online arrangement has no lesson room',
+      body: 'Google refused to create a Meet room for an online arrangement, twice. Nobody can join its lessons until it has one. Sua tries again every 15 minutes; check the Google setup and the arrangement’s Lesson room card in the console.',
+      sms: 'Sua ops: an online arrangement has no lesson room - Google keeps refusing. Check the console.',
+    };
+  },
   ops_payment_unmatched: (p) => {
     const amount = money(p) ?? 'a payment';
     const ref = str(p, 'reference');

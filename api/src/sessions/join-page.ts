@@ -76,6 +76,7 @@ export function renderJoinPage(code: string): string {
   <div id="done" class="hide">
     <div id="msg" class="note ok"></div>
     <a id="room" class="btn hide" target="_blank" rel="noopener noreferrer">Open the lesson</a>
+    <p id="meetnote" class="hide">This opens Google Meet. You do not need a Google account: when it asks for a name, type your first name only.</p>
   </div>
 
   <div id="failed" class="hide">
@@ -149,8 +150,14 @@ export function renderJoinScript(): string {
           var room = document.getElementById('room');
           room.href = link;
           room.className = 'btn';
+          // Sua's own rooms are Google Meet. A child without a Google account
+          // can still join as a guest; the name they type is shown to everyone
+          // in the call, so a first name is enough.
+          if (lower.indexOf('https://meet.google.com/') === 0) {
+            document.getElementById('meetnote').className = '';
+          }
         } else {
-          msg += ' Your tutor has not shared a meeting link yet \u2014 keep this page open.';
+          msg += ' The lesson link is not ready yet \u2014 keep this page open and try again in a minute.';
         }
         document.getElementById('msg').textContent = msg;
       })

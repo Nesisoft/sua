@@ -333,6 +333,24 @@ describe('SuaAdminApi', () => {
     expect(res).not.toHaveProperty('contact');
   });
 
+  it('reads a lesson room without its link, and resets it with a reason', async () => {
+    const calls: Call[] = [];
+    const api = new SuaAdminApi(
+      'http://api',
+      fakeFetch({ json: { contractId: 'ctr-9', by: 'sua', online: true, status: 'ready' } }, calls),
+      'tok',
+    );
+    const room = await api.getMeetingRoom('ctr-9');
+    expect(calls[0]).toMatchObject({ url: 'http://api/admin/contracts/ctr-9/meeting-room', method: 'GET' });
+    expect(room).not.toHaveProperty('meetingLink');
+    await api.resetMeetingRoom('ctr-9', 'The link was shared in a group chat.');
+    expect(calls[1]).toMatchObject({
+      url: 'http://api/admin/contracts/ctr-9/meeting-room/reset',
+      method: 'POST',
+      body: { reason: 'The link was shared in a group chat.' },
+    });
+  });
+
   it('force-cancels a contract with the initiator + reason', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { id: 'a1', status: 'applied' } }, calls), 'tok');

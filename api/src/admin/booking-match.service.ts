@@ -14,6 +14,7 @@ import { Booking, Contract, FeeRule, Payment, User } from '../database/entities'
 import { LedgerService } from '../wallet/ledger.service';
 import { RefundsService } from '../wallet/refunds.service';
 import { ConfirmMatchDto } from './dto/confirm-match.dto';
+import { MeetingRoomService } from '../contracts/meeting-rooms/meeting-room.service';
 
 const MATCH_QUEUE_STATUSES: BookingStatus[] = ['matching', 'matched'];
 
@@ -30,6 +31,7 @@ export class BookingMatchService {
     private readonly refunds: RefundsService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly rooms: MeetingRoomService,
   ) {}
 
   async listQueue(status?: BookingStatus): Promise<AdminBookingQueueItemDto[]> {
@@ -121,6 +123,10 @@ export class BookingMatchService {
       entityId: contract.id,
       changes: { bookingId, commissionBps: contract.commissionBps },
     });
+    // An online arrangement gets its lesson room now (Google setting). After
+    // the save, never inside it: the call to Google must not hold the contract
+    // row, and a failure must not undo the match — the 15-minute sweep retries.
+    await this.rooms.reconcile(contract.id);
     return this.bookingService.getDetailForAdmin(bookingId);
   }
 
