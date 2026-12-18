@@ -578,6 +578,7 @@ ${bar}
     <div><h4>Support</h4><ul>
       <li><a href="${up}help.html">Help and contact</a></li>
       <li><a href="${up}help.html">Report a concern</a></li>
+      <li><a href="${up}delete-account.html">Delete your account</a></li>
     </ul></div>
   </div>
   <div class="foot-base">

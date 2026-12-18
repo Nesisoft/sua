@@ -187,11 +187,12 @@ rejects a build that accesses these without an `NS*UsageDescription`. Both now s
 (The Teacher app needs both; the Parent app needs at least the camera string for
 check-in QR scanning.)
 
-**c2) Location — Parent app only — ✅ DONE.** The Parent app reads the device's
-location so a family can pin where in-person lessons happen (see Privacy Policy §3a).
-`NSLocationWhenInUseUsageDescription` and the `expo-location` config plugin are set in
-`mobile/apps/parent/app.json`, which also pulls in the two Android location
-permissions. **Only foreground** — never background, never "always" — so no
+**c2) Location — both apps — ✅ DONE.** The Parent app reads the device's
+location so a family can pin where in-person lessons happen (see Privacy Policy §3a)
+and set their ~5km search area; the Tutor app reads it to set the ~5km area a tutor
+travels to and, optionally, to propose a correction to a family's pin. The
+`expo-location` config plugin in each `app.json` supplies the iOS usage string and
+the two Android location permissions. **Only foreground** — never background, never "always" — so no
 background-location justification is needed for either store.
 
 The **Google Maps SDK for Android** key is committed at
@@ -263,8 +264,12 @@ interactively the first time to let EAS store the credentials.)
 > `POST /me/account/delete` (anonymizes PII, preserves the ledger, deactivates and
 > signs out). Deletion is refused — with a clear reason — while the user still has a
 > live contract, unwithdrawn earnings, an in-flight payout, or an open dispute.
-> **For the store forms:** the deletion path is **in-app** (no web URL needed), and
-> Play's Data-safety "Data deletion" field should point at it. Note in the reviewer
+> **For the store forms:** Google *also* requires a **web link** where someone can
+> ask for deletion without the app — in-app deletion alone does not satisfy it. That
+> page is `https://sua.nesisoft.com/delete-account.html`; put it in Play's Data
+> safety form. Requests that arrive through it are handled by hand
+> ([SUA-DEPLOYMENT.md](SUA-DEPLOYMENT.md) §11, "Account-deletion requests that arrive
+> without the app"). Note in the reviewer
 > instructions that the demo account must be free of those obligations for the
 > reviewer to exercise the flow end-to-end.
 
@@ -330,6 +335,10 @@ eas build --profile production --platform ios       # → .ipa (EAS manages cert
 
 ## 4. Store listing content (prepare once per app, per store)
 
+> **The text, the Data safety answers, the App Privacy answers and the rating
+> answers are written out in [SUA-STORE-LISTINGS.md](SUA-STORE-LISTINGS.md)**,
+> worked out from what the code collects. The notes below are the background.
+
 Gather these before you submit — both stores block release until the listing is
 complete.
 
@@ -366,16 +375,9 @@ complete.
   it is **not** a child-directed app (children/wards have **no accounts** — a parent
   manages them). Do **not** enroll in Play's *Designed for Families* / iOS *Kids*
   category.
-- **Android Data safety form** — declare what's collected and that it's encrypted in
-  transit and (for KYC/Ghana Card) at rest; link the in-app deletion path (§2).
-  Declare **approximate + precise location** for the **Parent app**: collected, tied
-  to the user, purpose "app functionality", **not shared with third parties** and
-  **not used for advertising** — it goes only to the one matched tutor, which the
-  Privacy Policy §3a states explicitly. Location is optional in the sense that the
-  app works without it (the parent can decline the permission and still use every
-  other feature), so tick "Data collection is optional".
-- **iOS App Privacy ("nutrition label")** — declare data types (contact/phone,
-  identifiers, financial info for payouts, sensitive KYC), each mapped to a purpose.
+- **Android Data safety form** and **iOS App Privacy ("nutrition label")** — the
+  full per-app answers are in [SUA-STORE-LISTINGS.md](SUA-STORE-LISTINGS.md) §3–§4,
+  including location for **both** apps and the account-deletion web link (§2).
 
 ---
 
@@ -485,7 +487,7 @@ eas submit --profile production --platform ios
 | iOS rejected 5.1.1(v) | reviewer didn't find account deletion | Point them to Profile → Privacy → Delete my account (§2); ensure the demo account has no live contract/earnings. |
 | iOS rejected 3.1.1 | reviewer thinks payments need IAP | Reviewer note: real-world tutoring service (§5.1). |
 | iOS build fails on missing usage string | camera/photo permission | Add `NS*UsageDescription` (§2c). |
-| Play "Data safety incomplete" | form not filled / deletion path missing | Complete Data safety + declare deletion (§4, §2). |
+| Play "Data safety incomplete" | form not filled / deletion web link missing | Complete Data safety and give `https://sua.nesisoft.com/delete-account.html` (§2, [listings](SUA-STORE-LISTINGS.md) §3). |
 | Play production locked | closed-testing requirement | Confirm org account or run the 14-day test (§7). |
 
 ---
@@ -498,6 +500,6 @@ eas submit --profile production --platform ios
 - [x] Both apps linked to their EAS project (`eas init`), iOS `bundleIdentifier` + usage strings — ✅ done.
 - [x] `EXPO_PUBLIC_API_URL` set to the real API host in both `eas.json`s, real `version`, both apps' `eas init`, Maps key in **both** apps — ✅ done (pinned by `mobile/scripts/store-config.test.mjs`). ⚠️ The map stays gated off until **billing** is enabled on `sua-gh` and the key is restricted to both packages — see §3.
 - [x] **In-app account-deletion path shipped** (§2).
-- [ ] Listing text, screenshots, feature graphic, content rating, data disclosures ready.
+- [ ] Listing text, data disclosures and rating answers — written in [SUA-STORE-LISTINGS.md](SUA-STORE-LISTINGS.md); paste them in. Screenshots, the Play feature graphic and the 512px Play icon still to make (§6 there).
 - [ ] Demo accounts created and refreshed (`review:accounts`), `APP_REVIEW_CODE` set, and the §5 reviewer note pasted into both stores with the real numbers.
 - [ ] Drop the real `eas submit` credentials into `credentials/` (ASC API key `.p8` / Play service-account JSON — block scaffolded).

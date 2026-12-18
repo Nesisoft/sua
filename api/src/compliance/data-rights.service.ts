@@ -29,6 +29,7 @@ import {
   ParentProfile,
   Payment,
   Payout,
+  PayoutPreference,
   Review,
   Session,
   TeacherDocument,
@@ -290,6 +291,15 @@ export class DataRightsService {
         );
         anonymized.push('contract_location_suggestions');
       }
+      // The tutor's saved mobile money number. Each payout row keeps the number
+      // it was sent to (an accounting record), but the saved preference is just
+      // their number, and nothing needs it once the account is gone.
+      const prefs = await m.update(
+        PayoutPreference,
+        { teacherId: userId, momoNumber: Not(IsNull()) },
+        { momoNumber: null, autoWithdraw: false },
+      );
+      if ((prefs.affected ?? 0) > 0) anonymized.push('payout_preferences');
       // KYC document rows (objects deleted after commit)
       if (documents.length > 0) {
         await m.delete(TeacherDocument, { teacherId: userId });
@@ -341,6 +351,13 @@ export class DataRightsService {
   /** Contract states that still bind the parties (a live obligation). */
   private static readonly LIVE_CONTRACT_STATUSES = ['pending', 'trial', 'active', 'suspended'];
   private static readonly OPEN_DISPUTE_STATUSES = ['open', 'evidence_gathering', 'under_review'];
+
+  /** 404 for an id that names no account. */
+  async assertUserExists(userId: string): Promise<void> {
+    if (!(await this.users.existsBy({ id: userId }))) {
+      throw new NotFoundException('User not found');
+    }
+  }
 
   /**
    * Pre-flight: can this user delete their account right now? Blockers are

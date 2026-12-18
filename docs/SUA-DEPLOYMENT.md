@@ -701,6 +701,31 @@ The setting is not a column anywhere: it is the newest `payouts.paused` /
 `payouts.resumed` row in `audit_log`, so who switched it, when and why is always on
 record, and survives a restart or a Redis loss.
 
+### Account-deletion requests that arrive without the app
+
+Google Play requires a web page where someone can ask for their account to be
+deleted **without** the app: `https://sua.nesisoft.com/delete-account.html`. It
+asks them to message support with their name, the app and their number, and it
+promises we confirm the request with that number and finish **within 30 days**,
+telling them by SMS. When one arrives:
+
+1. **Confirm it is theirs.** Call or text the account's number back (find it in
+   Compliance → *Account to erase*). Never delete on a request from another number
+   or an email alone.
+2. **Open the erasure dialog** (Compliance → Anonymize a user → pick the person →
+   **Erase user**). It lists anything still outstanding: lesson arrangements
+   running, earnings not yet paid out, a withdrawal on its way, an open dispute.
+   The erase button stays off until you tick that you have dealt with them.
+3. **Settle what it lists first.** End a running arrangement (Bookings → the
+   booking → **Cancel contract**) so the family's unused money is refunded; ask a
+   tutor where to send their earnings and pay them before erasing; rule on an open
+   dispute. Erasing does none of this, and after it there is nobody to pay.
+4. **Erase**, then text them that it is done.
+
+The page says what is deleted and what is kept (`site/build.mjs`,
+`deleteAccountPage`); it mirrors `DataRightsService.eraseUser`, so change both
+together.
+
 ### Troubleshooting: nobody can log in / no OTP arrives
 
 `POST /auth/otp/request` returns **502** and the log line from `OtpService` reads

@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
-import type { DirectoryUserDto, EraseUserResponse } from '@sua/shared';
+import type { AccountDeletionBlocker, DirectoryUserDto, EraseUserResponse } from '@sua/shared';
 import { useApi } from '@/lib/auth';
 import { messageOf } from '@/lib/errors';
-import { dateTime, humanize } from '@/lib/format';
+import { dateTime, humanize, money } from '@/lib/format';
 import { EmptyState, ErrorState, IdTag, Loading, PageHeader, Stat } from '@/components/common';
 import { PersonRow, UserPicker, personLabel } from '@/components/pickers';
 import { toast } from '@/components/ui/sonner';
@@ -30,6 +30,25 @@ export function Compliance() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [lastErase, setLastErase] = useState<(EraseUserResponse & { label: string }) | null>(null);
+  // An erasure here skips the checks the apps make before Delete my account,
+  // because it is how a stuck account gets closed. So the dialog asks the same
+  // question first and makes the operator say they have looked: a request that
+  // came in through the website would otherwise be erased with earnings still
+  // in the wallet or lessons still booked.
+  const check = useQuery({
+    queryKey: ['admin', 'deletion-check', eraseTarget?.id],
+    queryFn: () => api.getDeletionCheck(eraseTarget!.id),
+    enabled: confirmOpen && !!eraseTarget,
+    staleTime: 0,
+  });
+  const [ackBlockers, setAckBlockers] = useState(false);
+  const blockers = check.data?.blockers ?? [];
+  const canConfirm = check.isSuccess && (blockers.length === 0 || ackBlockers);
+
+  function openConfirm() {
+    setAckBlockers(false);
+    setConfirmOpen(true);
+  }
 
   async function erase() {
     setBusy(true);
@@ -187,7 +206,7 @@ export function Compliance() {
             onChange={setEraseTarget}
             disabled={busy}
           />
-          <Button variant="destructive" disabled={busy || !eraseTarget} onClick={() => setConfirmOpen(true)}>
+          <Button variant="destructive" disabled={busy || !eraseTarget} onClick={openConfirm}>
             Erase user
           </Button>
           {lastErase && (
@@ -222,11 +241,48 @@ export function Compliance() {
               <PersonRow user={eraseTarget} />
             </div>
           )}
+          {check.isPending && <p className="text-sm text-muted-foreground">Checking what is still outstanding…</p>}
+          {check.isError && (
+            <div className="space-y-2 text-sm">
+              <p className="text-destructive">
+                Could not check this account for money or lessons still outstanding: {messageOf(check.error)}
+              </p>
+              <Button size="sm" variant="outline" onClick={() => void check.refetch()}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {check.isSuccess && blockers.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              Nothing is outstanding: no lessons running, no earnings to pay, no withdrawal in progress and no open
+              dispute.
+            </p>
+          )}
+          {check.isSuccess && blockers.length > 0 && (
+            <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+              <p className="font-medium">Settle these first if you can — erasing does not:</p>
+              <ul className="list-disc space-y-1 pl-5">
+                {blockers.map((b) => (
+                  <li key={b.code}>{blockerLabel(b)}</li>
+                ))}
+              </ul>
+              <label className="flex items-start gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={ackBlockers}
+                  onChange={(e) => setAckBlockers(e.target.checked)}
+                  disabled={busy}
+                />
+                <span>I have dealt with these, or they cannot be dealt with, and I still want to erase this account.</span>
+              </label>
+            </div>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button variant="destructive" disabled={busy} onClick={erase}>
+            <Button variant="destructive" disabled={busy || !canConfirm} onClick={erase}>
               {busy ? 'Anonymizing…' : 'Anonymize & deactivate'}
             </Button>
           </DialogFooter>
@@ -234,6 +290,21 @@ export function Compliance() {
       </Dialog>
     </>
   );
+}
+
+/** What an outstanding obligation means for the operator about to erase. */
+function blockerLabel(b: AccountDeletionBlocker): string {
+  const n = b.count ?? 0;
+  switch (b.code) {
+    case 'live_contracts':
+      return `${n} lesson arrangement${n === 1 ? '' : 's'} still running. End ${n === 1 ? 'it' : 'them'} first (Bookings → Cancel contract) so the family's unused money is refunded.`;
+    case 'wallet_balance':
+      return `${money(b.amountMinor ?? 0)} of earnings not yet paid out. Pay it first: after erasure there is nobody to pay it to.`;
+    case 'pending_payouts':
+      return `${n} withdrawal${n === 1 ? '' : 's'} still being sent. Wait for ${n === 1 ? 'it' : 'them'} to finish (Payouts).`;
+    case 'open_disputes':
+      return `${n} open dispute${n === 1 ? '' : 's'}. Rule on ${n === 1 ? 'it' : 'them'} first (Disputes), so the lesson money goes where it should.`;
+  }
 }
 
 /**

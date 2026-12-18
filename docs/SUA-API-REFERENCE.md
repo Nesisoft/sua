@@ -1,6 +1,6 @@
 # Sua — Backend API Reference
 
-> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **231 endpoints across 59 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
+> Complete reference for every REST endpoint exposed by the Sua API (NestJS + PostgreSQL 16 + Redis 7), grouped by audience. Generated from the controllers/DTOs — **232 endpoints across 59 controllers**. `api-reference.spec` fails the build if this file and the controllers disagree, in either direction. Money is always integer minor units (pesewas); dates are ISO-8601 strings.
 
 _Sua is a verified home-tutoring marketplace for Ghana (Nesisoft). The low-tech tier (USSD/SMS via Hubtel) lives inside this API — it is not a separate service._
 
@@ -54,7 +54,7 @@ Standard NestJS error envelope:
 - [Teacher](#teacher) — 31 endpoints
 - [Parent](#parent) — 23 endpoints
 - [Ward device (account-free)](#ward-device-account-free) — 3 endpoints
-- [Admin & operations](#admin-operations) — 102 endpoints
+- [Admin & operations](#admin-operations) — 103 endpoints
 
 ---
 
@@ -2535,7 +2535,8 @@ Require a JWT with the `admin` or `super_admin` role. Verification console, book
 | `GET` | `/admin/complaints` | Lists conduct complaints for a given teacher, newest-first. |
 | `GET` | `/admin/conversations/:contractId/messages` | Admin read-only access to a contract's message thread for dispute/safeguarding review, writing an audit-log entry on every read. |
 | `GET` | `/admin/compliance/consent-coverage` | Reports every parent/teacher still missing a required Act 843 consent — terms + privacy for all, kyc_processing for teachers, and child_data for parents who have at least one ward. |
-| `POST` | `/admin/compliance/users/:id/erase` | Right-to-erasure — anonymizes the user's PII (user, teacher/parent profiles, wards, referees), deletes KYC document rows + their storage objects, withdraws all live consents, and deactivates the account, while preserving ledger/session/payment rows for financial audit. |
+| `GET` | `/admin/compliance/users/:id/deletion-check` | What would stop this person deleting their own account (live arrangements, earnings in the wallet, a withdrawal in progress, an open dispute) — read by the console before an erasure, which skips those checks. |
+| `POST` | `/admin/compliance/users/:id/erase` | Right-to-erasure — anonymizes the user's PII (user, teacher/parent profiles, wards, referees, the saved mobile money number), deletes KYC document rows + their storage objects, withdraws all live consents, and deactivates the account, while preserving ledger/session/payment rows for financial audit. |
 | `GET` | `/admin/verifications` | Lists the teacher-verification queue, optionally filtered to one verification status (defaults to the active review statuses). |
 | `GET` | `/admin/verifications/kpi/approval-time` | Returns the average and max admin review turnaround (submission to approval) across all approved teachers. |
 | `GET` | `/admin/verifications/:teacherId` | Returns the full verification detail for one teacher (profile, subjects, documents, references, badges, and review history). |
@@ -3260,9 +3261,29 @@ ConsentCoverageDto = { totalChecked: number, gaps: ConsentGapDto[] } where Conse
 
 **Notes:** Only parent/teacher roles are checked (totalChecked counts them). A consent counts as held only if granted && !withdrawnAt. No pagination — full scan of users/consents/wards.
 
+#### `GET` /admin/compliance/users/:id/deletion-check
+
+What would stop this person deleting their own account — the same check the apps run before **Delete my account** (`GET /me/account/deletion-check`). An erasure skips these checks on purpose (it is how a stuck account is closed), so the console's erasure dialog reads this first and makes the operator acknowledge anything outstanding. A deletion request that arrives through the website (Google Play's required web route) would otherwise be erased with earnings still in the wallet or lessons still booked.
+
+**Auth:** JWT (admin/super_admin)
+
+**Request:**
+
+```ts
+path: { id: string (UUID, ParseUUIDPipe) }; no body
+```
+
+**Response:**
+
+```ts
+AccountDeletionCheckDto { canDelete: boolean; blockers: { code: 'live_contracts' | 'wallet_balance' | 'pending_payouts' | 'open_disputes'; message: string; resolution: 'you' | 'waiting' | 'support'; count?: number; amountMinor?: number }[] }
+```
+
+**Notes:** 404 for an id that names no account, so a typo is not read as "nothing in the way". The `message` text is written to the account holder ("You have…"); the console shows its own wording from `code`, `count` and `amountMinor`. Reading it is not audited: it discloses nothing the console does not already show.
+
 #### `POST` /admin/compliance/users/:id/erase
 
-Right-to-erasure — anonymizes the user's PII (user, teacher/parent profiles, wards, referees), deletes KYC document rows + their storage objects, withdraws all live consents, and deactivates the account, while preserving ledger/session/payment rows for financial audit.
+Right-to-erasure — anonymizes the user's PII (user, teacher/parent profiles, wards, referees, the saved mobile money number), deletes KYC document rows + their storage objects, withdraws all live consents, and deactivates the account, while preserving ledger/session/payment rows for financial audit.
 
 **Auth:** JWT (admin/super_admin)
 
@@ -4237,4 +4258,4 @@ Reminds approved tutors to re-sign a revised Child Safety policy (ChildSafetyRen
 
 ---
 
-_**231 endpoints across 59 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._
+_**232 endpoints across 59 controllers.** This file is not kept in sync by hand: `api/src/api-reference.spec.ts` extracts every `@Controller`/`@Get`/`@Post`/… from the source and fails if the set here differs in either direction — an undocumented route and a documented route that no longer exists are both build failures._

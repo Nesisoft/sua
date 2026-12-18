@@ -21,7 +21,7 @@ The UI/UX prototype (brand green `#0F6B4F`, serif "s" logo) lives at
 - `docs/Sua_Business_Proposal.docx` — business context (rates, fees, market). Context, not a code spec.
 - `docs/SUA-API-REFERENCE.md` — **descriptive** reference for **every** REST endpoint (method/path/auth/payloads/description), grouped by audience. Update it in the same change as a route: `api-reference.spec` fails the build when it and the controllers disagree, in either direction. The controllers/DTOs remain the source of truth.
 - `docs/legal/*.md` — the **published** Terms, Privacy Policy and Child Safety policy. The API (`/legal/:type`) and the site render these exact files, and every consent row is stamped with the version in their front matter — so a wording change is a **version bump**, and a bump of Terms/Privacy forces every user to re-consent. Each ends with a "NOT YET LEGALLY REVIEWED" checklist.
-- Runbooks: `docs/SUA-LOCAL-SETUP.md` (a fresh machine), `docs/SUA-DEPLOYMENT.md` (hosting, env, webhooks), `docs/SUA-GO-LIVE-CHECKLIST.md` (the ordered launch sequence), `docs/SUA-STORE-SUBMISSION.md` (the two store listings), `docs/SUA-PHONE-TEST.md` (what to check on real phones, on every preview build).
+- Runbooks: `docs/SUA-LOCAL-SETUP.md` (a fresh machine), `docs/SUA-DEPLOYMENT.md` (hosting, env, webhooks), `docs/SUA-GO-LIVE-CHECKLIST.md` (the ordered launch sequence), `docs/SUA-STORE-SUBMISSION.md` (the two store listings), `docs/SUA-STORE-LISTINGS.md` (the text and store-form answers to paste), `docs/SUA-PHONE-TEST.md` (what to check on real phones, on every preview build).
 
 ## Locked technical decisions — do not change without explicit approval
 - Backend: **NestJS (TypeScript) + PostgreSQL 16 + Redis 7**. Async/scheduled jobs: an **in-process
@@ -7677,4 +7677,40 @@ sua/
     with `npx vitest` and failed the real `pnpm test`. Run a package's tests with its own script.
   - **Needed from the user before submitting:** two numbers Nesisoft owns, the command run in the API's Shell,
     `APP_REVIEW_CODE` set on Render, and the §5 note pasted into both stores with the real numbers.
+
+- **Store listings written, and the account-deletion web page Google requires (DONE).** `docs/SUA-STORE-LISTINGS.md`
+  holds both apps' listing text for both stores (counted against each limit), Google's **Data safety** answers, Apple's
+  **App Privacy** answers, the IARC and Apple age-rating answers, the other App content declarations, and a screenshot
+  plan. Every answer was worked out from the code, not from what a tutoring app usually does. **No migration.**
+  - **⚠️ The submission runbook was wrong about deletion.** It said in-app deletion meant "no web URL needed". Google
+    requires a **web page** where someone can ask for deletion *without* the app, naming the app or developer and saying
+    what is deleted and kept. New `site` page **`delete-account.html`** (linked from every footer and the help page):
+    the in-app route, a without-the-app route (message support with name, app and number; we confirm with that number;
+    **finish within 30 days**, told by SMS), and what is deleted vs kept, mirroring `DataRightsService.eraseUser` —
+    keep the two in step. Its contacts load from `GET /support` at view time like the help page; `help.js` gained a
+    `data-mode="delete"` that skips the emergency numbers and never sends the reader back to the app when no contact
+    is published. `build.test.mjs` +1, and the page is in every link and preview check.
+  - **Requests through that page are erased by an admin, and an admin erasure skips the in-app checks.** So the
+    console now asks first: new **`GET /admin/compliance/users/:id/deletion-check`** (the same
+    `checkAccountDeletion` the apps use; 404 for an unknown id), and the Compliance erasure dialog lists anything
+    outstanding — arrangements running, earnings unpaid, a withdrawal on its way, an open dispute — with the erase
+    button off until the operator ticks that they have dealt with it. Procedure: `SUA-DEPLOYMENT.md` §11.
+  - **Erasure missed the tutor's saved mobile money number** (`payout_preferences.momo_number`). It is now cleared, and
+    auto-withdraw switched off (reported as `payout_preferences`); each payout row keeps the number it was sent to, as an
+    accounting record.
+  - **Facts the forms rest on, found by reading the code:** the apps send **no location at check-in** (`scanOpen` is
+    called without coordinates), so neither form declares one; parents see a **monthly** report built from lesson
+    notes, not each lesson's notes (the listing says so); Sua Parent uploads no photos; neither app has analytics, ads or
+    crash reporting.
+  - **⚠️ Flagged, NOT built — Apple guideline 1.2:** a parent's review appears on the tutor's public profile at once,
+    a tutor cannot report it, and no admin control hides it (`isPublished` is always `true`; only SQL removes one).
+    A "Report this review" action and a console hide/unhide would close it.
+  - **Decisions left to the user** (in the listings doc): the 30-day deletion promise; the company's legal name for the
+    copyright line; `supportsTablet` (true means iPad screenshots are required); the Play financial-features answer
+    once the lawyer has ruled on escrow; and, if Play warns about `AD_ID`, blocking that permission.
+  - **Verified:** `account-deletion.e2e` +2 (the admin check returns the wallet blocker, 404s an unknown id and 403s a
+    parent; erasure clears the saved MoMo number). Probes: removing the existence check and the MoMo scrub each fail
+    exactly their own test. Real browser: the deletion page in all three contact states (published, none, failed),
+    desktop and phone, no overflow, reached from help and the footer; the console's erasure dialog for a parent with two
+    live arrangements (erase off until ticked) and one with none, zero console errors.
 

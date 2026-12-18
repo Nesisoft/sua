@@ -550,7 +550,8 @@ function helpPage() {
              <article class="card flat"><h3>Get a copy of your data</h3>
                <p>Profile &rarr; Privacy, in either app. The export is everything Sua holds about you.</p></article>
            <article class="card flat"><h3>Close your account</h3>
-             <p>Also under Profile &rarr; Privacy. Your personal details are scrubbed; the accounting records the law requires are kept.</p></article>
+             <p>Also under Profile &rarr; Privacy. Your personal details are scrubbed; the accounting records the law requires are kept.
+             No longer have the app? <a href="delete-account.html">Ask us to delete it</a>.</p></article>
          </div>`,
         { narrow: true },
       ),
@@ -568,6 +569,92 @@ function helpPage() {
 }
 
 /**
+ * Account deletion without the app. Google Play requires a web page, linked
+ * from the Data safety form, where someone can ask for their account to be
+ * deleted WITHOUT being sent back to the app or having to reinstall it; it has
+ * to name the app or developer, show the steps, and say what is deleted and
+ * what is kept. In-app deletion alone does not satisfy it.
+ *
+ * What it says is deleted and kept mirrors DataRightsService.eraseUser — keep
+ * the two in step. The contacts load from the API at view time, exactly as on
+ * the help page, so emptying a SUPPORT_* variable withdraws a wrong number here
+ * too.
+ */
+function deleteAccountPage() {
+  return page({
+    title: 'Sua — delete your account',
+    description: 'How to delete your Sua Parent or Sua Tutor account, with or without the app, and what is kept.',
+    site: SITE,
+    path: 'delete-account.html',
+    body: [
+      band(
+        'cream',
+        `<p class="eyebrow">Your data</p>
+         <h1 style="font-size:clamp(2rem,4.6vw,3.2rem)">Delete your Sua account</h1>
+         <p class="lede wide">For <strong>Sua Parent</strong> and <strong>Sua Tutor</strong>, by Nesisoft.
+         Do it yourself in the app, or ask us to do it &mdash; you do not need the app installed.</p>`,
+        { narrow: true },
+      ),
+      band(
+        'surface',
+        `<div class="grid g2">
+           <article class="card flat"><h2 style="font-size:1.35rem;margin-top:0">In the app</h2>
+             <p>Open Sua Parent or Sua Tutor, then <strong>Profile &rarr; Privacy &rarr; Delete my account</strong>.
+             It happens at once, and you are signed out on every phone.</p>
+             <p>If something has to be settled first &mdash; money still due to you, a lesson arrangement still
+             running, a withdrawal on its way or an open dispute &mdash; the app tells you what it is and how to clear it.</p></article>
+           <article class="card flat"><h2 style="font-size:1.35rem;margin-top:0">Without the app</h2>
+             <p>Send us a message saying <strong>&ldquo;Please delete my Sua account&rdquo;</strong>, with:</p>
+             <ul style="padding-left:1.1rem">
+               <li>the name on the account,</li>
+               <li>which app it is: Sua Parent or Sua Tutor, and</li>
+               <li>the mobile number you sign in with.</li>
+             </ul>
+             <div id="contacts" class="card" style="margin:1rem 0">
+               <p id="status" class="meta" style="margin:0">Loading Sua&rsquo;s current contact details&hellip;</p>
+             </div>
+             <noscript>
+               <p class="note">Open <a href="${esc(API_URL)}/help">Sua&rsquo;s help page</a> for our current contact details.</p>
+             </noscript>
+             <p>So that nobody can close someone else&rsquo;s account, we confirm the request with the account&rsquo;s
+             mobile number before deleting anything. If money is still due to you or lessons are still booked, we settle
+             that with you first: we pay out what you have earned, end the arrangement and refund any unused lesson money.
+             We finish within 30 days and tell you by SMS when it is done.</p></article>
+         </div>`,
+        { narrow: true },
+      ),
+      band(
+        'cream',
+        `<h2>What is deleted</h2>
+         <ul>
+           <li>Your name and mobile number.</li>
+           <li>Your address, your area and any lesson location you pinned.</li>
+           <li>For parents: your children&rsquo;s names, ages, classes and schools.</li>
+           <li>For tutors: your Ghana Card number, identity documents, profile photo, referees&rsquo; details and saved
+           mobile money number. The document and photo files are deleted outright.</li>
+           <li>The phones registered to receive your notifications.</li>
+         </ul>
+         <h2>What is kept, without your name</h2>
+         <ul>
+           <li>Payment, refund and payout records, including the mobile money number a payout was sent to. These are
+           kept for as long as accounting law requires.</li>
+           <li>Lesson records: dates, attendance, and the lesson notes a tutor wrote, which can mention a child&rsquo;s
+           first name.</li>
+           <li>Messages exchanged in the app. Phone numbers and email addresses were already removed from them when
+           they were sent.</li>
+           <li>Reviews, which never showed a name.</li>
+           <li>Records of disputes and of safeguarding concerns, which can be needed to settle money or to protect a child.</li>
+         </ul>
+         <p class="meta">A lesson&rsquo;s check-in location is deleted automatically 90 days after the lesson, whether
+         or not you delete your account. More in the <a href="legal/privacy.html">Privacy Policy</a>.</p>`,
+        { narrow: true },
+      ),
+      `<script src="assets/help.js" data-api="${esc(API_URL)}" data-mode="delete"></script>`,
+    ].join('\n'),
+  });
+}
+
+/**
  * Renders whatever the API publishes right now.
  *
  * No regex in here: this file is emitted as a separate asset rather than
@@ -578,6 +665,10 @@ function helpPage() {
 const HELP_SCRIPT = `(function () {
   var el = document.currentScript;
   var api = (el && el.getAttribute('data-api')) || '';
+  // On the account-deletion page the emergency numbers are out of place, and
+  // "everything can be done from the app" would send someone back to the app,
+  // which that page exists not to do.
+  var deleteMode = !!el && el.getAttribute('data-mode') === 'delete';
   var box = document.getElementById('contacts');
   var status = document.getElementById('status');
   if (!box || !status) return;
@@ -607,7 +698,7 @@ const HELP_SCRIPT = `(function () {
 
   function render(d) {
     var html = '';
-    var em = d.emergency || [];
+    var em = deleteMode ? [] : d.emergency || [];
     if (em.length) {
       html += '<h3 style="margin-top:0">If a child is at risk</h3><ul style="padding-left:1.1rem;margin:0 0 1.25rem">';
       for (var i = 0; i < em.length; i++) {
@@ -624,7 +715,7 @@ const HELP_SCRIPT = `(function () {
       html += '</ul>';
     }
 
-    html += '<h3>Contact Sua</h3>';
+    html += deleteMode ? '<h3 style="margin-top:0">Contact Sua</h3>' : '<h3>Contact Sua</h3>';
     if (d.available) {
       html += '<ul style="padding-left:1.1rem;margin:0">';
       if (d.whatsappE164) html += '<li>WhatsApp: <a href="https://wa.me/' + esc(digits(d.whatsappE164).replace('+','')) + '">' + esc(d.whatsappE164) + '</a></li>';
@@ -632,6 +723,9 @@ const HELP_SCRIPT = `(function () {
       if (d.email) html += '<li>Email: <a href="mailto:' + esc(d.email) + '">' + esc(d.email) + '</a></li>';
       html += '</ul>';
       if (d.hours) html += '<p class="meta" style="margin:.9rem 0 0">' + esc(d.hours) + '</p>';
+    } else if (deleteMode) {
+      html += '<p>We have not published a direct line yet. Until we do, deleting your account in the app ' +
+        'is the only route: Profile, then Privacy, then Delete my account.</p>';
     } else {
       html += '<p>We have not published a direct line yet. Everything below can be done from the app ' +
         'without waiting for us, and a child-safety report always reaches a person the same day.</p>';
@@ -675,6 +769,7 @@ async function main() {
 
   await writeFile(join(OUT, 'index.html'), landing());
   await writeFile(join(OUT, 'help.html'), helpPage());
+  await writeFile(join(OUT, 'delete-account.html'), deleteAccountPage());
   await writeFile(join(OUT, 'assets/help.js'), HELP_SCRIPT);
   await writeFile(join(OUT, 'legal/index.html'), legalIndex(docs));
   for (const doc of docs) {
@@ -722,7 +817,7 @@ async function main() {
   );
 
   console.log(
-    `site: built ${docs.length} legal page(s) + landing, help and 404, with ` +
+    `site: built ${docs.length} legal page(s) + landing, help, account deletion and 404, with ` +
       `${Object.keys(ILLUSTRATIONS).length} illustrations, into site/dist (API ${API_URL})`,
   );
   if (SITE.url) {

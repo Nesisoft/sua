@@ -117,6 +117,20 @@ export class AdminComplianceController {
     return this.dataRights.consentCoverage();
   }
 
+  /**
+   * What would stop this person deleting their own account — the same check
+   * the apps run before Delete my account. An erasure here SKIPS those checks
+   * (it is how a stuck account is closed), so the console reads this first and
+   * shows it: a request that arrives from the website rather than the app is
+   * otherwise erased with earnings still in the wallet or lessons still booked.
+   * 404 for an unknown id, so a typo is not read as "nothing in the way".
+   */
+  @Get('users/:id/deletion-check')
+  async deletionCheck(@Param('id', ParseUUIDPipe) id: string) {
+    await this.dataRights.assertUserExists(id);
+    return this.dataRights.checkAccountDeletion(id);
+  }
+
   @Post('users/:id/erase')
   @HttpCode(HttpStatus.OK)
   erase(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
