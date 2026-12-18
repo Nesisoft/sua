@@ -1,4 +1,5 @@
 import type {
+  AccountDeletionCheckDto,
   AdminPayoutDto,
   CancelPayoutRequest,
   MarkPayoutPaidRequest,
@@ -668,6 +669,14 @@ export class SuaAdminApi {
   /** Approved tutors who have not signed the Child Safety policy in force (decision 6B). */
   getChildSafetyRenewal(): Promise<ChildSafetyRenewalReportDto> {
     return this.request('GET', '/admin/compliance/child-safety');
+  }
+
+  /**
+   * What would stop this person deleting their own account. An erasure skips
+   * those checks, so the console reads this first and shows it.
+   */
+  getDeletionCheck(userId: string): Promise<AccountDeletionCheckDto> {
+    return this.request('GET', `/admin/compliance/users/${userId}/deletion-check`);
   }
 
   eraseUser(userId: string): Promise<EraseUserResponse> {

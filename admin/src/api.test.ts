@@ -409,13 +409,15 @@ describe('SuaAdminApi', () => {
     expect(calls[0]).toMatchObject({ url: 'http://api/admin/conversations/c-7/messages', method: 'GET' });
   });
 
-  it('gets consent coverage and erases a user', async () => {
+  it('gets consent coverage, checks an erasure, and erases a user', async () => {
     const calls: Call[] = [];
     const api = new SuaAdminApi('http://api', fakeFetch({ json: { totalChecked: 0, gaps: [] } }, calls), 'tok');
     await api.getConsentCoverage();
+    await api.getDeletionCheck('u-9');
     await api.eraseUser('u-9');
     expect(calls[0]).toMatchObject({ url: 'http://api/admin/compliance/consent-coverage', method: 'GET' });
-    expect(calls[1]).toMatchObject({ url: 'http://api/admin/compliance/users/u-9/erase', method: 'POST' });
+    expect(calls[1]).toMatchObject({ url: 'http://api/admin/compliance/users/u-9/deletion-check', method: 'GET' });
+    expect(calls[2]).toMatchObject({ url: 'http://api/admin/compliance/users/u-9/erase', method: 'POST' });
   });
 
   it('gets the Child Safety re-signing list', async () => {

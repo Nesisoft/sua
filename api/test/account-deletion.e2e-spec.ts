@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { Booking, Consent, Contract, Dispute, User, Ward } from '../src/database/entities';
+import { Booking, Consent, Contract, Dispute, PayoutPreference, User, Ward } from '../src/database/entities';
 import { TokenService } from '../src/identity/token/token.service';
 import { UsersService } from '../src/identity/users/users.service';
 import { LedgerService } from '../src/wallet/ledger.service';
@@ -23,6 +23,7 @@ describe('self-serve account deletion', () => {
   let cleanParentToken: string;
   let cleanParentId: string;
   let richTeacherToken: string;
+  let richTeacherId: string;
   let boundParentToken: string;
   let adminToken: string;
   let liveContractId: string;
@@ -63,6 +64,7 @@ describe('self-serve account deletion', () => {
 
     // (2) a teacher holding unwithdrawn earnings
     const richTeacher = await mk('teacher', '+233281000002', 'Rich Tutor');
+    richTeacherId = richTeacher.id;
     await app.get(LedgerService).post(
       `test:seed:${richTeacher.id}`,
       [
@@ -126,6 +128,29 @@ describe('self-serve account deletion', () => {
     // still active — nothing was scrubbed
     const stillThere = await http.get('/me/data-export').set(auth(richTeacherToken)).expect(200);
     expect(stillThere.body.user.fullName).toBe('Rich Tutor');
+  });
+
+  it('shows an admin what an erasure would skip, before they erase', async () => {
+    // The admin erase path bypasses these checks on purpose (it is how a stuck
+    // account is closed), so the console reads them first. A request that came
+    // in through the website would otherwise be erased with money still owed.
+    const res = await http
+      .get(`/admin/compliance/users/${richTeacherId}/deletion-check`)
+      .set(auth(adminToken))
+      .expect(200);
+    expect(res.body.canDelete).toBe(false);
+    const wallet = res.body.blockers.find((b: { code: string }) => b.code === 'wallet_balance');
+    expect(wallet?.amountMinor).toBe(7500);
+
+    // A typo is not "nothing in the way".
+    await http
+      .get('/admin/compliance/users/00000000-0000-4000-8000-000000000999/deletion-check')
+      .set(auth(adminToken))
+      .expect(404);
+    await http
+      .get(`/admin/compliance/users/${richTeacherId}/deletion-check`)
+      .set(auth(cleanParentToken))
+      .expect(403);
   });
 
   it('refuses deletion while a contract is still live', async () => {
@@ -249,6 +274,26 @@ describe('self-serve account deletion', () => {
       .expect(200);
     const erased = await ds.getRepository(User).findOneOrFail({ where: { id: parent.id } });
     expect(erased.status).toBe('deactivated');
+  });
+
+  it("forgets a tutor's saved mobile money number", async () => {
+    const tutor = await mk('teacher', '+233281000077', 'Momo Tutor');
+    await ds.getRepository(PayoutPreference).save(
+      ds.getRepository(PayoutPreference).create({
+        teacherId: tutor.id,
+        momoNumber: '+233244000077',
+        momoChannel: 'mtn_momo',
+        autoWithdraw: true,
+      }),
+    );
+    const res = await http
+      .post(`/admin/compliance/users/${tutor.id}/erase`)
+      .set(auth(adminToken))
+      .expect(200);
+    expect(res.body.anonymized).toContain('payout_preferences');
+    const pref = await ds.getRepository(PayoutPreference).findOneOrFail({ where: { teacherId: tutor.id } });
+    expect(pref.momoNumber).toBeNull();
+    expect(pref.autoWithdraw).toBe(false);
   });
 
   it('does not let an admin self-delete', async () => {

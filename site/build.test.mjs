@@ -185,6 +185,27 @@ test('the help page never claims Sua publishes no contact when it simply failed 
   assert.ok(read('help.html').includes('<noscript>'), 'no fallback without JavaScript');
 });
 
+test('the account-deletion page works without the app, as Google Play requires', () => {
+  // Play's Data safety form needs a web link where someone can ask for their
+  // account to be deleted WITHOUT being sent back to the app; the page must
+  // name the app or developer and say what is deleted and what is kept.
+  const html = read('delete-account.html');
+  for (const name of ['Sua Parent', 'Sua Tutor', 'Nesisoft']) assert.ok(html.includes(name), `does not name ${name}`);
+  assert.ok(html.includes('Without the app'), 'no route that avoids the app');
+  assert.ok(html.includes('id="contacts"') && html.includes('data-mode="delete"'), 'no live contacts to send the request to');
+  assert.ok(html.includes('What is deleted') && html.includes('What is kept'), 'does not say what is deleted and kept');
+  assert.ok(!html.includes('tel:+233'), 'a phone number was compiled into the page');
+  // Every page links to it, so it is easy to find.
+  for (const page of ['index.html', 'help.html', 'legal/privacy.html']) {
+    assert.ok(read(page).includes('delete-account.html'), `${page} does not link the deletion page`);
+  }
+  // The shared script must not send this page's readers back to the app when no
+  // contact is published, nor list emergency numbers here.
+  const script = read('assets/help.js');
+  assert.ok(script.includes("getAttribute('data-mode') === 'delete'"), 'help.js has no deletion mode');
+  assert.ok(script.includes('deleteMode ? [] :'), 'the deletion page would list the emergency numbers');
+});
+
 test('does not bake the support numbers into the build', () => {
   // Baking them would freeze a number an operator had already pulled.
   const html = read('help.html') + read('assets/help.js');
@@ -192,7 +213,7 @@ test('does not bake the support numbers into the build', () => {
 });
 
 test('links every page it promises', () => {
-  const pages = ['index.html', 'help.html', 'legal/index.html', '404.html'];
+  const pages = ['index.html', 'help.html', 'delete-account.html', 'legal/index.html', '404.html'];
   for (const p of pages) assert.ok(read(p).includes('<!doctype html>'), `${p} is not a page`);
   const landing = read('index.html');
   for (const type of PUBLISHED_POLICIES) {
@@ -204,7 +225,7 @@ test('links every page it promises', () => {
  * The redesign's own invariants                                       *
  * ------------------------------------------------------------------ */
 
-const pageFiles = ['index.html', 'help.html', '404.html', 'legal/index.html'].concat(
+const pageFiles = ['index.html', 'help.html', 'delete-account.html', '404.html', 'legal/index.html'].concat(
   PUBLISHED_POLICIES.map((t) => `legal/${SLUG[t]}.html`),
   ARCHIVED.map(([, , file]) => file),
 );
@@ -393,6 +414,7 @@ function previewOf(file) {
 const ADDRESS = {
   'index.html': '',
   'help.html': 'help.html',
+  'delete-account.html': 'delete-account.html',
   'legal/index.html': 'legal/',
   ...Object.fromEntries(PUBLISHED_POLICIES.map((t) => [`legal/${SLUG[t]}.html`, `legal/${SLUG[t]}.html`])),
   ...Object.fromEntries(ARCHIVED.map(([, , file]) => [file, file])),
