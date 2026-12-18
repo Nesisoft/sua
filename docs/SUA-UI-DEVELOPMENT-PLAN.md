@@ -44,7 +44,9 @@ parent's device, JHS → own device + parent notify, SHS/Tertiary → own device
 
 - **Design system** — extend the `@sua/mobile-core` UI kit; mirror the tokens
   (brand `#0F6B4F`, spacing, type) into an admin design system. Prototype is the
-  visual reference.
+  visual reference. The written rules (tokens, contrast, type scale, components,
+  accessibility, known gaps) are in
+  [`design-system/sua/MASTER.md`](../design-system/sua/MASTER.md).
 - **Data/auth layer** — React Query + a zustand auth store (built in mobile-core;
   replicate the pattern for admin).
 - **State conventions** — explicit loading / empty / error state on every screen
