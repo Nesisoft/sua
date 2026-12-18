@@ -33,6 +33,7 @@ import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { AddTeacherDocumentDto } from './dto/add-teacher-document.dto';
 import { AddTeacherReferenceDto } from './dto/add-teacher-reference.dto';
@@ -215,9 +216,12 @@ export class TeacherDiscoveryController {
     private readonly photos: TeacherPhotoService,
   ) {}
 
+  // Public, but it reads a sign-in when one is sent: store-review demo accounts
+  // see only demo tutors, and everyone else never sees them.
   @Get()
-  list(@Query() query: ListTeachersQueryDto, @Req() req: Request) {
-    return this.teachers.listPublic(query, requestOrigin(req));
+  @UseGuards(OptionalJwtAuthGuard)
+  list(@Query() query: ListTeachersQueryDto, @Req() req: Request & { user?: AuthUser }) {
+    return this.teachers.listPublic(query, requestOrigin(req), req.user?.userId);
   }
 
   /**
@@ -269,7 +273,8 @@ export class TeacherDiscoveryController {
   }
 
   @Get(':id')
-  getOne(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
-    return this.teachers.getPublic(id, requestOrigin(req));
+  @UseGuards(OptionalJwtAuthGuard)
+  getOne(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request & { user?: AuthUser }) {
+    return this.teachers.getPublic(id, requestOrigin(req), req.user?.userId);
   }
 }

@@ -56,6 +56,12 @@ export const envSchema = z.object({
   // 'log' = dev (no send). Anything else delivers via the configured SMS_SENDER
   // gateway; the gateway names are accepted for backwards compatibility.
   OTP_SENDER: z.enum(['log', 'sms', 'hubtel', 'arkesel']).default('log'),
+  // Store review (decision 2026-12): the fixed sign-in code for the demo accounts
+  // the `review:accounts` command creates, so an Apple or Google reviewer can sign
+  // in without receiving an SMS. Empty (the default) = off. It works ONLY for
+  // accounts that command marked, never for a real person's number. Set a random
+  // code of exactly OTP_LENGTH digits; anything else is ignored with a warning.
+  APP_REVIEW_CODE: z.string().default(''),
 
   // App-layer encryption (Act 843)
   FIELD_ENCRYPTION_KEY: z.string().min(16, 'FIELD_ENCRYPTION_KEY must be at least 16 chars'),

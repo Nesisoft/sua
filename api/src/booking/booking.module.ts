@@ -1,3 +1,4 @@
+import { ReviewAccountsModule } from '../identity/review/review-accounts.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import {
@@ -43,6 +44,8 @@ import { BookingService } from './booking.service';
     // The Child Safety re-sign check (decision 6B). No cycle: teachers imports
     // only compliance and comms.
     TeachersModule,
+    // Store-review demo accounts book only each other. Leaf module.
+    ReviewAccountsModule,
   ],
   controllers: [BookingController],
   providers: [BookingService],

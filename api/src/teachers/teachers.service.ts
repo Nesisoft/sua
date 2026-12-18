@@ -1,3 +1,4 @@
+import { ReviewAccountsService } from '../identity/review/review-accounts.service';
 import {
   BadRequestException,
   ConflictException,
@@ -105,6 +106,7 @@ export class TeachersService {
     private readonly config: AppConfigService,
     private readonly photos: TeacherPhotoService,
     private readonly childSafety: ChildSafetyRenewalService,
+    private readonly reviewAccounts: ReviewAccountsService,
     private readonly files: DocumentFilesService,
     private readonly uploadQuota: UploadQuotaService,
   ) {}
@@ -742,7 +744,16 @@ export class TeachersService {
 
   // --- public discovery -----------------------------------------------------
 
-  async listPublic(query: ListTeachersQueryDto, origin?: string): Promise<PublicTeacherDto[]> {
+  /**
+   * `viewerId` is the signed-in caller, if any. Store-review demo accounts are
+   * walled off from real ones (decision 2026-12): a demo parent sees only demo
+   * tutors, and every other caller, signed in or not, never sees one.
+   */
+  async listPublic(
+    query: ListTeachersQueryDto,
+    origin?: string,
+    viewerId?: string,
+  ): Promise<PublicTeacherDto[]> {
     // Phase 2 discovery: load approved teachers and filter in-app over the
     // enriched view (subjects/badges). Fine at pilot scale; a dedicated search
     // index (pg_trgm/PostGIS) is a later optimisation.
@@ -750,7 +761,7 @@ export class TeachersService {
       where: { verificationStatus: 'approved', acceptingBookings: true },
       take: 500,
     });
-    let result = await this.enrichPublic(profiles, origin);
+    let result = await this.enrichPublic(await this.onViewersSide(profiles, viewerId), origin);
 
     // Per-session model: discovery matches on LEVEL (the child's class), not
     // subject. A tutor is a match if they teach (have a priced row for) the level.
@@ -788,14 +799,16 @@ export class TeachersService {
     return sortDiscovery(result, query.sort);
   }
 
-  async getPublic(id: string, origin?: string): Promise<PublicTeacherDto> {
+  async getPublic(id: string, origin?: string, viewerId?: string): Promise<PublicTeacherDto> {
     const profile = await this.profiles.findOne({
       where: { userId: id, verificationStatus: 'approved', acceptingBookings: true },
     });
     if (!profile) {
       throw new NotFoundException('Teacher not found');
     }
-    const [dto] = await this.enrichPublic([profile], origin);
+    // Across the review wall a tutor does not exist, so the answer is the same
+    // 404 as for any other tutor who is not in search.
+    const [dto] = await this.enrichPublic(await this.onViewersSide([profile], viewerId), origin);
     if (!dto) {
       throw new NotFoundException('Teacher not found');
     }
@@ -803,6 +816,13 @@ export class TeachersService {
   }
 
   // --- internals ------------------------------------------------------------
+
+  /** Only the tutors on the viewer's side of the store-review wall. */
+  private async onViewersSide(profiles: TeacherProfile[], viewerId?: string): Promise<TeacherProfile[]> {
+    const review = await this.reviewAccounts.ids();
+    const viewerIsReview = !!viewerId && review.has(viewerId);
+    return profiles.filter((p) => review.has(p.userId) === viewerIsReview);
+  }
 
   private async collectParts(
     profile: TeacherProfile,

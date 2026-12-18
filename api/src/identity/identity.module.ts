@@ -10,6 +10,7 @@ import { AuthService } from './auth.service';
 import { DevicesController } from './devices.controller';
 import { LogOtpSender, otpSenderProvider } from './otp/otp-sender';
 import { OtpService } from './otp/otp.service';
+import { ReviewAccountsModule } from './review/review-accounts.module';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { TokenService } from './token/token.service';
 import { UsersService } from './users/users.service';
@@ -21,6 +22,7 @@ import { UsersService } from './users/users.service';
     JwtModule.register({}),
     ComplianceModule,
     CommsModule, // SMS_SENDER for OTP delivery when OTP_SENDER=hubtel
+    ReviewAccountsModule, // store-review demo accounts sign in with a fixed code
   ],
   controllers: [AuthController, DevicesController],
   providers: [

@@ -1,3 +1,4 @@
+import { ReviewAccountsService } from '../identity/review/review-accounts.service';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { teacherPhotoUrl } from '../teachers/teacher-photo-url';
@@ -68,6 +69,7 @@ export class BookingService {
     private readonly payments: PaymentsService,
     private readonly audit: AuditService,
     private readonly childSafety: ChildSafetyRenewalService,
+    private readonly reviewAccounts: ReviewAccountsService,
   ) {}
 
   async createBooking(parentId: string, dto: CreateBookingDto): Promise<BookingDetailDto> {
@@ -83,6 +85,12 @@ export class BookingService {
     // Past the grace for a revised Child Safety policy they have not signed, a
     // tutor takes no new families (decision 6B). Same check as search.
     if (await this.childSafety.isHidden(dto.teacherId)) {
+      throw new BadRequestException('Teacher is not available for booking');
+    }
+    // Store-review demo accounts book only each other (decision 2026-12): a
+    // reviewer can never book a real tutor, and a real family never a demo one.
+    // Same answer as any other tutor who is not in search.
+    if (!(await this.reviewAccounts.sameSide(parentId, dto.teacherId))) {
       throw new BadRequestException('Teacher is not available for booking');
     }
     const currency = (dto.currency ?? 'GHS').toUpperCase();

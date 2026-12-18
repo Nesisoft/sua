@@ -1,6 +1,7 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { AppConfigService } from '../../config/app-config.service';
 import { RedisService } from '../../redis/redis.service';
+import type { ReviewAccountsService } from '../review/review-accounts.service';
 import { OtpService } from './otp.service';
 import type { OtpSender } from './otp-sender';
 
@@ -59,6 +60,8 @@ function buildService(
   // Share a store across services to simulate the same phone hitting a recovered
   // gateway (the state that matters is the daily counter, which lives in Redis).
   store: FakeRedis = new FakeRedis(),
+  // Phones that get a fixed store-review code instead of an SMS.
+  reviewCodes: Record<string, string> = {},
 ): OtpService {
   const redis = { client: store } as unknown as RedisService;
   const config = {
@@ -71,7 +74,10 @@ function buildService(
       ...overrides,
     },
   } as unknown as AppConfigService;
-  return new OtpService(redis, config, sender);
+  const review = {
+    signInCodeFor: async (phone: string) => reviewCodes[phone] ?? null,
+  } as unknown as ReviewAccountsService;
+  return new OtpService(redis, config, sender, review);
 }
 
 function makeService(overrides: Overrides = {}) {
@@ -179,6 +185,37 @@ describe('OtpService', () => {
       const service = buildService(new FailingSender(), { OTP_REQUEST_COOLDOWN_SECONDS: 60 });
       await expectBadGateway(service.requestOtp(PHONE));
       await expect(service.requestOtp(PHONE)).rejects.toThrow(/wait before requesting/);
+    });
+  });
+
+  describe('store-review demo accounts', () => {
+    const REVIEW_PHONE = '+233200000001';
+
+    it('issues the fixed code without sending an SMS, and the code then signs in', async () => {
+      const sender = new CapturingSender();
+      const service = buildService(sender, {}, new FakeRedis(), { [REVIEW_PHONE]: '482915' });
+      await service.requestOtp(REVIEW_PHONE);
+      expect(sender.lastCode).toBeUndefined();
+      await expect(service.verifyOtp(REVIEW_PHONE, '482915')).resolves.toBeUndefined();
+      // Single use, like any other code.
+      await expect(service.verifyOtp(REVIEW_PHONE, '482915')).rejects.toThrow(/expired or not requested/);
+    });
+
+    it('keeps the attempt cap on the fixed code', async () => {
+      const service = buildService(new CapturingSender(), {}, new FakeRedis(), { [REVIEW_PHONE]: '482915' });
+      await service.requestOtp(REVIEW_PHONE);
+      for (let i = 0; i < 3; i++) {
+        await expect(service.verifyOtp(REVIEW_PHONE, '000001')).rejects.toThrow(/Invalid code/);
+      }
+      await expect(service.verifyOtp(REVIEW_PHONE, '482915')).rejects.toThrow(/Too many incorrect attempts/);
+    });
+
+    it('still sends a real SMS to every other number', async () => {
+      const sender = new CapturingSender();
+      const service = buildService(sender, {}, new FakeRedis(), { [REVIEW_PHONE]: '482915' });
+      await service.requestOtp(PHONE);
+      expect(sender.lastCode).toMatch(/^\d{6}$/);
+      await expect(service.verifyOtp(PHONE, '482915')).rejects.toThrow(/Invalid code/);
     });
   });
 });

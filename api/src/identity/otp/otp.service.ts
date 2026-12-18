@@ -10,6 +10,7 @@ import { createHash, randomInt, timingSafeEqual } from 'crypto';
 import { AppConfigService } from '../../config/app-config.service';
 import { maskPhone } from '../../common/mask-phone';
 import { RedisService } from '../../redis/redis.service';
+import { ReviewAccountsService } from '../review/review-accounts.service';
 import { OTP_SENDER, type OtpSender } from './otp-sender';
 
 @Injectable()
@@ -20,6 +21,7 @@ export class OtpService {
     private readonly redis: RedisService,
     private readonly config: AppConfigService,
     @Inject(OTP_SENDER) private readonly sender: OtpSender,
+    private readonly review: ReviewAccountsService,
   ) {}
 
   private challengeKey(phone: string): string {
@@ -71,7 +73,12 @@ export class OtpService {
       );
     }
 
-    const code = this.generateCode();
+    // A store-review demo account gets the fixed code instead of an SMS: Apple
+    // and Google test from abroad and cannot receive one. Everything else below
+    // (the challenge, its expiry, the attempt cap, single use) is the same as for
+    // anyone, so the fixed code cannot be guessed any faster than a real one.
+    const reviewCode = await this.review.signInCodeFor(phone);
+    const code = reviewCode ?? this.generateCode();
     await this.redis.client.set(
       this.challengeKey(phone),
       this.hashCode(phone, code),
@@ -87,6 +94,11 @@ export class OtpService {
         'EX',
         OTP_REQUEST_COOLDOWN_SECONDS,
       );
+    }
+
+    if (reviewCode) {
+      this.logger.log(`Store-review sign-in code issued for ${maskPhone(phone)} (no SMS sent)`);
+      return;
     }
 
     try {
